@@ -179,6 +179,13 @@ impl ImportedTheme {
             ],
             palette.input,
         );
+        palette.checkbox_border = crate::theme::checkbox_border(
+            palette.bg,
+            ["checkbox.border", "input.border", "contrastBorder"]
+                .into_iter()
+                .filter_map(|key| color(&theme.colors, &[key]))
+                .chain([palette.muted, palette.fg.opacity(0.65), palette.fg]),
+        );
         palette.command_bg = palette.input;
         palette.folder = imported(
             &["symbolIcon.folderForeground", "icon.foreground"],
@@ -628,6 +635,29 @@ mod tests {
                 .mode
                 .is_dark()
         );
+    }
+
+    #[test]
+    fn checkbox_outline_prefers_visible_theme_borders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.json");
+        for (surface, checkbox, input, expected) in [
+            ("#ffffff", "#146020", "#242424", "#146020"),
+            ("#ffffff", "#00000010", "#242424", "#242424"),
+            ("#202020", "#202020", "#aaaaaa", "#aaaaaa"),
+            ("#202020", "#202020", "#202020", "#d0d0d0"),
+        ] {
+            let theme = json!({"colors": {
+                "sideBar.background": surface, "input.background": surface,
+                "checkbox.border": checkbox, "input.border": input,
+                "descriptionForeground": "#d0d0d0",
+            }});
+            fs::write(&path, theme.to_string()).unwrap();
+            let source = ThemeSource::discover(&path, None).unwrap().pop().unwrap();
+            let palette = ImportedTheme::load(source).unwrap().palette;
+            assert_eq!(palette.checkbox_border, parse_color(expected).unwrap());
+            assert_eq!(palette.input, parse_color(surface).unwrap());
+        }
     }
 
     #[test]

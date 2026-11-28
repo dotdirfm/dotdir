@@ -11,10 +11,10 @@ use crate::{
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
 use dotdir_extension_host::PanelNode;
 use gpui_kit::{
+    base::{Checkbox, CheckboxState},
     component::{
         Icon, IconName,
         button::Button,
-        checkbox::Checkbox,
         input::{Editor, Input, Redo, Undo},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         popover::Popover,
@@ -1454,16 +1454,50 @@ impl DotDir {
     ) -> Checkbox {
         let change = Rc::new(change);
         let shortcut = change.clone();
+        let p = self.palette;
+        let indicator = div()
+            .size(rems(1.))
+            .mt(rems(0.125))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if checked { p.accent } else { p.checkbox_border })
+            .when(checked, |s| {
+                s.bg(p.accent)
+                    .child(icon(IconName::Check, p.accent_fg).size(rems(0.75)))
+            });
         Checkbox::new(id)
             .accessibility_label(label)
-            .child(self.mnemonics.label(
+            .flex()
+            .items_start()
+            .gap_2()
+            .text_sm()
+            .line_height(relative(1.25))
+            .rounded(px(4.))
+            .focus_visible(|s| {
+                s.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), p.checkbox_border).spread_radius(px(1.)),
+                ])
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(indicator)
+            .child(div().flex_1().min_w_0().child(self.mnemonics.label(
                 label.into(),
                 Rc::new(move |this, window, cx| shortcut(this, !checked, window, cx)),
-            ))
+            )))
             .checked(checked)
-            .on_change(
-                cx.listener(move |this, value: &bool, window, cx| change(this, *value, window, cx)),
-            )
+            .on_change({
+                let view = cx.weak_entity();
+                move |value, _, window, cx| {
+                    window.prevent_default();
+                    let _ = view.update(cx, |this, cx| {
+                        change(this, value == CheckboxState::Checked, window, cx)
+                    });
+                }
+            })
     }
 
     fn render_transfer_options(

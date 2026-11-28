@@ -1,5 +1,5 @@
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, rgb};
+use gpui_kit::{App, Hsla, Rgba, black, rgb, white};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -9,6 +9,7 @@ pub struct Palette {
     pub secondary: Hsla,
     pub muted: Hsla,
     pub border: Hsla,
+    pub checkbox_border: Hsla,
     pub accent: Hsla,
     pub accent_fg: Hsla,
     pub selected: Hsla,
@@ -19,6 +20,31 @@ pub struct Palette {
     pub folder: Hsla,
     pub error: Hsla,
 }
+fn luminance(color: Hsla) -> f32 {
+    let rgb = Rgba::from(color);
+    let linear = |channel: f32| {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+}
+
+/// Resolve once per theme, accounting for translucent VS Code border colors.
+pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsla>) -> Hsla {
+    let surface = luminance(bg);
+    candidates
+        .into_iter()
+        .chain([black(), white()])
+        .find(|&candidate| {
+            let edge = luminance(bg.blend(candidate));
+            (surface.max(edge) + 0.05) / (surface.min(edge) + 0.05) >= 3.0
+        })
+        .expect("black or white contrasts with every surface")
+}
+
 impl Palette {
     pub fn named(name: &str) -> Self {
         let colors = match name {
@@ -60,6 +86,7 @@ impl Palette {
             secondary,
             muted,
             border,
+            checkbox_border: checkbox_border(bg, [muted, fg]),
             accent,
             accent_fg,
             selected,
