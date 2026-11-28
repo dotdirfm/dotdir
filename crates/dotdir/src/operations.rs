@@ -26,6 +26,7 @@ pub enum OperationKind {
     Upload,
     Move,
     Trash,
+    DeletePermanently,
     Extract,
     DeleteEntries,
     DeleteRemote,
@@ -43,6 +44,7 @@ impl OperationKind {
             Self::Upload => "Upload",
             Self::Move => "Move",
             Self::Trash => "Move to Trash",
+            Self::DeletePermanently => "Delete Permanently",
             Self::Extract => "Extract Archive",
             Self::DeleteEntries => "Delete Archive Entries",
             Self::DeleteRemote => "Delete Remote Entries",
@@ -190,12 +192,17 @@ impl Operation {
                         conflict,
                     )?;
                 }
-                OperationKind::Trash => {
+                OperationKind::Trash | OperationKind::DeletePermanently => {
                     for (i, path) in sources.iter().enumerate() {
                         if cancel.is_cancelled() {
                             break;
                         }
-                        trash::delete(path)?;
+                        if matches!(kind, OperationKind::Trash) {
+                            trash::delete(path)?;
+                        } else {
+                            remove_permanently(path)
+                                .with_context(|| format!("Deleting {}", path.display()))?;
+                        }
                         emit(CopyEvent::Progress(copy::CopyProgress {
                             bytes_copied: 0,
                             bytes_total: 0,
@@ -439,6 +446,19 @@ impl Operation {
     }
 }
 
+fn remove_permanently(path: &Path) -> std::io::Result<()> {
+    let kind = path.symlink_metadata()?.file_type();
+    #[cfg(windows)]
+    if std::os::windows::fs::FileTypeExt::is_symlink_dir(&kind) {
+        return std::fs::remove_dir(path);
+    }
+    if kind.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 fn progress_fraction(p: &copy::CopyProgress) -> Option<f32> {
     let (done, total) = if p.bytes_total > 0 {
         (p.bytes_copied, p.bytes_total)
@@ -560,6 +580,37 @@ mod tests {
         save_document(&p, second.0, "mine").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
+    #[test]
+    fn permanent_deletion_removes_selected_files_and_folder_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("file");
+        let folder = temp.path().join("folder");
+        let keep = temp.path().join("keep");
+        std::fs::create_dir_all(folder.join("nested")).unwrap();
+        for path in [&file, &folder.join("nested/child"), &keep] {
+            std::fs::write(path, "sample").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path(), folder.join("link")).unwrap();
+        let op = Operation::start(
+            1,
+            OperationKind::DeletePermanently,
+            vec![file.clone(), folder.clone()],
+            PathBuf::new(),
+            CopyOptions::default(),
+        );
+        loop {
+            if let OperationEvent::Settled(result) =
+                op.events.recv_timeout(Duration::from_secs(5)).unwrap()
+            {
+                result.unwrap();
+                break;
+            }
+        }
+        assert!(!file.exists() && !folder.exists());
+        assert!(keep.is_file());
+    }
+
     #[test]
     fn transfer_conflict_is_resolved_on_worker_and_settles() {
         let t = tempfile::tempdir().unwrap();

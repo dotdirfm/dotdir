@@ -201,6 +201,7 @@ impl Command {
             "mkdir" => "Mkdir",
             "trash" if state.archive => "Delete",
             "trash" => "Trash",
+            "delete-permanently" => "Delete",
             "quit" => "Close Window",
             "extensions" => "Plugins",
             "terminal" => "Terminal",
@@ -358,6 +359,13 @@ pub const COMMANDS: &[Command] = &[
         id: "trash",
         title: "Move to Trash",
         key: "f8",
+        context: "FilePane",
+        availability: Availability::MutateSelection,
+    },
+    Command {
+        id: "delete-permanently",
+        title: "Delete Permanently",
+        key: "shift-f8",
         context: "FilePane",
         availability: Availability::MutateSelection,
     },
@@ -839,6 +847,21 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
             RunCommand { id: "trash".into() },
             Some("FilePane"),
         ),
+        KeyBinding::new(
+            "shift-delete",
+            RunCommand {
+                id: "delete-permanently".into(),
+            },
+            Some("FilePane"),
+        ),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new(
+            "shift-backspace",
+            RunCommand {
+                id: "delete-permanently".into(),
+            },
+            Some("FilePane"),
+        ),
     ]);
     if let Ok(bytes) = std::fs::read(path) {
         match serde_json::from_slice::<Vec<UserBinding>>(&bytes) {
@@ -902,6 +925,7 @@ mod tests {
             "quick-edit",
             "move",
             "trash",
+            "delete-permanently",
             "mkdir",
             "rename",
             "new-file",
@@ -920,6 +944,7 @@ mod tests {
             "edit",
             "move",
             "trash",
+            "delete-permanently",
             "mkdir",
             "new-file",
             "create-archive",
@@ -1058,6 +1083,8 @@ mod tests {
             ("cmd-f3", Some("quick-view")),
             ("cmd-f4", Some("quick-edit")),
             ("shift-f4", Some("new-file")),
+            ("f8", Some("trash")),
+            ("shift-f8", Some("delete-permanently")),
             ("alt-shift-f7", None),
         ] {
             let stroke = Keystroke::parse(key).unwrap();

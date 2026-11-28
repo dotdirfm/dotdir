@@ -2055,7 +2055,12 @@ impl DotDir {
                     }
                 }
                 let confirm = match kind {
-                    PromptKind::Trash(_) => "Move to Trash",
+                    PromptKind::RemoveLocal {
+                        permanent: true, ..
+                    } => "Delete Permanently",
+                    PromptKind::RemoveLocal {
+                        permanent: false, ..
+                    } => "Move to Trash",
                     PromptKind::DeleteArchive(_) | PromptKind::DeleteRemote(_) => "Delete Entries",
                     PromptKind::CloseTab { .. } | PromptKind::CloseOtherTabs { .. } => {
                         "Discard Changes"

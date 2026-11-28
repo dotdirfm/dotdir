@@ -458,7 +458,7 @@ impl Directory {
         } else {
             self.entries
                 .iter()
-                .filter(|e| self.marked.contains(&e.path))
+                .filter(|e| !e.parent && self.marked.contains(&e.path))
                 .cloned()
                 .collect()
         }

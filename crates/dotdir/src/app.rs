@@ -490,11 +490,15 @@ impl DotDir {
                         self.filesystems.clone(),
                     ));
                 }
-                PromptKind::Trash(paths) => {
+                PromptKind::RemoveLocal { paths, permanent } => {
                     let id = self.id();
                     self.operation = Some(Operation::start(
                         id,
-                        OperationKind::Trash,
+                        if permanent {
+                            OperationKind::DeletePermanently
+                        } else {
+                            OperationKind::Trash
+                        },
                         paths,
                         PathBuf::new(),
                         CopyOptions::default(),
@@ -2633,7 +2637,10 @@ pub(crate) enum PromptKind {
         sources: Vec<Location>,
         virtual_destination: Option<Location>,
     },
-    Trash(Vec<PathBuf>),
+    RemoveLocal {
+        paths: Vec<PathBuf>,
+        permanent: bool,
+    },
     DeleteArchive(Vec<Location>),
     DeleteRemote(Vec<Location>),
     CloseTab {
@@ -3732,7 +3739,7 @@ impl DotDir {
                     ) => true,
                     Some(Modal::Prompt { kind, .. }) => !matches!(
                         kind,
-                        PromptKind::Trash(_)
+                        PromptKind::RemoveLocal { .. }
                             | PromptKind::DeleteArchive(_)
                             | PromptKind::DeleteRemote(_)
                             | PromptKind::CloseTab { .. }
@@ -4251,7 +4258,7 @@ impl DotDir {
         }
         let has_input = !matches!(
             &kind,
-            PromptKind::Trash(_)
+            PromptKind::RemoveLocal { .. }
                 | PromptKind::DeleteArchive(_)
                 | PromptKind::DeleteRemote(_)
                 | PromptKind::CloseTab { .. }
@@ -5053,7 +5060,7 @@ impl DotDir {
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
             }
-            "copy" | "move" | "trash" => {
+            "copy" | "move" | "trash" | "delete-permanently" => {
                 let Some(directory) = self.directory(self.active) else {
                     return;
                 };
@@ -5073,7 +5080,7 @@ impl DotDir {
                     sources.len(),
                     directory.path.display()
                 );
-                if id == "trash" {
+                if matches!(id, "trash" | "delete-permanently") {
                     let (kind, title, description) = if from_archive {
                         (
                             PromptKind::DeleteArchive(sources),
@@ -5092,14 +5099,30 @@ Selected entries will be permanently removed from the archive."
                             ),
                         )
                     } else {
+                        let permanent = id == "delete-permanently";
+                        let description = if permanent {
+                            let target = if sources.len() == 1 {
+                                sources[0].display()
+                            } else {
+                                description
+                            };
+                            format!(
+                                "Permanently delete {target}? This bypasses the Trash. Selected folders and their contents will be removed."
+                            )
+                        } else {
+                            description
+                        };
+                        let paths = sources
+                            .into_iter()
+                            .filter_map(|path| path.local().map(Path::to_path_buf))
+                            .collect();
                         (
-                            PromptKind::Trash(
-                                sources
-                                    .into_iter()
-                                    .filter_map(|path| path.local().map(Path::to_path_buf))
-                                    .collect(),
-                            ),
-                            "Move to Trash",
+                            PromptKind::RemoveLocal { paths, permanent },
+                            if permanent {
+                                "Delete Permanently"
+                            } else {
+                                "Move to Trash"
+                            },
                             description,
                         )
                     };
