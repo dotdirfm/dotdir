@@ -79,7 +79,9 @@ Push a version tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.1.0`)
 on the commit you want to release. The **Release desktop packages** workflow
 builds and verifies the three packages above, then publishes them together on
 GitHub Releases with generated release notes. The release uses the same
-package and signing settings as the test builds.
+package and signing settings as the test builds. You can also choose a new
+version tag when publishing a release in GitHub's web UI. The workflow then
+attaches the packages to that release and preserves its title and notes.
 
 ## Keyboard
 

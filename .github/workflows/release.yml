@@ -32,8 +32,26 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
-            --title "DotDir $RELEASE_TAG" \
-            release-assets/DotDir-macOS-arm64.dmg \
-            release-assets/DotDir-Windows-x64-Setup.exe \
+          packages=(
+            release-assets/DotDir-macOS-arm64.dmg
+            release-assets/DotDir-Windows-x64-Setup.exe
             release-assets/DotDir-Linux-x86_64.AppImage
+          )
+          if assets=$(gh release view "$RELEASE_TAG" --json assets); then
+            for package in "${packages[@]}"; do
+              name=$(basename "$package")
+              if jq -e --arg name "$name" '.assets[] | select(.name == $name)' <<< "$assets" >/dev/null; then
+                digest="sha256:$(sha256sum "$package" | cut -d' ' -f1)"
+                jq -e --arg name "$name" --arg digest "$digest" \
+                  '.assets[] | select(.name == $name and .digest == $digest)' <<< "$assets" >/dev/null || {
+                  echo "::error::Existing release asset $name differs from the build artifact"
+                  exit 1
+                }
+              else
+                gh release upload "$RELEASE_TAG" "$package"
+              fi
+            done
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
+              --title "DotDir $RELEASE_TAG" "${packages[@]}"
+          fi
