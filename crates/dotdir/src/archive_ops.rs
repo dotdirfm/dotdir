@@ -838,7 +838,9 @@ mod tests {
 
         let new_dir = create_entry(&inner, "notes", true, &fs, &cancel).unwrap();
         let new_file = create_entry(&new_dir, "draft.txt", false, &fs, &cancel).unwrap();
-        new_file.save_archive_member(b"", "written", &fs).unwrap();
+        new_file
+            .save_archive_member(crate::text_file::ContentHash::new(b""), "written", &fs)
+            .unwrap();
         assert_eq!(new_file.read_preview(&fs).unwrap(), b"written");
         let reopened = create_entry(&new_dir, "draft.txt", false, &fs, &cancel).unwrap();
         assert_eq!(reopened.read_preview(&fs).unwrap(), b"written");
@@ -1205,10 +1207,14 @@ mod tests {
         assert_eq!(*prompts.lock().unwrap(), [false, true]);
         let fs = fs.rebuild_providers(Default::default());
         existing
-            .save_archive_member(b"old", "changed", &fs)
+            .save_archive_member(crate::text_file::ContentHash::new(b"old"), "changed", &fs)
             .unwrap();
         nested
-            .save_archive_member(b"nested", "nested edit", &fs)
+            .save_archive_member(
+                crate::text_file::ContentHash::new(b"nested"),
+                "nested edit",
+                &fs,
+            )
             .unwrap();
 
         let cancel = CancelToken::new();
@@ -1252,7 +1258,11 @@ mod tests {
         assert_eq!(nested.read_preview(&fs).unwrap(), b"nested edit");
         assert_eq!(prompts.lock().unwrap().len(), 3);
         existing
-            .save_archive_member(b"changed", "no cache", &fs)
+            .save_archive_member(
+                crate::text_file::ContentHash::new(b"changed"),
+                "no cache",
+                &fs,
+            )
             .unwrap();
         assert_eq!(prompts.lock().unwrap().len(), 4);
     }

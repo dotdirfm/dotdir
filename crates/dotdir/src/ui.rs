@@ -796,7 +796,9 @@ impl DotDir {
                         this.open_panel_menu(pane, window, cx);
                     })),
             );
-        let content = match &self.panes[pane].tabs[self.panes[pane].active].content {
+        let (displayed, retained) =
+            self.panes[pane].tabs[self.panes[pane].active].displayed_content();
+        let content = match displayed {
             TabContent::Directory(_) => self.render_directory(pane, window, cx),
             TabContent::Pending { path, error, .. } => div()
                 .when(active, |s| s.track_focus(&self.focus))
@@ -816,6 +818,7 @@ impl DotDir {
             TabContent::Document(id) => {
                 let id = *id;
                 let (state, readonly) = self.editor_for_pane(pane, id, window, cx);
+                let readonly = readonly || retained;
                 let doc = &self.documents[&id];
                 let scrollbar =
                     doc.diagnostics
@@ -837,6 +840,11 @@ impl DotDir {
                 } else {
                     status.to_owned()
                 };
+                let status = if let Some(error) = &doc.reload_error {
+                    format!("{status} · Could not reload: {error}")
+                } else {
+                    status
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -848,6 +856,7 @@ impl DotDir {
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
+                            .when(!retained, |editor| editor.key_context("TextEditor"))
                             .when(code_action_gutter, |editor| {
                                 editor.pl(quick_actions::GUTTER_WIDTH)
                             })
@@ -917,7 +926,7 @@ impl DotDir {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .when(active, |s| s.track_focus(&self.focus))
+                .when(active && !retained, |s| s.track_focus(&self.focus))
                 .key_context("PreviewPane")
                 .child(self.render_breadcrumbs(pane, path, true, cx))
                 .child(
@@ -989,6 +998,26 @@ impl DotDir {
                     .child(self.render_extension_node(node, extension, command, title, cx))
                     .into_any_element()
             }
+        };
+        let content = if retained {
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .child(
+                    div()
+                        .id(("retained-preview", pane))
+                        .absolute()
+                        .inset_0()
+                        .when(active, |overlay| overlay.track_focus(&self.focus))
+                        .occlude(),
+                )
+                .into_any_element()
+        } else {
+            content
         };
         div()
             .when(
@@ -2535,15 +2564,7 @@ fn dialog_backdrop(content: impl IntoElement) -> Stateful<Div> {
 
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for pane in &self.panes {
-            for (i, tab) in pane.tabs.iter().enumerate() {
-                if let TabContent::Media { view, .. } = &tab.content {
-                    view.update(cx, |view, _| {
-                        view.set_visible(self.panels_visible && pane.active == i)
-                    });
-                }
-            }
-        }
+        self.update_preview_display(window, cx);
         let p = self.palette;
         let mut root = div()
             .id("dotdir")

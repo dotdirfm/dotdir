@@ -1,16 +1,19 @@
 use crate::{
-    archive::Location,
+    archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
     filesystems::Filesystems,
     remote_transfer,
+    text_file::ContentHash,
 };
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use dotdir_archive_api::{ArchiveFormat, CreationOptions};
 use dotdir_core::{
     copy::{self, CancelToken, ConflictResolution, CopyEvent, CopyOptions},
     move_op::{self, MoveOptions},
 };
 use std::{
+    fs::OpenOptions,
+    io::{Seek, Write},
     path::{Path, PathBuf},
     sync::{Mutex, mpsc},
     time::Duration,
@@ -453,15 +456,31 @@ impl Drop for Operation {
 pub(crate) static LOCAL_SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Check the disk version under the lock shared by all windows and hex editors.
-pub fn save_document(path: &std::path::Path, expected: &[u8], text: &str) -> anyhow::Result<()> {
+pub fn save_document(path: &Path, expected: ContentHash, text: &str) -> anyhow::Result<()> {
+    const CONFLICT: &str = "The file changed on disk. Your edits are still open.";
     let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
-    let disk = std::fs::read(path)?;
-    if disk != expected {
-        anyhow::bail!(
-            "File changed on disk. Your buffer is retained; reopen the file to compare before saving."
-        );
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ
     }
-    std::fs::write(path, text.as_bytes())?;
+    let mut file = options.open(path).with_context(|| {
+        format!(
+            "Could not open {} for saving. Your edits are still open.",
+            path.display()
+        )
+    })?;
+    #[cfg(unix)]
+    file.try_lock()
+        .map_err(|error| anyhow::anyhow!("Could not lock the file for saving: {error}"))?;
+    let stamp = SourceStamp::from_file(&file)?;
+    ensure!(expected.matches_file(&mut file)?, "{CONFLICT}");
+    stamp.check(path).context(CONFLICT)?;
+    file.rewind()?;
+    file.write_all(text.as_bytes())?;
+    file.set_len(text.len() as u64)?;
     Ok(())
 }
 
@@ -474,9 +493,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("shared.txt");
         std::fs::write(&path, "original").unwrap();
+        let hash = ContentHash::new(b"original");
         let saved = std::thread::scope(|scope| {
-            let first = scope.spawn(|| save_document(&path, b"original", "first edit"));
-            let second = scope.spawn(|| save_document(&path, b"original", "second edit"));
+            let first = scope.spawn(|| save_document(&path, hash, "first edit"));
+            let second = scope.spawn(|| save_document(&path, hash, "second edit"));
             [first.join().unwrap(), second.join().unwrap()]
         });
         assert_eq!(saved.iter().filter(|result| result.is_ok()).count(), 1);
@@ -510,7 +530,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a");
         std::fs::write(&p, "external").unwrap();
-        assert!(save_document(&p, b"old", "mine").is_err());
+        assert!(save_document(&p, ContentHash::new(b"externam"), "mine").is_err());
         assert_eq!(std::fs::read_to_string(p).unwrap(), "external");
     }
     #[test]

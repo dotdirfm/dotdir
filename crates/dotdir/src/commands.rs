@@ -206,6 +206,7 @@ impl Command {
             "terminal" => "Terminal",
             "quick-view" => "Quick View",
             "quick-edit" => "Quick Edit",
+            "toggle-line-numbers" => "Line Numbers",
             "new-file" => "New File",
             "sort-name" => "Sort Name",
             "sort-size" => "Sort Size",
@@ -655,6 +656,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::TextDocument,
     },
     Command {
+        id: "toggle-line-numbers",
+        title: "Toggle Line Numbers",
+        key: "cmd-f3",
+        context: "TextEditor",
+        availability: Availability::TextDocument,
+    },
+    Command {
         id: "definition",
         title: "Language: Go to Definition",
         key: "cmd-alt-down",
@@ -1076,6 +1084,20 @@ mod tests {
             function_key_command(&keymap, &input, 7, Modifiers::alt()).as_deref(),
             Some("find")
         );
+        let cmd_f3 = Keystroke::parse("cmd-f3").unwrap().modifiers;
+        assert_eq!(
+            function_key_command(&keymap, &input, 3, cmd_f3).as_deref(),
+            Some("quick-view")
+        );
+        let editor = [
+            KeyContext::parse("DotDir").unwrap(),
+            KeyContext::parse("TextEditor").unwrap(),
+            KeyContext::parse("Input").unwrap(),
+        ];
+        assert_eq!(
+            function_key_command(&keymap, &editor, 3, cmd_f3).as_deref(),
+            Some("toggle-line-numbers")
+        );
     }
 
     #[test]
@@ -1220,6 +1242,7 @@ mod tests {
             .find(|c| c.id == "toggle-line-wrap")
             .unwrap();
         assert!(wrap.available(&editor));
+        assert!(available("toggle-line-numbers", &editor));
         assert_eq!(wrap.title(&editor), "Disable Line Wrap");
         editor.line_wrap = Some(false);
         assert_eq!(wrap.title(&editor), "Enable Line Wrap");
@@ -1248,6 +1271,7 @@ mod tests {
         assert!(!available("open", &empty_directory));
         assert!(!available("select-all", &empty_directory));
         assert!(!wrap.available(&empty_directory));
+        assert!(!available("toggle-line-numbers", &empty_directory));
         assert!(!available("next-tab", &editor));
         editor.multiple_tabs = true;
         assert!(available("next-tab", &editor));

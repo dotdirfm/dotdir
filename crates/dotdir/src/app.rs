@@ -5,6 +5,7 @@ use crate::{
     archive_typescript,
     column_scroll::ColumnScroll,
     commands::{COMMANDS, CommandState, RunCommand},
+    cursor_history::CursorPosition,
     diagnostics::{DiagnosticDecorations, DiagnosticStyles},
     extension_logs::ExtensionLogs,
     filesystems::{Filesystems, LOG_SCHEME, ProviderPath, RemoteDocument},
@@ -25,6 +26,7 @@ use crate::{
     selection_inspector::{self, SelectionSnapshot},
     syntax::language_for,
     terminal::Terminal,
+    text_file::{self, ContentHash, DiskRevision, TextUpdate},
     theme::Palette,
     vscode,
     vscode_theme::{ImportedTheme, ThemeSource},
@@ -39,7 +41,9 @@ use dotdir_core::{
 };
 use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
 use gpui_kit::{
-    component::input::{EditorState, GoToDefinition, InputEvent, InputState, ShowCompletions},
+    component::input::{
+        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions,
+    },
     *,
 };
 use serde_json::json;
@@ -53,6 +57,7 @@ use std::{
 
 const VSCODE_RUNNING: &str = "Running VS Code extension…";
 const OPERATION_CANCELLED: &str = "Operation cancelled. Completed changes are retained.";
+const PREVIEW_GRACE: Duration = Duration::from_millis(100);
 
 fn operation_was_cancelled(error: &anyhow::Error, cancelled: bool) -> bool {
     use dotdir_core::error::FsError;
@@ -84,6 +89,12 @@ pub(crate) enum Message {
     Directory(u64, u64, bool, anyhow::Result<Vec<Entry>>),
     FolderSize(FolderSizeEvent),
     Watch(u64),
+    Reloaded {
+        id: u64,
+        previous: ContentHash,
+        revision: DiskRevision,
+        result: anyhow::Result<Option<TextUpdate>>,
+    },
     ArchivePassword(PasswordRequest),
     Opened {
         request: u64,
@@ -97,7 +108,7 @@ pub(crate) enum Message {
     Saved {
         id: u64,
         version: u64,
-        text: String,
+        hash: ContentHash,
         result: anyhow::Result<Option<RemoteDocument>>,
     },
     HexSaved(anyhow::Result<()>),
@@ -1537,6 +1548,38 @@ impl DotDir {
                 Message::Watch(id) => {
                     self.pending_watch.entry(id).or_insert_with(Instant::now);
                 }
+                Message::Reloaded {
+                    id,
+                    previous,
+                    revision,
+                    result,
+                } => {
+                    if let Some(doc) = self.documents.get_mut(&id)
+                        && doc.can_reload()
+                        && doc.saved == previous
+                    {
+                        doc.last_disk_revision = Some(revision);
+                        match result {
+                            Ok(update) => {
+                                doc.reload_error = None;
+                                if let Some(update) = update {
+                                    doc.reload(update, window, cx);
+                                    if doc.path.archive_member().is_some() && !doc.readonly {
+                                        let text = doc.input.read(cx).text().clone();
+                                        self.language_servers.archive_text(&doc.path, Some(text));
+                                    }
+                                    if let Some(buffer) = &doc.lsp {
+                                        buffer.change(doc.input.read(cx).text().clone());
+                                    }
+                                    if self.hover.is_for_document(id) {
+                                        self.hover.clear();
+                                    }
+                                }
+                            }
+                            Err(error) => doc.reload_error = Some(error.to_string()),
+                        }
+                    }
+                }
                 Message::FolderSize(event) => {
                     if let Err(error) = self.folder_sizes.update(event)
                         && !error.is::<UnlockCancelled>()
@@ -1577,13 +1620,13 @@ impl DotDir {
                     match result {
                         Err(e) => {
                             if let Some(id) = tab {
-                                if let Some(TabContent::Pending { error, .. }) = self.panes[pane]
-                                    .tabs
-                                    .iter_mut()
-                                    .find(|tab| tab.id() == id)
-                                    .map(|tab| &mut tab.content)
+                                if let Some(tab) =
+                                    self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id)
+                                    && let TabContent::Pending { error, .. } = &mut tab.content
                                 {
                                     *error = Some(e.to_string());
+                                    tab.previous_preview = None;
+                                    self.release_unused_documents(cx);
                                 }
                             } else if e.is::<UnlockCancelled>() {
                                 self.status = e.to_string();
@@ -1630,7 +1673,12 @@ impl DotDir {
                                 self.status.clear();
                             }
                         }
-                        Ok(OpenedFile::Text { text, remote_edit }) => {
+                        Ok(OpenedFile::Text {
+                            text,
+                            hash,
+                            disk_revision,
+                            remote_edit,
+                        }) => {
                             // A second pane may have completed the same canonical path first.
                             let id = if let Some(document) =
                                 self.documents.values_mut().find(|d| d.path == path)
@@ -1643,13 +1691,18 @@ impl DotDir {
                             } else {
                                 let id = self.id();
                                 let language = language_for(path.name_path());
-                                let bytes = text.as_bytes().to_vec();
+                                let cursor =
+                                    self.workspace.restore_cursor(&SavedLocation::from(&path));
                                 let input = cx.new(|cx| {
                                     EditorState::new(window, cx)
                                         .language(language)
-                                        .soft_wrap(true)
+                                        .soft_wrap(false)
+                                        .line_number(false)
                                         .default_value(text)
                                 });
+                                if let Some(cursor) = cursor {
+                                    input.update(cx, |editor, cx| cursor.restore(editor, cx));
+                                }
                                 let subscription =
                                     cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
                                         if matches!(event, InputEvent::Change)
@@ -1657,6 +1710,8 @@ impl DotDir {
                                         {
                                             let was_dirty = doc.dirty();
                                             doc.version += 1;
+                                            doc.edited = true;
+                                            doc.reload_error = None;
                                             doc.clear_diagnostic_decorations(cx);
                                             if let Some(view) = &doc.inactive_view {
                                                 let text = input.read(cx).value();
@@ -1694,13 +1749,17 @@ impl DotDir {
                                         input,
                                         inactive_view: None,
                                         diagnostics: DiagnosticDecorations::default(),
-                                        saved: bytes,
+                                        saved: hash,
                                         remote_edit,
                                         version: 1,
                                         saved_version: 1,
                                         readonly,
-                                        line_wrap: Some(true),
+                                        line_wrap: Some(false),
+                                        line_numbers: false,
                                         saving: false,
+                                        edited: false,
+                                        last_disk_revision: disk_revision,
+                                        reload_error: None,
                                         lsp: None,
                                         lsp_status: None,
                                         _subscription: subscription,
@@ -1722,7 +1781,7 @@ impl DotDir {
                 Message::Saved {
                     id,
                     version,
-                    text,
+                    hash,
                     result,
                 } => {
                     if let Some(d) = self.documents.get_mut(&id) {
@@ -1732,11 +1791,13 @@ impl DotDir {
                                 if let Some(buffer) = &d.lsp {
                                     buffer.save();
                                 }
-                                d.saved = text.into_bytes();
+                                d.saved = hash;
                                 d.saved_version = version;
                                 d.remote_edit = remote_edit;
                                 // An edit and its Undo can both finish while a save is pending.
                                 d.reconcile_saved_text(cx);
+                                d.edited = d.dirty();
+                                d.last_disk_revision = None;
                                 self.status = format!("Saved {}", d.path.display());
                                 if d.path.archive_member().is_some()
                                     && let Some(host) = d.path.host_path().map(Path::to_path_buf)
@@ -2032,13 +2093,17 @@ pub(crate) struct Document {
     pub input: Entity<EditorState>,
     inactive_view: Option<InactiveEditor>,
     pub(crate) diagnostics: DiagnosticDecorations,
-    pub saved: Vec<u8>,
+    saved: ContentHash,
     remote_edit: Option<RemoteDocument>,
     version: u64,
     saved_version: u64,
     pub readonly: bool,
     line_wrap: Option<bool>,
+    line_numbers: bool,
     pub saving: bool,
+    edited: bool,
+    last_disk_revision: Option<DiskRevision>,
+    pub reload_error: Option<String>,
     pub lsp: Option<Rc<lsp::Buffer>>,
     pub lsp_status: Option<String>,
     pub _subscription: Subscription,
@@ -2053,6 +2118,44 @@ impl Drop for Document {
 }
 
 impl Document {
+    fn can_reload(&self) -> bool {
+        !self.edited && !self.saving
+    }
+
+    fn reload(&mut self, update: TextUpdate, window: &mut Window, cx: &mut App) {
+        let TextUpdate {
+            text,
+            hash,
+            appended_lines,
+        } = update;
+        let text: SharedString = text.into();
+        for editor in std::iter::once(&self.input).chain(self.inactive_editor()) {
+            editor.update(cx, |editor, cx| {
+                let cursor = CursorPosition::capture(editor);
+                let last = editor.text().offset_to_position(editor.text().len()).line;
+                let last_content_line = if editor.text().line_len(last as usize) == 0 {
+                    last.saturating_sub(1)
+                } else {
+                    last
+                };
+                let follow = appended_lines
+                    && editor.selected_range().is_empty()
+                    && editor.cursor_position().line >= last_content_line;
+                editor.set_value(text.clone(), window, cx);
+                if follow {
+                    let end = editor.text().len();
+                    editor.set_selected_range(end..end, cx);
+                    cursor.restore_scroll(editor, cx);
+                    editor.set_scroll_y_f64(-f64::from(f32::MAX), cx);
+                } else {
+                    cursor.restore(editor, cx);
+                }
+            });
+        }
+        self.saved = hash;
+        self.clear_diagnostic_decorations(cx);
+    }
+
     fn enable_editing(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.path.editable() || self.remote_edit.is_some(),
@@ -2119,15 +2222,8 @@ impl Document {
             return false;
         }
         let text = self.input.read(cx).text();
-        if text.len() != self.saved.len() {
+        if !self.saved.matches_chunks(text.len(), text.chunks()) {
             return false;
-        }
-        let mut remaining = self.saved.as_slice();
-        for chunk in text.chunks() {
-            let Some(rest) = remaining.strip_prefix(chunk.as_bytes()) else {
-                return false;
-            };
-            remaining = rest;
         }
         self.saved_version = self.version;
         true
@@ -2194,6 +2290,12 @@ pub(crate) struct Tab {
     preview_path: Option<Location>,
     source_position: Option<lsp_types::Position>,
     pending_view: Option<(bool, Option<ByteViewMode>)>,
+    previous_preview: Option<PreviousPreview>,
+}
+
+struct PreviousPreview {
+    content: TabContent,
+    deadline: Instant,
 }
 impl Tab {
     pub fn new(content: TabContent) -> Self {
@@ -2206,6 +2308,7 @@ impl Tab {
             preview_path: None,
             source_position: None,
             pending_view: None,
+            previous_preview: None,
         }
     }
     pub fn id(&self) -> u64 {
@@ -2227,14 +2330,42 @@ impl Tab {
     fn is_definition_preview(&self) -> bool {
         self.preview && self.preview_source.is_none()
     }
-    fn begin_preview_load(&mut self, path: Option<Location>, request: u64) {
+    fn begin_preview_load(&mut self, path: Option<Location>, request: u64, now: Instant) {
         self.preview_path = path.clone();
         self.load_request = request;
-        self.content = TabContent::Pending {
-            id: self.id,
-            path,
-            error: None,
+        let is_file_preview = self.preview_source.is_some() && path.is_some();
+        let previous = std::mem::replace(
+            &mut self.content,
+            TabContent::Pending {
+                id: self.id,
+                path,
+                error: None,
+            },
+        );
+        self.previous_preview = if !is_file_preview {
+            None
+        } else if let Some(retained) = self.previous_preview.take() {
+            (now < retained.deadline).then_some(retained)
+        } else if matches!(
+            previous,
+            TabContent::Document(_)
+                | TabContent::Hex { .. }
+                | TabContent::Image { .. }
+                | TabContent::Media { .. }
+        ) {
+            Some(PreviousPreview {
+                content: previous,
+                deadline: now + PREVIEW_GRACE,
+            })
+        } else {
+            None
         };
+    }
+    pub(crate) fn displayed_content(&self) -> (&TabContent, bool) {
+        match &self.previous_preview {
+            Some(previous) => (&previous.content, true),
+            None => (&self.content, false),
+        }
     }
     fn accepts_load(&self, request: u64) -> bool {
         self.load_request == request
@@ -2608,7 +2739,7 @@ pub(crate) struct DotDir {
     pub panes: [Pane; 2],
     pub tab_strip_scrolls: [TabStripScroll; 2],
     pub panel_scrolls: HashMap<u64, ColumnScroll>,
-    listing_redraw_at: Option<Instant>,
+    redraw_deadline: Option<Instant>,
     pub(crate) panel_split_unsaved: bool,
     pub(crate) workspace: Workspace,
     window_id: u64,
@@ -2816,6 +2947,7 @@ impl DotDir {
             }
         })
         .detach();
+        Self::monitor_text_files(window, cx);
         let mut this = Self {
             focus,
             terminal_focus: cx.focus_handle(),
@@ -2824,7 +2956,7 @@ impl DotDir {
             panes,
             tab_strip_scrolls: Default::default(),
             panel_scrolls: HashMap::new(),
-            listing_redraw_at: None,
+            redraw_deadline: None,
             panel_split_unsaved: false,
             window_id: session.id,
             workspace,
@@ -3425,6 +3557,10 @@ impl DotDir {
             self.focus.focus(window, cx);
             return;
         };
+        if tab.previous_preview.is_some() {
+            self.focus.focus(window, cx);
+            return;
+        }
         match tab.content {
             TabContent::Document(id) => {
                 if let Some(position) = tab.source_position.take() {
@@ -3695,7 +3831,7 @@ impl DotDir {
                 let id = self.id();
                 let browser = DirectoryBrowser::new(id, path);
                 self.panes[pane].tabs[index] = Tab::with_id(tab_id, TabContent::Directory(browser));
-                self.release_unused_documents();
+                self.release_unused_documents(cx);
                 self.set_tab(pane, index, window, cx);
                 self.reload(id);
             }
@@ -3799,14 +3935,18 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<EditorState>, bool) {
-        let shared = self.panes.iter().all(|pane| {
-            matches!(pane.tabs[pane.active].content, TabContent::Document(document) if document == id)
-        });
+        let (_, retained) = self.panes[pane].tabs[self.panes[pane].active].displayed_content();
+        let opposite = &self.panes[1 - pane];
+        let (other_content, other_retained) = opposite.tabs[opposite.active].displayed_content();
+        let shared = matches!(other_content, TabContent::Document(document) if *document == id);
         let doc = self.documents.get_mut(&id).expect("document tab");
         if !shared {
             doc.inactive_view = None;
         }
-        if !shared || self.active == pane {
+        if !shared
+            || (retained == other_retained && self.active == pane)
+            || (other_retained && !retained)
+        {
             return (doc.input.clone(), doc.readonly);
         }
         if doc.inactive_view.is_none() {
@@ -3815,7 +3955,8 @@ impl DotDir {
             let input = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)
-                    .soft_wrap(doc.line_wrap.unwrap_or(true))
+                    .soft_wrap(doc.line_wrap.unwrap_or(false))
+                    .line_number(doc.line_numbers)
                     .default_value(text)
             });
             let mut diagnostics = DiagnosticDecorations::default();
@@ -3880,26 +4021,21 @@ impl DotDir {
             }
         }
     }
-    pub(crate) fn redraw_listing_at(
-        &mut self,
-        deadline: Instant,
-        window: &Window,
-        cx: &Context<Self>,
-    ) {
+    pub(crate) fn redraw_at(&mut self, deadline: Instant, window: &Window, cx: &Context<Self>) {
         if self
-            .listing_redraw_at
+            .redraw_deadline
             .is_some_and(|scheduled| scheduled <= deadline)
         {
             return;
         }
-        self.listing_redraw_at = Some(deadline);
+        self.redraw_deadline = Some(deadline);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(deadline.saturating_duration_since(Instant::now()))
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.listing_redraw_at == Some(deadline) {
-                    this.listing_redraw_at = None;
+                if this.redraw_deadline == Some(deadline) {
+                    this.redraw_deadline = None;
                     cx.notify();
                     window.refresh();
                 }
@@ -4803,7 +4939,7 @@ impl DotDir {
                     if id == "quick-edit" {
                         let cwd = self.cwd(pane);
                         self.panes[pane].remove_previews();
-                        self.release_unused_documents();
+                        self.release_unused_documents(cx);
                         if self.panes[pane].tabs.is_empty() {
                             let id = self.id();
                             self.panes[pane].tabs.push(Tab::new(TabContent::Directory(
@@ -4960,6 +5096,20 @@ Selected entries will be permanently removed from the archive."
                 doc.line_wrap = Some(!wrapped);
                 for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
                     editor.update(cx, |state, cx| state.set_soft_wrap(!wrapped, window, cx));
+                }
+                self.dismiss_hover(cx);
+            }
+            "toggle-line-numbers" => {
+                let Some(doc) = self
+                    .active_document()
+                    .and_then(|id| self.documents.get_mut(&id))
+                else {
+                    return;
+                };
+                doc.line_numbers = !doc.line_numbers;
+                let shown = doc.line_numbers;
+                for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+                    editor.update(cx, |state, cx| state.set_line_number(shown, window, cx));
                 }
                 self.dismiss_hover(cx);
             }
@@ -5124,10 +5274,14 @@ Selected entries will be permanently removed from the archive."
                 .collect::<Vec<_>>();
             for id in targets {
                 let request = self.id();
+                let refocus = self.has_tab_focus(pane, id, window, cx);
                 if let Some(tab) = self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id) {
-                    tab.begin_preview_load(path.clone(), request);
+                    tab.begin_preview_load(path.clone(), request, Instant::now());
                 }
-                self.release_unused_documents();
+                if refocus {
+                    self.focus_pane(pane, window, cx);
+                }
+                self.release_unused_documents(cx);
                 if let Some(path) = path.clone() {
                     self.open_document_into(pane, path, true, Some(id), window, cx);
                 }
@@ -5135,27 +5289,178 @@ Selected entries will be permanently removed from the archive."
             }
         }
     }
-    fn release_unused_documents(&mut self) {
+    pub(crate) fn update_preview_display(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let mut next_redraw = None;
+        let mut released = false;
+        let mut refocus = None;
+        for (pane_index, pane) in self.panes.iter_mut().enumerate() {
+            for (index, tab) in pane.tabs.iter_mut().enumerate() {
+                let visible = self.panels_visible && pane.active == index;
+                if let Some(previous) = &tab.previous_preview {
+                    if now >= previous.deadline
+                        || (visible
+                            && matches!(&tab.content, TabContent::Media { view, .. }
+                            if view.update(cx, |view, cx| view.preview_ready(window, cx))))
+                    {
+                        tab.previous_preview = None;
+                        released = true;
+                        if visible && pane_index == self.active && self.focus.is_focused(window) {
+                            refocus = Some(tab.id());
+                        }
+                    } else {
+                        if visible {
+                            next_redraw =
+                                Some(next_redraw.map_or(previous.deadline, |deadline: Instant| {
+                                    deadline.min(previous.deadline)
+                                }));
+                        }
+                        if let TabContent::Media { view, .. } = &previous.content {
+                            view.update(cx, |view, _| view.set_visible(false));
+                        }
+                    }
+                }
+                if let TabContent::Media { view, .. } = &tab.content {
+                    view.update(cx, |view, _| {
+                        view.set_visible(visible && tab.previous_preview.is_none())
+                    });
+                }
+            }
+        }
+        if released {
+            self.release_unused_documents(cx);
+        }
+        if let Some(deadline) = next_redraw {
+            self.redraw_at(deadline, window, cx);
+        }
+        if let Some(id) = refocus {
+            let view = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let pane = &this.panes[this.active];
+                    if !this.has_dialog()
+                        && this.focus.is_focused(window)
+                        && pane.tabs[pane.active].id() == id
+                    {
+                        this.focus_active_content(window, cx);
+                    }
+                });
+            });
+        }
+    }
+
+    fn monitor_text_files(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let Ok((files, filesystems, tx)) = this.update_in(cx, |this, _, _| {
+                    let files: Vec<_> = this
+                        .documents
+                        .values()
+                        .filter(|doc| doc.can_reload() && doc.path.host_path().is_some())
+                        .map(|doc| {
+                            (
+                                doc.id,
+                                doc.path.clone(),
+                                doc.last_disk_revision,
+                                doc.saved,
+                                doc.readonly,
+                            )
+                        })
+                        .collect();
+                    (files, this.filesystems.clone(), this.tx.clone())
+                }) else {
+                    break;
+                };
+                if files.is_empty() {
+                    continue;
+                }
+                // Some filesystem notification backends coalesce writes until
+                // the writer closes the file. Check metadata so open logs follow too.
+                cx.background_executor()
+                    .spawn(async move {
+                        for (id, path, last_revision, previous, readonly) in files {
+                            if let Some((revision, result)) = text_file::check_for_update(
+                                &path,
+                                last_revision,
+                                previous,
+                                &filesystems,
+                                readonly,
+                            ) {
+                                let _ = tx.send(Message::Reloaded {
+                                    id,
+                                    previous,
+                                    revision,
+                                    result,
+                                });
+                            }
+                        }
+                    })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn release_unused_documents(&mut self, cx: &App) {
         let used = self
             .panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .filter_map(|tab| {
-                if let TabContent::Document(id) = tab.content {
-                    Some(id)
-                } else {
-                    None
-                }
+            .flat_map(|tab| {
+                std::iter::once(&tab.content).chain(
+                    tab.previous_preview
+                        .as_ref()
+                        .map(|previous| &previous.content),
+                )
+            })
+            .filter_map(|content| match content {
+                TabContent::Document(id) => Some(*id),
+                _ => None,
             })
             .collect::<std::collections::HashSet<_>>();
         self.documents.retain(|id, document| {
             let retained = used.contains(id);
-            if !retained && !document.readonly {
-                self.language_servers.archive_text(&document.path, None);
+            if !retained {
+                self.workspace.remember_cursor(
+                    SavedLocation::from(&document.path),
+                    CursorPosition::capture(document.input.read(cx)),
+                );
+                if !document.readonly {
+                    self.language_servers.archive_text(&document.path, None);
+                }
             }
             retained
         });
     }
+    fn has_tab_focus(&self, pane: usize, id: u64, window: &Window, cx: &App) -> bool {
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        if self.active != pane || self.has_dialog() || tab.id() != id {
+            return false;
+        }
+        if tab.previous_preview.is_some() {
+            return self.focus.contains_focused(window, cx);
+        }
+        match &tab.content {
+            TabContent::Document(id) => self.documents.get(id).is_some_and(|document| {
+                document
+                    .input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            }),
+            TabContent::Media { view, .. } => {
+                view.read(cx).focus_handle(cx).contains_focused(window, cx)
+            }
+            TabContent::Hex { view, .. } => {
+                view.read(cx).focus_handle().contains_focused(window, cx)
+            }
+            _ => self.focus.contains_focused(window, cx),
+        }
+    }
+
     fn install_content(
         &mut self,
         pane: usize,
@@ -5165,39 +5470,15 @@ Selected entries will be permanently removed from the archive."
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = target {
-            let refocus = self.active == pane
-                && !self.has_dialog()
-                && self.panes[pane]
-                    .tabs
-                    .get(self.panes[pane].active)
-                    .is_some_and(|tab| tab.id() == id)
-                && match self.panes[pane]
-                    .tabs
-                    .get(self.panes[pane].active)
-                    .map(|tab| &tab.content)
-                {
-                    Some(TabContent::Document(id)) => {
-                        self.documents.get(id).is_some_and(|document| {
-                            document
-                                .input
-                                .read(cx)
-                                .focus_handle(cx)
-                                .contains_focused(window, cx)
-                        })
-                    }
-                    Some(TabContent::Media { view, .. }) => {
-                        view.read(cx).focus_handle(cx).contains_focused(window, cx)
-                    }
-                    Some(TabContent::Hex { view, .. }) => {
-                        view.read(cx).focus_handle().contains_focused(window, cx)
-                    }
-                    _ => self.focus.contains_focused(window, cx),
-                };
+            let refocus = self.has_tab_focus(pane, id, window, cx);
             if let Some(tab) = self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id) {
+                if !matches!(content, TabContent::Media { .. }) {
+                    tab.previous_preview = None;
+                }
                 tab.content = content;
                 tab.pending_view = None;
             }
-            self.release_unused_documents();
+            self.release_unused_documents(cx);
             if refocus {
                 self.focus_pane(pane, window, cx);
             }
@@ -5410,6 +5691,12 @@ Selected entries will be permanently removed from the archive."
                         cx,
                     )
                 });
+                if tab
+                    .and_then(|id| self.panes[pane].tabs.iter().find(|tab| tab.id() == id))
+                    .is_some_and(|tab| tab.previous_preview.is_some())
+                {
+                    view.update(cx, |view, _| view.set_visible(false));
+                }
                 let subscription = cx.subscribe_in(
                     &view,
                     window,
@@ -5698,10 +5985,10 @@ Selected entries will be permanently removed from the archive."
             self.panes[pane].active
         };
         let tab = &mut self.panes[pane].tabs[index];
-        tab.begin_preview_load(Some(path.clone()), 0);
+        tab.begin_preview_load(Some(path.clone()), 0, Instant::now());
         tab.source_position = position;
         let id = tab.id();
-        self.release_unused_documents();
+        self.release_unused_documents(cx);
         self.set_tab(pane, index, window, cx);
         self.open_document_into(pane, path, false, Some(id), window, cx);
     }
@@ -5782,19 +6069,16 @@ Selected entries will be permanently removed from the archive."
             let path = d.path.clone();
             self.saving_file = Some(path.display());
             let remote_edit = d.remote_edit.clone();
-            let expected = if remote_edit.is_none() {
-                d.saved.clone()
-            } else {
-                Vec::new()
-            };
+            let expected = d.saved;
             let text = d.input.read(cx).value().to_string();
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
+                let hash = ContentHash::new(text.as_bytes());
                 let result = match &path {
-                    Location::Local(local) => save_document(local, &expected, &text).map(|()| None),
+                    Location::Local(local) => save_document(local, expected, &text).map(|()| None),
                     Location::Archive { .. } => path
-                        .save_archive_member(&expected, &text, &filesystems)
+                        .save_archive_member(expected, &text, &filesystems)
                         .map(|()| None),
                     Location::Provider(provider) => remote_edit
                         .context("Missing the original S3 ETag")
@@ -5811,7 +6095,7 @@ Selected entries will be permanently removed from the archive."
                 let _ = tx.send(Message::Saved {
                     id,
                     version,
-                    text,
+                    hash,
                     result,
                 });
             });
@@ -5967,7 +6251,7 @@ Selected entries will be permanently removed from the archive."
                 watcher.remove(&id.to_string());
             }
         }
-        self.release_unused_documents();
+        self.release_unused_documents(cx);
         self.ensure_directory_tab(pane, fallback);
         if let Some(index) =
             keep.and_then(|id| self.panes[pane].tabs.iter().position(|tab| tab.id() == id))
@@ -6234,6 +6518,19 @@ Selected entries will be permanently removed from the archive."
     }
 
     pub fn persist(&self, cx: &App) {
+        let active = self.active_document();
+        for doc in self
+            .documents
+            .values()
+            .filter(|doc| Some(doc.id) != active)
+            .chain(active.and_then(|id| self.documents.get(&id)))
+        {
+            self.workspace.remember_cursor(
+                SavedLocation::from(&doc.path),
+                CursorPosition::capture(doc.input.read(cx)),
+            );
+        }
+        self.workspace.save_cursors();
         if let Err(error) = self.workspace.save_window(self.window_session(cx)) {
             eprintln!("Cannot save window session: {error:#}");
         }
@@ -6243,10 +6540,11 @@ Selected entries will be permanently removed from the archive."
 #[cfg(test)]
 mod tab_tests {
     use super::{
-        ByteViewMode, Pane, SavedLocation, SavedPane, SavedTab, Tab, TabContent,
+        ByteViewMode, PREVIEW_GRACE, Pane, SavedLocation, SavedPane, SavedTab, Tab, TabContent,
         parse_copy_destinations, quote_copy_destination,
     };
     use std::path::PathBuf;
+    use std::time::Instant;
 
     #[test]
     fn copy_destination_paths_allow_quoted_separators_and_quotes() {
@@ -6433,14 +6731,14 @@ mod tab_tests {
         let first = Some(PathBuf::from("/tmp/first.txt").into());
         assert!(tab.follows_changed_file(3, &first));
         assert!(!tab.follows_changed_file(4, &first));
-        tab.begin_preview_load(first.clone(), 20);
+        tab.begin_preview_load(first.clone(), 20, Instant::now());
         tab.content = TabContent::Document(30);
         assert!(tab.preview);
         assert_eq!(tab.id(), 10);
         assert!(!tab.follows_changed_file(3, &first));
         let next = Some(PathBuf::from("/tmp/next.png").into());
         assert!(tab.follows_changed_file(3, &next));
-        tab.begin_preview_load(next.clone(), 21);
+        tab.begin_preview_load(next.clone(), 21, Instant::now());
         tab.content = TabContent::Image {
             id: 31,
             path: next.unwrap(),
@@ -6451,15 +6749,64 @@ mod tab_tests {
         assert!(!tab.accepts_load(20));
         assert!(tab.accepts_load(21));
         assert!(tab.follows_changed_file(3, &None));
-        tab.begin_preview_load(None, 22);
+        tab.begin_preview_load(None, 22, Instant::now());
         assert!(!tab.accepts_load(21));
+    }
+
+    #[test]
+    fn repeated_quick_preview_requests_keep_the_original_display_deadline() {
+        let mut tab = preview();
+        let now = Instant::now();
+        tab.content = TabContent::Document(30);
+        tab.begin_preview_load(Some(PathBuf::from("/tmp/next.txt").into()), 20, now);
+        assert!(matches!(tab.content, TabContent::Pending { .. }));
+        assert!(matches!(
+            tab.displayed_content(),
+            (TabContent::Document(30), true)
+        ));
+
+        tab.begin_preview_load(
+            Some(PathBuf::from("/tmp/another.txt").into()),
+            21,
+            now + PREVIEW_GRACE / 2,
+        );
+        assert_eq!(
+            tab.previous_preview.as_ref().unwrap().deadline,
+            now + PREVIEW_GRACE
+        );
+        assert!(!tab.accepts_load(20));
+        assert!(tab.accepts_load(21));
+
+        tab.begin_preview_load(
+            Some(PathBuf::from("/tmp/last.txt").into()),
+            22,
+            now + PREVIEW_GRACE,
+        );
+        assert!(matches!(
+            tab.displayed_content(),
+            (TabContent::Pending { .. }, false)
+        ));
+    }
+
+    #[test]
+    fn switching_to_a_folder_clears_the_previous_file_immediately() {
+        let mut tab = preview();
+        let now = Instant::now();
+        tab.content = TabContent::Document(30);
+        tab.begin_preview_load(Some(PathBuf::from("/tmp/next.txt").into()), 20, now);
+        tab.begin_preview_load(None, 21, now);
+        assert!(matches!(
+            tab.displayed_content(),
+            (TabContent::Pending { path: None, .. }, false)
+        ));
+        assert!(!tab.accepts_load(20));
     }
 
     #[test]
     fn keeping_a_pending_preview_freezes_its_file_without_cancelling_its_load() {
         let mut firm = preview();
         let file = Some(PathBuf::from("/tmp/first.txt").into());
-        firm.begin_preview_load(file.clone(), 20);
+        firm.begin_preview_load(file.clone(), 20, Instant::now());
         firm.make_permanent();
         assert!(!firm.preview);
         assert_eq!(firm.preview_source, None);
@@ -6468,7 +6815,11 @@ mod tab_tests {
         assert!(!firm.follows_changed_file(3, &Some(PathBuf::from("/tmp/next.txt").into())));
         // A new preview has independent request state; it cannot cancel the firm tab.
         let mut next = preview();
-        next.begin_preview_load(Some(PathBuf::from("/tmp/next.txt").into()), 21);
+        next.begin_preview_load(
+            Some(PathBuf::from("/tmp/next.txt").into()),
+            21,
+            Instant::now(),
+        );
         assert!(firm.accepts_load(20));
         assert!(!firm.accepts_load(21));
         assert!(next.preview);

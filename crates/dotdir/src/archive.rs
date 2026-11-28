@@ -74,7 +74,7 @@ pub enum Location {
     Provider(ProviderPath),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SavedLocation {
     Local(PathBuf),
@@ -381,7 +381,7 @@ impl Location {
 
     pub fn save_archive_member(
         &self,
-        expected: &[u8],
+        expected: crate::text_file::ContentHash,
         text: &str,
         filesystems: &Filesystems,
     ) -> Result<()> {
@@ -396,7 +396,7 @@ impl Location {
             "Archive text entries are limited to 16 MiB"
         );
         ensure!(
-            self.read_preview(filesystems)? == expected,
+            crate::text_file::ContentHash::new(&self.read_preview(filesystems)?) == expected,
             "Archive entry changed on disk. Your edits are still open."
         );
 
@@ -510,7 +510,7 @@ struct CachedArchive {
     mounted: Weak<MountedArchive>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ArchiveRevision {
     length: u64,
     modified: Option<SystemTime>,
@@ -1372,8 +1372,12 @@ mod format_tests {
         assert_eq!(code.read_preview(&filesystems).unwrap(), b"source");
         assert!(!code.editable());
         assert!(
-            code.save_archive_member(b"source", "edit", &filesystems)
-                .is_err()
+            code.save_archive_member(
+                crate::text_file::ContentHash::new(b"source"),
+                "edit",
+                &filesystems
+            )
+            .is_err()
         );
     }
 }
@@ -1432,8 +1436,12 @@ mod tests {
                 .unwrap();
         let file = inner.resolve_archive_member("main.ts").unwrap();
         assert_eq!(file.read_preview(&fs).unwrap(), b"const count = 1;");
-        file.save_archive_member(b"const count = 1;", "const count = 2;", &fs)
-            .unwrap();
+        file.save_archive_member(
+            crate::text_file::ContentHash::new(b"const count = 1;"),
+            "const count = 2;",
+            &fs,
+        )
+        .unwrap();
         assert_eq!(file.read_preview(&fs).unwrap(), b"const count = 2;");
         assert_eq!(
             inner
@@ -1458,8 +1466,12 @@ mod tests {
         );
         let saved = std::fs::read(&path).unwrap();
         assert!(
-            file.save_archive_member(b"const count = 1;", "stale edit", &fs)
-                .is_err()
+            file.save_archive_member(
+                crate::text_file::ContentHash::new(b"const count = 1;"),
+                "stale edit",
+                &fs
+            )
+            .is_err()
         );
         assert_eq!(std::fs::read(&path).unwrap(), saved);
     }

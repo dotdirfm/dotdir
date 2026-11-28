@@ -255,7 +255,7 @@ impl DotDir {
         let (mut directory, retained_at) = directory.into_display(now);
         let interactive = retained_at.is_none();
         if let Some(retained_at) = retained_at {
-            self.redraw_listing_at(retained_at + PREVIOUS_LISTING_DURATION, window, cx);
+            self.redraw_at(retained_at + PREVIOUS_LISTING_DURATION, window, cx);
         }
         layout.ensure_visible(&mut directory);
         let scroll_position = if let Some(retained_at) = retained_at {

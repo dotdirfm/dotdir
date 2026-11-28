@@ -2,6 +2,7 @@ use crate::{
     archive::{Location, PREVIEW_LIMIT, SourceStamp, VirtualFile},
     filesystems::{Filesystems, RemoteDocument},
     media::image_format,
+    text_file::{self, ContentHash, DiskRevision},
 };
 use anyhow::{Context as _, Result, ensure};
 use dotdir_core::copy::CancelToken;
@@ -19,6 +20,8 @@ pub const PAGE_BYTES: u64 = 64 * 1024;
 pub enum OpenedFile {
     Text {
         text: String,
+        hash: ContentHash,
+        disk_revision: Option<DiskRevision>,
         remote_edit: Option<RemoteDocument>,
     },
     Hex(HexFile),
@@ -81,6 +84,11 @@ pub fn open(
     {
         return Ok(OpenedFile::Image(format, path.read_preview(filesystems)?));
     }
+    let disk_revision = if force_bytes {
+        None
+    } else {
+        path.host_path().map(text_file::disk_revision)
+    };
     let mut remote_edit = None;
     let file = if let Some(path) = path.local() {
         let file = File::open(path)?;
@@ -159,7 +167,9 @@ pub fn open(
             "The S3 server did not provide a usable ETag for editing. Use F3 to preview the object."
         );
         Ok(OpenedFile::Text {
+            hash: ContentHash::new(&bytes),
             text: String::from_utf8(bytes)?,
+            disk_revision,
             remote_edit,
         })
     }
@@ -320,6 +330,7 @@ mod tests {
             OpenedFile::Text {
                 text,
                 remote_edit: Some(edit),
+                ..
             } => (text, edit),
             _ => panic!("Expected S3 text with an ETag"),
         };
@@ -369,6 +380,7 @@ mod tests {
         let OpenedFile::Text {
             text,
             remote_edit: Some(edit),
+            ..
         } = open(&created_path, false, false, &filesystems).unwrap()
         else {
             panic!("Expected the new file to open with an ETag");

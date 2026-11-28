@@ -2,6 +2,7 @@ use crate::{
     app::{DotDir, TabContent},
     archive::{Archive, SavedLocation},
     archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    cursor_history::{CursorHistory, CursorPosition},
     extension_logs::{ERROR_LOG_NAME, ExtensionLogs},
     filesystems::ProviderPath,
     hex_view::ByteViewMode,
@@ -170,6 +171,7 @@ pub(crate) struct Workspace(Rc<RefCell<State>>);
 
 struct State {
     settings_path: PathBuf,
+    cursor_history: CursorHistory,
     shared: SharedState,
     logs: ExtensionLogs,
     sessions: BTreeMap<u64, WindowSession>,
@@ -225,8 +227,10 @@ impl Workspace {
             sessions
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
+        let cursor_history = CursorHistory::load(&settings_path.with_file_name("cursors.json"));
         Self(Rc::new(RefCell::new(State {
             settings_path,
+            cursor_history,
             shared: SharedState {
                 settings,
                 palette,
@@ -251,6 +255,22 @@ impl Workspace {
 
     pub fn logs(&self) -> ExtensionLogs {
         self.0.borrow().logs.clone()
+    }
+
+    pub fn restore_cursor(&self, path: &SavedLocation) -> Option<CursorPosition> {
+        self.0.borrow_mut().cursor_history.get(path)
+    }
+
+    pub fn remember_cursor(&self, path: SavedLocation, position: CursorPosition) {
+        self.0.borrow_mut().cursor_history.record(path, position);
+    }
+
+    pub fn save_cursors(&self) {
+        let mut state = self.0.borrow_mut();
+        let path = state.settings_path.with_file_name("cursors.json");
+        if let Err(error) = state.cursor_history.save(&path) {
+            eprintln!("Cannot save cursor history: {error:#}");
+        }
     }
 
     pub fn startup_sessions(&self) -> Vec<WindowSession> {

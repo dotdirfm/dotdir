@@ -147,7 +147,7 @@ enum Backend {
 }
 
 enum MediaData {
-    Image(Arc<Image>),
+    Image(Arc<RenderImage>),
     Avif(Vec<u8>),
     Video(VirtualFile, String),
 }
@@ -328,6 +328,7 @@ impl MediaViewer {
         let filesystems = self.filesystems.clone();
         self.file_cancel = CancelToken::new();
         let cancel = self.file_cancel.clone();
+        let svg_renderer = cx.svg_renderer();
         let read = cx.background_executor().spawn(async move {
             if video {
                 let extension = path
@@ -343,7 +344,9 @@ impl MediaViewer {
                 } else {
                     let format = image_format(&path)
                         .ok_or_else(|| anyhow::anyhow!("Unsupported image format"))?;
-                    Ok(MediaData::Image(Arc::new(Image::from_bytes(format, bytes))))
+                    Ok(MediaData::Image(
+                        Image::from_bytes(format, bytes).to_image_data(svg_renderer)?,
+                    ))
                 }
             }
         });
@@ -450,6 +453,22 @@ impl MediaViewer {
         self.visible = visible;
         if let Backend::Native(native) = &mut self.backend {
             native.set_visible(visible);
+        }
+    }
+    pub(crate) fn preview_ready(&self, window: &mut Window, cx: &mut App) -> bool {
+        match &self.backend {
+            Backend::Loading => false,
+            Backend::Image(ImageSource::Resource(resource)) => window
+                .use_asset::<ImgResourceLoader>(resource, cx)
+                .is_some(),
+            Backend::Native(native) if is_video(self.path.name_path()) => {
+                let ready = native.playback_status().is_some();
+                if !ready {
+                    window.request_animation_frame();
+                }
+                ready
+            }
+            _ => true,
         }
     }
     pub fn command_state(&self) -> MediaState {
