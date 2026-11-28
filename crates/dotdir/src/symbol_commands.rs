@@ -1,0 +1,544 @@
+use super::*;
+use anyhow::{Result, ensure};
+use gpui_kit::component::input::Rope;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::{File, OpenOptions},
+    io::{Read, Seek, Write},
+};
+
+#[derive(Deserialize)]
+pub(crate) struct RenameFile {
+    uri: lsp_types::Uri,
+    digest: [u8; 32],
+    edits: Vec<lsp_types::TextEdit>,
+}
+
+impl RenameFile {
+    fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
+        let mut hash = Sha256::new();
+        for chunk in text.chunks() {
+            hash.update(chunk.as_bytes());
+        }
+        ensure!(
+            <[u8; 32]>::from(hash.finalize()) == self.digest,
+            "Contents changed during rename"
+        );
+        vscode::EditBatch::prepare(text, self.edits.iter().cloned().map(Into::into).collect())
+            .context("Language server returned invalid or overlapping text ranges")
+    }
+}
+
+struct DiskEdit {
+    path: PathBuf,
+    file: File,
+    original: String,
+    replacement: String,
+}
+
+impl DiskEdit {
+    fn prepare(path: PathBuf, edits: RenameFile) -> Result<Self> {
+        let file = OpenOptions::new().read(true).write(true).open(&path)?;
+        file.try_lock()?;
+        let mut original = String::new();
+        (&file).read_to_string(&mut original)?;
+        let batch = edits.prepare(&Rope::from(original.as_str()))?;
+        let mut replacement = original.clone();
+        replacement.replace_range(batch.range, &batch.text);
+        Ok(Self {
+            path,
+            file,
+            original,
+            replacement,
+        })
+    }
+
+    fn write(file: &mut File, text: &str) -> Result<()> {
+        file.rewind()?;
+        file.write_all(text.as_bytes())?;
+        file.set_len(text.len() as u64)?;
+        Ok(())
+    }
+
+    fn commit(files: &mut [Self]) -> Result<()> {
+        for edit in files.iter_mut() {
+            ensure!(
+                same_file::Handle::from_file(edit.file.try_clone()?)?
+                    == same_file::Handle::from_path(&edit.path)?,
+                "{} was replaced during rename",
+                edit.path.display()
+            );
+            edit.file.rewind()?;
+            ensure!(
+                ContentHash::from_file(&mut edit.file)?
+                    == ContentHash::new(edit.original.as_bytes()),
+                "{} changed during rename",
+                edit.path.display()
+            );
+        }
+        for index in 0..files.len() {
+            let edit = &mut files[index];
+            if let Err(error) = Self::write(&mut edit.file, &edit.replacement) {
+                let failed = edit.path.clone();
+                let mut failures = Vec::new();
+                for edit in files[..=index].iter_mut().rev() {
+                    if let Err(error) = Self::write(&mut edit.file, &edit.original) {
+                        failures.push(format!("{}: {error}", edit.path.display()));
+                    }
+                }
+                ensure!(
+                    failures.is_empty(),
+                    "Rename failed for {}: {error}. Could not restore {}",
+                    failed.display(),
+                    failures.join(", ")
+                );
+                return Err(error)
+                    .with_context(|| format!("Could not rename in {}", failed.display()));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DotDir {
+    pub(super) fn request_symbol(
+        &mut self,
+        id: u64,
+        offset: usize,
+        method: &'static str,
+        name: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = &self.documents[&id];
+        let Some(buffer) = doc.lsp.clone() else {
+            return;
+        };
+        let text = doc.input.read(cx).text();
+        let fallback = if method == "textDocument/prepareRename" {
+            text.word_range(offset)
+                .map(|range| text.slice(range).to_string())
+        } else {
+            None
+        };
+        let task = buffer.symbol_request(text, offset, method, name, cx);
+        let revision = buffer.revision();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(doc) = this.documents.get(&id) else {
+                    return;
+                };
+                if this.active_document() != Some(id)
+                    || this.has_dialog()
+                    || !doc.lsp.as_ref().is_some_and(|b| Rc::ptr_eq(b, &buffer))
+                {
+                    return;
+                }
+                buffer.change(doc.input.read(cx).text().clone());
+                let result = (|| -> Result<()> {
+                    let value = result?;
+                    ensure!(
+                        buffer.revision() == revision,
+                        "Document changed. Run the command again."
+                    );
+                    match method {
+                        "textDocument/references"
+                        | "textDocument/implementation"
+                        | "textDocument/typeDefinition" => {
+                            let results: Vec<lsp_types::Location> = serde_json::from_value(value)?;
+                            this.show_symbol_locations(method, &buffer, results, window, cx);
+                        }
+                        "textDocument/prepareRename" => {
+                            let name: Option<String> = serde_json::from_value(value)?;
+                            this.prompt(
+                                PromptKind::RenameSymbol {
+                                    id,
+                                    session: buffer.session(),
+                                    revision,
+                                    offset,
+                                },
+                                "Rename Symbol",
+                                "Enter the new name for this symbol across the project.".into(),
+                                name.or(fallback).unwrap_or_default(),
+                                window,
+                                cx,
+                            );
+                            this.dialog_input.update(cx, |input, cx| {
+                                input.set_selected_range(0..input.value().len(), cx);
+                            });
+                        }
+                        "dotdir/renameSymbol" => {
+                            let files = serde_json::from_value(value)?;
+                            let count = this.apply_symbol_rename(files, window, cx)?;
+                            this.status = format!("Renamed symbol in {count} file(s)");
+                        }
+                        _ => anyhow::bail!("Unknown language request: {method}"),
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    this.report_error(
+                        match method {
+                            "textDocument/references" => "Find References",
+                            "textDocument/implementation" => "Go to Implementation",
+                            "textDocument/typeDefinition" => "Go to Type Definition",
+                            _ => "Rename Symbol",
+                        },
+                        &error,
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_symbol_locations(
+        &mut self,
+        method: &str,
+        buffer: &lsp::Buffer,
+        results: Vec<lsp_types::Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut locations: Vec<_> = results
+            .into_iter()
+            .filter_map(|r| Some((buffer.source_location(&r.uri)?, r.range.start)))
+            .collect();
+        locations.sort_by_cached_key(|(path, position)| (path.display(), *position));
+        locations.dedup();
+        let title = match method {
+            "textDocument/implementation" => "Implementations",
+            "textDocument/typeDefinition" => "Type definitions",
+            _ => "References",
+        };
+        if locations.is_empty() {
+            self.status = format!("No {} found", title.to_lowercase());
+            return;
+        }
+        if method != "textDocument/references"
+            && let [(path, position)] = locations.as_slice()
+        {
+            self.open_definition_preview(self.active, path.clone(), Some(*position), window, cx);
+            return;
+        }
+        let items = locations
+            .iter()
+            .map(|(path, pos)| vscode::QuickPickItem {
+                label: format!(
+                    "{}:{}:{}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    pos.line + 1,
+                    pos.character + 1
+                ),
+                description: None,
+                detail: Some(path.display()),
+                separator: false,
+            })
+            .collect();
+        self.show_modal(
+            Modal::QuickPick {
+                request: vscode::QuickPick {
+                    title: Some(format!("{title} ({})", locations.len())),
+                    place_holder: Some(format!("Filter {}", title.to_lowercase())),
+                    items,
+                    match_on_description: false,
+                    match_on_detail: true,
+                },
+                action: QuickPickAction::Locations(locations),
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn apply_symbol_rename(
+        &mut self,
+        files: Vec<RenameFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<usize> {
+        let count = files.len();
+        ensure!(count > 0, "The language server returned no edits");
+        let mut seen = HashSet::new();
+        let mut buffers = Vec::new();
+        let mut disk = Vec::new();
+        // Enumerate editors once, including duplicate tabs and other windows. Each
+        // matching editor must accept the server's original text before any write.
+        let mut editors: HashMap<PathBuf, Vec<_>> = HashMap::new();
+        let mut busy = HashSet::new();
+        let mut collect = |view: &Self| {
+            for doc in view.documents.values().filter(|doc| !doc.readonly) {
+                if let Some(path) = doc.path.local().and_then(|p| p.canonicalize().ok()) {
+                    if doc.saving {
+                        busy.insert(path.clone());
+                    }
+                    editors
+                        .entry(path)
+                        .or_default()
+                        .push((view.window_handle, doc.input.clone()));
+                }
+            }
+            for tab in view.panes.iter().flat_map(|p| &p.tabs) {
+                if matches!(&tab.content, TabContent::Hex { .. })
+                    && let Some((path, saving, dirty)) = view.file_changes(&tab.content, cx)
+                    && (saving || dirty)
+                    && let Some(path) = path.local().and_then(|p| p.canonicalize().ok())
+                {
+                    busy.insert(path);
+                }
+            }
+        };
+        collect(self);
+        for other in self
+            .workspace
+            .other_windows(self.window_id)
+            .into_iter()
+            .filter_map(|w| w.upgrade())
+        {
+            collect(other.read(cx));
+        }
+
+        let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
+        for edits in files {
+            let path = lsp::uri_to_path(&edits.uri)
+                .context("Rename requires local files")?
+                .canonicalize()?;
+            ensure!(
+                seen.insert(path.clone()),
+                "Duplicate rename target: {}",
+                path.display()
+            );
+            ensure!(
+                !busy.contains(&path),
+                "Pending changes or a save in progress for {}",
+                path.display()
+            );
+            if let Some(open) = editors.remove(&path) {
+                for (owner, editor) in open {
+                    let batch = edits
+                        .prepare(editor.read(cx).text())
+                        .with_context(|| path.display().to_string())?;
+                    buffers.push((owner, editor, batch));
+                }
+            } else {
+                disk.push(
+                    DiskEdit::prepare(path.clone(), edits)
+                        .with_context(|| path.display().to_string())?,
+                );
+            }
+        }
+        DiskEdit::commit(&mut disk)?;
+        drop(disk);
+        drop(_guard);
+        for (owner, editor, batch) in buffers {
+            if owner == self.window_handle {
+                editor.update(cx, |editor, cx| batch.apply(editor, window, cx));
+            } else {
+                owner.update(cx, |_, window, cx| {
+                    editor.update(cx, |editor, cx| batch.apply(editor, window, cx))
+                })?;
+            }
+        }
+        Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DiskEdit, Duration, ExtensionLogs, HashSet, Instant, LanguageServers, PathBuf, RenameFile,
+        Result, Rope, json, lsp, vscode,
+    };
+    use std::fs;
+
+    #[test]
+    #[ignore = "requires the installed TypeScript 7 VS Code extension"]
+    fn typescript_references_and_cross_file_rename() {
+        exercise_symbols(false);
+    }
+
+    #[test]
+    #[ignore = "requires the installed rust-analyzer VS Code extension"]
+    fn rust_references_and_cross_file_rename() {
+        exercise_symbols(true);
+    }
+
+    #[test]
+    fn changed_second_file_prevents_all_disk_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut staged = Vec::new();
+        for name in ["one.ts", "two.ts"] {
+            let path = temp.path().join(name);
+            fs::write(&path, "old").unwrap();
+            let file: RenameFile = serde_json::from_value(json!({
+                "uri": url::Url::from_file_path(&path).unwrap().as_str(),
+                "digest": <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(b"old")),
+                "edits": [{"range": {"start":{"line":0,"character":0}, "end":{"line":0,"character":3}}, "newText":"new"}]
+            })).unwrap();
+            staged.push(DiskEdit::prepare(path, file).unwrap());
+        }
+        DiskEdit::write(&mut staged[1].file, "external change").unwrap();
+        assert!(DiskEdit::commit(&mut staged).is_err());
+        drop(staged);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("one.ts")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("two.ts")).unwrap(),
+            "external change"
+        );
+    }
+
+    fn exercise_symbols(rust: bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (id, path, unopened, original, consumer) = if rust {
+            fs::create_dir(root.join("src")).unwrap();
+            fs::write(
+                root.join("Cargo.toml"),
+                "[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n",
+            )
+            .unwrap();
+            (
+                "rust-lang.rust-analyzer",
+                root.join("src/lib.rs"),
+                root.join("src/caller.rs"),
+                "mod caller;\nmod draft;\npub fn original() -> u32 { 1 }\n",
+                "pub fn caller() -> u32 { /* 🦀 */ crate::original() }\r\n",
+            )
+        } else {
+            fs::write(
+                root.join("tsconfig.json"),
+                r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+            )
+            .unwrap();
+            (
+                "typescriptteam.native-preview",
+                root.join("source.ts"),
+                root.join("caller.ts"),
+                "export function original() { return 1; }\n",
+                "import { original } from './source';\r\n/* 🦀 */ original();\r\n",
+            )
+        };
+        fs::write(&path, original).unwrap();
+        fs::write(&unopened, consumer).unwrap();
+        let draft = path.with_file_name(if rust { "draft.rs" } else { "draft.ts" });
+        fs::write(&draft, "// unchanged on disk\n").unwrap();
+        let draft_text = Rope::from(consumer);
+
+        let text = Rope::from(format!("// unsaved change\n{original}"));
+        let extension_dir = std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                dirs::config_dir()
+                    .unwrap()
+                    .join("dev.dotdir.native/extensions")
+            });
+        let mut settings = vscode::Settings {
+            enabled: vec![id.into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&extension_dir, &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        if !rust {
+            let sdk = fs::read_dir(extension.directory().join("node_modules/@typescript"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.path().join("lib"))
+                .find(|p| {
+                    p.join(if cfg!(windows) { "tsc.exe" } else { "tsc" })
+                        .is_file()
+                })
+                .unwrap();
+            settings
+                .configuration
+                .insert("js/ts.experimental.useTsgo".into(), json!(true));
+            settings
+                .configuration
+                .insert("js/ts.tsdk.path".into(), json!(sdk));
+        }
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+        let buffer = servers
+            .attach_extension(1, &path, text.clone(), language, extension, &settings)
+            .unwrap();
+        let draft_buffer = servers
+            .attach_extension(
+                2,
+                &draft,
+                Rope::from("// unchanged on disk\n"),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        draft_buffer.change(draft_text.clone());
+        let offset = text.to_string().find("original").unwrap() + 2;
+        let request = |method, extra: serde_json::Value| -> Result<serde_json::Value> {
+            let mut params = buffer.position_params(&text, offset);
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            buffer.request(method, params)?.recv_blocking()?
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let refs = request(
+                "textDocument/references",
+                json!({"context": {"includeDeclaration": true}}),
+            )
+            .and_then(|v| Ok(serde_json::from_value::<Vec<lsp_types::Location>>(v)?));
+            if let Ok(refs) = &refs {
+                let paths: HashSet<_> = refs
+                    .iter()
+                    .filter_map(|r| lsp::uri_to_path(&r.uri))
+                    .collect();
+                if paths.contains(&path) && paths.contains(&unopened) && paths.contains(&draft) {
+                    break;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Missing project references: {refs:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let prepared = request("textDocument/prepareRename", json!({})).unwrap();
+        assert!(prepared.is_null() || prepared == "original", "{prepared}");
+        let files: Vec<RenameFile> = serde_json::from_value(
+            request("dotdir/renameSymbol", json!({"newName":"renamed"})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(files.len(), 3);
+        let mut disk = Vec::new();
+        for file in files {
+            let target = lsp::uri_to_path(&file.uri).unwrap();
+            if target == path || target == draft {
+                let text = if target == path { &text } else { &draft_text };
+                let batch = file.prepare(text).unwrap();
+                let mut result = text.to_string();
+                result.replace_range(batch.range, &batch.text);
+                assert_eq!(result, text.to_string().replace("original", "renamed"));
+            } else {
+                assert_eq!(target, unopened);
+                disk.push(DiskEdit::prepare(target, file).unwrap());
+            }
+        }
+        DiskEdit::commit(&mut disk).unwrap();
+        drop(disk);
+        assert_eq!(
+            fs::read_to_string(unopened).unwrap(),
+            consumer.replace("original", "renamed")
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(fs::read_to_string(draft).unwrap(), "// unchanged on disk\n");
+    }
+}

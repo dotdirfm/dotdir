@@ -310,6 +310,34 @@ const api = {
     },
     async executeCommand(id, ...args) {
       if (id === 'setContext') return;
+      if (languageSession && ['vscode.executeSignatureHelpProvider', 'vscode.executeDocumentSymbolProvider', 'vscode.executeWorkspaceSymbolProvider'].includes(id)) {
+        const cancellation = new CancellationTokenSource();
+        try {
+          if (id === 'vscode.executeSignatureHelpProvider') return await languageSession.signatureHelp(args[0], args[1], cancellation.token,
+            { triggerKind: args[2] ? 2 : 1, triggerCharacter: args[2], isRetrigger: false });
+          const workspace = id === 'vscode.executeWorkspaceSymbolProvider';
+          const groups = await languageSession.symbols(workspace ? undefined : args[0], workspace ? args[0] : undefined, cancellation.token);
+          return groups.flatMap(group => group.symbols);
+        } finally { cancellation.dispose(); }
+      }
+      if (languageSession && (id === 'vscode.executeImplementationProvider' || id === 'vscode.executeTypeDefinitionProvider')) {
+        const method = id === 'vscode.executeImplementationProvider' ? 'textDocument/implementation' : 'textDocument/typeDefinition';
+        const cancellation = new CancellationTokenSource();
+        try {
+          return await languageSession.navigationTargets(method, args[0], args[1], cancellation.token);
+        } finally {
+          cancellation.dispose();
+        }
+      }
+      if (languageSession && (id === 'vscode.executeFormatDocumentProvider' || id === 'vscode.executeFormatRangeProvider')) {
+        const [uri, range, options] = id === 'vscode.executeFormatRangeProvider' ? args : [args[0], undefined, args[1]];
+        const cancellation = new CancellationTokenSource();
+        try {
+          return await languageSession.formatDocument(uri, range, options, cancellation.token);
+        } finally {
+          cancellation.dispose();
+        }
+      }
       if (id === 'editor.action.goToLocations' && languageSession) {
         return await languageSession.goToLocations(...args);
       }

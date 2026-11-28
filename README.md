@@ -282,6 +282,37 @@ to an Intel SDK that runs under Rosetta. Edit supports diagnostics for unsaved
 changes, hovers, completions (**Ctrl+Space**), and Go to Definition
 (**⌘⌥↓**, **⌘-click**, or **F1**).
 
+In a local project, **Shift+F12** opens **Find References**. Filter the results
+by path and press **Enter** to jump to a location. **Shift+F6** opens **Rename
+Symbol** with the current name selected. Both commands also appear in **F1**
+when the language extension provides them. Rename applies text edits across the
+project. Open editors keep the edits as undoable, unsaved changes. Files
+without an open editor are updated on disk.
+
+**Ctrl+F12** runs **Go to Implementation**. To jump from a variable to its
+type declaration, use **F1 → Language: Go to Type Definition**. A single
+destination opens in a preview tab. Multiple destinations appear in a
+searchable list. Both commands appear when the language extension registers
+the corresponding provider for the current document.
+
+**Ctrl+Shift+Space** shows the signature of the current call in the editor
+footer, with the active parameter highlighted. Typing a trigger character
+registered by the extension (usually `(` or `,`) also opens signature help.
+Press **Esc** to dismiss it.
+
+Use **Language: Go to Symbol in File** (**⌘⇧O** on macOS) to filter the current
+file's outline, or **Language: Go to Symbol in Workspace** (**⌘⌥O** on macOS)
+to search the active language server's project, including unopened files.
+Choose a result and press **Enter** to jump to its declaration.
+
+**Shift+Alt+F** (Mac: **Shift+Option+F**) runs **Format Document**. To
+format a selection, select text and choose **F1 → Language: Format Selection**.
+The commands appear when the active language extension supplies a formatter.
+Formatting is undoable and leaves the file open for review before saving.
+For Rust selection formatting, rust-analyzer requires nightly rustfmt and
+`rust-analyzer.rustfmt.rangeFormatting.enable` set to `true` in
+`vscode.configuration`.
+
 Click a diagnostic marker on the editor scrollbar to jump to the issue. Go to
 Definition reuses an italic preview tab for definitions in other files.
 Double-click its header to keep the tab.

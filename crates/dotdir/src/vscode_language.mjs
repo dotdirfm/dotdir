@@ -62,15 +62,26 @@ const providerKinds = new Map([
   ['textDocument/definition', ['Definition', 'provideDefinition']]
 ]);
 
-function documentMatches(selector, document) {
-  return (Array.isArray(selector) ? selector : [selector]).some(item => {
-    if (typeof item === 'string') return item === '*' || item === document.languageId;
-    if (!item) return false;
-    return (!item.language || item.language === '*' || item.language === document.languageId)
-      && (!item.scheme || item.scheme === '*' || item.scheme === document.uri.scheme)
-      && (!item.pattern || pathMatches(item.pattern, document.uri.fsPath));
-  });
+const navigationProviders = {
+  'textDocument/implementation': ['Implementation', 'provideImplementation'],
+  'textDocument/typeDefinition': ['TypeDefinition', 'provideTypeDefinition']
+};
+
+function documentScore(selector, document) {
+  if (Array.isArray(selector)) return selector.reduce((best, item) => Math.max(best, documentScore(item, document)), 0);
+  if (typeof selector === 'string') return selector === document.languageId ? 10 : selector === '*' ? 5 : 0;
+  if (!selector) return 0;
+  let score = 0;
+  for (const [filter, actual] of [[selector.language, document.languageId], [selector.scheme, document.uri.scheme]]) {
+    if (!filter) continue;
+    if (filter !== '*' && filter !== actual) return 0;
+    score = Math.max(score, filter === '*' ? 5 : 10);
+  }
+  if (selector.pattern) return pathMatches(selector.pattern, document.uri.fsPath) ? 10 : 0;
+  return score;
 }
+
+function documentMatches(selector, document) { return documentScore(selector, document) > 0; }
 
 function pathMatches(glob, path) {
   if (typeof glob !== 'string') {
@@ -194,6 +205,9 @@ function bufferEdits(edit, uri) {
 }
 
 class LanguageSession {
+  symbolsToResolve = new Map();
+  nextSymbol = 0;
+  signatures = new WeakMap();
   documents = new Map();
   tabs = new Map();
   providers = new Map();
@@ -326,7 +340,8 @@ class LanguageSession {
       })
     });
     api.languages = new Proxy({
-      match: (selector, document) => Number(documentMatches(selector, document)),
+      registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
+      match: documentScore,
       createDiagnosticCollection: name => this.diagnostics(name),
       setLanguageConfiguration: () => new Disposable(() => {}),
       createLanguageStatusItem: id => ({ id, dispose() {} })
@@ -334,7 +349,7 @@ class LanguageSession {
       get: (target, key) => {
         if (Object.hasOwn(target, key)) return target[key];
         if (typeof key === 'string' && /^register[A-Z]\w*Provider$/.test(key)) {
-          return (selector, provider) => this.register(key.slice(8, -8), selector, provider);
+          return (selector, provider, ...args) => this.register(key.slice(8, -8), selector, provider, args);
         }
       }
     });
@@ -363,6 +378,20 @@ class LanguageSession {
       TextEdit, WorkspaceEdit,
       CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
       CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
+      SignatureHelp: class SignatureHelp { signatures = []; activeSignature = 0; activeParameter = 0; },
+      SignatureInformation: class SignatureInformation { parameters = []; constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
+      ParameterInformation: class ParameterInformation { constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
+      SignatureHelpTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'ContentChange'], 1),
+      DocumentSymbol: class DocumentSymbol { children = []; constructor(name, detail, kind, range, selectionRange) { Object.assign(this, { name, detail, kind, range, selectionRange }); } },
+      SymbolInformation: class SymbolInformation {
+        constructor(name, kind, container, location, containerName) {
+          if (container instanceof Range) { this.containerName = containerName; this.location = new api.Location(location, container); }
+          else { this.containerName = container; this.location = location; }
+          Object.assign(this, { name, kind });
+        }
+      },
+      SymbolKind: enumValues(['File','Module','Namespace','Package','Class','Method','Property','Field','Constructor','Enum','Interface','Function','Variable','Constant','String','Number','Boolean','Array','Object','Key','Null','EnumMember','Struct','Event','Operator','TypeParameter']),
+      SymbolTag: { Deprecated: 1 },
       CompletionItem: class CompletionItem { constructor(label, kind) { Object.assign(this, { label, kind }); } },
       CompletionList: class CompletionList { constructor(items = [], isIncomplete = false) { Object.assign(this, { items, isIncomplete }); } },
       SnippetString: class SnippetString { constructor(value = '') { this.value = value; } },
@@ -400,7 +429,7 @@ class LanguageSession {
     })) api.CodeActionKind[name] = new api.CodeActionKind(value);
     // These value types are subclassed when language clients load. Providers
     // for their corresponding features are registered independently here.
-    for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'InlayHint', 'SymbolInformation', 'TypeHierarchyItem']) {
+    for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'InlayHint', 'TypeHierarchyItem']) {
       api[name] = class {};
     }
   }
@@ -506,12 +535,160 @@ class LanguageSession {
     return [...this.documents.values()].map(document => ({ document, viewColumn: 1 }));
   }
 
-  register(kind, selector, provider) {
+  register(kind, selector, provider, args) {
     const providers = this.providers.get(kind) ?? new Set();
     this.providers.set(kind, providers);
-    const item = { selector, provider };
+    const metadata = kind === 'SignatureHelp' && typeof args[0] === 'object' ? args[0] : undefined;
+    const item = { selector, provider, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
     providers.add(item);
-    return new Disposable(() => providers.delete(item));
+    const affectsCommands = ['SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    if (affectsCommands) this.publishEditorProviders();
+    return new Disposable(() => {
+      providers.delete(item);
+      if (affectsCommands) this.publishEditorProviders();
+    });
+  }
+
+  publishEditorProviders() {
+    for (const [uri, document] of this.documents) {
+      const supports = kind => [...(this.providers.get(kind) ?? [])].some(({ selector }) => documentMatches(selector, document));
+      const rangeFormatting = supports('DocumentRangeFormattingEdit');
+      const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
+      this.send({ method: 'dotdir/editorProviders', params: { uri, references: supports('Reference'), rename: supports('Rename'),
+        signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
+        signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
+        documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
+        implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
+        formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
+    }
+  }
+
+  async signatureHelp(uri, position, token, context) {
+    const document = this.documents.get(uri.toString());
+    if (!document) return;
+    const matching = [...(this.providers.get('SignatureHelp') ?? [])]
+      .map(item => ({ item, score: documentScore(item.selector, document) }))
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score);
+    for (const { item } of matching) {
+      if (context.triggerKind === 2 && !(item.triggerCharacters.includes(context.triggerCharacter)
+          || context.isRetrigger && item.retriggerCharacters.includes(context.triggerCharacter))) continue;
+      const help = await item.provider.provideSignatureHelp(document, position, token, context);
+      if (help?.signatures?.length) return help;
+    }
+  }
+
+  async symbols(uri, query, token) {
+    const document = uri && this.documents.get(uri.toString());
+    const providers = [...(this.providers.get(uri ? 'DocumentSymbol' : 'WorkspaceSymbol') ?? [])]
+      .filter(({ selector }) => !uri || document && documentMatches(selector, document));
+    const results = await Promise.allSettled(providers.map(async ({ provider }) => {
+      const symbols = uri ? await provider.provideDocumentSymbols(document, token) : await provider.provideWorkspaceSymbols(query, token);
+      return { provider, symbols };
+    }));
+    if (token.isCancellationRequested) return [];
+    if (results.length && results.every(r => r.status === 'rejected')) throw results[0].reason;
+    return results.flatMap(r => {
+      if (r.status === 'fulfilled') return r.value.symbols?.length ? [r.value] : [];
+      console.error(r.reason);
+      return [];
+    });
+  }
+
+  async symbolRows(uri, query, token) {
+    const groups = await this.symbols(uri, query, token);
+    const rows = [];
+    const pending = new Map();
+    for (const { provider, symbols } of groups) {
+      const visit = (symbol, parent) => {
+        const location = symbol.location;
+        const target = location?.uri ?? uri;
+        const range = symbol.selectionRange ?? symbol.range ?? location?.range;
+        let resolve;
+        if (!uri && provider.resolveWorkspaceSymbol && (!range || range.isEmpty)) {
+          resolve = ++this.nextSymbol;
+          pending.set(resolve, { provider, symbol });
+        }
+        if (target && (range || resolve)) rows.push({ name: symbol.name, container: symbol.containerName || parent,
+          uri: target.toString(), position: resolve ? undefined : range?.start, resolve });
+        for (const child of symbol.children ?? []) visit(child, parent ? parent + '.' + symbol.name : symbol.name);
+      };
+      for (const symbol of symbols) visit(symbol, '');
+    }
+    if (!uri && !token.isCancellationRequested && this.symbolSearchToken === token) this.symbolsToResolve = pending;
+    return rows;
+  }
+
+  async navigationTargets(method, uri, position, token) {
+    const document = this.documents.get(uri.toString());
+    if (!document) throw new Error('Navigation requires an open document');
+    const [kind, provide] = navigationProviders[method];
+    const providers = [...(this.providers.get(kind) ?? [])].filter(({ selector }) => documentMatches(selector, document));
+    const replies = await Promise.allSettled(providers.map(async ({ provider }) => provider[provide](document, position, token)));
+    if (token.isCancellationRequested) return [];
+    if (replies.length && replies.every(reply => reply.status === 'rejected')) throw replies[0].reason;
+    return replies.flatMap(reply => {
+      if (reply.status === 'fulfilled') return reply.value ?? [];
+      console.error(reply.reason);
+      return [];
+    });
+  }
+
+  async formatDocument(uri, range, options, token) {
+    const document = this.documents.get(uri.toString());
+    if (!document) throw new Error('Formatting requires an open document');
+    const matching = kind => [...(this.providers.get(kind) ?? [])].find(item => documentMatches(item.selector, document))?.provider;
+    if (!range) {
+      const provider = matching('DocumentFormattingEdit');
+      if (provider) return (await provider.provideDocumentFormattingEdits(document, options, token)) ?? [];
+      range = new Range(new Position(0, 0), document.positionAt(document.text.length));
+    }
+    const provider = matching('DocumentRangeFormattingEdit');
+    if (!provider) throw new Error('No matching formatter for this document');
+    return (await provider.provideDocumentRangeFormattingEdits(document, range, options, token)) ?? [];
+  }
+
+  async symbolRequest(method, params, token) {
+    const document = this.documents.get(params.textDocument.uri);
+    const position = new Position(params.position.line, params.position.character);
+    const references = method === 'textDocument/references';
+    const started = Date.now();
+    for (const { selector, provider } of this.providers.get(references ? 'Reference' : 'Rename') ?? []) {
+      if (!documentMatches(selector, document)) continue;
+      if (references) {
+        const locations = await provider.provideReferences(document, position, params.context, token);
+        if (locations) return locations.map(({ uri, range }) => ({ uri: uri.toString(), range }));
+        continue;
+      }
+      if (method === 'textDocument/prepareRename') {
+        const prepared = await provider.prepareRename?.(document, position, token);
+        if (!prepared) return null;
+        return prepared.placeholder ?? document.getText(prepared.range ?? prepared);
+      }
+      const versions = new Map([...this.documents].map(([uri, doc]) => [uri, doc.version]));
+      const edit = await provider.provideRenameEdits(document, position, params.newName, token);
+      if (!edit) continue;
+      if (edit.hasResourceChanges) throw new Error('This rename requires creating, moving or deleting a file');
+      const files = [];
+      for (const [uri, entries] of edit.entries()) {
+        if (uri.scheme !== 'file') throw new Error('Rename requires local files');
+        const key = uri.toString();
+        const open = this.documents.get(key);
+        if (open?.version !== versions.get(key)) throw new Error('Document changed during rename: ' + uri.fsPath);
+        const source = open ? open.getText() : await fs.readFile(uri.fsPath);
+        if (!open && (await fs.stat(uri.fsPath)).mtimeMs > started) throw new Error('File changed during rename: ' + uri.fsPath);
+        const edits = entries.map(entry => {
+          const [item, metadata] = Array.isArray(entry) ? entry : [entry];
+          if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
+            throw new Error('Unsupported rename edit in ' + uri.fsPath);
+          }
+          return { range: item.range, newText: item.newText };
+        });
+        if (edits.length) files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
+      }
+      return files;
+    }
+    throw new Error(references ? 'No references provider for this symbol' : 'This symbol cannot be renamed');
   }
 
   diagnostics(name) {
@@ -728,7 +905,8 @@ class LanguageSession {
       this.folders = (params.workspaceFolders ?? []).map((folder, index) => ({ uri: Uri.parse(folder.uri), name: folder.name, index }));
       return { capabilities: {
         textDocumentSync: { openClose: true, change: 2, save: { includeText: false } },
-        hoverProvider: true, completionProvider: {}, definitionProvider: true
+        hoverProvider: true, completionProvider: {}, definitionProvider: true,
+        implementationProvider: true, typeDefinitionProvider: true
       } };
     }
     if (method === 'shutdown') {
@@ -766,6 +944,7 @@ class LanguageSession {
       this.tabsChanged.fire({ opened: [tab], closed: [], changed: previousTab ? [previousTab] : [] });
       this.visibleEditorsChanged.fire(this.visibleEditors());
       this.active.fire(this.editor);
+      this.publishEditorProviders();
       this.send({ method: 'dotdir/documentReady', params: { uri: item.uri } });
       return;
     }
@@ -822,6 +1001,54 @@ class LanguageSession {
       await this.commands.executeCommand(params.command);
       return this.commandRequest.result;
     }
+    if (method === 'textDocument/signatureHelp') {
+      await this.activating;
+      const uri = params.textDocument.uri;
+      const doc = this.documents.get(uri);
+      if (!doc) return null;
+      const context = params.context ?? { triggerKind: 1, isRetrigger: false };
+      const previous = context.isRetrigger ? this.signatures.get(doc)?.help : undefined;
+      if (previous) context.activeSignatureHelp = previous;
+      const current = { help: previous };
+      this.signatures.set(doc, current);
+      const help = await this.signatureHelp(uri, new Position(params.position.line, params.position.character), token, context);
+      current.help = help;
+      if (!help) return null;
+      const signature = help.signatures[help.activeSignature ?? 0] ?? help.signatures[0];
+      const parameter = signature.parameters?.[signature.activeParameter ?? help.activeParameter ?? 0]?.label;
+      const label = signature.label;
+      const start = typeof parameter === 'string' ? label.indexOf(parameter, label.indexOf('(') + 1) : -1;
+      const span = Array.isArray(parameter) ? parameter : start < 0 ? undefined : [start, start + parameter.length];
+      return { label, highlight: span?.map(offset => Buffer.byteLength(label.slice(0, offset))) };
+    }
+    if (method === 'dotdir/documentSymbols' || method === 'dotdir/workspaceSymbols') {
+      await this.activating;
+      if (method === 'dotdir/workspaceSymbols') this.symbolSearchToken = token;
+      return this.symbolRows(params.textDocument?.uri, params.query, token);
+    }
+    if (method === 'dotdir/resolveWorkspaceSymbol') {
+      const entry = this.symbolsToResolve.get(params.id);
+      if (!entry) throw new Error('Search results changed. Search again.');
+      const symbol = await entry.provider.resolveWorkspaceSymbol(entry.symbol, token) ?? entry.symbol;
+      if (!symbol.location?.range) throw new Error('The provider returned no symbol location');
+      return { uri: symbol.location.uri.toString(), range: symbol.location.range };
+    }
+    if (Object.hasOwn(navigationProviders, method)) {
+      await this.activating;
+      const targets = await this.navigationTargets(method, params.textDocument.uri,
+        new Position(params.position.line, params.position.character), token);
+      return targets.map(item => item.targetUri
+        ? { uri: item.targetUri.toString(), range: item.targetSelectionRange ?? item.targetRange }
+        : { uri: item.uri.toString(), range: item.range });
+    }
+    if (method === 'textDocument/formatting' || method === 'textDocument/rangeFormatting') {
+      await this.activating;
+      return this.formatDocument(params.textDocument.uri, params.range && makeRange(params.range), params.options, token);
+    }
+    if (['textDocument/references', 'textDocument/prepareRename', 'dotdir/renameSymbol'].includes(method)) {
+      await this.activating;
+      return this.symbolRequest(method, params, token);
+    }
     if (method === 'textDocument/codeAction') {
       await this.activating;
       return this.listCodeActions(params, token);
@@ -834,9 +1061,13 @@ class LanguageSession {
     if (!document) return;
     const [kind, action] = selected;
     const position = new Position(params.position.line, params.position.character);
-    for (const { selector, provider } of this.providers.get(kind) ?? []) {
+    for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
       if (!documentMatches(selector, document)) continue;
-      const context = { triggerKind: (params.context?.triggerKind ?? 1) - 1, triggerCharacter: params.context?.triggerCharacter };
+      let context = { triggerKind: (params.context?.triggerKind ?? 1) - 1, triggerCharacter: params.context?.triggerCharacter };
+      if (kind === 'CompletionItem' && context.triggerKind === 1
+          && !triggerCharacters.includes(context.triggerCharacter)) {
+        context = { triggerKind: 0 };
+      }
       const result = await provider[action](document, position, token, context);
       if (result != null) return languageResult(kind, result);
     }

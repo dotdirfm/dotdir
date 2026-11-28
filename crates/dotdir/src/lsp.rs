@@ -38,8 +38,29 @@ const DEBOUNCE: Duration = Duration::from_millis(250);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorProviders {
+    pub signature_help: bool,
+    pub signature_triggers: Vec<String>,
+    pub signature_retriggers: Vec<String>,
+    pub document_symbols: bool,
+    pub workspace_symbols: bool,
+    pub references: bool,
+    pub implementation: bool,
+    pub type_definition: bool,
+    pub rename: bool,
+    pub formatting: bool,
+    pub range_formatting: bool,
+}
+
 pub enum Notice {
     CommandsChanged,
+    EditorProviders {
+        session: u64,
+        document: u64,
+        providers: EditorProviders,
+    },
     QuickPick {
         session: u64,
         request: vscode::QuickPick,
@@ -276,6 +297,7 @@ pub struct Buffer {
     uri: String,
     connection: Arc<Connection>,
     closed: Cell<bool>,
+    pub providers: RefCell<EditorProviders>,
     text: RefCell<Rope>,
     revision: Cell<i32>,
     diagnostics: RefCell<Option<DiagnosticSet>>,
@@ -308,6 +330,7 @@ impl Buffer {
             uri,
             connection,
             closed: Cell::new(false),
+            providers: RefCell::default(),
             text: RefCell::new(text),
             revision: Cell::new(1),
             diagnostics: RefCell::new(None),
@@ -331,6 +354,10 @@ impl Buffer {
         if !self.closed.replace(true) {
             let _ = self.connection.send(Event::Close(self.id));
         }
+    }
+
+    pub fn uri(&self) -> &str {
+        &self.uri
     }
 
     pub fn session(&self) -> u64 {
@@ -434,7 +461,7 @@ impl Buffer {
         )
     }
 
-    fn request(
+    pub(crate) fn request(
         &self,
         method: &'static str,
         params: Value,
@@ -450,7 +477,7 @@ impl Buffer {
         Ok(receiver)
     }
 
-    fn query(
+    pub(crate) fn query(
         self: &Rc<Self>,
         text: &Rope,
         method: &'static str,
@@ -492,7 +519,63 @@ impl Buffer {
         cx.spawn(async move |_| Ok(serde_json::from_value(request.await?)?))
     }
 
-    fn position_params(&self, text: &Rope, offset: usize) -> Value {
+    fn formatting_params(
+        &self,
+        text: &Rope,
+        selection: Option<std::ops::Range<usize>>,
+    ) -> (&'static str, Value) {
+        let indent = gpui_kit::base::input::TabSize::default();
+        let mut params = json!({"textDocument": {"uri": self.uri}, "options": {"tabSize": indent.tab_size, "insertSpaces": !indent.hard_tabs}});
+        if let Some(selection) = selection {
+            params["range"] = json!(Range::new(
+                wire_position(text, selection.start),
+                wire_position(text, selection.end)
+            ));
+            ("textDocument/rangeFormatting", params)
+        } else {
+            ("textDocument/formatting", params)
+        }
+    }
+
+    pub fn formatting(
+        self: &Rc<Self>,
+        text: &Rope,
+        selection: Option<std::ops::Range<usize>>,
+        cx: &App,
+    ) -> Task<Result<Option<vscode::EditBatch>>> {
+        let (method, params) = self.formatting_params(text, selection);
+        let request = self.query(text, method, params, cx);
+        let text = text.clone();
+        cx.spawn(async move |_| {
+            let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(request.await?)?;
+            if edits.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(
+                vscode::EditBatch::prepare(&text, edits.into_iter().map(Into::into).collect())
+                    .context("Formatter returned invalid or overlapping edits")?,
+            ))
+        })
+    }
+
+    pub fn symbol_request(
+        self: &Rc<Self>,
+        text: &Rope,
+        offset: usize,
+        method: &'static str,
+        new_name: Option<&str>,
+        cx: &App,
+    ) -> Task<Result<Value>> {
+        let mut params = self.position_params(text, offset);
+        match method {
+            "textDocument/references" => params["context"] = json!({"includeDeclaration": true}),
+            "dotdir/renameSymbol" => params["newName"] = json!(new_name),
+            _ => {}
+        }
+        self.query(text, method, params, cx)
+    }
+
+    pub(crate) fn position_params(&self, text: &Rope, offset: usize) -> Value {
         json!({"textDocument": {"uri": self.uri}, "position": wire_position(text, offset)})
     }
 
@@ -717,35 +800,24 @@ impl CompletionProvider for EditorProvider {
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
         let mut params = self.0.position_params(text, offset);
+        // GPUI sends the accumulated query as triggerCharacter while typing.
+        // The protocol field describes only the character that triggered this request.
+        let mut trigger = trigger;
+        if trigger.trigger_kind == lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER {
+            trigger.trigger_character = text
+                .chars_at(offset)
+                .reversed()
+                .next()
+                .map(|ch| ch.to_string());
+        }
         params["context"] = json!(trigger);
         let request = self.0.query(text, "textDocument/completion", params, cx);
         let text = text.clone();
         cx.spawn(async move |_| {
             let response: Option<CompletionResponse> = serde_json::from_value(request.await?)?;
-            let mut items = match response {
-                Some(CompletionResponse::List(list)) => list.items,
-                Some(CompletionResponse::Array(items)) => items,
-                None => vec![],
-            };
-            for item in &mut items {
-                if let Some(edit) = &mut item.text_edit {
-                    match edit {
-                        CompletionTextEdit::Edit(edit) => {
-                            edit.range = editor_range(&text, edit.range)
-                        }
-                        CompletionTextEdit::InsertAndReplace(edit) => {
-                            edit.insert = editor_range(&text, edit.insert);
-                            edit.replace = editor_range(&text, edit.replace);
-                        }
-                    }
-                }
-                if let Some(edits) = &mut item.additional_text_edits {
-                    for edit in edits {
-                        edit.range = editor_range(&text, edit.range);
-                    }
-                }
-            }
-            Ok(CompletionResponse::Array(items))
+            Ok(CompletionResponse::Array(completion_items(
+                &text, offset, response,
+            )))
         })
     }
 
@@ -756,6 +828,109 @@ impl CompletionProvider for EditorProvider {
             .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$' | '.'))
             && chars.next().is_none()
     }
+}
+
+fn completion_items(
+    text: &Rope,
+    offset: usize,
+    response: Option<CompletionResponse>,
+) -> Vec<lsp_types::CompletionItem> {
+    let candidates = match response {
+        Some(CompletionResponse::List(list)) => list.items,
+        Some(CompletionResponse::Array(items)) => items,
+        None => return vec![],
+    };
+    let ident = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '$');
+    let prefix_bytes: usize = text
+        .chars_at(offset)
+        .reversed()
+        .take_while(|ch| ident(*ch))
+        .map(char::len_utf8)
+        .sum();
+    let fallback_start = offset - prefix_bytes;
+    let position = wire_position(text, offset);
+    let fallback = wire_position(text, fallback_start);
+    let mut prefixes = HashMap::new();
+    let mut ranked = Vec::new();
+    for mut item in candidates {
+        let range = match item.text_edit.as_ref() {
+            Some(CompletionTextEdit::Edit(edit)) => Some(edit.range),
+            Some(CompletionTextEdit::InsertAndReplace(edit)) => Some(edit.insert),
+            None => None,
+        };
+        let start = range
+            .filter(|r| r.start.line == position.line && r.start <= position && position <= r.end)
+            .map_or(fallback, |r| r.start);
+        let query = prefixes.entry(start.character).or_insert_with(|| {
+            let start = text.position_to_offset(&editor_position(text, start));
+            text.slice(start..offset).to_string().to_lowercase()
+        });
+        let candidate = item
+            .filter_text
+            .as_deref()
+            .unwrap_or(&item.label)
+            .to_lowercase();
+        let rank = if query.is_empty() {
+            4
+        } else if candidate == *query {
+            0
+        } else if candidate.starts_with(query.as_str()) {
+            1
+        } else if candidate.contains(query.as_str()) {
+            2
+        } else {
+            let mut letters = candidate.chars();
+            if !query.chars().all(|c| letters.any(|l| l == c)) {
+                continue;
+            }
+            3
+        };
+        if item.text_edit.is_none() {
+            // Make the replacement independent of where GPUI opened the popup.
+            item.text_edit = Some(CompletionTextEdit::Edit(lsp_types::TextEdit {
+                range: Range::new(fallback, position),
+                new_text: item.insert_text.as_ref().unwrap_or(&item.label).clone(),
+            }));
+        }
+        if item.detail.as_ref() == Some(&item.label) {
+            item.detail = None;
+        }
+        ranked.push((rank, item));
+    }
+    ranked.sort_by(|(a_rank, a), (b_rank, b)| {
+        a_rank
+            .cmp(b_rank)
+            .then_with(|| {
+                b.preselect
+                    .unwrap_or(false)
+                    .cmp(&a.preselect.unwrap_or(false))
+            })
+            .then_with(|| {
+                a.sort_text
+                    .as_ref()
+                    .unwrap_or(&a.label)
+                    .cmp(b.sort_text.as_ref().unwrap_or(&b.label))
+            })
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    let mut items: Vec<_> = ranked.into_iter().map(|(_, item)| item).collect();
+    for item in &mut items {
+        if let Some(edit) = &mut item.text_edit {
+            match edit {
+                CompletionTextEdit::Edit(edit) => edit.range = editor_range(text, edit.range),
+                CompletionTextEdit::InsertAndReplace(edit) => {
+                    edit.insert = editor_range(text, edit.insert);
+                    edit.replace = editor_range(text, edit.replace);
+                }
+            }
+        }
+        if let Some(edits) = &mut item.additional_text_edits {
+            for edit in edits {
+                edit.range = editor_range(text, edit.range);
+            }
+        }
+    }
+    items
 }
 
 // GPUI Kit counts Unicode scalars while the servers use UTF-16 code units.
@@ -1217,7 +1392,26 @@ impl Server {
                 reply,
             } => {
                 if !reply.is_closed() && self.documents.contains_key(&id) {
-                    self.flush_document(id)?;
+                    if matches!(
+                        method,
+                        "textDocument/references"
+                            | "dotdir/workspaceSymbols"
+                            | "dotdir/renameSymbol"
+                            | "textDocument/implementation"
+                            | "textDocument/typeDefinition"
+                    ) {
+                        let pending: Vec<_> = self
+                            .documents
+                            .iter()
+                            .filter(|(_, d)| d.pending.is_some())
+                            .map(|(&id, _)| id)
+                            .collect();
+                        for document in pending {
+                            self.flush_document(document)?;
+                        }
+                    } else {
+                        self.flush_document(id)?;
+                    }
                     let request = self.request(method, params)?;
                     self.requests.insert(
                         request,
@@ -1364,6 +1558,14 @@ impl Server {
                     }) {
                         self.reply_to_quick_pick(None)?;
                         notify(Notice::QuickPickClosed { session: self.id });
+                    }
+                }
+                "dotdir/editorProviders" => {
+                    let params = &message["params"];
+                    if let Some((&document, _)) = self.documents.iter().find(|(_, doc)| Some(doc.uri.as_str()) == params["uri"].as_str()) {
+                        if let Ok(providers) = serde_json::from_value(params.clone()) {
+                            notify(Notice::EditorProviders { session: self.id, document, providers });
+                        }
                     }
                 }
                 "dotdir/commandsChanged" => {
@@ -1658,6 +1860,489 @@ mod tests {
             .filter_map(|entry| Some(entry.ok()?.path().join("lib")))
             .find(|dir| dir.join(executable).is_file())
             .expect("TypeScript SDK in the installed package")
+    }
+
+    #[test]
+    #[ignore = "requires the installed TypeScript 7 extension"]
+    fn typescript_signature_help_and_symbol_navigation() {
+        exercise_navigation("typescriptteam.native-preview");
+    }
+
+    #[test]
+    #[ignore = "requires the installed rust-analyzer extension"]
+    fn rust_signature_help_and_symbol_navigation() {
+        exercise_navigation("rust-lang.rust-analyzer");
+    }
+
+    fn exercise_navigation(id: &str) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let rust = id == "rust-lang.rust-analyzer";
+        let (path, model, source, implementations) = if rust {
+            fs::write(
+                root.join("Cargo.toml"),
+                "[package]\nname='navigation_test'\nversion='0.1.0'\nedition='2024'\n",
+            )
+            .unwrap();
+            let dir = root.join("src");
+            fs::create_dir(&dir).unwrap();
+            let model = dir.join("model.rs");
+            fs::write(&model, "// model\npub struct Packet;\npub trait Worker { fn work(&self, packet: Packet); }\n").unwrap();
+            let implementations = ["First", "Second"].map(|name| {
+                let path = dir.join(format!("{}.rs", name.to_lowercase()));
+                fs::write(&path, format!("use crate::model::*;\npub struct {name};\nimpl Worker for {name} {{\n    fn work(&self, _: Packet) {{}}\n}}\n")).unwrap();
+                path
+            });
+            (
+                dir.join("lib.rs"),
+                model,
+                "mod model; mod first; mod second;\nuse model::*;\npub fn run(worker: &dyn Worker, packet: Packet) { /* 🦀 */ worker.work(packet); }\npub fn combine(left:u32,right:u32)->u32{left+right}\npub fn demo(){combine(1, 2);}\n",
+                implementations,
+            )
+        } else {
+            fs::write(
+                root.join("tsconfig.json"),
+                r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+            )
+            .unwrap();
+            let model = root.join("model.ts");
+            fs::write(&model, "// model\nexport interface Packet { value: number }\nexport interface Worker { work(packet: Packet): void }\n").unwrap();
+            let implementations = ["First", "Second"].map(|name| {
+                let path = root.join(format!("{name}.ts"));
+                fs::write(&path, format!("import {{ Packet, Worker }} from './model';\nexport class {name} implements Worker {{\n    work(packet: Packet) {{}}\n}}\n")).unwrap();
+                path
+            });
+            (
+                root.join("entry.ts"),
+                model,
+                "import { Packet, Worker } from './model';\nexport function run(worker: Worker, packet: Packet) { /* 🦀 */ worker.work(packet); }\nexport function combine(left:number,right:number){return left+right}\ncombine(1, 2);\n",
+                implementations,
+            )
+        };
+        fs::write(&path, "// disk version\n").unwrap();
+        let extensions =
+            vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
+        let mut settings = vscode::Settings {
+            enabled: vec![id.into()],
+            ..Default::default()
+        };
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        if !rust {
+            let sdk =
+                installed_typescript_sdk(extension, if cfg!(windows) { "tsc.exe" } else { "tsc" });
+            settings
+                .configuration
+                .insert("js/ts.experimental.useTsgo".into(), json!(true));
+            settings
+                .configuration
+                .insert("js/ts.tsdk.path".into(), json!(sdk));
+        }
+        let (tx, rx) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
+                let _ = tx.send(n);
+            });
+        let text = Rope::from(source);
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from("// disk version\n"),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            match rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("navigation registrations")
+            {
+                Notice::EditorProviders { providers, .. }
+                    if providers.implementation
+                        && providers.type_definition
+                        && providers.signature_help
+                        && providers.document_symbols
+                        && providers.workspace_symbols
+                        && providers.signature_triggers.iter().any(|t| t == "(") =>
+                {
+                    break;
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        buffer.change(text.clone());
+        for (method, cursor, targets) in [
+            (
+                "textDocument/typeDefinition",
+                "packet);",
+                vec![(model.clone(), "Packet")],
+            ),
+            (
+                "textDocument/implementation",
+                "work(packet);",
+                implementations.map(|p| (p, "work")).to_vec(),
+            ),
+        ] {
+            let params = buffer.position_params(&text, source.rfind(cursor).unwrap() + 1);
+            loop {
+                let response = buffer
+                    .request(method, params.clone())
+                    .unwrap()
+                    .recv_blocking()
+                    .unwrap()
+                    .unwrap();
+                let locations: Vec<lsp_types::Location> =
+                    serde_json::from_value(response.clone()).unwrap();
+                if targets.iter().all(|(file, symbol)| {
+                    let target_text = Rope::from(fs::read_to_string(file).unwrap());
+                    locations.iter().any(|loc| {
+                        if uri_to_path(&loc.uri).as_ref() != Some(file) {
+                            return false;
+                        }
+                        let pos = editor_position(&target_text, loc.range.start);
+                        let offset = target_text.position_to_offset(&pos);
+                        target_text.slice(offset..).to_string().starts_with(symbol)
+                    })
+                }) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{method} targets: {response}");
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
+        let request = |method, params| {
+            buffer
+                .request(method, params)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap()
+        };
+        for (needle, trigger, parameter) in
+            [("combine(", "(", "left"), ("combine(1,", ",", "right")]
+        {
+            let offset = source.rfind(needle).unwrap() + needle.len();
+            let mut params = buffer.position_params(&text, offset);
+            params["context"] = json!({"triggerKind":2,"triggerCharacter":trigger,"isRetrigger":parameter == "right"});
+            let response = request("textDocument/signatureHelp", params);
+            let label = response["label"].as_str().expect("signature label");
+            let [start, end]: [usize; 2] =
+                serde_json::from_value(response["highlight"].clone()).unwrap();
+            assert!(label[start..end].contains(parameter), "{response}");
+        }
+        let outline = request(
+            "dotdir/documentSymbols",
+            json!({"textDocument":{"uri":buffer.uri()}}),
+        );
+        assert!(
+            outline.as_array().unwrap().iter().any(|s| {
+                s["name"].as_str().is_some_and(|n| n.starts_with("combine"))
+                    && s["uri"] == buffer.uri()
+                    && s["position"]["line"]
+                        == source
+                            .lines()
+                            .position(|line| {
+                                line.contains("fn combine") || line.contains("function combine")
+                            })
+                            .unwrap()
+            }),
+            "{outline}"
+        );
+        loop {
+            let results = request("dotdir/workspaceSymbols", json!({"query":"Packet"}));
+            if let Some(symbol) = results
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == "Packet")
+            {
+                let pos = if let Some(id) = symbol["resolve"].as_u64() {
+                    request("dotdir/resolveWorkspaceSymbol", json!({"id":id}))["range"]["start"]
+                        .clone()
+                } else {
+                    symbol["position"].clone()
+                };
+                let uri: lsp_types::Uri = serde_json::from_value(symbol["uri"].clone()).unwrap();
+                assert_eq!(uri_to_path(&uri).as_ref(), Some(&model));
+                assert_eq!(pos["line"], 1, "{symbol}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "Workspace symbols: {results}");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    #[test]
+    fn completion_filter_respects_edit_ranges_filter_text_and_server_priority() {
+        // Non-BMP character tests wire (UTF-16) to GPUI column conversion.
+        let source = "/* 🦀 */ tools.ReA";
+        let text = Rope::from(source);
+        let start = wire_position(&text, source.find("tools").unwrap());
+        let end = wire_position(&text, source.len());
+        let response = serde_json::from_value(json!([
+            {"label":"alpha","filterText":"tools.read","sortText":"2","textEdit":{"range":{"start":start,"end":end},"newText":"tools.read"}},
+            {"label":"Reactor","sortText":"1"}, {"label":"tslib","preselect":true},
+            {"label":"ReArrange","sortText":"0"}, {"label":"gReAt"}
+        ])).unwrap();
+        let items = completion_items(&text, source.len(), Some(response));
+        assert_eq!(
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+            ["ReArrange", "Reactor", "alpha", "gReAt"]
+        );
+        let Some(CompletionTextEdit::Edit(edit)) = &items[1].text_edit else {
+            panic!("Missing fallback edit");
+        };
+        assert_eq!(
+            text.slice(
+                text.position_to_offset(&edit.range.start)
+                    ..text.position_to_offset(&edit.range.end)
+            )
+            .to_string(),
+            "ReA"
+        );
+        let Some(CompletionTextEdit::Edit(edit)) = &items[2].text_edit else {
+            panic!("Missing server edit");
+        };
+        assert_eq!(
+            text.slice(
+                text.position_to_offset(&edit.range.start)
+                    ..text.position_to_offset(&edit.range.end)
+            )
+            .to_string(),
+            "tools.ReA"
+        );
+        let text = Rope::from("tools.");
+        let items = completion_items(
+            &text,
+            text.len(),
+            Some(serde_json::from_value(json!([{"label":"read"}])).unwrap()),
+        );
+        let Some(CompletionTextEdit::Edit(edit)) = &items[0].text_edit else {
+            panic!("Missing insertion");
+        };
+        assert_eq!(
+            edit.range,
+            Range::new(Position::new(0, 6), Position::new(0, 6))
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the installed TypeScript 7 extension"]
+    fn typescript_import_completions_match_the_typed_module() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("context.ts");
+        let source = "import { createContext } from \"rea\";";
+        fs::write(&path, source).unwrap();
+        fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        let packages = [
+            "react",
+            "react-reconciler",
+            "@rollup/plugin-terser",
+            "typescript",
+            "tslib",
+            "vitest",
+        ];
+        let mut deps = serde_json::Map::new();
+        for package in packages {
+            deps.insert(package.into(), json!("1.0.0"));
+            let dir = root.join("node_modules").join(package);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("package.json"),
+                json!({"name":package,"version":"1.0.0","types":"index.d.ts"}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("index.d.ts"),
+                "export const createContext: unknown;",
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("package.json"),
+            json!({"dependencies":deps}).to_string(),
+        )
+        .unwrap();
+        let mut settings = vscode::Settings {
+            enabled: vec!["typescriptteam.native-preview".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (ext, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+        settings
+            .configuration
+            .insert("js/ts.experimental.useTsgo".into(), json!(true));
+        settings.configuration.insert(
+            "js/ts.tsdk.path".into(),
+            json!(installed_typescript_sdk(
+                ext,
+                if cfg!(windows) { "tsc.exe" } else { "tsc" }
+            )),
+        );
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+        let text = Rope::from(source);
+        let buffer = servers
+            .attach_extension(1, &path, text.clone(), language, ext, &settings)
+            .unwrap();
+        let offset = source.rfind('"').unwrap();
+        let mut params = buffer.position_params(&text, offset);
+        params["context"] = json!({"triggerKind":1});
+        let response = buffer
+            .request("textDocument/completion", params)
+            .unwrap()
+            .recv_blocking()
+            .unwrap()
+            .unwrap();
+        let items = completion_items(&text, offset, serde_json::from_value(response).unwrap());
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["react", "react-reconciler"]
+        );
+        let Some(CompletionTextEdit::Edit(edit)) = &items[0].text_edit else {
+            panic!("Expected a replacement edit")
+        };
+        let mut accepted = source.to_owned();
+        accepted.replace_range(
+            text.position_to_offset(&edit.range.start)..text.position_to_offset(&edit.range.end),
+            &edit.new_text,
+        );
+        assert_eq!(accepted, r#"import { createContext } from "react";"#);
+    }
+
+    #[test]
+    #[ignore = "requires the installed TypeScript 7 extension"]
+    fn installed_typescript_formats_document_and_selection() {
+        exercise_formatter("typescriptteam.native-preview");
+    }
+
+    #[test]
+    #[ignore = "requires the installed rust-analyzer extension and nightly rustfmt"]
+    fn installed_rust_analyzer_formats_document_and_selection() {
+        exercise_formatter("rust-lang.rust-analyzer");
+    }
+
+    fn exercise_formatter(id: &str) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let rust = id == "rust-lang.rust-analyzer";
+        let (path, first, second) = if rust {
+            fs::write(
+                root.join("Cargo.toml"),
+                "[package]\nname='format_test'\nversion='0.1.0'\nedition='2024'\n",
+            )
+            .unwrap();
+            fs::write(
+                root.join("rust-toolchain.toml"),
+                "[toolchain]\nchannel='nightly'\n",
+            )
+            .unwrap();
+            fs::create_dir(root.join("src")).unwrap();
+            (
+                root.join("src/lib.rs"),
+                "fn one()->i32{1+2}",
+                "fn two()->i32{3+4}",
+            )
+        } else {
+            fs::write(root.join("tsconfig.json"), "{}").unwrap();
+            (
+                root.join("source.ts"),
+                "function one(){return 1+2;}",
+                "function two(){return 3+4;}",
+            )
+        };
+        fs::write(&path, "// on disk\n").unwrap();
+        let extensions =
+            vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
+        let mut settings = vscode::Settings {
+            enabled: vec![id.into()],
+            ..Default::default()
+        };
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        if rust {
+            settings.configuration.insert(
+                "rust-analyzer.server.extraEnv".into(),
+                json!({"RUSTUP_TOOLCHAIN":"nightly"}),
+            );
+            settings.configuration.insert(
+                "rust-analyzer.rustfmt.rangeFormatting.enable".into(),
+                json!(true),
+            );
+        } else {
+            let sdk =
+                installed_typescript_sdk(extension, if cfg!(windows) { "tsc.exe" } else { "tsc" });
+            settings
+                .configuration
+                .insert("js/ts.experimental.useTsgo".into(), json!(true));
+            settings
+                .configuration
+                .insert("js/ts.tsdk.path".into(), json!(sdk));
+        }
+        let logs = ExtensionLogs::default();
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |notice| {
+            let _ = tx.send(notice);
+        });
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from("// on disk\n"),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("formatter registrations")
+            {
+                Notice::EditorProviders { providers, .. }
+                    if providers.formatting && providers.range_formatting =>
+                {
+                    break;
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let source = format!("{first}\n\n{second}\n");
+        let text = Rope::from(source.as_str());
+        buffer.change(text.clone());
+        for whole_document in [false, true] {
+            let range = (!whole_document).then_some(0..first.len());
+            let (method, params) = buffer.formatting_params(&text, range);
+            let result = buffer
+                .request(method, params)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap();
+            let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(result.clone()).unwrap();
+            let batch =
+                vscode::EditBatch::prepare(&text, edits.into_iter().map(Into::into).collect())
+                    .unwrap_or_else(|| panic!("{method}: {result}\n{}", logs.snapshot()));
+            let mut formatted = source.clone();
+            formatted.replace_range(batch.range, &batch.text);
+            assert!(formatted.contains("1 + 2"), "{method}: {formatted}");
+            if whole_document {
+                assert!(formatted.contains("3 + 4"), "{formatted}");
+            } else {
+                assert!(formatted.ends_with(&format!("{second}\n")), "{formatted}");
+            }
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), "// on disk\n");
     }
 
     #[test]

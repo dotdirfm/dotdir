@@ -864,7 +864,7 @@ impl DotDir {
                             .border_color(p.border)
                             .text_size(px(12.))
                             .text_color(p.muted)
-                            .child(status),
+                            .child(self.signature_label(id, active && !retained, status, p.accent)),
                     )
                     .into_any_element()
             }
@@ -1961,16 +1961,16 @@ impl DotDir {
                 }
                 content = content.child(list);
             }
-            Modal::QuickPick { request, .. } => {
+            Modal::QuickPick { request, action } => {
                 content = content
                     .child(self.input_label("Search", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input));
-                let indices = request.matches(&self.dialog_input.read(cx).value());
+                let indices = action.matches(request, &self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));
                 let start = self.palette_cursor.saturating_sub(7);
                 let mut list = div().flex().flex_col().gap(px(2.));
                 if indices.is_empty() {
-                    list = list.child(text("No matching options").text_color(p.muted));
+                    list = list.child(text(action.empty_message()).text_color(p.muted));
                 }
                 for (cursor, &index) in indices.iter().enumerate().skip(start).take(9) {
                     let group_start = cursor.checked_sub(1).map_or(0, |prev| indices[prev] + 1);
@@ -2044,7 +2044,7 @@ impl DotDir {
                         PromptKind::IconTheme | PromptKind::ColorTheme => Some("Theme path"),
                         PromptKind::Location => Some("Location"),
                         PromptKind::Mkdir(_) => Some("Folder name"),
-                        PromptKind::Rename(_) => Some("New name"),
+                        PromptKind::Rename(_) | PromptKind::RenameSymbol { .. } => Some("New name"),
                         PromptKind::ArchiveCache => Some("Minutes"),
                         _ => None,
                     };
@@ -2808,9 +2808,9 @@ impl Render for DotDir {
                         && matches!(key, "up" | "down")
                     {
                         let len = match &this.modal {
-                            Some(Modal::QuickPick { request, .. }) => {
-                                request.matches(&this.dialog_input.read(cx).value()).len()
-                            }
+                            Some(Modal::QuickPick { request, action }) => action
+                                .matches(request, &this.dialog_input.read(cx).value())
+                                .len(),
                             _ => this.filtered_commands(cx).len(),
                         };
                         this.palette_cursor = if key == "up" {

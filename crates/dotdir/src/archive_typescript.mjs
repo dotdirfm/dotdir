@@ -238,7 +238,7 @@ async function analyze() {
     const offset = positionOffset(document.text, params.position);
     if (method === 'textDocument/completion') {
       const completion = await checker.getCompletionsAtPosition(file, offset, {
-        triggerCharacter: params.context?.triggerCharacter,
+        triggerCharacter: params.context?.triggerCharacter === '.' ? '.' : undefined,
       });
       if (!completion) return [];
       return {

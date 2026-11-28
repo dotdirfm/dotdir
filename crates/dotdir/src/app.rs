@@ -55,6 +55,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "editor_assistance.rs"]
+mod editor_assistance;
+#[path = "symbol_commands.rs"]
+mod symbol_commands;
+
 const VSCODE_RUNNING: &str = "Running VS Code extension…";
 const OPERATION_CANCELLED: &str = "Operation cancelled. Completed changes are retained.";
 const PREVIEW_GRACE: Duration = Duration::from_millis(100);
@@ -212,8 +217,8 @@ impl DotDir {
             self.search_marketplace(&value, 0, cx);
             return;
         }
-        if let Some(Modal::QuickPick { request, .. }) = &self.modal {
-            if let Some(&index) = request.matches(&value).get(self.palette_cursor) {
+        if let Some(Modal::QuickPick { request, action }) = &self.modal {
+            if let Some(&index) = action.matches(request, &value).get(self.palette_cursor) {
                 self.accept_quick_pick(index, window, cx);
             }
             return;
@@ -261,6 +266,29 @@ impl DotDir {
         };
         let result = (|| -> anyhow::Result<()> {
             match kind.clone() {
+                PromptKind::RenameSymbol {
+                    id,
+                    session,
+                    revision,
+                    offset,
+                } => {
+                    anyhow::ensure!(!value.trim().is_empty(), "Enter a symbol name");
+                    let doc = self.documents.get(&id).context("Editor closed")?;
+                    let buffer = doc.lsp.as_ref().context("Language server disconnected")?;
+                    buffer.change(doc.input.read(cx).text().clone());
+                    anyhow::ensure!(
+                        buffer.session() == session && buffer.revision() == revision,
+                        "Document changed. Start Rename Symbol again."
+                    );
+                    self.request_symbol(
+                        id,
+                        offset,
+                        "dotdir/renameSymbol",
+                        Some(&value),
+                        window,
+                        cx,
+                    );
+                }
                 PromptKind::SaveAs(id) => {
                     anyhow::ensure!(!value.trim().is_empty(), "Enter a destination filename");
                     let document = self.documents.get(&id).context("The editor was closed")?;
@@ -655,6 +683,12 @@ impl DotDir {
         let document = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
+        let providers = document
+            .and_then(|d| d.lsp.as_ref())
+            .map(|b| b.providers.borrow());
+        let defaults = lsp::EditorProviders::default();
+        let providers = providers.as_deref().unwrap_or(&defaults);
+        let editable = document.filter(|d| !d.readonly && !d.saving);
         let location = self.pane_location(self.active);
         CommandState {
             panels_visible: self.panels_visible,
@@ -692,6 +726,16 @@ impl DotDir {
                     })),
             line_wrap: document.and_then(|doc| doc.line_wrap),
             show_keystrokes: self.keystrokes.enabled,
+            signature_help: providers.signature_help && editable.is_some(),
+            document_symbols: providers.document_symbols,
+            workspace_symbols: providers.workspace_symbols,
+            references: providers.references,
+            implementation: providers.implementation,
+            type_definition: providers.type_definition,
+            rename_symbol: providers.rename && document.is_some_and(|d| !d.readonly),
+            format_document: providers.formatting && editable.is_some(),
+            format_selection: providers.range_formatting
+                && editable.is_some_and(|d| !d.input.read(cx).selected_range().is_empty()),
             language_server: document.is_some_and(|d| d.lsp.is_some()),
             has_tab: self.panels_visible && tab.is_some(),
             multiple_tabs: self.panels_visible && self.panes[self.active].tabs.len() > 1,
@@ -1180,6 +1224,59 @@ impl DotDir {
         }
     }
 
+    fn format_active_document(
+        &mut self,
+        selection_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(doc) = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id))
+            && let Some(buffer) = doc.lsp.clone()
+        {
+            let input = doc.input.clone();
+            let document = doc.id;
+            let editor = input.read(cx);
+            let selection = selection_only.then(|| editor.selected_range());
+            let request = buffer.formatting(editor.text(), selection, cx);
+            let revision = buffer.revision();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = request.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let Some(doc) = this.documents.get(&document) else {
+                        return;
+                    };
+                    if !doc.lsp.as_ref().is_some_and(|b| Rc::ptr_eq(b, &buffer)) {
+                        return;
+                    }
+                    buffer.change(input.read(cx).text().clone());
+                    let result = result.and_then(|batch| {
+                        anyhow::ensure!(
+                            !doc.readonly && !doc.saving && buffer.revision() == revision,
+                            "The document changed. Run the formatter again."
+                        );
+                        let changed = batch.is_some_and(|batch| {
+                            input.update(cx, |editor, cx| batch.apply(editor, window, cx))
+                        });
+                        this.status = if changed {
+                            "Formatting applied"
+                        } else {
+                            "Formatter returned no changes"
+                        }
+                        .into();
+                        Ok(())
+                    });
+                    if let Err(error) = result {
+                        this.report_error("Formatting", &error, cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     fn apply_vscode_edit(
         &mut self,
         id: u64,
@@ -1485,6 +1582,20 @@ impl DotDir {
                     }
                     lsp::Notice::QuickPickClosed { session } => {
                         self.dismiss_quick_pick(session, window, cx);
+                    }
+                    lsp::Notice::EditorProviders {
+                        session,
+                        document,
+                        providers,
+                    } => {
+                        if let Some(buffer) = self
+                            .documents
+                            .get(&document)
+                            .and_then(|doc| doc.lsp.as_ref())
+                            .filter(|b| b.session() == session)
+                        {
+                            buffer.providers.replace(providers);
+                        }
                     }
                     lsp::Notice::Ready { session, document } => {
                         if let Some(doc) = self.documents.get_mut(&document)
@@ -2145,6 +2256,7 @@ impl DotDir {
         {
             self.extension_log_scroll.scroll_to_bottom();
         }
+        changed |= self.update_signature(false, window, cx);
         changed |= self.update_quick_actions(window, cx);
         if changed || logs_changed {
             cx.notify();
@@ -2625,6 +2737,12 @@ impl Pane {
 #[derive(Clone)]
 pub(crate) enum PromptKind {
     SaveAs(u64),
+    RenameSymbol {
+        id: u64,
+        session: u64,
+        revision: i32,
+        offset: usize,
+    },
     IconTheme,
     ColorTheme,
     ArchiveCache,
@@ -2774,7 +2892,9 @@ pub(crate) enum QuickPickAction {
         session: u64,
         reply: mpsc::Sender<usize>,
     },
+    Symbols(editor_assistance::SymbolSearch),
     ColorTheme(Vec<ThemeSource>),
+    Locations(Vec<(Location, lsp_types::Position)>),
 }
 pub(crate) struct SearchState {
     pub id: u64,
@@ -2823,6 +2943,7 @@ pub(crate) struct DotDir {
     pub(crate) panel_split_unsaved: bool,
     pub(crate) workspace: Workspace,
     window_id: u64,
+    window_handle: AnyWindowHandle,
     placement: WindowPlacement,
     placement_changed: Option<Instant>,
     shared_revision: u64,
@@ -2865,6 +2986,7 @@ pub(crate) struct DotDir {
     language_servers: LanguageServers,
     pub hover: HoverHints,
     pub(crate) keystrokes: PresentationKeystrokes,
+    signature: editor_assistance::SignatureState,
     pub(crate) quick_actions: QuickActions,
     source_jump: [Option<(u64, lsp_types::Position)>; 2],
     pub extension_errors: Vec<String>,
@@ -2952,6 +3074,7 @@ impl DotDir {
                     InputEvent::PressEnter { .. } => {}
                     InputEvent::Change => {
                         this.palette_cursor = 0;
+                        this.update_symbol_search(window, cx);
                         if matches!(this.modal, Some(Modal::OpenVsx)) {
                             this.schedule_market_search(cx);
                         }
@@ -3040,6 +3163,7 @@ impl DotDir {
             redraw_deadline: None,
             panel_split_unsaved: false,
             window_id: session.id,
+            window_handle: window.window_handle(),
             workspace,
             placement,
             placement_changed: None,
@@ -3080,6 +3204,7 @@ impl DotDir {
             language_servers,
             hover: HoverHints::default(),
             keystrokes: PresentationKeystrokes::default(),
+            signature: Default::default(),
             quick_actions: QuickActions::default(),
             source_jump: [None, None],
             extension_errors: vec![],
@@ -4604,6 +4729,12 @@ impl DotDir {
             QuickPickAction::Extension { reply, .. } => {
                 let _ = reply.send(index);
             }
+            QuickPickAction::Locations(locations) => {
+                if let Some((path, position)) = locations.into_iter().nth(index) {
+                    self.open_definition_preview(self.active, path, Some(position), window, cx);
+                }
+            }
+            QuickPickAction::Symbols(search) => self.jump_to_symbol(search, index, window, cx),
             QuickPickAction::ColorTheme(sources) => {
                 if let Some(source) = sources.into_iter().nth(index) {
                     self.load_color_theme(source, cx);
@@ -4947,6 +5078,33 @@ impl DotDir {
                     }
                 }
             }
+            "signature-help" => {
+                self.update_signature(true, window, cx);
+            }
+            "document-symbols" | "workspace-symbols" => {
+                self.open_symbols(id == "workspace-symbols", window, cx)
+            }
+            "format-document" | "format-selection" => {
+                self.format_active_document(id == "format-selection", window, cx)
+            }
+            "references" | "rename-symbol" | "implementation" | "type-definition" => {
+                if let Some(document) = self.active_document() {
+                    let editor = self.documents[&document].input.read(cx);
+                    let selection = editor.selected_range();
+                    let offset = if editor.is_selection_reversed() {
+                        selection.start
+                    } else {
+                        selection.end
+                    };
+                    let method = match id {
+                        "implementation" => "textDocument/implementation",
+                        "type-definition" => "textDocument/typeDefinition",
+                        "references" => "textDocument/references",
+                        _ => "textDocument/prepareRename",
+                    };
+                    self.request_symbol(document, offset, method, None, window, cx);
+                }
+            }
             "definition" | "completions" => {
                 if let Some(doc) = self
                     .active_document()
@@ -5241,6 +5399,10 @@ Selected entries will be permanently removed from the archive."
             }
             "command-line" => self.command_line.update(cx, |s, cx| s.focus(window, cx)),
             "escape" => {
+                if !self.has_dialog() && self.signature.dismiss() {
+                    cx.notify();
+                    return;
+                }
                 if !self.has_dialog() && self.dismiss_hover(cx) {
                     return;
                 }
@@ -6003,6 +6165,7 @@ Selected entries will be permanently removed from the archive."
         doc.input.update(cx, |state, _| {
             let lsp = state.lsp_mut();
             lsp.completion_provider = Some(provider.clone());
+            lsp.set_completion_highlighter(Rc::new(gpui_kit::base::input::highlight_characters));
             if code_actions {
                 lsp.code_action_providers.push(provider.clone());
             }
