@@ -15,7 +15,11 @@ struct Label {
 }
 
 impl RenderOnce for Label {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let text = StyledText::new(self.text);
+        if !window.modifiers().alt {
+            return text;
+        }
         let style = HighlightStyle {
             underline: Some(UnderlineStyle {
                 thickness: px(1.),
@@ -23,7 +27,7 @@ impl RenderOnce for Label {
             }),
             ..Default::default()
         };
-        StyledText::new(self.text).with_highlights(
+        text.with_highlights(
             self.underline
                 .get()
                 .map(|(i, c)| (i..i + c.len_utf8(), style)),
