@@ -1,5 +1,5 @@
 //! Directory presentations share selection, commands, watches and icon assets.
-use crate::{app::*, column_scroll::COLUMN_WIDTH, model::*, ui::text};
+use crate::{app::*, column_scroll::COLUMN_WIDTH, icon_theme::IconKind, model::*, ui::text};
 use gpui_kit::{component::scroll::ScrollableElement, prelude::FluentBuilder, *};
 
 fn modified(entry: &Entry) -> String {
@@ -147,6 +147,30 @@ impl DotDir {
                 s.hover(move |s| s.bg(p.selected))
             });
         let name = format!("{}{}", entry.name, if entry.symlink { " ↗" } else { "" });
+        let expanded = entry.parent
+            || (entry.directory
+                && presentation == Presentation::Columns
+                && self
+                    .browser(pane)
+                    .and_then(|browser| browser.columns.get(column + 1))
+                    .is_some_and(|next| next.path == entry.path));
+        let icon_kind = if expanded {
+            IconKind::ExpandedFolder
+        } else if entry.directory {
+            IconKind::Folder
+        } else {
+            IconKind::File
+        };
+        let icon_name = if entry.parent {
+            directory
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        } else {
+            entry.name.as_str().into()
+        };
+        let icon = self.entry_icon(&icon_name, icon_kind, if icons { 56. } else { 16. });
         if icons {
             item = item
                 .flex_col()
@@ -160,7 +184,7 @@ impl DotDir {
                 .rounded(px(5.))
                 .gap(px(5.))
                 .px(px(4.))
-                .child(self.entry_icon_sized(entry, 56.))
+                .child(icon)
                 .child(
                     div()
                         .w_full()
@@ -176,7 +200,7 @@ impl DotDir {
                 .h(px(26.))
                 .px(px(10.))
                 .gap(px(8.))
-                .child(self.entry_icon(entry))
+                .child(icon)
                 .child(
                     text(name)
                         .flex_1()

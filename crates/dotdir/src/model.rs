@@ -394,6 +394,7 @@ pub(crate) const PREVIOUS_LISTING_DURATION: Duration = Duration::from_millis(100
 
 #[derive(Debug, Clone)]
 struct PreviousListing {
+    path: Location,
     entries: Arc<Vec<Entry>>,
     cursor: usize,
     top: usize,
@@ -524,6 +525,7 @@ impl Directory {
                 .cloned();
         }
         Some(PreviousListing {
+            path: self.path.clone(),
             entries: self.entries.clone(),
             cursor: self.cursor,
             top: self.top,
@@ -542,6 +544,7 @@ impl Directory {
         else {
             return (self, None);
         };
+        self.path = previous.path;
         self.entries = previous.entries;
         self.cursor = previous.cursor;
         self.top = previous.top;

@@ -6,14 +6,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IconKind {
+    File,
+    Folder,
+    ExpandedFolder,
+}
+
 #[derive(Default, Deserialize, Clone)]
 #[serde(default, rename_all = "camelCase")]
 struct Associations {
     file: Option<String>,
     folder: Option<String>,
+    folder_expanded: Option<String>,
     file_names: HashMap<String, String>,
     file_extensions: HashMap<String, String>,
     folder_names: HashMap<String, String>,
+    folder_names_expanded: HashMap<String, String>,
     language_ids: HashMap<String, String>,
 }
 impl Associations {
@@ -22,6 +31,7 @@ impl Associations {
             &mut self.file_names,
             &mut self.file_extensions,
             &mut self.folder_names,
+            &mut self.folder_names_expanded,
         ] {
             *map = std::mem::take(map)
                 .into_iter()
@@ -37,19 +47,17 @@ impl Associations {
         if other.folder.is_some() {
             self.folder = other.folder;
         }
+        if other.folder_expanded.is_some() {
+            self.folder_expanded = other.folder_expanded;
+        }
+        self.folder_names_expanded
+            .extend(other.folder_names_expanded);
         self.file_names.extend(other.file_names);
         self.file_extensions.extend(other.file_extensions);
         self.folder_names.extend(other.folder_names);
         self.language_ids.extend(other.language_ids);
     }
-    fn icon(&self, name: &str, directory: bool) -> Option<&str> {
-        if directory {
-            return self
-                .folder_names
-                .get(name)
-                .map(String::as_str)
-                .or(self.folder.as_deref());
-        }
+    fn file_icon(&self, name: &str) -> Option<&str> {
         self.file_names
             .get(name)
             .or_else(|| {
@@ -58,7 +66,6 @@ impl Associations {
             })
             .or_else(|| language_id(name).and_then(|id| self.language_ids.get(id)))
             .map(String::as_str)
-            .or(self.file.as_deref())
     }
 }
 
@@ -150,18 +157,30 @@ impl IconTheme {
         })
     }
     /// Maps were loaded once; lookup does no filesystem work. GPUI caches images.
-    pub fn icon(&self, name: &str, directory: bool, light: bool) -> Option<&Path> {
+    pub(crate) fn icon(&self, name: &str, kind: IconKind, light: bool) -> Option<&Path> {
         let associations = if light { &self.light } else { &self.dark };
         let name = name.to_lowercase();
-        let id = associations.icon(&name, directory)?;
-        self.icons
-            .get(id)
-            .or_else(|| {
-                associations
-                    .icon("", directory)
-                    .and_then(|id| self.icons.get(id))
-            })
-            .map(PathBuf::as_path)
+        let asset = |id: &str| self.icons.get(id).map(PathBuf::as_path);
+        if kind == IconKind::File {
+            return associations
+                .file_icon(&name)
+                .and_then(asset)
+                .or_else(|| associations.file.as_deref().and_then(asset));
+        }
+        let expanded = kind == IconKind::ExpandedFolder;
+        let named_open = expanded
+            .then(|| associations.folder_names_expanded.get(&name))
+            .flatten();
+        let default_open = associations.folder_expanded.as_ref().filter(|_| expanded);
+        [
+            named_open,
+            associations.folder_names.get(&name),
+            default_open,
+            associations.folder.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|id| asset(id))
     }
 }
 
@@ -247,6 +266,9 @@ mod tests {
             "named",
             "light",
             "src",
+            "folder-open",
+            "apps-open",
+            "apps-light-open",
         ] {
             std::fs::write(dir.path().join(format!("icons/{id}.svg")), "<svg/>").unwrap();
             definitions.insert(id, json!({"iconPath":format!("../icons/{id}.svg")}));
@@ -258,17 +280,18 @@ mod tests {
                 "iconDefinitions":definitions, "file":"file", "folder":"folder",
                 "fileNames":{"special.test.rs":"named"},
                 "fileExtensions":{"rs":"rust", "test.rs":"test"},
-                "folderNames":{"src":"src"}, "languageIds":{"typescript":"typescript"},
-                "light":{"fileExtensions":{"rs":"light"}}
+                "folderNames":{"src":"src","apps":"named"}, "folderExpanded":"folder-open",
+                "folderNamesExpanded":{"apps":"apps-open"}, "languageIds":{"typescript":"typescript"},
+                "light":{"fileExtensions":{"rs":"light"}, "folderNamesExpanded":{"APPS":"apps-light-open"}}
             })
             .to_string(),
         )
         .unwrap();
         dir
     }
-    fn icon_name(theme: &IconTheme, name: &str, directory: bool, light: bool) -> String {
+    fn icon_name(theme: &IconTheme, name: &str, kind: IconKind, light: bool) -> String {
         theme
-            .icon(name, directory, light)
+            .icon(name, kind, light)
             .unwrap()
             .file_stem()
             .unwrap()
@@ -279,23 +302,67 @@ mod tests {
     fn resolves_specific_names_before_compound_extensions_and_language_ids() {
         let dir = fixture();
         let theme = IconTheme::load(dir.path()).unwrap();
-        assert_eq!(icon_name(&theme, "SPECIAL.TEST.RS", false, false), "named");
-        assert_eq!(icon_name(&theme, "other.test.rs", false, false), "test");
-        assert_eq!(icon_name(&theme, "main.rs", false, false), "rust");
-        assert_eq!(icon_name(&theme, "index.ts", false, false), "typescript");
-        assert_eq!(icon_name(&theme, "unknown.xyz", false, false), "file");
-        assert_eq!(icon_name(&theme, "SRC", true, false), "src");
-        assert_eq!(icon_name(&theme, "other", true, false), "folder");
+        assert_eq!(
+            icon_name(&theme, "SPECIAL.TEST.RS", IconKind::File, false),
+            "named"
+        );
+        assert_eq!(
+            icon_name(&theme, "other.test.rs", IconKind::File, false),
+            "test"
+        );
+        assert_eq!(icon_name(&theme, "main.rs", IconKind::File, false), "rust");
+        assert_eq!(
+            icon_name(&theme, "index.ts", IconKind::File, false),
+            "typescript"
+        );
+        assert_eq!(
+            icon_name(&theme, "unknown.xyz", IconKind::File, false),
+            "file"
+        );
+        assert_eq!(icon_name(&theme, "SRC", IconKind::Folder, false), "src");
+        assert_eq!(
+            icon_name(&theme, "other", IconKind::Folder, false),
+            "folder"
+        );
     }
     #[test]
     fn light_overrides_keep_more_specific_base_associations() {
         let dir = fixture();
         let theme = IconTheme::load(dir.path()).unwrap();
-        assert_eq!(icon_name(&theme, "main.rs", false, true), "light");
-        assert_eq!(icon_name(&theme, "other.test.rs", false, true), "test");
-        assert_eq!(icon_name(&theme, "special.test.rs", false, true), "named");
-        assert_eq!(icon_name(&theme, "src", true, true), "src");
+        assert_eq!(icon_name(&theme, "main.rs", IconKind::File, true), "light");
+        assert_eq!(
+            icon_name(&theme, "other.test.rs", IconKind::File, true),
+            "test"
+        );
+        assert_eq!(
+            icon_name(&theme, "special.test.rs", IconKind::File, true),
+            "named"
+        );
+        assert_eq!(icon_name(&theme, "src", IconKind::Folder, true), "src");
     }
+    #[test]
+    fn expanded_folders_resolve_by_name_and_color_mode() {
+        let dir = fixture();
+        let theme = IconTheme::load(dir.path()).unwrap();
+        assert_eq!(icon_name(&theme, "apps", IconKind::Folder, true), "named");
+        assert_eq!(
+            icon_name(&theme, "Apps", IconKind::ExpandedFolder, false),
+            "apps-open"
+        );
+        assert_eq!(
+            icon_name(&theme, "apps", IconKind::ExpandedFolder, true),
+            "apps-light-open"
+        );
+        assert_eq!(
+            icon_name(&theme, "src", IconKind::ExpandedFolder, true),
+            "src"
+        );
+        assert_eq!(
+            icon_name(&theme, "other", IconKind::ExpandedFolder, true),
+            "folder-open"
+        );
+    }
+
     #[test]
     fn rejects_assets_outside_the_package() {
         let dir = fixture();

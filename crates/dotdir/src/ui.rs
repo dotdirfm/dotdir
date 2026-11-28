@@ -2,6 +2,7 @@ use crate::{
     app::*,
     archive::Location,
     commands::{COMMANDS, function_key_command},
+    icon_theme::IconKind,
     media::VIEWER_TITLE,
     model::*,
     operations::OperationKind,
@@ -53,7 +54,7 @@ struct TabDragPreview {
 #[derive(Clone)]
 enum TabIcon {
     Themed(ImageSource),
-    File { directory: bool },
+    File(IconKind),
     Glyph(IconName),
 }
 
@@ -61,14 +62,7 @@ impl TabIcon {
     fn render(self, palette: Palette) -> AnyElement {
         match self {
             Self::Themed(source) => icon_image(source, 16.),
-            Self::File { directory } => {
-                let color = if directory {
-                    palette.folder
-                } else {
-                    palette.muted
-                };
-                file_icon(directory, color)
-            }
+            Self::File(kind) => file_icon(kind, palette, 16.),
             Self::Glyph(name) => icon(name, palette.muted).flex_shrink_0().into_any_element(),
         }
     }
@@ -199,35 +193,42 @@ fn icon_image(source: ImageSource, size: f32) -> AnyElement {
         .object_fit(ObjectFit::Contain)
         .into_any_element()
 }
-fn file_icon(directory: bool, color: Hsla) -> AnyElement {
-    if directory {
+fn file_icon(kind: IconKind, palette: Palette, size: f32) -> AnyElement {
+    if kind == IconKind::Folder {
+        let radius = px(if size > 16. { 4. } else { 1. });
         div()
             .relative()
-            .size(px(16.))
+            .size(px(size))
             .flex_shrink_0()
             .child(
                 div()
                     .absolute()
                     .left_0()
-                    .top(px(3.))
-                    .w(px(7.))
-                    .h(px(4.))
-                    .rounded(px(1.))
-                    .bg(color),
+                    .top(px(size * 0.18))
+                    .w(px(size * 0.44))
+                    .h(px(size * 0.28))
+                    .rounded(radius)
+                    .bg(palette.folder),
             )
             .child(
                 div()
                     .absolute()
                     .left_0()
-                    .top(px(5.))
-                    .w(px(16.))
-                    .h(px(10.))
-                    .rounded(px(1.))
-                    .bg(color),
+                    .top(px(size * 0.3))
+                    .w(px(size))
+                    .h(px(size * 0.62))
+                    .rounded(radius)
+                    .bg(palette.folder),
             )
             .into_any_element()
     } else {
-        icon(IconName::File, color)
+        let (glyph, color) = if kind == IconKind::ExpandedFolder {
+            (IconName::FolderOpen, palette.folder)
+        } else {
+            (IconName::File, palette.muted)
+        };
+        icon(glyph, color)
+            .size(px(size))
             .flex_shrink_0()
             .into_any_element()
     }
@@ -270,14 +271,11 @@ impl DotDir {
                     )),
             )
     }
-    pub(crate) fn entry_icon(&self, entry: &Entry) -> AnyElement {
-        self.entry_icon_sized(entry, 16.)
-    }
-    fn themed_file_icon(&self, name: &str, directory: bool, size: f32) -> Option<ImageSource> {
+    fn themed_file_icon(&self, name: &str, kind: IconKind, size: f32) -> Option<ImageSource> {
         let path = self
             .icon_theme
             .as_ref()?
-            .icon(name, directory, !self.palette.mode.is_dark())?;
+            .icon(name, kind, !self.palette.mode.is_dark())?;
         Some(
             if path
                 .extension()
@@ -289,61 +287,18 @@ impl DotDir {
             },
         )
     }
-    fn file_tab_label(&self, name: &OsStr, directory: bool) -> (String, TabIcon) {
+    fn file_tab_label(&self, name: &OsStr, kind: IconKind) -> (String, TabIcon) {
         let label = name.to_string_lossy().into_owned();
         let icon = self
-            .themed_file_icon(&label, directory, 16.)
+            .themed_file_icon(&label, kind, 16.)
             .map(TabIcon::Themed)
-            .unwrap_or(TabIcon::File { directory });
+            .unwrap_or(TabIcon::File(kind));
         (label, icon)
     }
-    pub(crate) fn entry_icon_sized(&self, entry: &Entry, size: f32) -> AnyElement {
-        if !entry.parent
-            && let Some(source) = self.themed_file_icon(&entry.name, entry.directory, size)
-        {
-            return icon_image(source, size);
-        }
-        if size > 16. {
-            if entry.directory {
-                return div()
-                    .relative()
-                    .size(px(size))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top(px(size * 0.18))
-                            .w(px(size * 0.44))
-                            .h(px(size * 0.28))
-                            .rounded(px(4.))
-                            .bg(self.palette.folder),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top(px(size * 0.3))
-                            .w(px(size))
-                            .h(px(size * 0.62))
-                            .rounded(px(5.))
-                            .bg(self.palette.folder),
-                    )
-                    .into_any_element();
-            }
-            return Icon::new(IconName::File)
-                .size(px(size))
-                .text_color(self.palette.muted)
-                .into_any_element();
-        }
-        file_icon(
-            entry.directory,
-            if entry.directory {
-                self.palette.folder
-            } else {
-                self.palette.muted
-            },
-        )
+    pub(crate) fn entry_icon(&self, name: &str, kind: IconKind, size: f32) -> AnyElement {
+        self.themed_file_icon(name, kind, size)
+            .map(|source| icon_image(source, size))
+            .unwrap_or_else(|| file_icon(kind, self.palette, size))
     }
     pub(crate) fn button(
         &self,
@@ -556,16 +511,23 @@ impl DotDir {
                     let path = &browser.current().path;
                     let archive_root = matches!(path, Location::Archive { member, .. } if member.as_os_str().is_empty());
                     let label = path.label();
-                    self.file_tab_label(OsStr::new(&label), !archive_root)
+                    self.file_tab_label(
+                        OsStr::new(&label),
+                        if archive_root {
+                            IconKind::File
+                        } else {
+                            IconKind::ExpandedFolder
+                        },
+                    )
                 }
                 TabContent::Document(id) => {
                     let doc = &self.documents[id];
-                    self.file_tab_label(doc.path.file_name().unwrap_or_default(), false)
+                    self.file_tab_label(doc.path.file_name().unwrap_or_default(), IconKind::File)
                 }
                 TabContent::Hex { path, .. }
                 | TabContent::Image { path, .. }
                 | TabContent::Media { path, .. } => {
-                    self.file_tab_label(path.file_name().unwrap_or_default(), false)
+                    self.file_tab_label(path.file_name().unwrap_or_default(), IconKind::File)
                 }
                 TabContent::Panel { title, .. } => {
                     (title.clone(), TabIcon::Glyph(IconName::LayoutDashboard))
@@ -577,7 +539,7 @@ impl DotDir {
                 TabContent::Pending { path, .. } => path
                     .as_ref()
                     .and_then(Location::file_name)
-                    .map(|name| self.file_tab_label(name, false))
+                    .map(|name| self.file_tab_label(name, IconKind::File))
                     .unwrap_or_else(|| ("Preview".into(), TabIcon::Glyph(IconName::Eye))),
             };
             tabs = tabs.child(
