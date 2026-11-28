@@ -16,7 +16,8 @@ use gpui_kit::{
         button::Button,
         checkbox::Checkbox,
         input::{Editor, Input, Redo, Undo},
-        menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+        menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
+        popover::Popover,
         progress::Progress,
         resizable::resize_handle,
     },
@@ -24,6 +25,7 @@ use gpui_kit::{
     *,
 };
 use serde_json::json;
+use std::rc::Rc;
 use std::{ffi::OsStr, time::Duration};
 
 const TAB_BORDER_WIDTH: Pixels = px(1.);
@@ -373,6 +375,8 @@ impl DotDir {
     ) -> Stateful<Div> {
         let p = self.palette;
         let label = label.into();
+        let f: crate::mnemonics::Activate = Rc::new(f);
+        let caption = self.mnemonics.label(label.clone(), f.clone());
         div()
             .id(id)
             .role(Role::Button)
@@ -393,7 +397,7 @@ impl DotDir {
                     p.selected
                 })
             })
-            .child(label)
+            .child(caption)
             .on_click(cx.listener(move |this, _, window, cx| {
                 f(this, window, cx);
                 if !this.shutting_down {
@@ -1368,45 +1372,97 @@ impl DotDir {
             .find_map(|(name, value)| (*value == selected).then_some(*name))
             .unwrap_or(choices[0].0);
         let view = cx.weak_entity();
+        let trigger_label = self.mnemonics.label(
+            label.into(),
+            Rc::new(move |this, _, cx| {
+                this.transfer_dropdown_open = Some(id);
+                cx.notify();
+            }),
+        );
+        let popup_view = view.clone();
+        let popup = Popover::new(id)
+            .appearance(false)
+            .open(self.transfer_dropdown_open == Some(id))
+            .trigger(
+                Button::new(id)
+                    .accessibility_label(format!("{label}, {title}"))
+                    .label(title)
+                    .icon(IconName::ChevronDown),
+            )
+            .on_open_change(move |open, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if *open {
+                        this.transfer_dropdown_open = Some(id);
+                    } else if this.transfer_dropdown_open == Some(id) {
+                        this.transfer_dropdown_open = None;
+                    }
+                    cx.notify();
+                });
+            })
+            .content(move |_, window, cx| {
+                let slot = window.use_keyed_state(id, cx, |window, cx| {
+                    let menu = PopupMenu::build(window, cx, |mut menu, _, _| {
+                        for &(name, value) in &choices {
+                            let view = popup_view.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(name)
+                                    .checked(value == selected)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            set(this, value);
+                                            cx.notify();
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    });
+                    let view = popup_view.clone();
+                    window
+                        .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                if this.transfer_dropdown_open == Some(id) {
+                                    this.transfer_dropdown_open = None;
+                                    this.focus_modal(window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    let focus = menu.focus_handle(cx);
+                    window.defer(cx, move |window, cx| focus.focus(window, cx));
+                    menu
+                });
+                slot.read(cx).clone()
+            });
         div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(12.))
-            .child(label)
-            .child(
-                Button::new(id)
-                    .accessibility_label(format!("{label}, {title}"))
-                    .label(title)
-                    .icon(IconName::ChevronDown)
-                    .dropdown_menu({
-                        let view = view.clone();
-                        move |mut menu, _, _| {
-                            for &(label, value) in &choices {
-                                let view = view.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(label)
-                                        .checked(value == selected)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = view.update(cx, |this, cx| {
-                                                set(this, value);
-                                                cx.notify();
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
-                        }
-                    })
-                    .on_open_change(move |open, _, cx| {
-                        let _ = view.update(cx, |this, _| {
-                            if *open {
-                                this.transfer_dropdown_open = Some(id);
-                            } else if this.transfer_dropdown_open == Some(id) {
-                                this.transfer_dropdown_open = None;
-                            }
-                        });
-                    }),
+            .child(trigger_label)
+            .child(popup)
+    }
+
+    fn dialog_checkbox(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        checked: bool,
+        change: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Checkbox {
+        let change = Rc::new(change);
+        let shortcut = change.clone();
+        Checkbox::new(id)
+            .accessibility_label(label)
+            .child(self.mnemonics.label(
+                label.into(),
+                Rc::new(move |this, window, cx| shortcut(this, !checked, window, cx)),
+            ))
+            .checked(checked)
+            .on_change(
+                cx.listener(move |this, value: &bool, window, cx| change(this, *value, window, cx)),
             )
     }
 
@@ -1433,6 +1489,20 @@ impl DotDir {
         let local_copy = matches!(kind, OperationKind::Copy)
             && virtual_target.is_none()
             && sources.iter().all(|source| source.local().is_some());
+        for label in [
+            "Symbolic links",
+            "Multiple destinations",
+            "Also ask about read-only files",
+            "Copy permissions",
+            "Copy extended attributes",
+            "Disable write cache",
+            "Produce sparse files",
+            "Use copy-on-write if possible",
+            "Use file filter",
+            "File filter",
+        ] {
+            self.mnemonics.reserve(label);
+        }
         let options = &self.copy_options;
         let choices = [
             ("Ask", ConflictPolicy::Ask),
@@ -1448,7 +1518,7 @@ impl DotDir {
         .collect();
         let mut form = div().flex().flex_col().gap(px(10.))
             .child(div().flex().flex_col().gap(px(4.))
-                .child(text("Destination").text_color(p.muted))
+                .child(self.input_label("Destination", &self.dialog_input).text_color(p.muted))
                 .child(div().flex().items_center().gap(px(8.))
                     .child(div().flex_1().min_w_0().child(
                         Input::new(&self.dialog_input).aria_label("Destination")
@@ -1497,44 +1567,48 @@ impl DotDir {
                         .flex_col()
                         .flex_1()
                         .gap(px(7.))
-                        .child(
-                            Checkbox::new("copy-multiple")
-                                .label("Multiple destinations")
-                                .checked(self.copy_multiple)
-                                .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                                    this.set_copy_multiple(*checked, window, cx);
-                                })),
-                        )
-                        .child(
-                            Checkbox::new("copy-read-only")
-                                .label("Also ask about read-only files")
-                                .checked(options.ask_read_only)
-                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.copy_options.ask_read_only = *checked;
-                                    cx.notify();
-                                })),
-                        )
+                        .child(self.dialog_checkbox(
+                            "copy-multiple",
+                            "Multiple destinations",
+                            self.copy_multiple,
+                            |this, checked, window, cx| {
+                                this.set_copy_multiple(checked, window, cx);
+                            },
+                            cx,
+                        ))
+                        .child(self.dialog_checkbox(
+                            "copy-read-only",
+                            "Also ask about read-only files",
+                            options.ask_read_only,
+                            |this, checked, _, cx| {
+                                this.copy_options.ask_read_only = checked;
+                                cx.notify();
+                            },
+                            cx,
+                        ))
                         .when(cfg!(unix), |s| {
-                            s.child(
-                                Checkbox::new("copy-permissions")
-                                    .label("Copy permissions")
-                                    .checked(options.copy_permissions)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.copy_options.copy_permissions = *checked;
-                                        cx.notify();
-                                    })),
-                            )
+                            s.child(self.dialog_checkbox(
+                                "copy-permissions",
+                                "Copy permissions",
+                                options.copy_permissions,
+                                |this, checked, _, cx| {
+                                    this.copy_options.copy_permissions = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
                         })
                         .when(cfg!(unix), |s| {
-                            s.child(
-                                Checkbox::new("copy-xattrs")
-                                    .label("Copy extended attributes")
-                                    .checked(options.copy_xattrs)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.copy_options.copy_xattrs = *checked;
-                                        cx.notify();
-                                    })),
-                            )
+                            s.child(self.dialog_checkbox(
+                                "copy-xattrs",
+                                "Copy extended attributes",
+                                options.copy_xattrs,
+                                |this, checked, _, cx| {
+                                    this.copy_options.copy_xattrs = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
                         }),
                 )
                 .child(
@@ -1544,51 +1618,56 @@ impl DotDir {
                         .flex_1()
                         .gap(px(7.))
                         .when(cfg!(target_os = "macos"), |s| {
-                            s.child(
-                                Checkbox::new("copy-write-cache")
-                                    .label("Disable write cache")
-                                    .checked(options.disable_write_cache)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.copy_options.disable_write_cache = *checked;
-                                        cx.notify();
-                                    })),
-                            )
+                            s.child(self.dialog_checkbox(
+                                "copy-write-cache",
+                                "Disable write cache",
+                                options.disable_write_cache,
+                                |this, checked, _, cx| {
+                                    this.copy_options.disable_write_cache = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
                         })
                         .when(cfg!(unix), |s| {
-                            s.child(
-                                Checkbox::new("copy-sparse")
-                                    .label("Produce sparse files")
-                                    .checked(options.sparse_files)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.copy_options.sparse_files = *checked;
-                                        cx.notify();
-                                    })),
-                            )
+                            s.child(self.dialog_checkbox(
+                                "copy-sparse",
+                                "Produce sparse files",
+                                options.sparse_files,
+                                |this, checked, _, cx| {
+                                    this.copy_options.sparse_files = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
                         })
                         .when(cfg!(any(target_os = "macos", target_os = "linux")), |s| {
-                            s.child(
-                                Checkbox::new("copy-cow")
-                                    .label("Use copy-on-write if possible")
-                                    .checked(options.use_cow)
-                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.copy_options.use_cow = *checked;
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(
-                            Checkbox::new("copy-filter-enabled")
-                                .label("Use file filter")
-                                .checked(self.copy_use_filter)
-                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.copy_use_filter = *checked;
+                            s.child(self.dialog_checkbox(
+                                "copy-cow",
+                                "Use copy-on-write if possible",
+                                options.use_cow,
+                                |this, checked, _, cx| {
+                                    this.copy_options.use_cow = checked;
                                     cx.notify();
-                                })),
-                        ),
+                                },
+                                cx,
+                            ))
+                        })
+                        .child(self.dialog_checkbox(
+                            "copy-filter-enabled",
+                            "Use file filter",
+                            self.copy_use_filter,
+                            |this, checked, _, cx| {
+                                this.copy_use_filter = checked;
+                                cx.notify();
+                            },
+                            cx,
+                        )),
                 ),
         )
         .when(self.copy_use_filter, |s| {
-            s.child(Input::new(&self.copy_filter).aria_label("File filter"))
+            s.child(self.input_label("File filter", &self.copy_filter))
+                .child(Input::new(&self.copy_filter).aria_label("File filter"))
         })
     }
 
@@ -1641,6 +1720,20 @@ impl DotDir {
                 "Find Files".into(),
                 self.cwd(self.active).display().to_string(),
             ),
+            Modal::ExternalChange {
+                id,
+                target,
+                observed,
+            } => {
+                let question = if observed.is_none() {
+                    "The file was removed by an external program. Recreate it?"
+                } else if self.documents.get(id).is_some_and(|d| &d.path != target) {
+                    "The destination already exists. Replace it?"
+                } else {
+                    "The file was changed by an external program. Save?"
+                };
+                ("Editor".into(), format!("{question}\n{}", target.display()))
+            }
             Modal::Conflict {
                 source,
                 destination,
@@ -1705,6 +1798,7 @@ impl DotDir {
                         content.child(text("Incorrect password. Try again.").text_color(p.error));
                 }
                 content = content
+                    .child(self.input_label("Archive password", input))
                     .child(Input::new(input).aria_label("Archive password"))
                     .child(
                         div()
@@ -1733,6 +1827,19 @@ impl DotDir {
                 use crate::app::ArchiveOption;
                 use dotdir_archive_api::OptionKind;
 
+                for format in crate::archive_extensions::BUNDLED.creators() {
+                    let schema = format.creation().unwrap();
+                    for field in schema.fields {
+                        match &field.kind {
+                            OptionKind::Choice(choices) => {
+                                for choice in *choices {
+                                    self.mnemonics.reserve(choice.label);
+                                }
+                            }
+                            _ => self.mnemonics.reserve(field.label),
+                        }
+                    }
+                }
                 let mut formats = div().flex().flex_wrap().gap(px(6.));
                 for format in crate::archive_extensions::BUNDLED.creators() {
                     let selected = dialog.format.info().id == format.info().id;
@@ -1749,14 +1856,14 @@ impl DotDir {
                 content = content
                     .child(text("Format"))
                     .child(formats)
-                    .child(text("Output file"))
+                    .child(self.input_label("Output file", &self.dialog_input))
                     .child(Input::new(&self.dialog_input).aria_label("Output file"));
                 let schema = dialog.format.creation().unwrap();
                 for (index, (field, value)) in schema.fields.iter().zip(&dialog.options).enumerate()
                 {
-                    content = content.child(text(field.label));
                     match (value, &field.kind) {
                         (ArchiveOption::Choice(selected), OptionKind::Choice(choices)) => {
+                            content = content.child(text(field.label));
                             let mut buttons = div().flex().flex_wrap().gap(px(6.));
                             for choice in *choices {
                                 let value = choice.value;
@@ -1777,7 +1884,9 @@ impl DotDir {
                             content = content.child(buttons);
                         }
                         (ArchiveOption::Text(input), _) => {
-                            content = content.child(Input::new(input).aria_label(field.label));
+                            content = content
+                                .child(self.input_label(field.label, input))
+                                .child(Input::new(input).aria_label(field.label));
                         }
                         _ => {}
                     }
@@ -1806,7 +1915,9 @@ impl DotDir {
                 );
             }
             Modal::Palette => {
-                content = content.child(Input::new(&self.dialog_input));
+                content = content
+                    .child(self.input_label("Search", &self.dialog_input))
+                    .child(Input::new(&self.dialog_input));
                 let commands = self.filtered_commands(cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
                 let start = self.palette_cursor.saturating_sub(10);
@@ -1853,7 +1964,9 @@ impl DotDir {
                 content = content.child(list);
             }
             Modal::QuickPick { request, .. } => {
-                content = content.child(Input::new(&self.dialog_input));
+                content = content
+                    .child(self.input_label("Search", &self.dialog_input))
+                    .child(Input::new(&self.dialog_input));
                 let indices = request.matches(&self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));
                 let start = self.palette_cursor.saturating_sub(7);
@@ -1927,17 +2040,21 @@ impl DotDir {
                         virtual_destination.as_ref(),
                         cx,
                     ));
-                } else if !matches!(
-                    kind,
-                    PromptKind::Trash(_)
-                        | PromptKind::DeleteArchive(_)
-                        | PromptKind::DeleteRemote(_)
-                        | PromptKind::CloseTab { .. }
-                        | PromptKind::CloseOtherTabs { .. }
-                        | PromptKind::QuitApplication
-                        | PromptKind::Quit
-                ) {
-                    content = content.child(Input::new(&self.dialog_input));
+                } else {
+                    let label = match kind {
+                        PromptKind::SaveAs(_) | PromptKind::NewFile(_) => Some("Filename"),
+                        PromptKind::IconTheme | PromptKind::ColorTheme => Some("Theme path"),
+                        PromptKind::Location => Some("Location"),
+                        PromptKind::Mkdir(_) => Some("Folder name"),
+                        PromptKind::Rename(_) => Some("New name"),
+                        PromptKind::ArchiveCache => Some("Minutes"),
+                        _ => None,
+                    };
+                    if let Some(label) = label {
+                        content = content
+                            .child(self.input_label(label, &self.dialog_input))
+                            .child(Input::new(&self.dialog_input).aria_label(label));
+                    }
                 }
                 let confirm = match kind {
                     PromptKind::Trash(_) => "Move to Trash",
@@ -2077,6 +2194,7 @@ impl DotDir {
                 content = content.child(self.render_marketplace(window, cx));
             }
             Modal::Extensions => {
+                self.mnemonics.reserve("Install from VSIX…");
                 let install_vsix = match self.market.installing.as_ref() {
                     None => self
                         .button(
@@ -2348,7 +2466,9 @@ impl DotDir {
             }
             Modal::Search => {
                 content = content
+                    .child(self.input_label("Filename pattern", &self.dialog_input))
                     .child(Input::new(&self.dialog_input))
+                    .child(self.input_label("Containing text", &self.search_content))
                     .child(Input::new(&self.search_content));
                 content = content.child(
                     div()
@@ -2407,6 +2527,23 @@ impl DotDir {
                     }
                     content = content.child(list);
                 }
+            }
+            Modal::ExternalChange { .. } => {
+                let mut buttons = div().flex().justify_end().gap(px(8.));
+                for (i, label) in ["Yes", "Save as…", "Cancel"].into_iter().enumerate() {
+                    buttons = buttons.child(
+                        self.button(
+                            ("external-change", i),
+                            label,
+                            move |this, window, cx| this.resolve_external_change(i, window, cx),
+                            cx,
+                        )
+                        .when(i == self.palette_cursor, |button| {
+                            button.border_color(p.accent)
+                        }),
+                    );
+                }
+                content = content.child(buttons);
             }
             Modal::Conflict { .. } => {
                 let mut buttons = div().flex().flex_wrap().gap(px(8.));
@@ -2589,6 +2726,20 @@ impl Render for DotDir {
                 }),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.has_dialog()
+                    && let Some(action) = this.mnemonics.action(&event.keystroke)
+                {
+                    if !event.is_held {
+                        this.transfer_dropdown_open = None;
+                        action(this, window, cx);
+                        if !this.shutting_down {
+                            window.refresh();
+                        }
+                    }
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 if this.overlay_visible() {
                     let key = event.keystroke.key.as_str();
                     if !event.is_held
@@ -2634,14 +2785,21 @@ impl Render for DotDir {
                         this.dismiss(window, cx);
                         cx.stop_propagation();
                         window.prevent_default();
-                    } else if matches!(this.modal, Some(Modal::Conflict { .. }))
-                        && matches!(key, "left" | "right" | "tab")
+                    } else if matches!(
+                        this.modal,
+                        Some(Modal::Conflict { .. } | Modal::ExternalChange { .. })
+                    ) && matches!(key, "left" | "right" | "tab")
                     {
+                        let count = if matches!(this.modal, Some(Modal::ExternalChange { .. })) {
+                            3
+                        } else {
+                            5
+                        };
                         this.palette_cursor =
                             if key == "left" || (key == "tab" && event.keystroke.modifiers.shift) {
-                                (this.palette_cursor + 4) % 5
+                                (this.palette_cursor + count - 1) % count
                             } else {
-                                (this.palette_cursor + 1) % 5
+                                (this.palette_cursor + 1) % count
                             };
                         cx.notify();
                         window.refresh();
@@ -2960,6 +3118,8 @@ impl Render for DotDir {
             );
         }
         root = root.child(keybar);
+        self.mnemonics
+            .begin(self.has_dialog(), cx.keyboard_layout().id());
         if self.overlay_visible() {
             root = root.child(self.render_overlay(cx));
         } else if self.modal.is_some() {
@@ -2967,6 +3127,7 @@ impl Render for DotDir {
         } else {
             root = root.children(self.render_hover(window, cx));
         }
+        self.mnemonics.finish();
         root = root.children(self.render_presentation_keystroke(window));
         root
     }

@@ -3,9 +3,9 @@ use crate::{
     archive_ops::{self, TransferContext},
     filesystems::Filesystems,
     remote_transfer,
-    text_file::ContentHash,
+    text_file::{ContentHash, ExternalChange},
 };
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, bail};
 use dotdir_archive_api::{ArchiveFormat, CreationOptions};
 use dotdir_core::{
     copy::{self, CancelToken, ConflictResolution, CopyEvent, CopyOptions},
@@ -456,8 +456,12 @@ impl Drop for Operation {
 pub(crate) static LOCAL_SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Check the disk version under the lock shared by all windows and hex editors.
-pub fn save_document(path: &Path, expected: ContentHash, text: &str) -> anyhow::Result<()> {
-    const CONFLICT: &str = "The file changed on disk. Your edits are still open.";
+pub fn save_document(
+    path: &Path,
+    expected: impl Into<Option<ContentHash>>,
+    text: &str,
+) -> anyhow::Result<()> {
+    let expected = expected.into();
     let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
     let mut options = OpenOptions::new();
     options.read(true).write(true);
@@ -466,18 +470,30 @@ pub fn save_document(path: &Path, expected: ContentHash, text: &str) -> anyhow::
         use std::os::windows::fs::OpenOptionsExt;
         options.share_mode(1); // FILE_SHARE_READ
     }
-    let mut file = options.open(path).with_context(|| {
-        format!(
-            "Could not open {} for saving. Your edits are still open.",
-            path.display()
-        )
-    })?;
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if expected.is_some() {
+                return Err(ExternalChange(None).into());
+            }
+            let mut staged = tempfile::NamedTempFile::new_in(
+                path.parent().context("Missing destination directory")?,
+            )?;
+            staged.write_all(text.as_bytes())?;
+            staged.persist_noclobber(path)?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     #[cfg(unix)]
     file.try_lock()
         .map_err(|error| anyhow::anyhow!("Could not lock the file for saving: {error}"))?;
     let stamp = SourceStamp::from_file(&file)?;
-    ensure!(expected.matches_file(&mut file)?, "{CONFLICT}");
-    stamp.check(path).context(CONFLICT)?;
+    let current = ContentHash::from_file(&mut file)?;
+    stamp.check(path)?;
+    if Some(current) != expected {
+        return Err(ExternalChange(Some(current)).into());
+    }
     file.rewind()?;
     file.write_all(text.as_bytes())?;
     file.set_len(text.len() as u64)?;
@@ -530,8 +546,19 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a");
         std::fs::write(&p, "external").unwrap();
-        assert!(save_document(&p, ContentHash::new(b"externam"), "mine").is_err());
-        assert_eq!(std::fs::read_to_string(p).unwrap(), "external");
+        let conflict = save_document(&p, ContentHash::new(b"original"), "mine")
+            .unwrap_err()
+            .downcast::<ExternalChange>()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "external");
+        std::fs::write(&p, "changed again").unwrap();
+        let second = save_document(&p, conflict.0, "mine")
+            .unwrap_err()
+            .downcast::<ExternalChange>()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "changed again");
+        save_document(&p, second.0, "mine").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
     #[test]
     fn transfer_conflict_is_resolved_on_worker_and_settles() {

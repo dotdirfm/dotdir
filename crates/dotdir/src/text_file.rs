@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContentHash {
     len: u64,
     digest: [u8; 32],
@@ -35,14 +35,13 @@ impl ContentHash {
         }
     }
 
-    pub fn matches_file(self, file: &mut File) -> Result<bool> {
-        if file.metadata()?.len() != self.len {
-            return Ok(false);
-        }
+    pub fn from_file(file: &mut File) -> Result<Self> {
         let mut hash = Sha256::new();
-        let len = io::copy(&mut file.take(self.len + 1), &mut hash)?;
-        let digest: [u8; 32] = hash.finalize().into();
-        Ok(len == self.len && digest == self.digest)
+        let len = io::copy(file, &mut hash)?;
+        Ok(Self {
+            len,
+            digest: hash.finalize().into(),
+        })
     }
 
     pub fn matches_chunks(
@@ -60,6 +59,16 @@ impl ContentHash {
             && Self::new(&bytes[..len]) == self
     }
 }
+
+#[derive(Debug)]
+pub(crate) struct ExternalChange(pub Option<ContentHash>);
+
+impl std::fmt::Display for ExternalChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The file changed on disk. Your edits are still open.")
+    }
+}
+impl std::error::Error for ExternalChange {}
 
 pub(crate) struct TextUpdate {
     pub text: String,

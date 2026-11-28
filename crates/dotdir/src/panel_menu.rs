@@ -414,7 +414,12 @@ impl DotDir {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.jump_input).h(px(26.))),
+                            .child(self.input_label("Jump to", &self.jump_input))
+                            .child(
+                                Input::new(&self.jump_input)
+                                    .aria_label("Jump to")
+                                    .h(px(26.)),
+                            ),
                     )
                     .child(
                         self.button(
@@ -488,6 +493,17 @@ impl DotDir {
                     &item.action,
                     Some(Action::Location(_) | Action::Bookmark(_))
                 );
+                let caption = if enabled {
+                    self.mnemonics.label(
+                        item.label.clone(),
+                        std::rc::Rc::new(move |this, window, cx| {
+                            this.select_panel_menu_item(index, false, window, cx);
+                        }),
+                    )
+                } else {
+                    self.mnemonics.reserve(item.label.clone());
+                    item.label.clone().into_any_element()
+                };
                 let mut row = div()
                     .id(("panel-menu-item", index))
                     .role(Role::MenuItem)
@@ -505,7 +521,7 @@ impl DotDir {
                         row.bg(p.selected).aria_active_descendant()
                     })
                     .text_color(if enabled { p.fg } else { p.muted })
-                    .child(text(item.label).flex_1().min_w_0())
+                    .child(div().child(caption).flex_1().min_w_0())
                     .when(opens_submenu, |row| {
                         row.child(icon(IconName::ChevronRight, p.muted))
                     });

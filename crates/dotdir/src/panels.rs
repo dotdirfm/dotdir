@@ -36,6 +36,9 @@ impl DotDir {
         let selected = self.settings.presentation(pane);
         let mut selector = div().flex().items_center().gap(px(3.));
         for (index, mode) in Presentation::ALL.into_iter().enumerate() {
+            let activate: crate::mnemonics::Activate = std::rc::Rc::new(move |this, window, cx| {
+                this.set_presentation(pane, mode, window, cx)
+            });
             selector = selector.child(
                 div()
                     .id(("view-mode", pane * 10 + index))
@@ -57,10 +60,8 @@ impl DotDir {
                         Some(fg) => s.bg(p.selected).text_color(fg),
                         None => s.bg(p.selected),
                     })
-                    .child(mode.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_presentation(pane, mode, window, cx)
-                    })),
+                    .child(self.mnemonics.label(mode.label().into(), activate.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx))),
             );
         }
         selector

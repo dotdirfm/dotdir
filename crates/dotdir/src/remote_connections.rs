@@ -361,6 +361,31 @@ impl DotDir {
         };
 
         let p = self.palette;
+        for label in [
+            "Connection name",
+            "Server URL (ftps:// or ftp://)",
+            "Server URL (https://)",
+            "Server URL (smb://)",
+            "S3 endpoint (optional for AWS)",
+            "Share",
+            "Bucket",
+            "Region",
+            "AWS profile (optional)",
+            "Root folder (optional)",
+            "Access key ID",
+            "Username",
+            "New credential (optional)",
+            "Secret access key",
+            "Password",
+            "Remove Connection",
+            "Back",
+            "Save and Connect",
+        ] {
+            self.mnemonics.reserve(label);
+        }
+        for protocol in Protocol::ALL {
+            self.mnemonics.reserve(protocol.label());
+        }
         let protocol = form.protocol;
         let mut view = form_layout();
         if form.original.is_none() {
@@ -392,7 +417,14 @@ impl DotDir {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(text(label).text_color(p.muted))
+                .child(
+                    if busy {
+                        text(label)
+                    } else {
+                        self.input_label(label, state)
+                    }
+                    .text_color(p.muted),
+                )
                 .child(Input::new(state).aria_label(label).disabled(busy))
         };
         if let Some(old) = &form.original {

@@ -395,10 +395,10 @@ impl Location {
             text.len() as u64 <= PREVIEW_LIMIT,
             "Archive text entries are limited to 16 MiB"
         );
-        ensure!(
-            crate::text_file::ContentHash::new(&self.read_preview(filesystems)?) == expected,
-            "Archive entry changed on disk. Your edits are still open."
-        );
+        let current = crate::text_file::ContentHash::new(&self.read_preview(filesystems)?);
+        if current != expected {
+            return Err(crate::text_file::ExternalChange(Some(current)).into());
+        }
 
         let input = input_bytes(member.clone(), text.as_bytes());
         archive.rewrite(

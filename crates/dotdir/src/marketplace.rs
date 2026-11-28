@@ -621,6 +621,21 @@ impl DotDir {
 impl DotDir {
     pub(crate) fn render_marketplace(&self, window: &Window, cx: &Context<Self>) -> Div {
         let p = self.palette;
+        for label in [
+            "Retry",
+            "Previous",
+            "Next",
+            "Open in Open VSX ↗",
+            "Use Color Theme…",
+            "Use File Icons",
+            "Retry details",
+            "Update",
+            "Install",
+            "Enable",
+            "Disable",
+        ] {
+            self.mnemonics.reserve(label);
+        }
         let entries = self.market_entries(cx);
         let is_empty = entries.is_empty();
         let selected = self.market.selected.as_ref().map(Entry::id);
@@ -730,7 +745,8 @@ impl DotDir {
                     .gap(px(8.))
                     .p(px(10.))
                     .flex_shrink_0()
-                    .child(Input::new(&self.dialog_input))
+                    .child(self.input_label("Search extensions", &self.dialog_input))
+                    .child(Input::new(&self.dialog_input).aria_label("Search extensions"))
                     .child(div().flex().gap(px(6.)).text_size(px(12.)).children(
                         [("Browse", false), ("Installed", true)].map(|(label, installed)| {
                             self.button(

@@ -26,7 +26,7 @@ use crate::{
     selection_inspector::{self, SelectionSnapshot},
     syntax::language_for,
     terminal::Terminal,
-    text_file::{self, ContentHash, DiskRevision, TextUpdate},
+    text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     theme::Palette,
     vscode,
     vscode_theme::{ImportedTheme, ThemeSource},
@@ -107,6 +107,7 @@ pub(crate) enum Message {
     },
     Saved {
         id: u64,
+        target: Location,
         version: u64,
         hash: ContentHash,
         result: anyhow::Result<Option<RemoteDocument>>,
@@ -229,6 +230,10 @@ impl DotDir {
             self.begin_search(window, cx);
             return;
         }
+        if matches!(self.modal, Some(Modal::ExternalChange { .. })) {
+            self.resolve_external_change(self.palette_cursor, window, cx);
+            return;
+        }
         if matches!(self.modal, Some(Modal::Conflict { .. })) {
             let choice = match self.palette_cursor {
                 0 => ConflictResolution::Overwrite,
@@ -256,6 +261,34 @@ impl DotDir {
         };
         let result = (|| -> anyhow::Result<()> {
             match kind.clone() {
+                PromptKind::SaveAs(id) => {
+                    anyhow::ensure!(!value.trim().is_empty(), "Enter a destination filename");
+                    let document = self.documents.get(&id).context("The editor was closed")?;
+                    let base = document
+                        .path
+                        .host_path()
+                        .and_then(Path::parent)
+                        .map(Path::to_owned)
+                        .unwrap_or_else(|| self.cwd(self.active));
+                    let path = base.join(value.trim());
+                    let path = if path.exists() {
+                        path.canonicalize()?
+                    } else {
+                        path.parent()
+                            .context("Missing destination directory")?
+                            .canonicalize()?
+                            .join(path.file_name().context("Enter a filename")?)
+                    };
+                    let target = Location::Local(path);
+                    anyhow::ensure!(
+                        !self
+                            .documents
+                            .values()
+                            .any(|d| d.id != id && d.path == target),
+                        "The destination is already open in this window"
+                    );
+                    self.save_to(id, target, None, window, cx);
+                }
                 PromptKind::IconTheme => {
                     self.load_icon_theme(self.resolve_path(value.trim()), cx);
                 }
@@ -1780,14 +1813,31 @@ impl DotDir {
                 }
                 Message::Saved {
                     id,
+                    target,
                     version,
                     hash,
                     result,
                 } => {
+                    self.saving_file = None;
+                    let mut retargeted = false;
                     if let Some(d) = self.documents.get_mut(&id) {
                         d.saving = false;
                         match result {
                             Ok(remote_edit) => {
+                                retargeted = d.path != target;
+                                if retargeted {
+                                    self.language_servers.archive_text(&d.path, None);
+                                    d.clear_language_server(None, cx);
+                                    d.path = target.clone();
+                                    let language = language_for(target.name_path());
+                                    for editor in
+                                        std::iter::once(&d.input).chain(d.inactive_editor())
+                                    {
+                                        editor.update(cx, |state, cx| {
+                                            state.set_highlighter(language, cx)
+                                        });
+                                    }
+                                }
                                 if let Some(buffer) = &d.lsp {
                                     buffer.save();
                                 }
@@ -1815,10 +1865,26 @@ impl DotDir {
                             Err(error) if error.is::<UnlockCancelled>() => {
                                 self.status = "Save cancelled. Your edits are still open.".into();
                             }
+                            Err(error) if error.is::<ExternalChange>() => {
+                                d.edited = true;
+                                let observed = error.downcast::<ExternalChange>().unwrap().0;
+                                self.show_modal(
+                                    Modal::ExternalChange {
+                                        id,
+                                        target,
+                                        observed,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
                             Err(error) => self.report_error("Could Not Save File", &error, cx),
                         }
                     }
-                    self.saving_file = None;
+                    if retargeted {
+                        self.enable_language_server(id, cx);
+                        self.persist(cx);
+                    }
                     self.focus_pane(self.active, window, cx);
                 }
                 Message::HexSaved(result) => {
@@ -2554,6 +2620,7 @@ impl Pane {
 }
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    SaveAs(u64),
     IconTheme,
     ColorTheme,
     ArchiveCache,
@@ -2582,6 +2649,11 @@ pub(crate) enum PromptKind {
     Quit,
 }
 pub(crate) enum Modal {
+    ExternalChange {
+        id: u64,
+        target: Location,
+        observed: Option<ContentHash>,
+    },
     Prompt {
         kind: PromptKind,
         title: String,
@@ -2732,6 +2804,7 @@ impl ErrorMessage {
 }
 
 pub(crate) struct DotDir {
+    pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
     pub terminal_focus: FocusHandle,
     pub modal_focus: FocusHandle,
@@ -2949,6 +3022,7 @@ impl DotDir {
         .detach();
         Self::monitor_text_files(window, cx);
         let mut this = Self {
+            mnemonics: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             modal_focus: cx.focus_handle(),
@@ -3620,7 +3694,7 @@ impl DotDir {
             });
         }
     }
-    fn focus_modal(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_modal(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay_visible() {
             self.overlay_focus.focus(window, cx);
             return;
@@ -6056,7 +6130,55 @@ Selected entries will be permanently removed from the archive."
         });
     }
 
+    pub fn resolve_external_change(
+        &mut self,
+        choice: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Modal::ExternalChange {
+            id,
+            target,
+            observed,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        match choice {
+            0 => self.save_to(id, target, observed, window, cx),
+            1 => {
+                let suggested = target.local().map(Path::to_owned).unwrap_or_else(|| {
+                    self.cwd(self.active)
+                        .join(target.file_name().unwrap_or_default())
+                });
+                self.prompt(
+                    PromptKind::SaveAs(id),
+                    "Save as",
+                    "Destination filename".into(),
+                    suggested.display().to_string(),
+                    window,
+                    cx,
+                );
+            }
+            _ => self.focus_pane(self.active, window, cx),
+        }
+        cx.notify();
+    }
+
     pub fn save(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(doc) = self.documents.get(&id) {
+            self.save_to(id, doc.path.clone(), Some(doc.saved), window, cx);
+        }
+    }
+
+    fn save_to(
+        &mut self,
+        id: u64,
+        path: Location,
+        expected: Option<ContentHash>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(d) = self.documents.get_mut(&id) {
             if d.readonly || d.saving {
                 return;
@@ -6066,10 +6188,8 @@ Selected entries will be permanently removed from the archive."
             }
             d.saving = true;
             let version = d.version;
-            let path = d.path.clone();
             self.saving_file = Some(path.display());
             let remote_edit = d.remote_edit.clone();
-            let expected = d.saved;
             let text = d.input.read(cx).value().to_string();
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
@@ -6077,8 +6197,11 @@ Selected entries will be permanently removed from the archive."
                 let hash = ContentHash::new(text.as_bytes());
                 let result = match &path {
                     Location::Local(local) => save_document(local, expected, &text).map(|()| None),
-                    Location::Archive { .. } => path
-                        .save_archive_member(expected, &text, &filesystems)
+                    Location::Archive { .. } => expected
+                        .context("Missing archive entry version")
+                        .and_then(|expected| {
+                            path.save_archive_member(expected, &text, &filesystems)
+                        })
                         .map(|()| None),
                     Location::Provider(provider) => remote_edit
                         .context("Missing the original S3 ETag")
@@ -6094,6 +6217,7 @@ Selected entries will be permanently removed from the archive."
                 };
                 let _ = tx.send(Message::Saved {
                     id,
+                    target: path,
                     version,
                     hash,
                     result,
