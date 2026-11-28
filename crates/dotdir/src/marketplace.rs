@@ -745,7 +745,7 @@ impl DotDir {
                     .gap(px(8.))
                     .p(px(10.))
                     .flex_shrink_0()
-                    .child(self.input_label("Search extensions", &self.dialog_input))
+                    .child(self.input_label("Search extensions", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input).aria_label("Search extensions"))
                     .child(div().flex().gap(px(6.)).text_size(px(12.)).children(
                         [("Browse", false), ("Installed", true)].map(|(label, installed)| {

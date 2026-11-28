@@ -414,7 +414,7 @@ impl DotDir {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(self.input_label("Jump to", &self.jump_input))
+                            .child(self.input_label("Jump to", &self.jump_input, cx))
                             .child(
                                 Input::new(&self.jump_input)
                                     .aria_label("Jump to")

@@ -417,14 +417,13 @@ impl DotDir {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(
-                    if busy {
-                        text(label)
-                    } else {
-                        self.input_label(label, state)
-                    }
-                    .text_color(p.muted),
-                )
+                .child(if busy {
+                    text(label).text_color(p.muted).into_any_element()
+                } else {
+                    self.input_label(label, state, cx)
+                        .text_color(p.muted)
+                        .into_any_element()
+                })
                 .child(Input::new(state).aria_label(label).disabled(busy))
         };
         if let Some(old) = &form.original {

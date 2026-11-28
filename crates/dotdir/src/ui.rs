@@ -1334,12 +1334,14 @@ impl DotDir {
             .find_map(|(name, value)| (*value == selected).then_some(*name))
             .unwrap_or(choices[0].0);
         let view = cx.weak_entity();
-        let trigger_label = self.mnemonics.label(
-            label.into(),
+        let trigger_label = self.field_label(
+            id.into(),
+            label,
             Rc::new(move |this, _, cx| {
                 this.transfer_dropdown_open = Some(id);
                 cx.notify();
             }),
+            cx,
         );
         let popup_view = view.clone();
         let popup = Popover::new(id)
@@ -1514,7 +1516,7 @@ impl DotDir {
         .collect();
         let mut form = div().flex().flex_col().gap(px(10.))
             .child(div().flex().flex_col().gap(px(4.))
-                .child(self.input_label("Destination", &self.dialog_input).text_color(p.muted))
+                .child(self.input_label("Destination", &self.dialog_input, cx).text_color(p.muted))
                 .child(div().flex().items_center().gap(px(8.))
                     .child(div().flex_1().min_w_0().child(
                         Input::new(&self.dialog_input).aria_label("Destination")
@@ -1662,7 +1664,7 @@ impl DotDir {
                 ),
         )
         .when(self.copy_use_filter, |s| {
-            s.child(self.input_label("File filter", &self.copy_filter))
+            s.child(self.input_label("File filter", &self.copy_filter, cx))
                 .child(Input::new(&self.copy_filter).aria_label("File filter"))
         })
     }
@@ -1794,7 +1796,7 @@ impl DotDir {
                         content.child(text("Incorrect password. Try again.").text_color(p.error));
                 }
                 content = content
-                    .child(self.input_label("Archive password", input))
+                    .child(self.input_label("Archive password", input, cx))
                     .child(Input::new(input).aria_label("Archive password"))
                     .child(
                         div()
@@ -1852,7 +1854,7 @@ impl DotDir {
                 content = content
                     .child(text("Format"))
                     .child(formats)
-                    .child(self.input_label("Output file", &self.dialog_input))
+                    .child(self.input_label("Output file", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input).aria_label("Output file"));
                 let schema = dialog.format.creation().unwrap();
                 for (index, (field, value)) in schema.fields.iter().zip(&dialog.options).enumerate()
@@ -1881,7 +1883,7 @@ impl DotDir {
                         }
                         (ArchiveOption::Text(input), _) => {
                             content = content
-                                .child(self.input_label(field.label, input))
+                                .child(self.input_label(field.label, input, cx))
                                 .child(Input::new(input).aria_label(field.label));
                         }
                         _ => {}
@@ -1912,7 +1914,7 @@ impl DotDir {
             }
             Modal::Palette => {
                 content = content
-                    .child(self.input_label("Search", &self.dialog_input))
+                    .child(self.input_label("Search", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input));
                 let commands = self.filtered_commands(cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
@@ -1961,7 +1963,7 @@ impl DotDir {
             }
             Modal::QuickPick { request, .. } => {
                 content = content
-                    .child(self.input_label("Search", &self.dialog_input))
+                    .child(self.input_label("Search", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input));
                 let indices = request.matches(&self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));
@@ -2048,7 +2050,7 @@ impl DotDir {
                     };
                     if let Some(label) = label {
                         content = content
-                            .child(self.input_label(label, &self.dialog_input))
+                            .child(self.input_label(label, &self.dialog_input, cx))
                             .child(Input::new(&self.dialog_input).aria_label(label));
                     }
                 }
@@ -2462,9 +2464,9 @@ impl DotDir {
             }
             Modal::Search => {
                 content = content
-                    .child(self.input_label("Filename pattern", &self.dialog_input))
+                    .child(self.input_label("Filename pattern", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input))
-                    .child(self.input_label("Containing text", &self.search_content))
+                    .child(self.input_label("Containing text", &self.search_content, cx))
                     .child(Input::new(&self.search_content));
                 content = content.child(
                     div()
@@ -2726,11 +2728,7 @@ impl Render for DotDir {
                     && let Some(action) = this.mnemonics.action(&event.keystroke)
                 {
                     if !event.is_held {
-                        this.transfer_dropdown_open = None;
-                        action(this, window, cx);
-                        if !this.shutting_down {
-                            window.refresh();
-                        }
+                        this.activate_dialog_label(&action, window, cx);
                     }
                     cx.stop_propagation();
                     window.prevent_default();

@@ -172,16 +172,48 @@ impl DialogMnemonics {
 }
 
 impl DotDir {
+    pub(crate) fn activate_dialog_label(
+        &mut self,
+        action: &Activate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transfer_dropdown_open = None;
+        action(self, window, cx);
+        if !self.shutting_down {
+            window.refresh();
+        }
+    }
+
+    pub(crate) fn field_label(
+        &self,
+        control: ElementId,
+        label: impl Into<SharedString>,
+        action: Activate,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id((control, "label"))
+            .cursor_pointer()
+            .child(self.mnemonics.label(label.into(), action.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.activate_dialog_label(&action, window, cx);
+            }))
+    }
+
     pub(crate) fn input_label(
         &self,
         label: impl Into<SharedString>,
         input: &Entity<component::input::InputState>,
-    ) -> Div {
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let input = input.clone();
-        div().child(self.mnemonics.label(
-            label.into(),
+        self.field_label(
+            ElementId::View(input.entity_id()),
+            label,
             Rc::new(move |_, window, cx| input.update(cx, |input, cx| input.focus(window, cx))),
-        ))
+            cx,
+        )
     }
 }
 
