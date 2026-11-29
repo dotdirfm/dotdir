@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { matchesGlob } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 class Disposable {
@@ -168,42 +168,6 @@ function memento(directory, filename) {
   };
 }
 
-class TextEdit {
-  constructor(range, newText) { Object.assign(this, { range, newText }); }
-  static replace(range, text) { return new TextEdit(range, text); }
-  static insert(position, text) { return TextEdit.replace(new Range(position, position), text); }
-  static delete(range) { return TextEdit.replace(range, ''); }
-}
-
-class WorkspaceEdit {
-  documents = new Map();
-  hasResourceChanges = false;
-  set(uri, edits) {
-    const key = uri.toString();
-    this.documents.set(key, [uri, [...(this.documents.get(key)?.[1] ?? []), ...edits]]);
-  }
-  entries() { return [...this.documents.values()]; }
-  replace(uri, range, text) { this.set(uri, [TextEdit.replace(range, text)]); }
-  insert(uri, position, text) { this.set(uri, [TextEdit.insert(position, text)]); }
-  delete(uri, range) { this.set(uri, [TextEdit.delete(range)]); }
-  createFile() { this.hasResourceChanges = true; }
-  renameFile() { this.hasResourceChanges = true; }
-  deleteFile() { this.hasResourceChanges = true; }
-}
-
-function bufferEdits(edit, uri) {
-  if (edit.hasResourceChanges) return;
-  const entries = edit.entries();
-  if (entries.length !== 1 || entries[0][0].toString() !== uri) return;
-  const changes = [];
-  for (const entry of entries[0][1]) {
-    const [item, metadata] = Array.isArray(entry) ? entry : [entry];
-    if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') return;
-    changes.push({ range: item.range, newText: item.newText });
-  }
-  if (changes.length) return { changes: { [uri]: changes } };
-}
-
 class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
@@ -228,6 +192,29 @@ class LanguageSession {
   codeActions = new Map();
   nextCodeAction = 0;
   nextQuickPick = 0;
+  nextEdit = 0;
+  editReplies = new Map();
+
+  textEditor(document, selection) {
+    const session = this;
+    return {
+      document, selection, viewColumn: 1,
+      get selections() { return [this.selection]; },
+      async edit(callback) {
+        const command = session.commandRequest;
+        if (!command || session.editor !== this || command.document !== document) return false;
+        const edits = collectEditorEdits(document, callback);
+        if (!edits.length) return true;
+        const id = 'editor-edit:' + (++session.nextEdit);
+        return new Promise(resolve => {
+          session.editReplies.set(id, resolve);
+          session.send({id, method:'dotdir/editorEdit', params: {
+            command: command.id, uri: document.uri.toString(), version: document.version, edits
+          }});
+        });
+      }
+    };
+  }
 
   constructor(api) {
     this.commands = api.commands;
@@ -255,6 +242,12 @@ class LanguageSession {
         reveal: async () => {}, dispose() {}
       }),
       createTextEditorDecorationType: () => new Disposable(() => {}),
+      showTextDocument: async value => {
+        const uri = value.uri ?? value;
+        const editor = session.editor;
+        if (editor && editor.document.uri.toString() === uri.toString()) return editor;
+        throw new Error('Showing another editor during an extension command is not supported');
+      },
       showErrorMessage: alerts,
       showWarningMessage: alerts,
       showInformationMessage: alerts,
@@ -267,6 +260,12 @@ class LanguageSession {
     });
     Object.assign(api.workspace, {
       isTrusted: true,
+      applyEdit: async edit => {
+        try {
+          await this.applyWorkspaceEdit(edit, this.commandRequest?.baseline ?? workspaceBaseline(this.documents));
+          return true;
+        } catch (error) { console.error(error); return false; }
+      },
       notebookDocuments: [],
       onDidOpenNotebookDocument: emptyEvent,
       onDidCloseNotebookDocument: emptyEvent,
@@ -376,7 +375,6 @@ class LanguageSession {
       CancellationError: class CancellationError extends Error {},
       Diagnostic: class Diagnostic { constructor(range, message, severity = 0) { Object.assign(this, { range, message, severity }); } },
       DiagnosticRelatedInformation: class DiagnosticRelatedInformation { constructor(location, message) { Object.assign(this, { location, message }); } },
-      TextEdit, WorkspaceEdit,
       CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
       CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
       InlayHint: class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } },
@@ -398,6 +396,9 @@ class LanguageSession {
       SymbolTag: { Deprecated: 1 },
       CompletionItem: class CompletionItem { constructor(label, kind) { Object.assign(this, { label, kind }); } },
       CompletionList: class CompletionList { constructor(items = [], isIncomplete = false) { Object.assign(this, { items, isIncomplete }); } },
+      SnippetTextEdit: class SnippetTextEdit {
+        constructor(range, snippet) { Object.assign(this, {range, snippet}); }
+      },
       SnippetString: class SnippetString { constructor(value = '') { this.value = value; } },
       Hover: class Hover { constructor(contents, range) { Object.assign(this, { contents, range }); } },
       Location: class Location { constructor(uri, range) { Object.assign(this, { uri, range: range instanceof Position ? new Range(range, range) : range }); } },
@@ -543,12 +544,12 @@ class LanguageSession {
     const providers = this.providers.get(kind) ?? new Set();
     this.providers.set(kind, providers);
     const metadata = kind === 'SignatureHelp' && typeof args[0] === 'object' ? args[0] : undefined;
-    const item = { selector, provider, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
+    const item = { selector, provider, codeActionKinds: kind === 'CodeActions' ? args[0]?.providedCodeActionKinds : undefined, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
     providers.add(item);
     const refreshHints = () => { this.inlayGeneration++; this.publishEditorProviders(); };
     const subscription = kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
     if (kind === 'InlayHints') this.inlayGeneration++;
-    const affectsCommands = ['InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = ['CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     return new Disposable(() => {
       subscription?.dispose();
@@ -563,7 +564,7 @@ class LanguageSession {
       const supports = kind => [...(this.providers.get(kind) ?? [])].some(({ selector }) => documentMatches(selector, document));
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
-      this.send({ method: 'dotdir/editorProviders', params: { uri, references: supports('Reference'), rename: supports('Rename'),
+      this.send({ method: 'dotdir/editorProviders', params: { uri, supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
@@ -676,7 +677,7 @@ class LanguageSession {
     const document = this.documents.get(params.textDocument.uri);
     const position = new Position(params.position.line, params.position.character);
     const references = method === 'textDocument/references';
-    const started = Date.now();
+    const baseline = workspaceBaseline(this.documents);
     for (const { selector, provider } of this.providers.get(references ? 'Reference' : 'Rename') ?? []) {
       if (!documentMatches(selector, document)) continue;
       if (references) {
@@ -689,28 +690,9 @@ class LanguageSession {
         if (!prepared) return null;
         return prepared.placeholder ?? document.getText(prepared.range ?? prepared);
       }
-      const versions = new Map([...this.documents].map(([uri, doc]) => [uri, doc.version]));
       const edit = await provider.provideRenameEdits(document, position, params.newName, token);
       if (!edit) continue;
-      if (edit.hasResourceChanges) throw new Error('This rename requires creating, moving or deleting a file');
-      const files = [];
-      for (const [uri, entries] of edit.entries()) {
-        if (uri.scheme !== 'file') throw new Error('Rename requires local files');
-        const key = uri.toString();
-        const open = this.documents.get(key);
-        if (open?.version !== versions.get(key)) throw new Error('Document changed during rename: ' + uri.fsPath);
-        const source = open ? open.getText() : await fs.readFile(uri.fsPath);
-        if (!open && (await fs.stat(uri.fsPath)).mtimeMs > started) throw new Error('File changed during rename: ' + uri.fsPath);
-        const edits = entries.map(entry => {
-          const [item, metadata] = Array.isArray(entry) ? entry : [entry];
-          if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
-            throw new Error('Unsupported rename edit in ' + uri.fsPath);
-          }
-          return { range: item.range, newText: item.newText };
-        });
-        if (edits.length) files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
-      }
-      return files;
+      return workspaceFiles(edit, this.documents, baseline);
     }
     throw new Error(references ? 'No references provider for this symbol' : 'This symbol cannot be renamed');
   }
@@ -799,42 +781,57 @@ class LanguageSession {
     const diagnostics = [...this.diagnosticCollections]
       .flatMap(items => items.get(uri) ?? [])
       .filter(item => !item.range.end.isBefore(range.start) && !item.range.start.isAfter(range.end));
-    const unresolved = new Map();
+    const baseline = workspaceBaseline(this.documents);
+    const actions = new Map();
     const result = [];
     for (const { selector, provider } of this.providers.get('CodeActions') ?? []) {
       if (!documentMatches(selector, document)) continue;
       const items = await provider.provideCodeActions(document, range, { diagnostics, triggerKind: 1 }, token);
       if (token.isCancellationRequested || document.version !== params.version) return [];
       for (const action of items ?? []) {
-        if (!action.title || action.disabled || action.command) continue;
-        const item = { title: action.title, kind: action.kind?.value, isPreferred: action.isPreferred };
-        if (action.edit) {
-          item.edit = bufferEdits(action.edit, uri);
-          if (!item.edit) continue;
-        } else if (provider.resolveCodeAction) {
-          const id = ++this.nextCodeAction;
-          unresolved.set(id, { action, provider });
-          item.data = { uri, version: params.version, id };
-        } else {
-          continue;
-        }
-        result.push(item);
+        if (!action.title || action.disabled || (!action.edit && !action.command && !provider.resolveCodeAction)) continue;
+        const id = ++this.nextCodeAction;
+        actions.set(id, { action, provider, baseline });
+        result.push({ title: action.title, kind: action.kind?.value, isPreferred: action.isPreferred,
+          data: { uri, version: params.version, id } });
       }
     }
-    this.codeActions.set(uri, unresolved);
+    this.codeActions.set(uri, actions);
     return result;
   }
 
-  async resolveCodeAction(item, token) {
-    const { uri, version, id } = item.data;
+  async performCodeAction({ uri, version, id }, token) {
     const document = this.documents.get(uri);
     const pending = this.codeActions.get(uri)?.get(id);
-    if (!pending || document?.version !== version) throw new Error('Code action expired');
-    const action = await pending.provider.resolveCodeAction(pending.action, token);
-    if (document.version !== version) throw new Error('Code action expired');
-    const edit = action?.edit && bufferEdits(action.edit, uri);
-    if (!edit || action.command || action.disabled) throw new Error('Code action requires changes outside this editor');
-    return { ...item, edit };
+    if (!pending || document?.version !== version) throw new Error('Code action expired. Open Code Actions again.');
+    let { action, provider, baseline } = pending;
+    this.commandRequest.baseline = baseline;
+    if (!action.edit && typeof action.command !== 'string' && provider.resolveCodeAction) {
+      action = await provider.resolveCodeAction(action, token) ?? action;
+    }
+    if (action.disabled || token.isCancellationRequested || document.version !== version) throw new Error('Code action expired');
+    const command = typeof action.command === 'string' ? action : action.command;
+    if (!action.edit && !command) throw new Error('The provider returned no edit or command');
+    if (action.edit) await this.applyWorkspaceEdit(action.edit, baseline);
+    if (command) await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
+  }
+
+  async applyWorkspaceEdit(edit, baseline) {
+    const command = this.commandRequest;
+    if (!command?.document) throw new Error('Workspace edits require an active extension command or code action');
+    const files = await workspaceFiles(edit, this.documents, baseline);
+    if (!files.length) return;
+    const id = 'workspace-edit:' + (++this.nextEdit);
+    const ack = new Promise(resolve => this.editReplies.set(id, resolve));
+    this.send({ id, method: 'dotdir/workspaceEdit', params: {
+      command: command.id, uri: command.document.uri.toString(), version: command.document.version, files
+    } });
+    const result = await ack;
+    if (!Array.isArray(result)) throw new Error(result?.error ?? 'Workspace edit was rejected');
+    for (const {uri, version, text} of result) {
+      await this.handle('textDocument/didChange', {textDocument: {uri, version}, contentChanges: [{text}]});
+    }
+    command.baseline = workspaceBaseline(this.documents);
   }
 
   send(message) {
@@ -873,6 +870,10 @@ class LanguageSession {
         bytes = bytes.subarray(size);
         size = undefined;
         if (message.method === undefined) {
+          if (this.editReplies.has(message.id)) {
+            this.editReplies.get(message.id)(message.result);
+            this.editReplies.delete(message.id);
+          }
           if (this.quickPickReply && message.id === this.quickPickReply.id) this.quickPickReply.finish(message.result);
         } else if (message.method === '$/cancelRequest') {
           this.requests.get(message.params.id)?.cancel();
@@ -896,7 +897,8 @@ class LanguageSession {
   async dispatch({ id, method, params }, activateExtension) {
     const token = id === undefined ? undefined : new CancellationTokenSource();
     if (token) this.requests.set(id, token);
-    if (method === 'dotdir/executeCommand') this.commandRequest = { id };
+    const isCommand = method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction';
+    if (isCommand) this.commandRequest = { id, baseline: workspaceBaseline(this.documents) };
     try {
       const result = await this.handle(method, params, token?.token, activateExtension);
       if (id !== undefined) this.send({ id, result: result ?? null });
@@ -907,7 +909,7 @@ class LanguageSession {
       }
       else this.send({ method: 'window/logMessage', params: { type: 1, message: String(error?.stack ?? error) } });
     } finally {
-      if (method === 'dotdir/executeCommand') this.commandRequest = undefined;
+      if (isCommand) this.commandRequest = undefined;
       if (token) { this.requests.delete(id); token.dispose(); }
     }
   }
@@ -951,7 +953,7 @@ class LanguageSession {
       };
       this.documents.set(item.uri, document);
       this.tabs.set(item.uri, tab);
-      this.editor = { document, selection: new Selection(0, 0, 0, 0), viewColumn: 1 };
+      this.editor = this.textEditor(document, new Selection(0, 0, 0, 0));
       if (!this.activating) {
         this.activating = Promise.resolve().then(() => activateExtension(this.request, this.context(this.request)));
         try {
@@ -974,12 +976,12 @@ class LanguageSession {
     }
     if (method === 'textDocument/didChange') {
       const document = this.documents.get(params.textDocument.uri);
-      if (!document) return;
+      if (!document || document.version >= params.textDocument.version) return;
       this.codeActions.delete(params.textDocument.uri);
       const contentChanges = params.contentChanges.map(({ range, text }) => {
         const start = range ? document.offsetAt(range.start) : 0;
         const end = range ? document.offsetAt(range.end) : document.text.length;
-        const change = { text, range: range && makeRange(range), rangeOffset: start, rangeLength: end - start };
+        const change = { text, range: range ? makeRange(range) : new Range(document.positionAt(0), document.positionAt(end)), rangeOffset: start, rangeLength: end - start };
         document.update(document.text.slice(0, start) + text + document.text.slice(end), params.textDocument.version);
         return change;
       });
@@ -1005,7 +1007,7 @@ class LanguageSession {
       const activeChanged = this.editor?.document === document;
       if (activeChanged) {
         const next = [...this.documents.values()].at(-1);
-        this.editor = next && { document: next, selection: new Selection(0, 0, 0, 0), viewColumn: 1 };
+        this.editor = next && this.textEditor(next, new Selection(0, 0, 0, 0));
       }
       const activeTab = this.tabGroup.activeTab;
       this.tabsChanged.fire({ opened: [], closed: [tab], changed: activeChanged && activeTab ? [activeTab] : [] });
@@ -1013,17 +1015,20 @@ class LanguageSession {
       if (activeChanged) this.active.fire(this.editor);
       return;
     }
-    if (method === 'dotdir/executeCommand') {
+    if (method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction') {
       await this.activating;
       const document = this.documents.get(params.textDocument.uri);
       if (!document) throw new Error('The editor document is no longer open');
       const { anchor, active } = params;
       const selection = new Selection(anchor.line, anchor.character, active.line, active.character);
       const changed = this.editor?.document !== document;
-      this.editor = { document, selection, viewColumn: 1 };
+      this.commandRequest.document = document;
+      this.editor = this.textEditor(document, selection);
       if (changed) this.active.fire(this.editor);
-      await this.commands.executeCommand(params.command);
-      return this.commandRequest.result;
+      if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
+      else await this.commands.executeCommand(params.command, ...(params.arguments ?? []));
+      const result = this.commandRequest.result;
+      return result && { ...result, documentVersion: document.version };
     }
     if (method === 'textDocument/inlayHint') {
       await this.activating;
@@ -1086,7 +1091,6 @@ class LanguageSession {
       await this.activating;
       return this.listCodeActions(params, token);
     }
-    if (method === 'codeAction/resolve') return this.resolveCodeAction(params, token);
     const selected = providerKinds.get(method);
     if (!selected) return;
     await this.activating;

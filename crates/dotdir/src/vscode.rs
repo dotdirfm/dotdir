@@ -1,6 +1,7 @@
 use crate::{
     extension_logs::ExtensionLogs,
     vscode_nls::{ExtensionLocalization, Locale},
+    vscode_when::Rule,
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_kit::{
@@ -148,7 +149,102 @@ struct Manifest {
 #[serde(default)]
 struct Contributions {
     commands: Vec<ManifestCommand>,
+    menus: ManifestMenus,
+    #[serde(deserialize_with = "manifest_bindings")]
+    keybindings: Vec<ManifestBinding>,
     languages: Vec<ManifestLanguage>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct ManifestMenus {
+    command_palette: Vec<PaletteItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaletteItem {
+    command: Option<String>,
+    when: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestBinding {
+    command: String,
+    key: Option<String>,
+    mac: Option<String>,
+    win: Option<String>,
+    linux: Option<String>,
+    when: Option<String>,
+    args: Option<Value>,
+}
+
+fn manifest_bindings<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<ManifestBinding>, D::Error> {
+    let value = Value::deserialize(de)?;
+    let items = match value {
+        Value::Array(items) => items,
+        other => vec![other],
+    };
+    Ok(items
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
+}
+
+impl ManifestBinding {
+    fn shortcut(&self, namespace: &str, order: usize) -> Option<Shortcut> {
+        let platform = if cfg!(target_os = "macos") {
+            &self.mac
+        } else if cfg!(target_os = "windows") {
+            &self.win
+        } else {
+            &self.linux
+        };
+        Some(Shortcut {
+            key: binding_key(platform.as_ref().or(self.key.as_ref())?)?,
+            marker: format!("VSKey{namespace}_{order}"),
+            order,
+            when: Rule::parse(self.when.as_deref()),
+            args: self.args.clone(),
+        })
+    }
+}
+
+pub(crate) struct Shortcut {
+    pub order: usize,
+    pub key: String,
+    pub marker: String,
+    pub when: Rule,
+    pub args: Option<Value>,
+}
+
+fn binding_key(value: &str) -> Option<String> {
+    let strokes = value
+        .split_whitespace()
+        .map(|stroke| {
+            let stroke = stroke.to_ascii_lowercase();
+            let (modifiers, key) = stroke.rsplit_once('+').unwrap_or(("", &stroke));
+            let mut parts = Vec::new();
+            for modifier in modifiers.split('+').filter(|s| !s.is_empty()) {
+                parts.push(match modifier {
+                    "cmd" | "meta" | "win" => "cmd",
+                    "ctrl" => "ctrl",
+                    "alt" | "option" => "alt",
+                    "shift" => "shift",
+                    _ => return None,
+                });
+            }
+            parts.push(match key {
+                "" => return None,
+                "esc" => "escape",
+                "return" => "enter",
+                k => k,
+            });
+            Some(parts.join("-"))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!strokes.is_empty()).then(|| strokes.join(" "))
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,6 +261,7 @@ struct ManifestCommand {
     command: String,
     title: String,
     category: Option<String>,
+    enablement: Option<String>,
 }
 
 pub(crate) struct Extension {
@@ -184,7 +281,17 @@ pub(crate) struct ExtensionCommand {
     pub id: String,
     pub title: String,
     pub original_title: Option<String>,
+    pub enabled: Rule,
+    pub palette_rules: Vec<Rule>,
+    pub shortcuts: Vec<Shortcut>,
     pub command: String,
+}
+
+impl ExtensionCommand {
+    pub(crate) fn in_palette(&self, values: &Map<String, Value>) -> bool {
+        self.enabled.test(values)
+            && (self.palette_rules.is_empty() || self.palette_rules.iter().any(|r| r.test(values)))
+    }
 }
 
 pub(crate) fn discover(directory: &Path, settings: &Settings) -> Vec<Extension> {
@@ -222,7 +329,17 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
     }
     let messages = locale.manifest(&root);
     let id = format!("{}.{}", manifest.publisher, manifest.name).to_ascii_lowercase();
-    let commands: Vec<_> = manifest
+    let namespace = id.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut shortcuts: BTreeMap<String, Vec<Shortcut>> = BTreeMap::new();
+    for (index, binding) in manifest.contributes.keybindings.iter().enumerate() {
+        if let Some(shortcut) = binding.shortcut(&namespace, index) {
+            shortcuts
+                .entry(binding.command.clone())
+                .or_default()
+                .push(shortcut);
+        }
+    }
+    let mut commands: Vec<_> = manifest
         .contributes
         .commands
         .into_iter()
@@ -238,12 +355,36 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
             );
             ExtensionCommand {
                 id: format!("vscode:{id}:{}", command.command),
+                enabled: Rule::parse(command.enablement.as_deref()),
+                palette_rules: manifest
+                    .contributes
+                    .menus
+                    .command_palette
+                    .iter()
+                    .filter(|item| item.command.as_ref() == Some(&command.command))
+                    .map(|item| Rule::parse(item.when.as_deref()))
+                    .collect(),
+                shortcuts: shortcuts.remove(&command.command).unwrap_or_default(),
                 original_title: (original != title).then_some(original),
                 title,
                 command: command.command,
             }
         })
         .collect();
+    // A private registered command can have a shortcut without an F1 contribution.
+    commands.extend(
+        shortcuts
+            .into_iter()
+            .map(|(command, shortcuts)| ExtensionCommand {
+                id: format!("vscode:{id}:{command}"),
+                title: command.clone(),
+                original_title: None,
+                command,
+                enabled: Rule::Always,
+                palette_rules: vec![Rule::Never],
+                shortcuts,
+            }),
+    );
     messages.localize(&mut package_json);
     let configuration = &package_json["contributes"]["configuration"];
     let configuration = configuration
@@ -381,6 +522,7 @@ impl Extension {
         let mut configuration = self.configuration.clone();
         configuration.extend(settings.configuration.clone());
         Invocation {
+            args: None,
             id,
             extension: self.id.clone(),
             root: self.root.clone(),
@@ -393,7 +535,7 @@ impl Extension {
     }
 }
 
-fn language_id(path: &Path) -> &'static str {
+pub(crate) fn language_id(path: &Path) -> &'static str {
     let language = crate::syntax::language_for(path);
     match path
         .extension()
@@ -472,6 +614,13 @@ fn offset_at(text: &Rope, position: Position) -> Option<usize> {
     }
     let byte = line.utf16_to_byte_idx(column);
     (line.byte_to_utf16_idx(byte) == column).then_some(range.start + byte)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct WorkspaceTextEdit {
+    pub uri: lsp_types::Uri,
+    pub digest: [u8; 32],
+    pub edits: Vec<lsp_types::TextEdit>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -568,6 +717,8 @@ impl EditBatch {
 
 #[derive(Serialize)]
 pub(crate) struct Invocation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
     id: u64,
     extension: String,
     root: PathBuf,
@@ -592,6 +743,10 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    Context {
+        key: String,
+        value: Option<Value>,
+    },
     Log {
         extension: String,
         message: String,
@@ -601,6 +756,12 @@ pub(crate) enum Reply {
         serial: u64,
         version: u64,
         edits: Vec<Edit>,
+    },
+    WorkspaceEdit {
+        id: u64,
+        serial: u64,
+        version: u64,
+        files: Vec<WorkspaceTextEdit>,
     },
     Done {
         id: u64,
@@ -643,6 +804,7 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Host {
+    pub context: Map<String, Value>,
     next_process: u64,
     process: Option<Process>,
     pub pending: Option<Pending>,
@@ -658,6 +820,7 @@ impl Host {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         Self {
+            context: Map::new(),
             next_process: 0,
             process: None,
             pending: None,
@@ -727,6 +890,7 @@ impl Host {
     }
 
     pub fn reset(&mut self) {
+        self.context.clear();
         self.pending = None;
         self.process = None;
     }
@@ -997,6 +1161,49 @@ mod tests {
         );
         assert_eq!(base[0].commands[0].title, "Files: Open");
         assert!(base[0].commands[0].original_title.is_none());
+    }
+
+    #[test]
+    fn menu_visibility_is_independent_of_bindings_and_enablement() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("example");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("package.json"),r#"{
+            "name":"example","publisher":"fixture","version":"1","main":"main.js",
+            "contributes":{
+                "commands":[{"command":"example.run","title":"Run","enablement":"ready"}],
+                "menus":{"commandPalette":[{"command":"example.run","when":"showIt"}]},
+                "keybindings":[
+                    {"command":"example.run","key":"ctrl+k ctrl+l","mac":"cmd+k cmd+l","when":"editorTextFocus","args":{"line":1}},
+                    {"command":"example.private","key":"alt+f12"}
+                ]
+            }
+        }"#).unwrap();
+        let ext = discover(dir.path(), &Settings::default()).pop().unwrap();
+        let cmd = &ext.commands[0];
+        let mut values = serde_json::Map::new();
+        values.insert("showIt".into(), true.into());
+        assert!(!cmd.in_palette(&values));
+        values.insert("ready".into(), true.into());
+        assert!(cmd.in_palette(&values));
+        values.remove("showIt");
+        assert!(cmd.enabled.test(&values));
+        assert!(!cmd.in_palette(&values));
+        let shortcut = &cmd.shortcuts[0];
+        assert_eq!(
+            shortcut.key,
+            if cfg!(target_os = "macos") {
+                "cmd-k cmd-l"
+            } else {
+                "ctrl-k ctrl-l"
+            }
+        );
+        assert_eq!(shortcut.args, Some(serde_json::json!({"line":1})));
+        assert!(!shortcut.when.test(&values));
+        values.insert("editorTextFocus".into(), true.into());
+        assert!(shortcut.when.test(&values));
+        assert!(!ext.commands[1].in_palette(&values));
+        assert_eq!(ext.commands[1].shortcuts[0].key, "alt-f12");
     }
 
     #[test]

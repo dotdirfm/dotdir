@@ -290,6 +290,14 @@ when the language extension provides them. Rename applies text edits across the
 project. Open editors keep the edits as undoable, unsaved changes. Files
 without an open editor are updated on disk.
 
+The editor lightbulb opens Code Actions. A quick fix can edit several local
+text files, run an extension command, or apply edits and then run its command.
+Commands can also submit text changes through `vscode.workspace.applyEdit`.
+DotDir checks each target before writing, including unsaved buffers in other
+windows. When a target changes, reopen Code Actions to request a fresh fix.
+Workspace edits that create, move or delete files, insert snippets, or require
+confirmation are currently unsupported.
+
 **Ctrl+F12** runs **Go to Implementation**. To jump from a variable to its
 type declaration, use **F1 → Language: Go to Type Definition**. A single
 destination opens in a preview tab. Multiple destinations appear in a
@@ -364,6 +372,12 @@ translations bundled with each extension. Set `vscode.locale` in
 `settings.json` and restart DotDir to choose a locale such as `fr-CA`.
 The command palette also matches the original command name when a translation
 is available.
+
+F1 filters extension commands using their `menus.commandPalette` conditions and
+command `enablement`. Contributed shortcuts use their own `when` clauses, OS
+overrides and chords. Rules can use the active editor language, focus, selection,
+file properties, and context keys set by the extension. For example,
+rust-analyzer’s **Ctrl+Shift+J** joins lines in a focused Rust editor.
 
 Enabled language extensions activate from their manifest language associations
 and `onLanguage` events. The language host supports document open, change,

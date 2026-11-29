@@ -34,7 +34,7 @@ impl DotDir {
     pub(crate) fn panel_view_selector(&self, pane: usize, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let selected = self.settings.presentation(pane);
-        let mut selector = div().flex().items_center().gap(px(3.));
+        let mut selector = div().flex().flex_1().min_w_0().items_center().gap(px(3.));
         for (index, mode) in Presentation::ALL.into_iter().enumerate() {
             let activate: crate::mnemonics::Activate = std::rc::Rc::new(move |this, window, cx| {
                 this.set_presentation(pane, mode, window, cx)
@@ -45,7 +45,9 @@ impl DotDir {
                     .role(Role::Button)
                     .aria_label(format!("View: {}", mode.label()))
                     .aria_selected(selected == mode)
-                    .px(px(8.))
+                    .min_w_0()
+                    .flex()
+                    .items_center()
                     .py(px(3.))
                     .rounded(px(3.))
                     .text_size(px(11.))
@@ -60,7 +62,15 @@ impl DotDir {
                         Some(fg) => s.bg(p.selected).text_color(fg),
                         None => s.bg(p.selected),
                     })
-                    .child(self.mnemonics.label(mode.label().into(), activate.clone()))
+                    // Let the side spacing shrink before a label or the scroll buttons.
+                    .child(div().w(px(8.)).min_w_0())
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(self.mnemonics.label(mode.label().into(), activate.clone())),
+                    )
+                    .child(div().w(px(8.)).min_w_0())
                     .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx))),
             );
         }
@@ -441,6 +451,8 @@ impl DotDir {
         let breadcrumbs = self.render_breadcrumbs(pane, &d.path, false, cx);
         let mut toolbar = div()
             .flex()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .h(px(30.))
             .flex_shrink_0()
@@ -462,12 +474,12 @@ impl DotDir {
             let trailing_space = motion.trailing_space(column_count);
             let scroll = motion.handle.clone();
             let browser_id = browser.id;
-            toolbar = toolbar.child(div().flex_1());
             for (direction, label) in [(-1, "‹"), (1, "›")] {
                 toolbar = toolbar.child(
                     div()
                         .id(("scroll-columns", pane * 2 + usize::from(direction > 0)))
                         .role(Role::Button)
+                        .flex_none()
                         .aria_label(if direction < 0 {
                             "Scroll columns left"
                         } else {

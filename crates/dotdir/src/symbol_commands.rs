@@ -1,7 +1,7 @@
 use super::*;
+use crate::vscode::WorkspaceTextEdit;
 use anyhow::{Result, ensure};
 use gpui_kit::component::input::Rope;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -9,22 +9,15 @@ use std::{
     io::{Read, Seek, Write},
 };
 
-#[derive(Deserialize)]
-pub(crate) struct RenameFile {
-    uri: lsp_types::Uri,
-    digest: [u8; 32],
-    edits: Vec<lsp_types::TextEdit>,
-}
-
-impl RenameFile {
-    fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
+impl WorkspaceTextEdit {
+    pub(crate) fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
         let mut hash = Sha256::new();
         for chunk in text.chunks() {
             hash.update(chunk.as_bytes());
         }
         ensure!(
             <[u8; 32]>::from(hash.finalize()) == self.digest,
-            "Contents changed during rename"
+            "Contents changed during workspace edit"
         );
         vscode::EditBatch::prepare(text, self.edits.iter().cloned().map(Into::into).collect())
             .context("Language server returned invalid or overlapping text ranges")
@@ -39,7 +32,7 @@ struct DiskEdit {
 }
 
 impl DiskEdit {
-    fn prepare(path: PathBuf, edits: RenameFile) -> Result<Self> {
+    fn prepare(path: PathBuf, edits: WorkspaceTextEdit) -> Result<Self> {
         let file = OpenOptions::new().read(true).write(true).open(&path)?;
         file.try_lock()?;
         let mut original = String::new();
@@ -67,14 +60,14 @@ impl DiskEdit {
             ensure!(
                 same_file::Handle::from_file(edit.file.try_clone()?)?
                     == same_file::Handle::from_path(&edit.path)?,
-                "{} was replaced during rename",
+                "{} was replaced during workspace edit",
                 edit.path.display()
             );
             edit.file.rewind()?;
             ensure!(
                 ContentHash::from_file(&mut edit.file)?
                     == ContentHash::new(edit.original.as_bytes()),
-                "{} changed during rename",
+                "{} changed during workspace edit",
                 edit.path.display()
             );
         }
@@ -90,12 +83,11 @@ impl DiskEdit {
                 }
                 ensure!(
                     failures.is_empty(),
-                    "Rename failed for {}: {error}. Could not restore {}",
+                    "Workspace edit failed for {}: {error}. Could not restore {}",
                     failed.display(),
                     failures.join(", ")
                 );
-                return Err(error)
-                    .with_context(|| format!("Could not rename in {}", failed.display()));
+                return Err(error).with_context(|| format!("Could not edit {}", failed.display()));
             }
         }
         Ok(())
@@ -172,7 +164,7 @@ impl DotDir {
                         }
                         "dotdir/renameSymbol" => {
                             let files = serde_json::from_value(value)?;
-                            let count = this.apply_symbol_rename(files, window, cx)?;
+                            let count = this.apply_workspace_edits(files, window, cx)?;
                             this.status = format!("Renamed symbol in {count} file(s)");
                         }
                         _ => anyhow::bail!("Unknown language request: {method}"),
@@ -256,9 +248,9 @@ impl DotDir {
         );
     }
 
-    fn apply_symbol_rename(
+    pub(super) fn apply_workspace_edits(
         &mut self,
-        files: Vec<RenameFile>,
+        files: Vec<WorkspaceTextEdit>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize> {
@@ -306,11 +298,11 @@ impl DotDir {
         let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
         for edits in files {
             let path = lsp::uri_to_path(&edits.uri)
-                .context("Rename requires local files")?
+                .context("Workspace edits require local files")?
                 .canonicalize()?;
             ensure!(
                 seen.insert(path.clone()),
-                "Duplicate rename target: {}",
+                "Duplicate workspace edit target: {}",
                 path.display()
             );
             ensure!(
@@ -351,8 +343,8 @@ impl DotDir {
 #[cfg(test)]
 mod tests {
     use super::{
-        DiskEdit, Duration, ExtensionLogs, HashSet, Instant, LanguageServers, PathBuf, RenameFile,
-        Result, Rope, json, lsp, vscode,
+        DiskEdit, Duration, ExtensionLogs, HashSet, Instant, LanguageServers, PathBuf, Result,
+        Rope, WorkspaceTextEdit, json, lsp, vscode,
     };
     use std::fs;
 
@@ -375,7 +367,7 @@ mod tests {
         for name in ["one.ts", "two.ts"] {
             let path = temp.path().join(name);
             fs::write(&path, "old").unwrap();
-            let file: RenameFile = serde_json::from_value(json!({
+            let file: WorkspaceTextEdit = serde_json::from_value(json!({
                 "uri": url::Url::from_file_path(&path).unwrap().as_str(),
                 "digest": <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(b"old")),
                 "edits": [{"range": {"start":{"line":0,"character":0}, "end":{"line":0,"character":3}}, "newText":"new"}]
@@ -513,7 +505,7 @@ mod tests {
         }
         let prepared = request("textDocument/prepareRename", json!({})).unwrap();
         assert!(prepared.is_null() || prepared == "original", "{prepared}");
-        let files: Vec<RenameFile> = serde_json::from_value(
+        let files: Vec<WorkspaceTextEdit> = serde_json::from_value(
             request("dotdir/renameSymbol", json!({"newName":"renamed"})).unwrap(),
         )
         .unwrap();

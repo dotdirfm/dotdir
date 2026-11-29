@@ -41,6 +41,8 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorProviders {
+    #[serde(default)]
+    pub supported_code_action: String,
     pub inlay_hints: bool,
     pub inlay_generation: u64,
     pub signature_help: bool,
@@ -58,6 +60,25 @@ pub struct EditorProviders {
 
 pub enum Notice {
     CommandsChanged,
+    PerformCodeAction {
+        session: u64,
+        document: u64,
+        action: CodeAction,
+    },
+    WorkspaceEdit {
+        session: u64,
+        document: u64,
+        revision: i32,
+        files: Vec<vscode::WorkspaceTextEdit>,
+        respond: Box<dyn FnOnce(Value) + Send>,
+    },
+    EditorEdit {
+        document: u64,
+        session: u64,
+        revision: i32,
+        edits: Vec<vscode::Edit>,
+        respond: Box<dyn FnOnce(bool) + Send>,
+    },
     EditorProviders {
         session: u64,
         document: u64,
@@ -83,11 +104,6 @@ pub enum Notice {
     },
     Failed {
         session: u64,
-        error: String,
-    },
-    CodeActionFailed {
-        session: u64,
-        document: u64,
         error: String,
     },
 }
@@ -392,7 +408,7 @@ impl Buffer {
         self.invalidate_code_actions();
     }
 
-    fn invalidate_code_actions(&self) {
+    pub(crate) fn invalidate_code_actions(&self) {
         self.code_actions.borrow_mut().take();
         self.action_generation.set(self.action_generation.get() + 1);
     }
@@ -431,15 +447,36 @@ impl Buffer {
         }
     }
 
+    /// The workspace-edit acknowledgement publishes this snapshot immediately.
+    /// Flush this revision before any subsequent edit can coalesce with it.
+    pub(crate) fn acknowledge_workspace_text(&self, text: &Rope) -> Result<Value> {
+        self.change(text.clone());
+        self.connection.send(Event::Flush(self.id))?;
+        Ok(json!({"uri": self.uri, "version": self.revision(), "text": text.to_string()}))
+    }
+
     pub fn save(&self) {
         let _ = self.connection.send(Event::Save(self.id));
     }
 
-    pub fn command_available(&self, command: &str) -> bool {
-        self.connection.running.load(Ordering::Relaxed)
-            && self.connection.commands.read().unwrap().contains(command)
+    pub(crate) fn extend_context(&self, values: &mut serde_json::Map<String, Value>) {
+        if self.connection.running.load(Ordering::Relaxed) {
+            values.extend(self.connection.commands.read().unwrap().context.clone());
+        }
     }
 
+    pub fn command_available(&self, command: &str) -> bool {
+        self.connection.running.load(Ordering::Relaxed)
+            && self
+                .connection
+                .commands
+                .read()
+                .unwrap()
+                .ids
+                .contains(command)
+    }
+
+    #[cfg(test)]
     pub fn execute_command(
         &self,
         command: &str,
@@ -447,20 +484,33 @@ impl Buffer {
         anchor: usize,
         active: usize,
     ) -> Result<async_channel::Receiver<Result<Value>>> {
+        self.execute_command_with_args(command, text, anchor, active, None)
+    }
+
+    pub fn execute_command_with_args(
+        &self,
+        command: &str,
+        text: &Rope,
+        anchor: usize,
+        active: usize,
+        args: Option<Value>,
+    ) -> Result<async_channel::Receiver<Result<Value>>> {
         ensure!(
             self.command_available(command),
             "Command is no longer available"
         );
         self.change(text.clone());
-        self.request(
-            "dotdir/executeCommand",
-            json!({
-                "command": command,
-                "textDocument": {"uri": self.uri},
-                "anchor": wire_position(text, anchor),
-                "active": wire_position(text, active),
-            }),
-        )
+        let mut params = self.command_params(text, anchor, active);
+        params["command"] = json!(command);
+        params["arguments"] = json!(args.into_iter().collect::<Vec<_>>());
+        self.request("dotdir/executeCommand", params)
+    }
+
+    pub(crate) fn command_params(&self, text: &Rope, anchor: usize, active: usize) -> Value {
+        json!({
+            "textDocument": {"uri": self.uri},
+            "anchor": wire_position(text, anchor), "active": wire_position(text, active),
+        })
     }
 
     pub(crate) fn request(
@@ -664,85 +714,18 @@ impl CodeActionProvider for EditorProvider {
 
     fn perform_code_action(
         &self,
-        state: Entity<EditorState>,
-        mut action: CodeAction,
+        _: Entity<EditorState>,
+        action: CodeAction,
         _: bool,
-        window: &mut Window,
-        cx: &mut App,
+        _: &mut Window,
+        _: &mut App,
     ) -> Task<Result<()>> {
-        let buffer = self.0.clone();
-        let state = state.downgrade();
-        let provider_id = self.id();
-        window.spawn(cx, async move |cx| {
-            let result: Result<()> = async {
-                // GPUI invokes the provider while it holds a mutable editor lease.
-                let (text, revision, resolution) = cx.update(|_, cx| -> Result<_> {
-                    let editor = state.upgrade().context("Editor is closed")?;
-                    let text = editor.read(cx).text().clone();
-                    buffer.change(text.clone());
-                    let revision = buffer.revision();
-                    let data = action.data.take().unwrap_or_default();
-                    ensure!(
-                        data["revision"].as_i64() == Some(i64::from(revision)),
-                        "The buffer changed. Open Code Actions again."
-                    );
-                    action.data = data.get("wire").filter(|value| !value.is_null()).cloned();
-                    let resolution = action
-                        .edit
-                        .is_none()
-                        .then(|| buffer.query(&text, "codeAction/resolve", json!(action), cx));
-                    Ok((text, revision, resolution))
-                })??;
-                if let Some(request) = resolution {
-                    action = serde_json::from_value(request.await?)?;
-                }
-                let mut edit = action.edit.context("Code action did not supply an edit")?;
-                let changes = edit
-                    .changes
-                    .take()
-                    .filter(|changes| changes.len() == 1)
-                    .context("Code action requires changes outside this editor")?;
-                ensure!(
-                    edit.document_changes.is_none() && edit.change_annotations.is_none(),
-                    "Unsupported workspace edit"
-                );
-                let (_, edits) = changes
-                    .into_iter()
-                    .find(|(uri, _)| uri.as_str() == buffer.uri)
-                    .context("Code action targets a different file")?;
-                cx.update(|window, cx| {
-                    let state = state.upgrade().context("Editor is closed")?;
-                    state.update(cx, |editor, cx| {
-                        ensure!(
-                            editor.is_editable()
-                                && buffer.revision() == revision
-                                && editor.text() == &text
-                                && editor
-                                    .lsp()
-                                    .code_action_providers
-                                    .iter()
-                                    .any(|provider| provider.id() == provider_id),
-                            "The buffer changed. Open Code Actions again."
-                        );
-                        let batch = vscode::EditBatch::prepare(
-                            editor.text(),
-                            edits.into_iter().map(Into::into).collect(),
-                        )
-                        .context("Invalid code action edits")?;
-                        batch.apply(editor, window, cx);
-                        Ok(())
-                    })
-                })??;
-                Ok(())
-            }
-            .await;
-            if let Err(error) = result {
-                let _ = buffer
-                    .connection
-                    .send(Event::CodeActionError(buffer.id, format!("{error:#}")));
-            }
-            Ok(())
-        })
+        // The owning window applies workspace changes after GPUI releases its editor lease.
+        Task::ready(
+            self.0
+                .connection
+                .send(Event::PerformCodeAction(self.0.id, action)),
+        )
     }
 }
 
@@ -996,13 +979,19 @@ fn splits_crlf(text: &Rope, byte: usize) -> bool {
     byte > 0 && byte < text.len() && text.byte(byte - 1) == b'\r' && text.byte(byte) == b'\n'
 }
 
+#[derive(Default)]
+struct CommandState {
+    ids: HashSet<String>,
+    context: serde_json::Map<String, Value>,
+}
+
 struct Connection {
     id: u64,
     extension: String,
     name: String,
     events: mpsc::Sender<Event>,
     running: Arc<AtomicBool>,
-    commands: Arc<RwLock<HashSet<String>>>,
+    commands: Arc<RwLock<CommandState>>,
     archive: Option<Arc<Workspace>>,
 }
 
@@ -1018,7 +1007,7 @@ impl Connection {
     ) -> Arc<Self> {
         let (events, receiver) = mpsc::channel();
         let running = Arc::new(AtomicBool::new(true));
-        let commands = Arc::new(RwLock::new(HashSet::new()));
+        let commands = Arc::new(RwLock::new(CommandState::default()));
         let log = logs.source(&extension, &format!("{} #{id}", launch.name));
         let connection = Arc::new(Self {
             id,
@@ -1086,7 +1075,7 @@ type Reply = async_channel::Sender<Result<Value>>;
 
 enum Event {
     ArchiveChanged(PathBuf),
-    CodeActionError(u64, String),
+    PerformCodeAction(u64, CodeAction),
     Open {
         id: u64,
         uri: String,
@@ -1098,6 +1087,7 @@ enum Event {
         revision: i32,
         text: Rope,
     },
+    Flush(u64),
     Save(u64),
     Close(u64),
     Query {
@@ -1122,8 +1112,14 @@ struct TrackedDocument {
 }
 
 enum Pending {
-    Query(Reply),
-    Diagnostic { document: u64, revision: i32 },
+    Query {
+        reply: Reply,
+        command_document: Option<u64>,
+    },
+    Diagnostic {
+        document: u64,
+        revision: i32,
+    },
 }
 
 struct PendingQuickPick {
@@ -1143,7 +1139,7 @@ struct Server {
     pull_diagnostics: bool,
     workspace_folders: Value,
     log: LogSource,
-    commands: Arc<RwLock<HashSet<String>>>,
+    commands: Arc<RwLock<CommandState>>,
     quick_pick: Option<PendingQuickPick>,
     archive: Option<Arc<Workspace>>,
 }
@@ -1165,7 +1161,7 @@ impl Server {
         events: mpsc::Sender<Event>,
         receiver: mpsc::Receiver<Event>,
         log: LogSource,
-        commands: Arc<RwLock<HashSet<String>>>,
+        commands: Arc<RwLock<CommandState>>,
         archive: Option<Arc<Workspace>>,
     ) -> Result<Self> {
         let program = command.get_program().to_os_string();
@@ -1320,12 +1316,11 @@ impl Server {
 
     fn handle_event(&mut self, event: Event, notify: &Notify) -> Result<()> {
         match event {
-            Event::CodeActionError(document, error) => {
-                self.log.error(&format!("Code action: {error}"));
-                notify(Notice::CodeActionFailed {
+            Event::PerformCodeAction(document, action) => {
+                notify(Notice::PerformCodeAction {
                     session: self.id,
                     document,
-                    error,
+                    action,
                 });
             }
             Event::ArchiveChanged(path) => {
@@ -1373,6 +1368,7 @@ impl Server {
                     }
                 }
             }
+            Event::Flush(id) => self.flush_document(id)?,
             Event::Save(id) => {
                 self.flush_document(id)?;
                 if let Some(document) = self.documents.get_mut(&id) {
@@ -1397,6 +1393,9 @@ impl Server {
                     if matches!(
                         method,
                         "textDocument/references"
+                            | "textDocument/codeAction"
+                            | "dotdir/performCodeAction"
+                            | "dotdir/executeCommand"
                             | "dotdir/workspaceSymbols"
                             | "dotdir/renameSymbol"
                             | "textDocument/implementation"
@@ -1417,7 +1416,17 @@ impl Server {
                     let request = self.request(method, params)?;
                     self.requests.insert(
                         request,
-                        (Instant::now() + REQUEST_TIMEOUT, Pending::Query(reply)),
+                        (
+                            Instant::now() + REQUEST_TIMEOUT,
+                            Pending::Query {
+                                reply,
+                                command_document: matches!(
+                                    method,
+                                    "dotdir/executeCommand" | "dotdir/performCodeAction"
+                                )
+                                .then_some(id),
+                            },
+                        ),
                     );
                 }
             }
@@ -1506,14 +1515,14 @@ impl Server {
                     .as_ref()
                     .is_some_and(|picker| picker.command == id);
                 ((!waiting_for_user && *deadline <= now)
-                    || matches!(pending, Pending::Query(reply) if reply.is_closed()))
+                    || matches!(pending, Pending::Query { reply, .. } if reply.is_closed()))
                 .then_some(id)
             })
             .collect::<Vec<_>>();
         for id in expired {
             if let Some((_, pending)) = self.requests.remove(&id) {
                 match pending {
-                    Pending::Query(reply) => {
+                    Pending::Query { reply, .. } => {
                         let _ = reply.try_send(Err(anyhow!("Language server request timed out")));
                     }
                     Pending::Diagnostic { document, .. } => {
@@ -1525,6 +1534,25 @@ impl Server {
                 let _ = self.notify("$/cancelRequest", json!({"id": id}));
             }
         }
+    }
+
+    fn command_edit_origin(&self, params: &Value) -> Option<(u64, i32)> {
+        let request = params["command"].as_u64()?;
+        let (
+            _,
+            Pending::Query {
+                command_document: Some(id),
+                ..
+            },
+        ) = self.requests.get(&request)?
+        else {
+            return None;
+        };
+        let doc = self.documents.get(id)?;
+        let revision = doc.pending.as_ref().map_or(doc.revision, |(next, _)| *next);
+        (params["uri"].as_str() == Some(doc.uri.as_str())
+            && params["version"].as_i64() == Some(i64::from(revision)))
+        .then_some((*id, revision))
     }
 
     fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
@@ -1539,12 +1567,39 @@ impl Server {
                             "error":{"code":-32000, "message":format!("{error:#}")}}))?,
                     }
                 }
+                "dotdir/workspaceEdit" => {
+                    let params = &message["params"];
+                    if let Some((document, revision)) = self.command_edit_origin(params)
+                        && let Ok(files) = serde_json::from_value(params["files"].clone())
+                    {
+                        let outgoing = self.outgoing.clone();
+                        let id = message["id"].clone();
+                        notify(Notice::WorkspaceEdit { document, session: self.id, revision, files,
+                            respond: Box::new(move |result| {
+                                let _ = outgoing.send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
+                            })
+                        });
+                    } else {
+                        self.respond(&message, json!({"error":"The command or source document changed"}))?;
+                    }
+                }
+                "dotdir/editorEdit" => {
+                    let params=&message["params"];
+                    if let Some((document, revision)) = self.command_edit_origin(params)
+                        && let Ok(edits)=serde_json::from_value(params["edits"].clone()) {
+                        let outgoing=self.outgoing.clone();
+                        let id=message["id"].clone();
+                        notify(Notice::EditorEdit { document,session:self.id, revision,edits,
+                            respond:Box::new(move |accepted| {let _=outgoing.send(json!({"jsonrpc":"2.0","id":id,"result":accepted}));})
+                        });
+                    } else {self.respond(&message,json!(false))?;}
+                }
                 "dotdir/showQuickPick" => {
                     let params = &message["params"];
                     if self.quick_pick.is_none()
                         && let Some(id) = message["id"].as_str()
                         && let Some(command) = params["command"].as_u64()
-                        && matches!(self.requests.get(&command), Some((_, Pending::Query(_))))
+                        && matches!(self.requests.get(&command), Some((_, Pending::Query {command_document: Some(_), ..})))
                         && let Ok(request) = serde_json::from_value::<vscode::QuickPick>(params.clone())
                     {
                         let (reply, receive) = mpsc::channel();
@@ -1570,11 +1625,21 @@ impl Server {
                         }
                     }
                 }
+                "dotdir/setContext" => {
+                    if let Some(key)=message["params"]["key"].as_str() {
+                        let mut state=self.commands.write().unwrap();
+                        if let Some(value)=message["params"].get("value").filter(|v|!v.is_null()) {
+                            state.context.insert(key.into(),value.clone());
+                        } else { state.context.remove(key); }
+                        drop(state);
+                        notify(Notice::CommandsChanged);
+                    }
+                }
                 "dotdir/commandsChanged" => {
                     if let Ok(commands) =
                         serde_json::from_value(message["params"]["commands"].clone())
                     {
-                        *self.commands.write().unwrap() = commands;
+                        self.commands.write().unwrap().ids = commands;
                         notify(Notice::CommandsChanged);
                     }
                 }
@@ -1645,7 +1710,7 @@ impl Server {
             }
             let result = response_result(message);
             match pending {
-                Pending::Query(reply) => {
+                Pending::Query { reply, .. } => {
                     let _ = reply.try_send(result);
                 }
                 Pending::Diagnostic {
@@ -2120,6 +2185,62 @@ mod tests {
                 assert!(Instant::now() < deadline, "{id} inlay hints: {hints}");
                 std::thread::sleep(Duration::from_millis(150));
             }
+        }
+        let mut values = serde_json::Map::new();
+        let name = if rust {
+            "rust-analyzer.joinLines"
+        } else {
+            "typescript.native-preview.restart"
+        };
+        let command = extension
+            .commands
+            .iter()
+            .find(|c| c.command == name)
+            .unwrap();
+        assert!(!command.in_palette(&values));
+        buffer.extend_context(&mut values);
+        assert!(buffer.command_available(name));
+        assert!(command.in_palette(&values), "{name} with {values:?}");
+        if rust {
+            let shortcut = &command.shortcuts[0];
+            assert_eq!(shortcut.key, "ctrl-shift-j");
+            values.insert("editorLangId".into(), json!("rust"));
+            assert!(!shortcut.when.test(&values));
+            values.insert("editorTextFocus".into(), json!(true));
+            assert!(shortcut.when.test(&values));
+            values.insert("editorLangId".into(), json!("typescript"));
+            assert!(!shortcut.when.test(&values));
+
+            let draft = "pub fn demo() {\n    let n = 1 +\n        2;\n    let _ = n;\n}\n";
+            let text = Rope::from(draft);
+            let cursor = draft.find("+").unwrap() + 1;
+            let result = buffer.execute_command(name, &text, cursor, cursor).unwrap();
+            loop {
+                if let Ok(result) = result.try_recv() {
+                    panic!("Join Lines returned without an edit: {result:?}");
+                }
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Notice::EditorEdit {
+                        document,
+                        revision,
+                        edits,
+                        respond,
+                        ..
+                    }) => {
+                        assert_eq!(document, 1);
+                        assert_eq!(revision, buffer.revision());
+                        let batch = vscode::EditBatch::prepare(&text, edits).unwrap();
+                        let mut edited = draft.to_string();
+                        edited.replace_range(batch.range, &batch.text);
+                        assert!(edited.contains("1 + 2;"), "{edited}");
+                        respond(true);
+                        break;
+                    }
+                    Ok(Notice::Failed { error, .. }) => panic!("{error}"),
+                    _ => assert!(Instant::now() < deadline, "Join Lines edit"),
+                }
+            }
+            result.recv_blocking().unwrap().unwrap();
         }
     }
 
@@ -2812,6 +2933,70 @@ mod tests {
         assert!(error.to_string().contains("requires VS Code webviews"));
         assert!(format!("{error:#}").contains("out/main.js"));
         assert!(!query(&buffer, "textDocument/hover", 2, 14).is_null());
+
+        buffer.change(Rope::from("pub fn sample() -> u32 { 1 + 2 }"));
+        let edited = exercise_code_action(&buffer, &notices, Position::new(0, 27), "Flip binary");
+        assert!(edited.contains("2 + 1"), "{edited}");
+    }
+
+    fn exercise_code_action(
+        buffer: &Buffer,
+        notices: &mpsc::Receiver<Notice>,
+        pos: Position,
+        title: &str,
+    ) -> String {
+        let actions = buffer.request("textDocument/codeAction", json!({
+            "textDocument":{"uri":buffer.uri}, "version":buffer.revision(), "range":Range::new(pos,pos)
+        })).unwrap().recv_blocking().unwrap().unwrap();
+        let action = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| {
+                action["title"]
+                    .as_str()
+                    .is_some_and(|t| t.to_lowercase().contains(&title.to_lowercase()))
+            })
+            .unwrap_or_else(|| panic!("Missing {title}: {actions}"));
+        let request = buffer.request("dotdir/performCodeAction", json!({
+            "textDocument":{"uri":buffer.uri}, "anchor":pos,"active":pos,"action":action["data"]
+        })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(result) = request.try_recv() {
+                panic!("Action finished without an edit: {result:?}");
+            }
+            if let Ok(Notice::WorkspaceEdit {
+                session,
+                document,
+                revision,
+                mut files,
+                respond,
+            }) = notices.recv_timeout(Duration::from_millis(100))
+            {
+                assert_eq!(
+                    (session, document, revision),
+                    (buffer.session(), buffer.id, buffer.revision())
+                );
+                assert_eq!(files.len(), 1);
+                let file = files.pop().unwrap();
+                assert_eq!(file.uri.as_str(), buffer.uri());
+                let draft = buffer.text.borrow().clone();
+                let batch = file.prepare(&draft).unwrap();
+                let mut edited = draft.to_string();
+                edited.replace_range(batch.range, &batch.text);
+                let updated = buffer
+                    .acknowledge_workspace_text(&Rope::from(edited.as_str()))
+                    .unwrap();
+                respond(json!([updated]));
+                request.recv_blocking().unwrap().unwrap();
+                return edited;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Code action did not submit a workspace edit"
+            );
+        }
     }
 
     #[test]
@@ -3016,7 +3201,14 @@ mod tests {
         let clean = input.replace("\"wrong\"", "42");
         fs::write(&path, &clean).unwrap();
         let reopened = typescript
-            .attach_extension(2, &path, Rope::from(clean), language, extension, &settings)
+            .attach_extension(
+                2,
+                &path,
+                Rope::from(clean.as_str()),
+                language,
+                extension,
+                &settings,
+            )
             .unwrap();
         assert_ne!(session, reopened.session());
         assert!(!query(&reopened, "textDocument/hover", 1, 2).is_null());
@@ -3037,41 +3229,10 @@ mod tests {
         let missing_member = "export class Foo implements Bar {\n}\ninterface Bar { x: number; }\n";
         reopened.change(Rope::from(missing_member));
         diagnostic(2, 2, &|items| !items.is_empty());
-        let actions = reopened
-            .request(
-                "textDocument/codeAction",
-                json!({
-                    "textDocument": {"uri": reopened.uri},
-                    "version": 2,
-                    "range": Range::new(Position::new(0, 14), Position::new(0, 14)),
-                }),
-            )
-            .unwrap()
-            .recv_blocking()
-            .unwrap()
-            .unwrap();
-        let action = actions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|action| action["kind"] == "quickfix")
-            .unwrap_or_else(|| panic!("Expected TypeScript interface fix, got {actions}"));
-        let action = if action.get("edit").is_some() {
-            action.clone()
-        } else {
-            reopened
-                .request("codeAction/resolve", action.clone())
-                .unwrap()
-                .recv_blocking()
-                .unwrap()
-                .unwrap()
-        };
-        let edits = action["edit"]["changes"][&reopened.uri].as_array().unwrap();
-        assert!(edits.iter().any(|edit| {
-            edit["newText"]
-                .as_str()
-                .is_some_and(|text| text.contains("x: number;"))
-        }));
+        let edited = exercise_code_action(&reopened, &notices, Position::new(0, 14), "Bar");
+        assert!(edited.contains("x: number;"), "{edited}");
+        assert_ne!(edited, missing_member);
+        assert_eq!(fs::read_to_string(&path).unwrap(), clean);
 
         // An editor or an outstanding LSP request can still hold the old
         // buffer after its tab has closed.

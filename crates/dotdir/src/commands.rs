@@ -259,12 +259,12 @@ impl Command {
 
 /// Resolve the actual winning binding, including context and user overrides.
 /// An unavailable winner must not fall back to a shadowed default command.
-pub fn function_key_command(
+pub fn function_key_binding(
     keymap: &Keymap,
     contexts: &[KeyContext],
     number: usize,
     modifiers: Modifiers,
-) -> Option<String> {
+) -> Option<KeyBinding> {
     let keystroke = Keystroke {
         key: format!("f{number}"),
         modifiers,
@@ -274,12 +274,30 @@ pub fn function_key_command(
     if pending {
         return None;
     }
-    bindings
-        .first()?
-        .action()
-        .as_any()
+    bindings.into_iter().next().filter(|b| {
+        let action = b.action().as_any();
+        action.is::<RunCommand>() || action.is::<ExtensionShortcut>()
+    })
+}
+
+pub(crate) fn binding_command(binding: &KeyBinding) -> Option<&str> {
+    let action = binding.action().as_any();
+    if let Some(shortcut) = action.downcast_ref::<ExtensionShortcut>() {
+        return Some(&shortcut.command);
+    }
+    action
         .downcast_ref::<RunCommand>()
-        .map(|command| command.id.clone())
+        .map(|command| command.id.as_str())
+}
+
+#[cfg(test)]
+fn function_key_command(
+    keymap: &Keymap,
+    contexts: &[KeyContext],
+    number: usize,
+    modifiers: Modifiers,
+) -> Option<String> {
+    binding_command(&function_key_binding(keymap, contexts, number, modifiers)?).map(str::to_owned)
 }
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -962,6 +980,56 @@ fn windows_preview_bindings() -> [KeyBinding; 2] {
         .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("FilePane")))
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace = dotdir)]
+pub struct ExtensionShortcut {
+    pub command: String,
+    pub marker: String,
+}
+
+const USER_BINDING: gpui_kit::KeyBindingMetaIndex = gpui_kit::KeyBindingMetaIndex(0);
+
+/// Rebuild only the extension layer on discovery/reload. This also removes
+/// contributions uninstalled since the previous discovery in another window.
+pub fn bind_extensions(extensions: &[crate::vscode::Extension], cx: &mut App) {
+    let keymap = cx.key_bindings();
+    let (user, defaults): (Vec<_>, Vec<_>) = keymap
+        .borrow()
+        .bindings()
+        .filter(|b| !b.action().as_any().is::<ExtensionShortcut>())
+        .cloned()
+        .partition(|b| b.meta() == Some(USER_BINDING) && b.action().as_any().is::<RunCommand>());
+    let mut bindings = defaults;
+    for extension in extensions {
+        let mut shortcuts: Vec<_> = extension
+            .commands
+            .iter()
+            .flat_map(|cmd| cmd.shortcuts.iter().map(move |s| (cmd, s)))
+            .collect();
+        shortcuts.sort_by_key(|(_, s)| s.order);
+        for (command, shortcut) in shortcuts {
+            let context = gpui_kit::KeyBindingContextPredicate::parse(&shortcut.marker)
+                .expect("generated shortcut context");
+            if let Ok(binding) = KeyBinding::load(
+                &shortcut.key,
+                Box::new(ExtensionShortcut {
+                    command: command.id.clone(),
+                    marker: shortcut.marker.clone(),
+                }),
+                Some(std::rc::Rc::new(context)),
+                false,
+                None,
+                cx,
+            ) {
+                bindings.push(binding);
+            }
+        }
+    }
+    bindings.extend(user);
+    keymap.borrow_mut().clear();
+    cx.bind_keys(bindings);
+}
+
 pub fn bind(cx: &mut App, path: &std::path::Path) {
     cx.bind_keys(COMMANDS.iter().filter_map(Command::binding));
     cx.bind_keys([
@@ -1021,6 +1089,7 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
                             cx,
                         )
                         .ok()
+                        .map(|binding| binding.with_meta(USER_BINDING))
                     })
                     .collect::<Vec<_>>();
                 cx.bind_keys(bindings);

@@ -1,7 +1,7 @@
 use crate::{
     app::*,
     archive::Location,
-    commands::{COMMANDS, function_key_command},
+    commands::{COMMANDS, ExtensionShortcut, binding_command, function_key_binding},
     icon_theme::IconKind,
     media::VIEWER_TITLE,
     model::*,
@@ -1918,7 +1918,7 @@ impl DotDir {
                 content = content
                     .child(self.input_label("Search", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input));
-                let commands = self.filtered_commands(cx);
+                let commands = self.filtered_commands(window, cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
                 let start = self.palette_cursor.saturating_sub(10);
                 let mut list = div().flex().flex_col().gap(px(2.));
@@ -2710,7 +2710,7 @@ impl Render for DotDir {
         let p = self.palette;
         let mut root = div()
             .id("dotdir")
-            .key_context("DotDir")
+            .key_context(self.extension_key_context(window, cx))
             .relative()
             .size_full()
             .flex()
@@ -2721,6 +2721,7 @@ impl Render for DotDir {
             .text_size(px(self.settings.font_size))
             .font_family(".AppleSystemUIFont")
             .on_action(cx.listener(Self::on_command))
+            .on_action(cx.listener(Self::on_extension_shortcut))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
                     if !event.shift {
@@ -2813,7 +2814,7 @@ impl Render for DotDir {
                             Some(Modal::QuickPick { request, action }) => action
                                 .matches(request, &this.dialog_input.read(cx).value())
                                 .len(),
-                            _ => this.filtered_commands(cx).len(),
+                            _ => this.filtered_commands(window, cx).len(),
                         };
                         this.palette_cursor = if key == "up" {
                             this.palette_cursor.saturating_sub(1)
@@ -3039,11 +3040,15 @@ impl Render for DotDir {
                 Vec::new()
             };
             (1..=12)
-                .map(|number| function_key_command(&keymap, &contexts, number, window.modifiers()))
+                .map(|number| function_key_binding(&keymap, &contexts, number, window.modifiers()))
                 .collect::<Vec<_>>()
         };
         let command_state = self.command_state(cx);
-        for (i, id) in bindings.into_iter().enumerate() {
+        for (i, binding) in bindings.into_iter().enumerate() {
+            let id = binding
+                .as_ref()
+                .and_then(binding_command)
+                .map(str::to_owned);
             let label = id
                 .as_deref()
                 .and_then(|id| {
@@ -3059,6 +3064,13 @@ impl Render for DotDir {
                                 .to_string()
                         })
                         .or_else(|| {
+                            self.vscode_extensions
+                                .iter()
+                                .flat_map(|e| &e.commands)
+                                .find(|c| c.id == id)
+                                .map(|c| c.title.clone())
+                        })
+                        .or_else(|| {
                             self.extensions
                                 .iter()
                                 .flat_map(|extension| &extension.contributions)
@@ -3070,7 +3082,7 @@ impl Render for DotDir {
             let enabled = !self.has_dialog()
                 && id
                     .as_deref()
-                    .is_some_and(|id| self.command_available(id, cx));
+                    .is_some_and(|id| self.command_available(id, window, cx));
             keybar = keybar.child(
                 div()
                     .id(("keybar", i))
@@ -3112,8 +3124,16 @@ impl Render for DotDir {
                         cx.stop_propagation();
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if enabled && let Some(id) = &id {
-                            this.run(id, window, cx);
+                        if enabled && let Some(binding) = &binding {
+                            if let Some(shortcut) = binding
+                                .action()
+                                .as_any()
+                                .downcast_ref::<ExtensionShortcut>()
+                            {
+                                this.on_extension_shortcut(shortcut, window, cx);
+                            } else if let Some(id) = binding_command(binding) {
+                                this.run(id, window, cx);
+                            }
                         }
                     })),
             );

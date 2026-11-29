@@ -228,7 +228,7 @@ impl DotDir {
             return;
         }
         if matches!(self.modal, Some(Modal::Palette)) {
-            let commands = self.filtered_commands(cx);
+            let commands = self.filtered_commands(window, cx);
             if let Some((id, _, _)) = commands.get(self.palette_cursor).cloned() {
                 self.dismiss(window, cx);
                 self.run(&id, window, cx);
@@ -615,9 +615,10 @@ impl DotDir {
         }
     }
 
-    pub fn filtered_commands(&self, cx: &App) -> Vec<(String, String, String)> {
+    pub fn filtered_commands(&self, window: &Window, cx: &App) -> Vec<(String, String, String)> {
         let query = self.dialog_input.read(cx).value().to_lowercase();
         let state = self.command_state(cx);
+        let values = self.vscode_context(window, cx);
         COMMANDS
             .iter()
             .filter(|command| command.available(&state))
@@ -656,14 +657,24 @@ impl DotDir {
                     .filter(|c| c.viewer.is_none())
                     .map(|c| (c.id.clone(), c.title.clone(), "Extension".into(), None))
             }))
-            .chain(self.vscode_commands().map(|(_, command)| {
-                (
-                    command.id.clone(),
-                    command.title.clone(),
-                    "VS Code".into(),
-                    command.original_title.as_deref(),
-                )
-            }))
+            .chain(
+                self.vscode_commands()
+                    .filter(|(_, cmd)| cmd.in_palette(&values))
+                    .map(|(_, command)| {
+                        (
+                            command.id.clone(),
+                            command.title.clone(),
+                            command
+                                .shortcuts
+                                .iter()
+                                .filter(|s| s.when.test(&values))
+                                .map(|s| s.key.clone())
+                                .next_back()
+                                .unwrap_or_else(|| "VS Code".into()),
+                            command.original_title.as_deref(),
+                        )
+                    }),
+            )
             .filter(|(id, title, _, original)| {
                 let id = id.to_lowercase();
                 let title = title.to_lowercase();
@@ -756,12 +767,15 @@ impl DotDir {
             },
         }
     }
-    pub fn command_available(&self, id: &str, cx: &App) -> bool {
+    pub fn command_available(&self, id: &str, window: &Window, cx: &App) -> bool {
         if let Some(command) = COMMANDS.iter().find(|command| command.id == id) {
             return command.available(&self.command_state(cx));
         }
         if id.starts_with("vscode:") {
-            return self.vscode_commands().any(|(_, command)| command.id == id);
+            let values = self.vscode_context(window, cx);
+            return self
+                .vscode_commands()
+                .any(|(_, cmd)| cmd.id == id && cmd.enabled.test(&values));
         }
         // API v1 extension commands are global; viewer registrations aren't
         // executable commands. They still obey the shared modal execution gate.
@@ -847,13 +861,14 @@ impl DotDir {
             }
         }
     }
-    pub fn load_extensions(&mut self) {
+    pub fn load_extensions(&mut self, cx: &mut App) {
         let mut filesystems = self
             .filesystems
             .rebuild_providers(self.extension_logs.clone());
         filesystems.set_remote_profiles(&self.settings.remote_connections, &self.settings_path);
         let directory = self.settings_path.with_file_name("extensions");
         self.load_vscode_extensions(&directory);
+        crate::commands::bind_extensions(&self.vscode_extensions, cx);
         self.reset_vscode_host();
         let mut paths = std::fs::read_dir(directory)
             .into_iter()
@@ -956,6 +971,120 @@ impl DotDir {
             })
     }
 
+    fn vscode_context(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut values = self.vscode_host.context.clone();
+        let doc = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id));
+        if let Some(buffer) = doc.and_then(|d| d.lsp.as_ref()) {
+            buffer.extend_context(&mut values);
+            values.insert(
+                "supportedCodeAction".into(),
+                json!(buffer.providers.borrow().supported_code_action),
+            );
+        }
+        let focused = if matches!(self.modal, Some(Modal::Palette)) {
+            self.palette_editor_focus
+        } else {
+            self.panels_visible
+                && !self.has_dialog()
+                && doc.is_some_and(|d| d.input.read(cx).focus_handle(cx).is_focused(window))
+        };
+        for (key, value) in [
+            ("isMac", cfg!(target_os = "macos")),
+            ("isLinux", cfg!(target_os = "linux")),
+            ("isWindows", cfg!(target_os = "windows")),
+            ("isWeb", false),
+            ("editorTextFocus", focused),
+            ("editorFocus", focused),
+            ("textInputFocus", focused),
+            (
+                "editorHasSelection",
+                doc.is_some_and(|d| !d.input.read(cx).selected_range().is_empty()),
+            ),
+            ("editorReadonly", doc.is_some_and(|d| d.readonly)),
+        ] {
+            values.insert(key.into(), value.into());
+        }
+        if let Some(path) = doc.and_then(|d| d.path.local()) {
+            let language =
+                vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
+                    .map(|(_, lang)| lang)
+                    .unwrap_or_else(|| vscode::language_id(path));
+            for (key, value) in [
+                ("editorLangId", language),
+                ("resourceLangId", language),
+                ("resourceScheme", "file"),
+                (
+                    "resourceFilename",
+                    path.file_name().and_then(|s| s.to_str()).unwrap_or(""),
+                ),
+                ("resourcePath", path.to_str().unwrap_or("")),
+            ] {
+                values.insert(key.into(), value.into());
+            }
+            values.insert(
+                "resourceExtname".into(),
+                json!(
+                    path.extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| format!(".{e}"))
+                        .unwrap_or_default()
+                ),
+            );
+        }
+        for (key, value) in &self.settings.vscode.configuration {
+            values.insert(format!("config.{key}"), value.clone());
+        }
+        values
+    }
+
+    pub(crate) fn extension_key_context(&self, window: &Window, cx: &App) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add("DotDir");
+        if !self.has_dialog() && self.vscode_document().is_some() {
+            let values = self.vscode_context(window, cx);
+            for (_, cmd) in self
+                .vscode_commands()
+                .filter(|(_, cmd)| !cmd.shortcuts.is_empty() && cmd.enabled.test(&values))
+            {
+                for shortcut in cmd.shortcuts.iter().filter(|s| s.when.test(&values)) {
+                    context.add(shortcut.marker.clone());
+                }
+            }
+        }
+        context
+    }
+
+    pub(crate) fn on_extension_shortcut(
+        &mut self,
+        action: &crate::commands::ExtensionShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_dialog() {
+            let values = self.vscode_context(window, cx);
+            let binding = self
+                .vscode_commands()
+                .find(|(_, cmd)| cmd.id == action.command && cmd.enabled.test(&values))
+                .and_then(|(_, cmd)| {
+                    cmd.shortcuts
+                        .iter()
+                        .find(|s| s.marker == action.marker && s.when.test(&values))
+                })
+                .map(|s| s.args.clone());
+            if let Some(args) = binding {
+                self.invoke_vscode(&action.command, args, window, cx);
+                return;
+            }
+        }
+        cx.propagate();
+    }
+
     pub fn refresh_vscode_language_servers(&mut self, reload: bool, cx: &mut Context<Self>) {
         if reload {
             self.language_servers.forget_extension_sessions();
@@ -1032,7 +1161,13 @@ impl DotDir {
         }
     }
 
-    fn invoke_vscode(&mut self, command_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn invoke_vscode(
+        &mut self,
+        command_id: &str,
+        args: Option<serde_json::Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.id();
         let Some(document) = self.vscode_document() else {
             return;
@@ -1047,96 +1182,27 @@ impl DotDir {
         let text = editor.text().clone();
         let selection = editor.selected_range();
         let reversed = editor.is_selection_reversed();
-        let extension_id = extension.id.clone();
         let command_name = command.command.clone();
         if extension.provides_language() {
             let Some(buffer) = &document.lsp else {
                 return;
             };
-            let invocation = (id, buffer.session());
-            let pane = self.active;
-            let origin = document.id;
-            let version = document.version;
             let (anchor, active) = if reversed {
                 (selection.end, selection.start)
             } else {
                 (selection.start, selection.end)
             };
-            match buffer.execute_command(&command.command, &text, anchor, active) {
-                Ok(reply) => {
-                    self.vscode_language_command = Some(invocation);
-                    self.status = VSCODE_RUNNING.into();
-                    cx.spawn_in(window, async move |this, cx| {
-                        let result = reply
-                            .recv()
-                            .await
-                            .map_err(|_| anyhow::anyhow!("Language server disconnected"))
-                            .and_then(|result| result)
-                            .and_then(|value| {
-                                Ok(serde_json::from_value::<
-                                    Option<vscode::LanguageCommandResult>,
-                                >(value)?)
-                            });
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            if this.vscode_language_command != Some(invocation) {
-                                return;
-                            }
-                            this.vscode_language_command = None;
-                            if this.status == VSCODE_RUNNING {
-                                this.status.clear();
-                            }
-                            match result {
-                                Err(error) => this.report_vscode_error(
-                                    &extension_id,
-                                    &command_name,
-                                    error,
-                                    cx,
-                                ),
-                                Ok(Some(action))
-                                    if !this.has_dialog()
-                                        && this.active == pane
-                                        && this.active_document() == Some(origin)
-                                        && this.documents[&origin].version == version =>
-                                {
-                                    match action {
-                                        vscode::LanguageCommandResult::GoToLocation {
-                                            location,
-                                        } => {
-                                            if let Some(path) = lsp::uri_to_path(&location.uri) {
-                                                this.open_source_location(
-                                                    pane,
-                                                    path,
-                                                    Some(location.range.start),
-                                                    window,
-                                                    cx,
-                                                );
-                                            } else {
-                                                this.report_vscode_error(
-                                                    &extension_id,
-                                                    &command_name,
-                                                    anyhow::anyhow!(
-                                                        "Cannot open source location {}",
-                                                        location.uri.as_str()
-                                                    ),
-                                                    cx,
-                                                );
-                                            }
-                                        }
-                                        vscode::LanguageCommandResult::Status { message } => {
-                                            this.status = message
-                                        }
-                                    }
-                                }
-                                Ok(_) => {}
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }
-                Err(error) => self.report_vscode_error(&extension_id, &command_name, error, cx),
-            }
-            cx.notify();
+            let result =
+                buffer.execute_command_with_args(&command.command, &text, anchor, active, args);
+            self.finish_language_command(
+                id,
+                document.id,
+                buffer.session(),
+                command_name,
+                result,
+                window,
+                cx,
+            );
             return;
         }
         let snapshot = vscode::Snapshot::new(
@@ -1147,12 +1213,112 @@ impl DotDir {
             reversed,
         );
         let document_id = document.id;
-        let invocation = extension.invocation(command, &self.settings.vscode, id, snapshot);
+        let extension_id = extension.id.clone();
+        let mut invocation = extension.invocation(command, &self.settings.vscode, id, snapshot);
+        invocation.args = args;
         match self
             .vscode_host
             .run(&self.settings.vscode, invocation, document_id, text)
         {
             Ok(()) => self.status = VSCODE_RUNNING.into(),
+            Err(error) => self.report_vscode_error(&extension_id, &command_name, error, cx),
+        }
+        cx.notify();
+    }
+
+    fn finish_language_command(
+        &mut self,
+        id: u64,
+        origin: u64,
+        session: u64,
+        command_name: String,
+        result: anyhow::Result<async_channel::Receiver<anyhow::Result<serde_json::Value>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.active;
+        let doc = &self.documents[&origin];
+        let buffer = doc.lsp.as_ref().expect("active language command");
+        let revision = i64::from(buffer.revision());
+        let extension_id = buffer.extension_id().to_owned();
+        let invocation = (id, session);
+        match result {
+            Ok(reply) => {
+                self.vscode_language_command = Some(invocation);
+                self.status = VSCODE_RUNNING.into();
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = reply
+                        .recv()
+                        .await
+                        .map_err(|_| anyhow::anyhow!("Language server disconnected"))
+                        .and_then(|result| result)
+                        .and_then(|value| {
+                            let revision = value["documentVersion"].as_i64().unwrap_or(revision);
+                            let action = serde_json::from_value::<
+                                Option<vscode::LanguageCommandResult>,
+                            >(value)?;
+                            Ok((action, revision))
+                        });
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        if this.vscode_language_command != Some(invocation) {
+                            return;
+                        }
+                        this.vscode_language_command = None;
+                        if let Some(buffer) =
+                            this.documents.get(&origin).and_then(|doc| doc.lsp.as_ref())
+                        {
+                            buffer.invalidate_code_actions();
+                        }
+                        if this.status == VSCODE_RUNNING {
+                            this.status.clear();
+                        }
+                        match result {
+                            Err(error) => {
+                                this.report_vscode_error(&extension_id, &command_name, error, cx)
+                            }
+                            Ok((Some(action), revision))
+                                if !this.has_dialog()
+                                    && this.active == pane
+                                    && this.active_document() == Some(origin)
+                                    && this.documents[&origin].lsp.as_ref().is_some_and(|b| {
+                                        b.session() == session
+                                            && i64::from(b.revision()) == revision
+                                    }) =>
+                            {
+                                match action {
+                                    vscode::LanguageCommandResult::GoToLocation { location } => {
+                                        if let Some(path) = lsp::uri_to_path(&location.uri) {
+                                            this.open_source_location(
+                                                pane,
+                                                path,
+                                                Some(location.range.start),
+                                                window,
+                                                cx,
+                                            );
+                                        } else {
+                                            this.report_vscode_error(
+                                                &extension_id,
+                                                &command_name,
+                                                anyhow::anyhow!(
+                                                    "Cannot open source location {}",
+                                                    location.uri.as_str()
+                                                ),
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                    vscode::LanguageCommandResult::Status { message } => {
+                                        this.status = message
+                                    }
+                                }
+                            }
+                            Ok(_) => {}
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             Err(error) => self.report_vscode_error(&extension_id, &command_name, error, cx),
         }
         cx.notify();
@@ -1194,6 +1360,13 @@ impl DotDir {
             }
         };
         match reply {
+            vscode::Reply::Context { key, value } => {
+                if let Some(value) = value {
+                    self.vscode_host.context.insert(key, value);
+                } else {
+                    self.vscode_host.context.remove(&key);
+                }
+            }
             vscode::Reply::Log { extension, message } => {
                 self.extension_logs
                     .source(&extension, "VS Code commands")
@@ -1210,6 +1383,51 @@ impl DotDir {
                     self.status = "VS Code extension edit rejected because the buffer changed or the edit was invalid".into();
                 }
                 if let Err(error) = self.vscode_host.acknowledge(id, serial, updated) {
+                    self.error(error, cx);
+                }
+            }
+            vscode::Reply::WorkspaceEdit {
+                id,
+                serial,
+                version,
+                files,
+            } => {
+                let result = (|| -> anyhow::Result<_> {
+                    let pending = self
+                        .vscode_host
+                        .pending
+                        .as_ref()
+                        .filter(|p| p.id == id && p.version == version)
+                        .context("The originating command changed")?;
+                    let document = pending.document;
+                    let doc = self.documents.get(&document).context("Editor closed")?;
+                    anyhow::ensure!(
+                        !doc.readonly && !doc.saving && doc.input.read(cx).text() == &pending.text,
+                        "The source document changed"
+                    );
+                    self.apply_workspace_edits(files, window, cx)?;
+                    let doc = &self.documents[&document];
+                    let editor = doc.input.read(cx);
+                    let pending = self.vscode_host.pending.as_mut().unwrap();
+                    if editor.text() != &pending.text {
+                        pending.version += 1;
+                        pending.text = editor.text().clone();
+                    }
+                    Ok(vscode::Snapshot::new(
+                        doc.path.local().unwrap(),
+                        pending.version,
+                        editor.text(),
+                        editor.selected_range(),
+                        editor.is_selection_reversed(),
+                    ))
+                })();
+                if let Err(error) = &result {
+                    self.status = format!("Workspace edit rejected: {error:#}");
+                    self.extension_logs
+                        .source("dotdir", "VS Code commands")
+                        .error(&self.status);
+                }
+                if let Err(error) = self.vscode_host.acknowledge(id, serial, result.ok()) {
                     self.error(error, cx);
                 }
             }
@@ -1506,6 +1724,19 @@ impl DotDir {
     }
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.sync_workspace(cx);
+        // Editor selection and native focus can change without a pane redraw.
+        let editor_state = self
+            .vscode_document()
+            .map(|d| {
+                let input = d.input.read(cx);
+                (
+                    input.focus_handle(cx).is_focused(window),
+                    !input.selected_range().is_empty(),
+                )
+            })
+            .unwrap_or_default();
+        changed |= self.shortcut_editor_state != editor_state;
+        self.shortcut_editor_state = editor_state;
         if self
             .placement_changed
             .is_some_and(|changed| changed.elapsed() >= Duration::from_millis(200))
@@ -1567,6 +1798,42 @@ impl DotDir {
                 }
                 Message::Lsp(notice) => match notice {
                     lsp::Notice::CommandsChanged => {}
+                    lsp::Notice::EditorEdit {
+                        document,
+                        session,
+                        revision,
+                        edits,
+                        respond,
+                    } => {
+                        let accepted = self.active_document() == Some(document)
+                            && self
+                                .vscode_language_command
+                                .is_some_and(|(_, owner)| owner == session)
+                            && self.documents.get(&document).is_some_and(|doc| {
+                                let Some(buffer) =
+                                    doc.lsp.as_ref().filter(|b| b.session() == session)
+                                else {
+                                    return false;
+                                };
+                                if doc.readonly {
+                                    return false;
+                                }
+                                doc.input.update(cx, |editor, cx| {
+                                    buffer.change(editor.text().clone());
+                                    if buffer.revision() != revision {
+                                        return false;
+                                    }
+                                    let Some(batch) =
+                                        vscode::EditBatch::prepare(editor.text(), edits)
+                                    else {
+                                        return false;
+                                    };
+                                    batch.apply(editor, window, cx);
+                                    true
+                                })
+                            });
+                        respond(accepted);
+                    }
                     lsp::Notice::QuickPick {
                         session,
                         request,
@@ -1650,19 +1917,96 @@ impl DotDir {
                             doc.clear_language_server(Some(error.clone()), cx);
                         }
                     }
-                    lsp::Notice::CodeActionFailed {
+                    lsp::Notice::PerformCodeAction {
                         session,
                         document,
-                        error,
+                        action,
                     } => {
-                        if self
-                            .documents
-                            .get(&document)
-                            .and_then(|doc| doc.lsp.as_ref())
-                            .is_some_and(|buffer| buffer.session() == session)
+                        if self.active_document() != Some(document)
+                            || self.vscode_language_command.is_some()
+                            || self.has_dialog()
                         {
-                            self.error(format!("Code action: {error}"), cx);
+                            continue;
                         }
+                        let id = self.id();
+                        let Some(doc) = self.documents.get(&document).filter(|doc| !doc.readonly)
+                        else {
+                            continue;
+                        };
+                        let Some(buffer) = doc.lsp.as_ref().filter(|b| b.session() == session)
+                        else {
+                            continue;
+                        };
+                        let editor = doc.input.read(cx);
+                        buffer.change(editor.text().clone());
+                        let data = action.data.unwrap_or_default();
+                        if data["revision"].as_i64() != Some(i64::from(buffer.revision())) {
+                            self.error("The document changed. Open Code Actions again.", cx);
+                            continue;
+                        }
+                        let range = editor.selected_range();
+                        let (anchor, active) = if editor.is_selection_reversed() {
+                            (range.end, range.start)
+                        } else {
+                            (range.start, range.end)
+                        };
+                        let mut params = buffer.command_params(editor.text(), anchor, active);
+                        params["action"] = data["wire"].clone();
+                        let result = buffer.request("dotdir/performCodeAction", params);
+                        self.finish_language_command(
+                            id,
+                            document,
+                            session,
+                            action.title,
+                            result,
+                            window,
+                            cx,
+                        );
+                    }
+                    lsp::Notice::WorkspaceEdit {
+                        session,
+                        document,
+                        revision,
+                        files,
+                        respond,
+                    } => {
+                        let result =
+                            (|| -> anyhow::Result<_> {
+                                anyhow::ensure!(
+                                    self.active_document() == Some(document)
+                                        && self
+                                            .vscode_language_command
+                                            .is_some_and(|(_, owner)| owner == session),
+                                    "The originating command is no longer active"
+                                );
+                                let doc = self.documents.get(&document).context("Editor closed")?;
+                                let buffer = doc
+                                    .lsp
+                                    .as_ref()
+                                    .filter(|b| b.session() == session)
+                                    .context("Language server changed")?;
+                                buffer.change(doc.input.read(cx).text().clone());
+                                anyhow::ensure!(
+                                    !doc.readonly && buffer.revision() == revision,
+                                    "The source document changed"
+                                );
+                                let uris: std::collections::HashSet<_> =
+                                    files.iter().map(|f| f.uri.as_str().to_owned()).collect();
+                                self.apply_workspace_edits(files, window, cx)?;
+                                let mut updated = Vec::new();
+                                for doc in self.documents.values() {
+                                    if let Some(buffer) = doc.lsp.as_ref().filter(|b| {
+                                        b.session() == session && uris.contains(b.uri())
+                                    }) {
+                                        let text = doc.input.read(cx).text();
+                                        updated.push(buffer.acknowledge_workspace_text(text)?);
+                                    }
+                                }
+                                Ok(serde_json::Value::Array(updated))
+                            })();
+                        respond(result.unwrap_or_else(
+                            |error| serde_json::json!({"error":format!("{error:#}")}),
+                        ));
                     }
                 },
                 Message::Directory(id, generation, interactive, result) => {
@@ -2995,6 +3339,8 @@ pub(crate) struct DotDir {
     pub extensions: Vec<LoadedExtension>,
     extension_host: Option<ExtensionHost>,
     pub vscode_extensions: Vec<vscode::Extension>,
+    palette_editor_focus: bool,
+    shortcut_editor_state: (bool, bool),
     vscode_host: vscode::Host,
     vscode_language_command: Option<(u64, u64)>,
     language_servers: LanguageServers,
@@ -3215,6 +3561,8 @@ impl DotDir {
             extensions: vec![],
             extension_host: None,
             vscode_extensions: vec![],
+            palette_editor_focus: false,
+            shortcut_editor_state: (false, false),
             vscode_host,
             vscode_language_command: None,
             language_servers,
@@ -3256,7 +3604,7 @@ impl DotDir {
             shutting_down: false,
             quit_pending: false,
         };
-        this.load_extensions();
+        this.load_extensions(cx);
         let ids = this
             .panes
             .iter()
@@ -3472,7 +3820,7 @@ impl DotDir {
         if self.extensions_revision != shared.extensions_revision {
             self.extensions_revision = shared.extensions_revision;
             self.extension_errors.clear();
-            self.load_extensions();
+            self.load_extensions(cx);
             self.refresh_provider_directories();
             self.refresh_market_installed();
             self.refresh_vscode_language_servers(true, cx);
@@ -4726,6 +5074,11 @@ impl DotDir {
                 | Modal::QuickPick { .. }
                 | Modal::CreateArchive(_)
         );
+        if matches!(modal, Modal::Palette) {
+            self.palette_editor_focus = self
+                .vscode_document()
+                .is_some_and(|doc| doc.input.read(cx).focus_handle(cx).is_focused(window));
+        }
         self.modal = Some(modal);
         self.palette_cursor = 0;
         self.dialog_input.update(cx, |s, cx| {
@@ -4866,7 +5219,7 @@ impl DotDir {
         {
             return;
         }
-        if !self.command_available(id, cx) {
+        if !self.command_available(id, window, cx) {
             return;
         }
         if !self.has_dialog()
@@ -5466,7 +5819,7 @@ Selected entries will be permanently removed from the archive."
             "new-window" => self.open_new_window(None, window, cx),
             "quit" => self.request_close_window(window, cx),
             "quit-app" => self.request_quit_application(false, window, cx),
-            id if id.starts_with("vscode:") => self.invoke_vscode(id, window, cx),
+            id if id.starts_with("vscode:") => self.invoke_vscode(id, None, window, cx),
             _ => {
                 if let Some((ext, c)) = self.extensions.iter().find_map(|e| {
                     e.contributions

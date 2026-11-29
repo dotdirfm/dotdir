@@ -43,6 +43,7 @@ mod ui;
 mod vscode;
 mod vscode_nls;
 mod vscode_theme;
+mod vscode_when;
 mod workspace;
 
 use gpui_kit::{

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
 import { readFileSync, realpathSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire, flushCompileCache, registerHooks, syncBuiltinESMExports } from 'node:module';
@@ -158,7 +160,7 @@ class TextDocument {
   constructor(snapshot) {
     this.fileName = snapshot.fileName;
     this.languageId = snapshot.languageId;
-    this.uri = snapshot.uri;
+    this.uri = snapshot.uri ?? Uri.file(snapshot.fileName);
     this.isUntitled = false;
     this.isDirty = false;
     this.isClosed = false;
@@ -227,25 +229,98 @@ function editorState(snapshot) {
   };
 }
 
+class TextEdit {
+  constructor(range, newText) { Object.assign(this, { range, newText }); }
+  static replace(range, text) { return new TextEdit(range, text); }
+  static insert(position, text) { return TextEdit.replace(new Range(position, position), text); }
+  static delete(range) { return TextEdit.replace(range, ''); }
+}
+
+class WorkspaceEdit {
+  documents = new Map();
+  hasResourceChanges = false;
+  get size() { return this.documents.size; }
+  has(uri) { return this.documents.has(uri.toString()); }
+  get(uri) {
+    return (this.documents.get(uri.toString())?.[1] ?? []).map(entry => Array.isArray(entry) ? entry[0] : entry);
+  }
+  set(uri, edits) {
+    const key = uri.toString();
+    if (edits == null) this.documents.delete(key);
+    else if (edits.length) {
+      if (!this.has(uri)) this.documents.set(key, [uri, []]);
+      for (const entry of edits) if (entry) this.documents.get(key)[1].push(entry);
+    }
+  }
+  entries() { return [...this.documents.values()].map(([uri]) => [uri, this.get(uri)]); }
+  replace(uri, range, text, metadata) {
+    const edit = TextEdit.replace(range, text);
+    this.set(uri, [metadata ? [edit, metadata] : edit]);
+  }
+  insert(uri, position, text, metadata) { this.replace(uri, new Range(position, position), text, metadata); }
+  delete(uri, range, metadata) { this.replace(uri, range, '', metadata); }
+  createFile() { this.hasResourceChanges = true; }
+  renameFile() { this.hasResourceChanges = true; }
+  deleteFile() { this.hasResourceChanges = true; }
+}
+
+function workspaceBaseline(documents) {
+  return {
+    started: Date.now(),
+    versions: new Map([...documents].map(([uri, doc]) => [uri, doc.version]))
+  };
+}
+
+async function workspaceFiles(edit, documents, baseline) {
+  if (edit.hasResourceChanges) throw new Error('This workspace edit creates, moves or deletes files');
+  const files = [];
+  for (const [uri, entries] of edit.documents.values()) {
+    if (uri.scheme !== 'file') throw new Error('Workspace edits require local files');
+    const key = uri.toString();
+    const open = documents.get(key);
+    if (open?.version !== baseline.versions.get(key)) throw new Error('Document changed: ' + uri.fsPath);
+    const edits = entries.map(entry => {
+      const [item, metadata] = Array.isArray(entry) ? entry : [entry];
+      if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
+        throw new Error('Unsupported workspace edit in ' + uri.fsPath);
+      }
+      return { range: item.range, newText: item.newText };
+    });
+    if (!edits.length) continue;
+    const source = open ? open.getText() : await readFile(uri.fsPath);
+    if (!open) {
+      const info = await stat(uri.fsPath);
+      if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started) throw new Error('File changed: ' + uri.fsPath);
+    }
+    files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
+  }
+  return files;
+}
+
+function collectEditorEdits(document, callback) {
+  const edits = [];
+  const add = (range, text) => {
+    if (typeof text !== 'string') throw new TypeError('Expected replacement text');
+    const eol = document.eol === 2 ? '\r\n' : '\n';
+    edits.push({ start: range.start, end: range.end, text: text.replace(/\r?\n/g, eol) });
+  };
+  callback({
+    replace(range, text) {
+      add(range instanceof Position ? new Range(range, range) : range, text);
+    },
+    insert(position, text) { add(new Range(position, position), text); },
+    delete(range) { add(range, ''); }
+  });
+  return edits;
+}
+
 function textEditor(job, snapshot) {
   return {
     ...editorState(snapshot),
     get selections() { return [this.selection]; },
     async edit(callback) {
       if (current !== job) return false;
-      const edits = [];
-      const add = (range, text) => {
-        if (typeof text !== 'string') throw new TypeError('Expected replacement text');
-        const eol = this.document.eol === 2 ? '\r\n' : '\n';
-        edits.push({ start: range.start, end: range.end, text: text.replace(/\r?\n/g, eol) });
-      };
-      callback({
-        replace(range, text) {
-          add(range instanceof Position ? new Range(range, range) : range, text);
-        },
-        insert(position, text) { add(new Range(position, position), text); },
-        delete(range) { add(range, ''); }
-      });
+      const edits = collectEditorEdits(this.document, callback);
       if (!edits.length) return true;
       const serial = ++nextEdit;
       const ack = new Promise((done) => job.edits.set(serial, done));
@@ -265,7 +340,7 @@ const api = {
   Uri,
   Position,
   Range,
-  Selection,
+  Selection, TextEdit, WorkspaceEdit,
   EndOfLine: Object.freeze({ LF: 1, CRLF: 2 }),
   env: { get language() { return localization()?.locale ?? 'en'; } },
   l10n: {
@@ -283,6 +358,29 @@ const api = {
     get activeTextEditor() { return current?.editor; }
   },
   workspace: {
+    applyEdit(edit) {
+      const job = current;
+      if (!job?.editor) return Promise.resolve(false);
+      const editor = job.editor;
+      const document = editor.document;
+      const version = document.version;
+      const docs = new Map([[document.uri.toString(), document]]);
+      const transaction = (async () => {
+        const baseline = workspaceBaseline(docs);
+        baseline.started = job.started;
+        const files = await workspaceFiles(edit, docs, baseline);
+        if (!files.length) return true;
+        const serial = ++nextEdit;
+        const ack = new Promise(done => job.edits.set(serial, done));
+        send({ type: 'workspace_edit', id: job.id, serial, version, files });
+        const updated = await ack;
+        if (!updated) return false;
+        Object.assign(editor, editorState(updated));
+        return true;
+      })().catch(error => { console.error(error); return false; });
+      job.transactions.push(transaction);
+      return transaction;
+    },
     getConfiguration(section) {
       const values = current?.configuration ?? {};
       const key = (name) => section ? section + '.' + name : name;
@@ -309,7 +407,16 @@ const api = {
       } };
     },
     async executeCommand(id, ...args) {
-      if (id === 'setContext') return;
+      if (id === 'setContext') {
+        const [key, value] = args;
+        if (typeof key !== 'string' || !key) throw new TypeError('setContext expects a context key');
+        if (languageSession) {
+          languageSession.send({ method: 'dotdir/setContext', params: { key, value } });
+        } else {
+          send({ type: 'context', key, value });
+        }
+        return;
+      }
       if (languageSession && ['vscode.executeInlayHintProvider', 'vscode.executeSignatureHelpProvider', 'vscode.executeDocumentSymbolProvider', 'vscode.executeWorkspaceSymbolProvider'].includes(id)) {
         const cancellation = new CancellationTokenSource();
         try {
@@ -435,7 +542,7 @@ async function activate(job, request, context = {}) {
 
 async function run(request) {
   const job = {
-    id: request.id,
+    id: request.id, started: Date.now(),
     extensionId: request.extension,
     extension: extensions.get(request.extension) ?? { commands: new Map() },
     configuration: request.configuration,
@@ -448,7 +555,7 @@ async function run(request) {
   let error = null;
   try {
     if (!extensions.has(request.extension)) await activate(job, request);
-    await api.commands.executeCommand(request.command);
+    await api.commands.executeCommand(request.command, ...(Object.hasOwn(request, 'args') ? [request.args] : []));
   } catch (failure) {
     error = errorDetails(failure);
   } finally {
