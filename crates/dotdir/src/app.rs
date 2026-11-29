@@ -114,6 +114,7 @@ impl FileTab {
 }
 
 pub(crate) enum Message {
+    ExtensionActivation(u64, crate::activation::Event),
     Market(open_vsx::Event),
     IconTheme(u64, anyhow::Result<Box<IconTheme>>),
     ColorTheme(u64, anyhow::Result<Box<ImportedTheme>>),
@@ -1200,7 +1201,63 @@ impl DotDir {
         cx.notify();
     }
 
+    fn check_extension_workspace(&mut self, cx: &mut Context<Self>) {
+        let location = self.pane_location(self.active);
+        let directory = location.local().filter(|p| p.is_absolute());
+        if self
+            .activation_scan
+            .as_ref()
+            .is_some_and(|scan| scan.directory.as_deref() == directory)
+        {
+            return;
+        }
+        self.language_servers.leave_workspace();
+        let directory = directory.map(Path::to_owned);
+        if let Err(error) = self.vscode_host.set_workspace(directory.clone()) {
+            self.report_extension_error(format!("{error:#}"));
+        }
+        let rules: Vec<_> = self
+            .vscode_extensions
+            .iter()
+            .filter(|ext| {
+                self.settings.vscode.enabled(&ext.id)
+                    && (ext.on_startup() || (directory.is_some() && !ext.markers.is_empty()))
+            })
+            .map(|ext| crate::activation::Rule {
+                id: ext.id.clone(),
+                markers: ext.markers.clone(),
+                startup: ext.on_startup(),
+            })
+            .collect();
+        let generation = self.id();
+        let scan = ActivationScan {
+            directory: directory.clone(),
+            cancel: CancelToken::new(),
+            generation,
+        };
+        let cancel = scan.cancel.clone();
+        self.activation_scan = Some(scan);
+        if rules.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let timer = cx.background_executor().timer(Duration::from_millis(100));
+        cx.background_executor()
+            .spawn(async move {
+                // Wait for the first frame and coalesce rapid folder navigation.
+                timer.await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                crate::activation::discover(directory.as_deref(), rules, &cancel, |event| {
+                    let _ = tx.send(Message::ExtensionActivation(generation, event));
+                });
+            })
+            .detach();
+    }
+
     pub(crate) fn reset_vscode_host(&mut self) {
+        self.activation_scan = None;
         self.vscode_host.reset();
         let schemes: Vec<_> = self
             .vscode_extensions
@@ -1840,6 +1897,7 @@ impl DotDir {
         {
             self.end_picker_preview(cx);
         }
+        self.check_extension_workspace(cx);
         self.language_servers.expire_idle(Instant::now());
         let mut changed = self.sync_workspace(cx);
         // Editor selection and native focus can change without a pane redraw.
@@ -2578,6 +2636,57 @@ impl DotDir {
                             self.refresh_directories(|path| matches!(path, Location::Provider(address) if address.is_log()));
                         }
                         Err(e) => self.report_extension_error(e.to_string()),
+                    }
+                }
+                Message::ExtensionActivation(generation, event) => {
+                    if !self
+                        .activation_scan
+                        .as_ref()
+                        .is_some_and(|scan| scan.generation == generation)
+                    {
+                        continue;
+                    }
+                    let (extension, root) = match event {
+                        crate::activation::Event::Workspace(root) => {
+                            if let Err(error) = self.vscode_host.set_workspace(root) {
+                                self.report_extension_error(format!("{error:#}"));
+                            }
+                            continue;
+                        }
+                        crate::activation::Event::Activate(id, root) => (id, root),
+                    };
+                    if let Some(ext) = self
+                        .vscode_extensions
+                        .iter()
+                        .find(|e| e.id == extension && self.settings.vscode.enabled(&e.id))
+                    {
+                        if ext.provides_language() {
+                            let detached = self.language_servers.activate_extension(
+                                ext,
+                                root,
+                                &self.settings.vscode,
+                            );
+                            if !detached.is_empty() {
+                                let mut reopen = Vec::new();
+                                for doc in self.documents.values_mut().filter(|doc| {
+                                    doc.lsp
+                                        .as_ref()
+                                        .is_some_and(|buffer| detached.contains(&buffer.session()))
+                                }) {
+                                    doc.clear_language_server(None, cx);
+                                    reopen.push(doc.id);
+                                }
+                                for id in reopen {
+                                    self.enable_language_server(id, cx);
+                                }
+                            }
+                        } else if let Err(error) = self.vscode_host.activate(
+                            &self.settings.vscode,
+                            &self.vscode_extensions,
+                            &extension,
+                        ) {
+                            self.report_extension_error(format!("{extension}: {error:#}"));
+                        }
                     }
                 }
                 Message::VsCode(event) => self.handle_vscode(event, window, cx),
@@ -3517,6 +3626,18 @@ struct PanelPosition {
     scroll_x: f32,
 }
 
+struct ActivationScan {
+    directory: Option<PathBuf>,
+    cancel: CancelToken,
+    generation: u64,
+}
+
+impl Drop for ActivationScan {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 pub(crate) struct DotDir {
     pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
@@ -3575,6 +3696,7 @@ pub(crate) struct DotDir {
     palette_editor_focus: bool,
     pub(crate) palette_bindings: HashMap<String, KeyBinding>,
     shortcut_editor_state: (bool, bool),
+    activation_scan: Option<ActivationScan>,
     vscode_host: vscode::Host,
     vscode_language_command: Option<(u64, u64)>,
     language_servers: LanguageServers,
@@ -3808,6 +3930,7 @@ impl DotDir {
             palette_editor_focus: false,
             palette_bindings: HashMap::new(),
             shortcut_editor_state: (false, false),
+            activation_scan: None,
             vscode_host,
             vscode_language_command: None,
             language_servers,

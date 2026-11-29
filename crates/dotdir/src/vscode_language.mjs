@@ -1128,6 +1128,20 @@ class LanguageSession {
     });
   }
 
+  async activate(activateExtension) {
+    if (!this.activating) {
+      this.activating = messageContext.run({activating: true}, () =>
+        Promise.resolve().then(() => activateExtension(this.request, this.context(this.request))));
+      try {
+        await this.activating;
+        this.activated = true;
+        this.publishCommands();
+      } catch (error) {
+        this.send({ method: 'dotdir/activationFailed', params: errorDetails(error) });
+      }
+    }
+  }
+
   async handle(method, params, token, activateExtension) {
     if (method === 'initialize') {
       this.request = params.initializationOptions;
@@ -1140,6 +1154,7 @@ class LanguageSession {
         implementationProvider: true, typeDefinitionProvider: true
       } };
     }
+    if (method === 'dotdir/activate') return this.activate(activateExtension);
     if (method === 'dotdir/closeVirtualDocument') {
       this.virtualViews.delete(params.view);
       return;
@@ -1163,19 +1178,9 @@ class LanguageSession {
       this.documents.set(item.uri, document);
       this.tabs.set(item.uri, tab);
       this.editor = this.textEditor(document, new Selection(0, 0, 0, 0));
-      if (!this.activating) {
-        this.activating = messageContext.run({activating: true}, () => Promise.resolve().then(() => activateExtension(this.request, this.context(this.request))));
-        try {
-          await this.activating;
-          this.activated = true;
-          this.publishCommands();
-        } catch (error) {
-          this.send({ method: 'dotdir/activationFailed', params: errorDetails(error) });
-          return;
-        }
-      } else {
-        this.open.fire(document);
-      }
+      if (this.activated) this.open.fire(document);
+      else await this.activate(activateExtension);
+      if (!this.activated) return;
       this.tabsChanged.fire({ opened: [tab], closed: [], changed: previousTab ? [previousTab] : [] });
       this.visibleEditorsChanged.fire(this.visibleEditors());
       this.active.fire(this.editor);

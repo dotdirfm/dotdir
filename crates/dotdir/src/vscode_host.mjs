@@ -342,6 +342,11 @@ async function activatePackage(record, caller) {
   }
 }
 
+let workspaceDirectory;
+function commandWorkspace() {
+  const path = workspaceDirectory;
+  return path ? { uri: Uri.file(path), name: basename(path) || path, index: 0 } : undefined;
+}
 let current;
 let nextEdit = 0;
 
@@ -560,6 +565,14 @@ const api = {
   },
   workspace: {
     fs: workspaceFs, registerFileSystemProvider,
+    get workspaceFolders() { const folder = commandWorkspace(); return folder && [folder]; },
+    get rootPath() { return commandWorkspace()?.uri.fsPath; },
+    getWorkspaceFolder(uri) {
+      const folder = commandWorkspace();
+      if (!folder || uri.scheme !== 'file') return undefined;
+      const path = relative(folder.uri.fsPath, uri.fsPath);
+      if (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)) return folder;
+    },
     applyEdit(edit) {
       const job = current;
       if (!job?.editor) return Promise.resolve(false);
@@ -798,6 +811,14 @@ if (languageSession) {
     if (message.type === 'initialize') {
       installPackages(message.packages);
       commandConfiguration = message.configuration;
+    } else if (message.type === 'workspace') {
+      workspaceDirectory = message.directory;
+    } else if (message.type === 'activate') {
+      const record = extensions.get(message.extension);
+      if (record) {
+        void activatePackage(record).catch(error =>
+          commandLog.run(message.extension, () => console.error('Extension activation failed:', error)));
+      }
     } else if (message.type === 'prompt_event') {
       visibleQuickInput?.receive(message.event);
     } else if (message.type === 'message_choice') {

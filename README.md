@@ -440,8 +440,12 @@ rust-analyzer’s **Ctrl+Shift+J** joins lines in a focused Rust editor.
 Enabled language extensions activate from their manifest language associations
 and `onLanguage` events. The language host supports document open, change,
 save, and close events, workspace folders, file watches, diagnostic collections,
-and hover, completion, and definition providers. Literal `workspaceContains`
-entries in the manifest identify project roots for language extensions.
+and hover, completion, and definition providers. Enabled Node extensions can also activate after the window opens
+(`onStartupFinished`) or when a local workspace matches a `workspaceContains`
+glob such as `**/*.{sln,slnf,slnx}`. The outermost directory that directly
+owns a matching marker wins, up to the nearest Git root. If no ancestor owns a
+marker, DotDir checks nested paths inside the Git workspace or the open folder.
+Recursive discovery respects ignore files and skips nested repositories.
 
 Both Node extension hosts support `window.showInputBox`, `window.showQuickPick`,
 `window.createInputBox`, and `window.createQuickPick`. Extensions can validate

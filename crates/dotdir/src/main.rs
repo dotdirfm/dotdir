@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod activation;
 mod app;
 mod archive;
 mod archive_extensions;

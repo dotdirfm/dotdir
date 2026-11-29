@@ -55,8 +55,10 @@ fn support(key: &str, section: &str) -> Support {
         "menus" if section == "commandPalette" => Partial,
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
-            Some("onCommand" | "onFileSystem" | "onLanguage") => Supported,
-            Some("workspaceContains") => Partial,
+            Some(
+                "onCommand" | "onFileSystem" | "onLanguage" | "onStartupFinished"
+                | "workspaceContains",
+            ) => Supported,
             _ => Unsupported,
         },
         _ => Unsupported,

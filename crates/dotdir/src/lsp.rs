@@ -229,21 +229,28 @@ impl WorkspaceMarkers {
 }
 
 impl Project {
+    fn contains(&self, path: &Path) -> bool {
+        self.detached.is_none()
+            && path.starts_with(&self.root)
+            && crate::activation::repository(path.parent().unwrap_or(path))
+                .is_none_or(|repo| self.root.starts_with(repo))
+    }
+
     fn for_extension(
         path: &Path,
         extension: &vscode::Extension,
         contributed: &[String],
     ) -> Option<Self> {
         let parent = path.parent()?;
-        let requires_marker = extension.workspace_markers().next().is_some();
-        let workspace = parent
-            .ancestors()
-            .find(|dir| {
-                contributed.iter().any(|name| dir.join(name).is_file())
-                    || extension
-                        .workspace_markers()
-                        .any(|name| dir.join(name).exists())
-                    || (!requires_marker && dir.join(".git").exists())
+        let requires_marker = !extension.markers.is_empty();
+        let owner = extension.markers.owner(parent);
+        let workspace = owner
+            .as_deref()
+            .or_else(|| {
+                parent.ancestors().find(|dir| {
+                    contributed.iter().any(|name| dir.join(name).is_file())
+                        || (!requires_marker && dir.join(".git").exists())
+                })
             })
             .or_else(|| (!requires_marker).then_some(parent));
         Some(Self {
@@ -265,6 +272,7 @@ pub struct LanguageServers {
     logs: ExtensionLogs,
     pub(crate) workspace_markers: WorkspaceMarkers,
     sessions: HashMap<(String, Project), Rc<Connection>>,
+    active_workspaces: HashMap<String, Project>,
     archive_sessions: HashMap<Location, Rc<Connection>>,
     archive_files: OpenFiles,
     next_session: u64,
@@ -282,6 +290,7 @@ impl LanguageServers {
             logs,
             workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
+            active_workspaces: HashMap::new(),
             archive_sessions: HashMap::new(),
             archive_files: OpenFiles::default(),
             next_session: 0,
@@ -290,13 +299,19 @@ impl LanguageServers {
     }
 
     pub fn expire_idle(&mut self, now: Instant) {
-        self.sessions
-            .retain(|_, connection| connection.retain_until_idle(now));
+        self.sessions.retain(|(id, project), connection| {
+            if self.active_workspaces.get(id) == Some(project) {
+                connection.running.load(Ordering::Relaxed)
+            } else {
+                connection.retain_until_idle(now)
+            }
+        });
         self.archive_sessions
             .retain(|_, connection| connection.retain_until_idle(now));
     }
 
     pub fn forget_extension_sessions(&mut self) {
+        self.active_workspaces.clear();
         self.sessions.clear();
         self.archive_sessions.clear();
     }
@@ -389,10 +404,76 @@ impl LanguageServers {
         let uri = file_uri(path)?;
         let project =
             Project::for_extension(path, extension, self.workspace_markers.files(language))?;
+        let project = self
+            .active_workspaces
+            .get(&extension.id)
+            .filter(|workspace| project.detached.is_some() && workspace.contains(path))
+            .cloned()
+            .unwrap_or(project);
+        let connection = self.extension_connection(extension, project, settings);
+        Buffer::open(id, uri, text, language, connection).ok()
+    }
+
+    pub fn leave_workspace(&mut self) {
+        for (id, project) in self.active_workspaces.drain() {
+            if let Some(connection) = self.sessions.get(&(id, project))
+                && connection.documents.get() == 0
+            {
+                connection
+                    .idle_until
+                    .set(Some(Instant::now() + SESSION_IDLE_TIMEOUT));
+            }
+        }
+    }
+
+    pub fn activate_extension(
+        &mut self,
+        extension: &vscode::Extension,
+        workspace: Option<PathBuf>,
+        settings: &vscode::Settings,
+    ) -> Vec<u64> {
+        let project = match workspace {
+            Some(root) => Project {
+                root,
+                detached: None,
+            },
+            None => {
+                let Ok(root) = std::env::current_dir() else {
+                    return Vec::new();
+                };
+                Project {
+                    root,
+                    detached: Some(PathBuf::new()),
+                }
+            }
+        };
+        let connection = self.extension_connection(extension, project.clone(), settings);
+        // A document can open before a downward glob search finds its workspace.
+        let detached = self
+            .sessions
+            .iter()
+            .filter_map(|((id, old), conn)| {
+                (id == &extension.id
+                    && conn.documents.get() > 0
+                    && old.detached.as_ref().is_some_and(|p| project.contains(p)))
+                .then_some(conn.id)
+            })
+            .collect();
+        self.active_workspaces.insert(extension.id.clone(), project);
+        let _ = connection.send(Event::Activate);
+        detached
+    }
+
+    fn extension_connection(
+        &mut self,
+        extension: &vscode::Extension,
+        project: Project,
+        settings: &vscode::Settings,
+    ) -> Rc<Connection> {
         let key = (extension.id.clone(), project);
         self.expire_idle(Instant::now());
         let active = self.sessions.get(&key).cloned();
-        let connection = if let Some(active) = active {
+        if let Some(active) = active {
             active
         } else {
             let launch = extension.language_launch(settings, &self.config);
@@ -408,8 +489,7 @@ impl LanguageServers {
             );
             self.sessions.insert(key, connection.clone());
             connection
-        };
-        Buffer::open(id, uri, text, language, connection).ok()
+        }
     }
 }
 
@@ -1247,6 +1327,7 @@ impl Drop for Connection {
 type Reply = async_channel::Sender<Result<Value>>;
 
 enum Event {
+    Activate,
     ArchiveChanged(PathBuf),
     PerformCodeAction(u64, CodeAction),
     Open {
@@ -1514,6 +1595,7 @@ impl Server {
                     action,
                 });
             }
+            Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::ArchiveChanged(path) => {
                 self.notify("dotdir/archiveChanged", json!({"uri": file_uri(&path)}))?;
             }
@@ -3204,9 +3286,28 @@ mod tests {
                 let _ = events.send(notice);
             },
         );
+        let owner = extension.markers.owner(file.parent().unwrap()).unwrap();
+        assert_eq!(owner, root);
+        assert!(
+            servers
+                .activate_extension(extension, Some(owner), &settings)
+                .is_empty()
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match notices
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::CommandsChanged => break,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
         let buffer = servers
             .attach_extension(1, &file, Rope::from(source), language, extension, &settings)
             .expect("rust-analyzer VS Code client");
+        assert_eq!(servers.sessions.len(), 1);
         assert_eq!(buffer.extension_id(), "rust-lang.rust-analyzer");
         let other = servers
             .attach_extension(

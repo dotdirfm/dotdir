@@ -173,10 +173,14 @@ JavaScript starts its own language server or implements providers directly.
 The host exposes workspace and document lifecycle events and forwards
 registered diagnostics, hover, completion, and definition through DotDir's
 existing LSP client. Red Hat YAML, TypeScript 7, and rust-analyzer exercise
-this path with their published JavaScript clients. Literal
-`workspaceContains` activation entries identify project markers. A file
+this path with their published JavaScript clients. Enabled Node extensions
+receive `onStartupFinished` after the window opens. The same host used for
+commands or language features handles eager activation, even with no open editor.
+For `workspaceContains`, DotDir looks for the outermost ancestor owning a
+marker within the nearest repository. Recursive glob searches run in the
+background inside the repository or current folder and are cancelled on navigation. A file
 outside those projects opens in a session with an empty workspace when no
-contributed marker matches. For extensions without literal activation markers,
+contributed marker matches. For extensions without activation markers,
 DotDir also recognizes Git roots and falls back to the file's parent directory.
 
 Native extensions can declare root markers for any LSP language ID in
@@ -187,7 +191,7 @@ The bundled [JavaScript workspace extension](../extensions/javascript-workspace/
 supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
 
 A window keeps each language session alive for 30 seconds after its last
-editor closes. Opening another matching file during that interval reuses the
+editor closes and the active workspace releases it. Opening another matching file during that interval reuses the
 session and cancels shutdown.
 
 ## Filesystem extensions

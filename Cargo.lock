@@ -1771,6 +1771,7 @@ dependencies = [
  "globset",
  "gpui-kit",
  "html5ever",
+ "ignore",
  "image",
  "irosashi",
  "jsonc-parser",

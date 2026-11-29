@@ -318,6 +318,7 @@ pub(crate) struct Extension {
     root: PathBuf,
     main: PathBuf,
     configuration: Map<String, Value>,
+    pub markers: crate::activation::Markers,
     activation_events: Vec<String>,
     languages: Vec<ManifestLanguage>,
     localization: ExtensionLocalization,
@@ -453,6 +454,12 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
         root,
         main,
         configuration,
+        markers: crate::activation::Markers::new(
+            manifest
+                .activation_events
+                .iter()
+                .filter_map(|e| e.strip_prefix("workspaceContains:")),
+        ),
         activation_events: manifest.activation_events,
         languages: manifest.contributes.languages,
     };
@@ -488,16 +495,10 @@ impl Extension {
             .filter_map(|event| event.strip_prefix("onFileSystem:"))
     }
 
-    pub fn workspace_markers(&self) -> impl Iterator<Item = &str> {
-        self.activation_events.iter().filter_map(|event| {
-            let marker = event.strip_prefix("workspaceContains:")?;
-            (!marker.is_empty()
-                && !marker.contains(['*', '?', '[', '{'])
-                && Path::new(marker)
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_) | Component::CurDir)))
-            .then_some(marker)
-        })
+    pub fn on_startup(&self) -> bool {
+        self.activation_events
+            .iter()
+            .any(|e| e == "onStartupFinished")
     }
 
     pub fn provides_language(&self) -> bool {
@@ -841,6 +842,12 @@ enum Request {
         packages: Vec<CommandPackage>,
         configuration: Map<String, Value>,
     },
+    Workspace {
+        directory: Option<PathBuf>,
+    },
+    Activate {
+        extension: String,
+    },
     Run(Invocation),
     Ack {
         id: u64,
@@ -922,6 +929,7 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Host {
+    directory: Option<PathBuf>,
     pub context: Map<String, Value>,
     next_process: u64,
     process: Option<Process>,
@@ -939,6 +947,7 @@ impl Host {
     ) -> Self {
         Self {
             context: Map::new(),
+            directory: None,
             next_process: 0,
             process: None,
             pending: None,
@@ -980,8 +989,34 @@ impl Host {
                 packages,
                 configuration,
             })?;
+            self.send(Request::Workspace {
+                directory: self.directory.clone(),
+            })?;
         }
         Ok(())
+    }
+
+    pub fn set_workspace(&mut self, directory: Option<PathBuf>) -> Result<()> {
+        if self.directory == directory {
+            return Ok(());
+        }
+        self.directory = directory.clone();
+        if self.process.is_some() {
+            self.send(Request::Workspace { directory })?;
+        }
+        Ok(())
+    }
+
+    pub fn activate(
+        &mut self,
+        settings: &Settings,
+        extensions: &[Extension],
+        id: &str,
+    ) -> Result<()> {
+        self.start(settings, extensions)?;
+        self.send(Request::Activate {
+            extension: id.into(),
+        })
     }
 
     pub fn filesystem(&self) -> Option<Arc<Endpoint>> {
@@ -1480,6 +1515,58 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn startup_extension_activates_once_without_an_editor() -> anyhow::Result<()> {
+        use serde_json::json;
+        use std::fs;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let package = root.join("extension");
+        fs::create_dir(&package)?;
+        fs::write(
+            package.join("package.json"),
+            json!({
+                "name":"startup","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+                "activationEvents":["onStartupFinished"]
+            })
+            .to_string(),
+        )?;
+        fs::write(
+            package.join("main.cjs"),
+            r#"
+            const v = require('vscode');
+            const fs = require('node:fs');
+            exports.activate = () => {
+                if (v.window.activeTextEditor) throw Error('Unexpected editor');
+                const folder = v.workspace.workspaceFolders[0];
+                fs.appendFileSync(require('node:path').join(folder.uri.fsPath, 'activations'), '1');
+                console.log('activated');
+            };
+        "#,
+        )?;
+        let settings = Settings {
+            enabled: vec!["fixture.startup".into()],
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        assert!(packages[0].on_startup());
+        let (send, recv) = mpsc::channel();
+        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
+            let _ = send.send(e);
+        });
+        host.set_workspace(Some(root.clone()))?;
+        for _ in 0..2 {
+            host.activate(&settings, &packages, "fixture.startup")?;
+        }
+        let event = recv.recv_timeout(Duration::from_secs(10))?.reply?;
+        assert!(
+            matches!(event, Reply::Log { extension, message } if extension == "fixture.startup" && message.trim() == "activated")
+        );
+        assert_eq!(fs::read_to_string(root.join("activations"))?, "1");
+        Ok(())
     }
 
     #[test]
