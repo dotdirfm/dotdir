@@ -409,7 +409,7 @@ pub struct Directory {
     pub path: Location,
     pub entries: Arc<Vec<Entry>>,
     previous_listing: Option<PreviousListing>,
-    show_parent: bool,
+    pub(crate) show_parent: bool,
     pub cursor: usize,
     pub top: usize,
     wheel_remainder: f32,
@@ -421,6 +421,7 @@ pub struct Directory {
     pub history: Vec<Location>,
     pub forward: Vec<Location>,
     pub restore_name: Option<String>,
+    pub restore_top: Option<String>,
     pub sort: SortOrder,
 }
 impl Directory {
@@ -442,6 +443,7 @@ impl Directory {
             history: vec![],
             forward: vec![],
             restore_name: None,
+            restore_top: None,
             sort: SortOrder::Name,
         }
     }
@@ -481,6 +483,12 @@ impl Directory {
                 self.cursor = restore
                     .and_then(|name| entries.iter().position(|e| e.name == name))
                     .unwrap_or(self.cursor.min(entries.len().saturating_sub(1)));
+                if let Some(first) = self.restore_top.take() {
+                    self.top = entries
+                        .iter()
+                        .position(|e| e.name == first)
+                        .unwrap_or(self.cursor);
+                }
                 self.marked.retain(|p| entries.iter().any(|e| &e.path == p));
                 self.entries = Arc::new(entries);
                 self.error = None;
@@ -501,6 +509,7 @@ impl Directory {
         } else {
             None
         };
+        self.restore_top = None;
         self.history.push(old);
         self.forward.clear();
         self.path = path;
@@ -629,6 +638,7 @@ impl Directory {
 pub struct DirectoryBrowser {
     pub id: u64,
     pub columns: Vec<Directory>,
+    pub restored_scroll: f32,
     pub active: usize,
 }
 impl DirectoryBrowser {
@@ -636,6 +646,7 @@ impl DirectoryBrowser {
         Self {
             id,
             columns: vec![Directory::new(id, path)],
+            restored_scroll: 0.,
             active: 0,
         }
     }
@@ -647,9 +658,12 @@ impl DirectoryBrowser {
     }
     pub fn reconcile(&mut self) {
         for index in 1..self.columns.len() {
-            if self.columns[index - 1].focused().map(|entry| &entry.path)
-                != Some(&self.columns[index].path)
-            {
+            let parent = &self.columns[index - 1];
+            // Restored columns load independently and can finish out of order.
+            if parent.loading || parent.error.is_some() {
+                continue;
+            }
+            if parent.focused().map(|entry| &entry.path) != Some(&self.columns[index].path) {
                 self.columns.truncate(index);
                 break;
             }
@@ -710,6 +724,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<crate::vscode_theme::ThemeSource>,
     pub icon_theme: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_theme_id: Option<String>,
     pub show_hidden: bool,
     pub brief: bool,
     pub presentations: Option<[Presentation; 2]>,
@@ -739,6 +755,7 @@ impl Default for Settings {
             theme: "ayu".into(),
             color_theme: None,
             icon_theme: None,
+            icon_theme_id: None,
             show_hidden: true,
             brief: true,
             presentations: None,

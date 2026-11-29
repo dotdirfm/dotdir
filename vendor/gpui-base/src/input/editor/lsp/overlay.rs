@@ -10,6 +10,7 @@ pub struct CompletionMenuState {
     pub trigger_start_offset: Option<usize>,
     pub query: String,
     pub items: Vec<CompletionItem>,
+    pub(super) selected: usize,
     revision: u64,
 }
 
@@ -22,7 +23,12 @@ impl CompletionMenuState {
         self.revision
     }
 
+    pub fn selected_item(&self) -> Option<&CompletionItem> {
+        self.items.get(self.selected).filter(|_| self.open)
+    }
+
     pub(super) fn bump(&mut self) {
+        self.selected = 0;
         self.revision = self.revision.wrapping_add(1);
     }
 }
@@ -170,6 +176,42 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(task) = self
+            .extras
+            .lsp
+            .completion_provider
+            .as_ref()
+            .and_then(|provider| provider.resolve_completion_item(&self.text, item, cx))
+        {
+            let revision = self.document_revision;
+            let selection = *self.active_selection();
+            let item = item.clone();
+            cx.spawn_in(window, async move |editor, cx| {
+                let resolved = task.await.unwrap_or(item);
+                let _ = editor.update_in(cx, |editor, window, cx| {
+                    if editor.document_revision == revision
+                        && *editor.active_selection() == selection
+                        && editor.focus_handle.is_focused(window)
+                        && editor.is_editable()
+                        && !editor.is_context_menu_open(cx)
+                    {
+                        editor.apply_completion(&resolved, fallback_range, window, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        self.apply_completion(item, fallback_range, window, cx);
+    }
+
+    fn apply_completion(
+        &mut self,
+        item: &CompletionItem,
+        fallback_range: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut range = fallback_range;
         let mut new_text = item.label.clone();
         if let Some(edit) = item.text_edit.as_ref() {
@@ -190,8 +232,42 @@ impl InputBaseState<EditorMode> {
             range = range.end..range.end;
         }
         self.completion_inserting = true;
-        let range = self.range_to_utf16(&range);
-        self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+        if let Some(additional) = item
+            .additional_text_edits
+            .as_ref()
+            .filter(|edits| !edits.is_empty())
+        {
+            let mut edits = vec![(range.clone(), new_text.clone())];
+            let mut caret = range.start + new_text.len();
+            for edit in additional {
+                let start = self.text.position_to_offset(&edit.range.start);
+                let end = self.text.position_to_offset(&edit.range.end);
+                if start > end {
+                    self.completion_inserting = false;
+                    return;
+                }
+                edits.push((start..end, edit.new_text.clone()));
+            }
+            edits.sort_by_key(|(r, _)| (r.start, r.end));
+            if edits
+                .windows(2)
+                .any(|w| w[0].0.end > w[1].0.start || w[0].0 == w[1].0)
+            {
+                self.completion_inserting = false;
+                return;
+            }
+            for (r, replacement) in edits.iter().take_while(|(r, _)| r != &range) {
+                caret = caret - r.len() + replacement.len();
+            }
+            // If an import is inserted exactly where the primary replacement starts,
+            // apply the replacement first so it cannot overwrite the new import.
+            edits.reverse();
+            self.replace_text_in_ranges(&edits, window, cx);
+            self.set_selected_range(caret..caret, cx);
+        } else {
+            let range = self.range_to_utf16(&range);
+            self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+        }
         self.completion_inserting = false;
         self.focus(window, cx);
     }

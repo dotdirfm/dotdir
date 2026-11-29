@@ -192,12 +192,22 @@ session and cancels shutdown.
 
 ## Filesystem extensions
 
-DotDir routes `scheme://…` locations to read-only filesystem providers. The
+DotDir routes `scheme://…` locations to filesystem providers. The read-only
 built-in `ext-logs://` provider lists extensions by ID and exposes their recent
 session output as `output.log` files. Provider locations use the same directory
 panels, parent navigation, session restore, and preview as local locations.
 
-To add a provider, place a package in the native config directory's
+VS Code extensions can call `workspace.registerFileSystemProvider` from their
+Node host. The provider instance stays in that process, so commands, panels,
+and editor saves see the same data. A panel opened at `memfs://` lists the
+provider's `memfs:/` root. Command extensions can declare
+`onFileSystem:memfs` to activate on first access. F4 uses `readFile` and
+`writeFile` for writable mounts. Before saving, DotDir rereads the file and
+compares its content hash. Providers can signal directory changes through
+`onDidChangeFile`. Disposing the registration or stopping the host removes
+access to the mount.
+
+To add a read-only DotDir provider, place a package in the native config directory's
 `extensions/` folder and choose **F11 → Reload Extensions**. Give the package
 an `extension.json` manifest with an explicit Node.js runtime and a list of
 lowercase protocols.

@@ -1,5 +1,7 @@
 use crate::{
     extension_logs::ExtensionLogs,
+    filesystems::vscode_fs::Endpoint,
+    notifications::{MessageRequest, MessageRequests, Toast},
     vscode_nls::{ExtensionLocalization, Locale},
     vscode_when::Rule,
 };
@@ -22,8 +24,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const HOST: &str = include_str!("vscode_host.mjs");
+const HOST: &str = concat!(
+    include_str!("vscode_fs.mjs"),
+    "\n",
+    include_str!("vscode_prompts.mjs"),
+    "\n",
+    include_str!("vscode_host.mjs")
+);
 const LANGUAGE_HOST: &str = concat!(
+    include_str!("vscode_fs.mjs"),
+    "\n",
+    include_str!("vscode_prompts.mjs"),
+    "\n",
     include_str!("vscode_language.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
@@ -470,6 +482,12 @@ impl Extension {
         &self.root
     }
 
+    pub fn filesystem_schemes(&self) -> impl Iterator<Item = &str> {
+        self.activation_events
+            .iter()
+            .filter_map(|event| event.strip_prefix("onFileSystem:"))
+    }
+
     pub fn workspace_markers(&self) -> impl Iterator<Item = &str> {
         self.activation_events.iter().filter_map(|event| {
             let marker = event.strip_prefix("workspaceContains:")?;
@@ -654,6 +672,42 @@ fn offset_at(text: &Rope, position: Position) -> Option<usize> {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum WorkspaceChange {
+    Resource(ResourceEdit),
+    Text(WorkspaceTextEdit),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum ResourceEdit {
+    Create {
+        uri: lsp_types::Uri,
+        options: ResourceOptions,
+        contents: Option<String>,
+    },
+    Rename {
+        uri: lsp_types::Uri,
+        #[serde(rename = "newUri")]
+        new_uri: lsp_types::Uri,
+        options: ResourceOptions,
+    },
+    Delete {
+        uri: lsp_types::Uri,
+        options: ResourceOptions,
+    },
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct ResourceOptions {
+    pub overwrite: bool,
+    pub ignore_if_exists: bool,
+    pub ignore_if_not_exists: bool,
+    pub recursive: bool,
+}
+
+#[derive(Deserialize)]
 pub(crate) struct WorkspaceTextEdit {
     pub uri: lsp_types::Uri,
     pub digest: [u8; 32],
@@ -773,6 +827,16 @@ pub(crate) struct Invocation {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
+    PromptEvent {
+        event: Value,
+    },
+    MessageChoice {
+        id: u64,
+        choice: Option<usize>,
+    },
+    Filesystem {
+        message: Value,
+    },
     Initialize {
         packages: Vec<CommandPackage>,
         configuration: Map<String, Value>,
@@ -788,6 +852,15 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    Prompt {
+        request: crate::prompts::Request,
+    },
+    ShowMessage {
+        request: MessageRequest,
+    },
+    Filesystem {
+        message: Value,
+    },
     Context {
         key: String,
         value: Option<Value>,
@@ -806,7 +879,7 @@ pub(crate) enum Reply {
         id: u64,
         serial: u64,
         version: u64,
-        files: Vec<WorkspaceTextEdit>,
+        files: Vec<WorkspaceChange>,
     },
     Done {
         id: u64,
@@ -875,18 +948,7 @@ impl Host {
         }
     }
 
-    pub fn run(
-        &mut self,
-        settings: &Settings,
-        extensions: &[Extension],
-        invocation: Invocation,
-        document: u64,
-        text: Rope,
-    ) -> Result<()> {
-        ensure!(
-            self.pending.is_none(),
-            "A VS Code extension command is already running"
-        );
+    pub fn start(&mut self, settings: &Settings, extensions: &[Extension]) -> Result<()> {
         if self.process.is_none() {
             let node = node_path(settings.node.as_deref()).context(
                 "Node.js 22.15 or newer is required. Set vscode.node in settings.json to its executable",
@@ -919,6 +981,26 @@ impl Host {
                 configuration,
             })?;
         }
+        Ok(())
+    }
+
+    pub fn filesystem(&self) -> Option<Arc<Endpoint>> {
+        Some(self.process.as_ref()?.filesystem.clone())
+    }
+
+    pub fn run(
+        &mut self,
+        settings: &Settings,
+        extensions: &[Extension],
+        invocation: Invocation,
+        document: u64,
+        text: Rope,
+    ) -> Result<()> {
+        ensure!(
+            self.pending.is_none(),
+            "A VS Code extension command is already running"
+        );
+        self.start(settings, extensions)?;
         let id = invocation.id;
         let version = invocation.editor.version;
         self.logs
@@ -945,7 +1027,27 @@ impl Host {
             .is_some_and(|child| child.id == process)
     }
 
+    pub fn prompt(&mut self, request: crate::prompts::Request) -> Option<crate::prompts::Update> {
+        self.process.as_mut()?.prompts.receive(request)
+    }
+
+    pub fn notification(&mut self, request: MessageRequest) -> Option<Toast> {
+        request.log_to(&self.logs.source(&request.extension, "VS Code commands"));
+        Some(self.process.as_mut()?.messages.open(request))
+    }
+
     pub fn expire(&mut self) -> Option<Pending> {
+        if let Some(process) = &mut self.process {
+            if let Some(pending) = &mut self.pending
+                && (process.messages.waiting_on_command(pending.id)
+                    || process.prompts.waiting(pending.id))
+            {
+                pending.deadline = Instant::now() + TIMEOUT;
+            }
+            for (id, choice) in process.messages.take_answers() {
+                let _ = process.input.send(Request::MessageChoice { id, choice });
+            }
+        }
         if Instant::now() < self.pending.as_ref()?.deadline {
             return None;
         }
@@ -978,6 +1080,9 @@ impl Host {
 }
 
 struct Process {
+    messages: MessageRequests,
+    prompts: crate::prompts::Host,
+    filesystem: Arc<Endpoint>,
     id: u64,
     child: Child,
     input: mpsc::Sender<Request>,
@@ -1023,12 +1128,28 @@ impl Process {
                 }
             }
         });
+        let prompt_input = input.clone();
+        let prompts = crate::prompts::Host::new(move |event| {
+            let _ = prompt_input.send(Request::PromptEvent { event });
+        });
+        let fs_input = input.clone();
+        let filesystem = Endpoint::new(move |message| {
+            let _ = fs_input.send(Request::Filesystem { message });
+        });
+        let fs_replies = Arc::downgrade(&filesystem);
         let notify = notify.clone();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
             loop {
-                let reply = read_reply(&mut reader, &mut line);
+                let mut reply = read_reply(&mut reader, &mut line);
+                if let Ok(Reply::Filesystem { message }) = &mut reply
+                    && fs_replies
+                        .upgrade()
+                        .is_some_and(|fs| fs.receive_result(message))
+                {
+                    continue;
+                }
                 let ended = reply.is_err();
                 notify(Event { process: id, reply });
                 if ended {
@@ -1036,7 +1157,14 @@ impl Process {
                 }
             }
         });
-        Ok(Self { id, child, input })
+        Ok(Self {
+            id,
+            child,
+            input,
+            filesystem,
+            prompts,
+            messages: Default::default(),
+        })
     }
 }
 
@@ -1063,6 +1191,7 @@ pub(crate) fn host_command(node: &Path, cache: &Path, script: &str) -> Command {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        self.filesystem.disconnect();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

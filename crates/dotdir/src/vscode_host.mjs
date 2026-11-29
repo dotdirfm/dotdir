@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, lstat } from 'node:fs/promises';
 import { readFileSync, realpathSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire, flushCompileCache, registerHooks, syncBuiltinESMExports } from 'node:module';
@@ -84,6 +84,42 @@ function translate(messageOrOptions, ...args) {
   const text = messages && Object.hasOwn(messages, key) ? messages[key] : message;
   return text.replace(/\{([^{}]+)\}/g, (placeholder, name) =>
     Object.hasOwn(values, name) ? String(values[name]) : placeholder);
+}
+
+// Only an index crosses the process boundary. MessageItem objects (including
+// extension-owned fields) stay alive in the originating JavaScript context.
+const messageContext = new AsyncLocalStorage();
+const messageReplies = new Map();
+let nextMessage = 0;
+
+async function showMessage(severity, message, ...items) {
+  let detail;
+  if (items.length && typeof items[0] !== 'string' && typeof items[0]?.title !== 'string') {
+    detail = items.shift()?.detail;
+  }
+  if (typeof message !== 'string') throw new TypeError('Expected a notification message');
+  const actions = items.map(item => {
+    const title = typeof item === 'string' ? item : item?.title;
+    if (typeof title !== 'string') throw new TypeError('Expected a notification action title');
+    return title;
+  });
+  const id = ++nextMessage;
+  const request = {
+    command: messageContext.getStore()?.command,
+    activating: !!messageContext.getStore()?.activating && !languageSession?.activated,
+    id, severity, message, detail: typeof detail === 'string' ? detail : undefined, actions,
+    extension: commandLog.getStore() ?? current?.extensionId ?? 'VS Code extension'
+  };
+  try {
+    const selected = await new Promise(resolve => {
+      messageReplies.set(id, resolve);
+      if (languageSession) languageSession.send({method:'dotdir/showMessage', params:request});
+      else send({type:'show_message', request});
+    });
+    return Number.isInteger(selected) ? items[selected] : undefined;
+  } finally {
+    messageReplies.delete(id);
+  }
 }
 
 function createOutputChannel(name) {
@@ -240,6 +276,11 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
+      window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        showInformationMessage: scoped(api.window.showInformationMessage),
+        showWarningMessage: scoped(api.window.showWarningMessage),
+        showErrorMessage: scoped(api.window.showErrorMessage)
+      }),
       commands: {
         ...api.commands,
         registerCommand: scoped(api.commands.registerCommand),
@@ -323,7 +364,7 @@ class TextEdit {
 
 class WorkspaceEdit {
   documents = new Map();
-  hasResourceChanges = false;
+  operations = [];
   get size() { return this.documents.size; }
   has(uri) { return this.documents.has(uri.toString()); }
   get(uri) {
@@ -331,10 +372,19 @@ class WorkspaceEdit {
   }
   set(uri, edits) {
     const key = uri.toString();
-    if (edits == null) this.documents.delete(key);
+    if (edits == null) {
+      this.documents.delete(key);
+      for (const operation of this.operations) operation.text?.delete(key);
+    }
     else if (edits.length) {
       if (!this.has(uri)) this.documents.set(key, [uri, []]);
-      for (const entry of edits) if (entry) this.documents.get(key)[1].push(entry);
+      let group = this.operations.at(-1)?.text;
+      if (!group) this.operations.push({ text: group = new Map() });
+      if (!group.has(key)) group.set(key, [uri, []]);
+      for (const entry of edits) if (entry) {
+        this.documents.get(key)[1].push(entry);
+        group.get(key)[1].push(entry);
+      }
     }
   }
   entries() { return [...this.documents.values()].map(([uri]) => [uri, this.get(uri)]); }
@@ -344,9 +394,9 @@ class WorkspaceEdit {
   }
   insert(uri, position, text, metadata) { this.replace(uri, new Range(position, position), text, metadata); }
   delete(uri, range, metadata) { this.replace(uri, range, '', metadata); }
-  createFile() { this.hasResourceChanges = true; }
-  renameFile() { this.hasResourceChanges = true; }
-  deleteFile() { this.hasResourceChanges = true; }
+  createFile(uri, options, metadata) { this.operations.push({ kind: 'create', uri, options, metadata }); }
+  renameFile(uri, newUri, options, metadata) { this.operations.push({ kind: 'rename', uri, newUri, options, metadata }); }
+  deleteFile(uri, options, metadata) { this.operations.push({ kind: 'delete', uri, options, metadata }); }
 }
 
 function workspaceBaseline(documents) {
@@ -357,27 +407,71 @@ function workspaceBaseline(documents) {
 }
 
 async function workspaceFiles(edit, documents, baseline) {
-  if (edit.hasResourceChanges) throw new Error('This workspace edit creates, moves or deletes files');
   const files = [];
-  for (const [uri, entries] of edit.documents.values()) {
-    if (uri.scheme !== 'file') throw new Error('Workspace edits require local files');
-    const key = uri.toString();
-    const open = documents.get(key);
-    if (open?.version !== baseline.versions.get(key)) throw new Error('Document changed: ' + uri.fsPath);
-    const edits = entries.map(entry => {
-      const [item, metadata] = Array.isArray(entry) ? entry : [entry];
-      if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
-        throw new Error('Unsupported workspace edit in ' + uri.fsPath);
+  // Resolve a later text edit against the result of the preceding operations,
+  // including descendants of renamed directories, before anything is written.
+  const history = [];
+  function projected(key) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const step = history[i];
+      if (step.newUri && (key === step.newUri || key.startsWith(step.newUri + '/'))) {
+        key = step.uri + key.slice(step.newUri.length);
+      } else if (key === step.uri || key.startsWith(step.uri + '/')) {
+        return key === step.uri && step.bytes !== undefined ? { bytes: step.bytes } : undefined;
       }
-      return { range: item.range, newText: item.newText };
-    });
-    if (!edits.length) continue;
-    const source = open ? open.getText() : await readFile(uri.fsPath);
-    if (!open) {
-      const info = await stat(uri.fsPath);
-      if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started) throw new Error('File changed: ' + uri.fsPath);
     }
-    files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
+    return { uri: Uri.parse(key) };
+  }
+  async function exists(key) {
+    const file = projected(key);
+    if (!file?.uri) return !!file;
+    try { await lstat(file.uri.fsPath); return true; }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  }
+  for (const op of edit.operations) {
+    if (!op.text) {
+      if (op.metadata?.needsConfirmation) throw new Error('This file operation requires confirmation');
+      if (op.uri.scheme !== 'file' || (op.newUri && op.newUri.scheme !== 'file')) throw new Error('File operations require local files');
+      const { contents, ...options } = op.options ?? {};
+      const bytes = contents?.data instanceof Function ? await contents.data() : contents;
+      files.push({ kind: op.kind, uri: op.uri.toString(), newUri: op.newUri?.toString(),
+        options, contents: bytes && Buffer.from(bytes).toString('base64') });
+      const uri = op.uri.toString(), newUri = op.newUri?.toString();
+      if (options.ignoreIfExists && !options.overwrite && await exists(newUri ?? uri)) continue;
+      if (newUri !== uri) history.push({ uri, newUri, bytes: op.kind === 'create' ? Buffer.from(bytes ?? []) : undefined });
+      continue;
+    }
+    for (const [uri, entries] of op.text.values()) {
+      if (uri.scheme !== 'file') throw new Error('Workspace edits require local files');
+      const key = uri.toString();
+      const edits = entries.map(entry => {
+        const [item, metadata] = Array.isArray(entry) ? entry : [entry];
+        if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
+          throw new Error('Unsupported workspace edit in ' + uri.fsPath);
+        }
+        return { range: item.range, newText: item.newText };
+      });
+      if (!edits.length) continue;
+      const file = projected(key);
+      if (!file) throw new Error('Workspace edit target no longer exists: ' + key);
+      const original = file.uri?.toString();
+      const open = documents.get(original);
+      if (open?.version !== baseline.versions.get(original)) throw new Error('Document changed: ' + original);
+      const source = file.bytes ?? open?.getText() ?? await readFile(file.uri.fsPath);
+      if (file.uri && !open) {
+        const info = await stat(file.uri.fsPath);
+        if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started) throw new Error('File changed: ' + file.uri.fsPath);
+      }
+      files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
+      if (edit.operations.length > 1) {
+        const doc = new TextDocument({ uri, text: source.toString(), version: 1 });
+        let result = doc.text;
+        const offsets = edits.map(e => ({ start: doc.offsetAt(e.range.start), end: doc.offsetAt(e.range.end), text: e.newText }));
+        for (const e of offsets.sort((a, b) => a.start - b.start || a.end - b.end).reverse())
+          result = result.slice(0, e.start) + e.text + result.slice(e.end);
+        history.push({ uri: key, bytes: Buffer.from(result) });
+      }
+    }
   }
   return files;
 }
@@ -422,7 +516,9 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
-  Uri,
+  ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
+  QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
+  Uri, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   extensions: {
     get all() { return [...extensions.values()].map(record => record.metadata); },
@@ -445,11 +541,25 @@ const api = {
   },
   ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3, Four: 4, Five: 5, Six: 6, Seven: 7, Eight: 8, Nine: 9 },
   window: {
+    showInformationMessage: (...args) => showMessage('info', ...args),
+    showWarningMessage: (...args) => showMessage('warning', ...args),
+    showErrorMessage: (...args) => showMessage('error', ...args),
+    createInputBox:()=>new ExtensionQuickInput("input"), createQuickPick:()=>new ExtensionQuickInput("pick"),
+    showInputBox, showQuickPick,
+    async showWorkspaceFolderPick(options, token) {
+      const folders = api.workspace.workspaceFolders ?? [];
+      if (!folders.length || token?.isCancellationRequested) return undefined;
+      const picked = await showQuickPick(folders.map(folder=>({
+        label:folder.name, description:folder.uri.fsPath, folder
+      })),options,token);
+      return picked?.folder;
+    },
     createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
     get activeTextEditor() { return current?.editor; }
   },
   workspace: {
+    fs: workspaceFs, registerFileSystemProvider,
     applyEdit(edit) {
       const job = current;
       if (!job?.editor) return Promise.resolve(false);
@@ -688,13 +798,19 @@ if (languageSession) {
     if (message.type === 'initialize') {
       installPackages(message.packages);
       commandConfiguration = message.configuration;
+    } else if (message.type === 'prompt_event') {
+      visibleQuickInput?.receive(message.event);
+    } else if (message.type === 'message_choice') {
+      messageReplies.get(message.id)?.(message.choice);
+    } else if (message.type === 'filesystem') {
+      void receiveFilesystem(message.message);
     } else if (message.type === 'ack') {
       if (current?.id !== message.id) return;
       const finish = current.edits.get(message.serial);
       current.edits.delete(message.serial);
       finish?.(message.editor);
     } else if (message.type === 'run' && !current) {
-      void commandLog.run(message.extension, () => run(message));
+      void commandLog.run(message.extension, () => messageContext.run({command: message.id}, () => run(message)));
     }
   });
 }

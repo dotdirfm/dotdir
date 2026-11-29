@@ -943,8 +943,10 @@ impl DotDir {
                 actions = actions.child(self.button(
                     "open-vsx-icon-theme",
                     "Use File Icons",
-                    move |this, _, cx| {
-                        this.load_icon_theme(root.clone(), cx);
+                    move |this, window, cx| {
+                        if let Err(error) = this.choose_icon_theme(root.clone(), window, cx) {
+                            this.report_error("Could Not Load File Icon Theme", &error, cx);
+                        }
                     },
                     cx,
                 ));

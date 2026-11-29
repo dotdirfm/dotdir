@@ -35,6 +35,7 @@ impl DotDir {
 
     fn shows_presentation_keystrokes(&self) -> bool {
         self.keystrokes.enabled
+            && !matches!(&self.modal, Some(Modal::ExtensionPrompt(form)) if form.state.password)
             && !matches!(
                 self.modal,
                 Some(Modal::ArchivePassword { .. } | Modal::CreateArchive(_))
@@ -147,10 +148,107 @@ fn presentation_label(stroke: &Keystroke, input_preference: InputPreference) -> 
     }))
 }
 
+fn keycap_labels(stroke: &KeybindingKeystroke, os: OperatingSystem) -> Vec<String> {
+    let mac = os == OperatingSystem::Mac;
+    let modifiers = stroke.modifiers();
+    let mut labels = Vec::new();
+    for (pressed, label) in [
+        (modifiers.function, "Fn"),
+        (modifiers.control, if mac { "⌃" } else { "Ctrl" }),
+        (modifiers.alt, if mac { "⌥" } else { "Alt" }),
+        (modifiers.shift, if mac { "⇧" } else { "Shift" }),
+        (
+            modifiers.platform,
+            match os {
+                OperatingSystem::Mac => "⌘",
+                OperatingSystem::Windows => "Win",
+                _ => "Super",
+            },
+        ),
+    ] {
+        if pressed {
+            labels.push(label.to_owned());
+        }
+    }
+    let key = stroke.key();
+    labels.push(match key {
+        "enter" if mac => "↩".into(),
+        "tab" if mac => "⇥".into(),
+        "backspace" if mac => "⌫".into(),
+        "delete" if mac => "⌦".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "pageup" => "Page Up".into(),
+        "pagedown" => "Page Down".into(),
+        "escape" => "Esc".into(),
+        "equal" => "=".into(),
+        _ => {
+            let mut chars = key.chars();
+            chars
+                .next()
+                .map(|first| format!("{}{}", first.to_uppercase(), chars.as_str()))
+                .unwrap_or_default()
+        }
+    });
+    labels
+}
+
+pub(crate) fn shortcut_keycaps(
+    binding: &KeyBinding,
+    os: OperatingSystem,
+    palette: crate::theme::Palette,
+) -> Div {
+    let mut sequence = div().flex().items_center().flex_shrink_0().gap(px(8.));
+    for stroke in binding.keystrokes() {
+        let mut chord = div().flex().items_center().gap(px(2.));
+        for label in keycap_labels(stroke, os) {
+            chord = chord.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(20.))
+                    .min_w(px(20.))
+                    .px(px(4.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.secondary)
+                    .text_color(palette.fg)
+                    .text_size(px(11.))
+                    .whitespace_nowrap()
+                    .child(label),
+            );
+        }
+        sequence = sequence.child(chord);
+    }
+    sequence
+}
+
 #[cfg(test)]
 mod tests {
     use super::presentation_label;
     use gpui_kit::{InputPreference, Keystroke};
+
+    #[test]
+    fn palette_draws_each_physical_key_with_its_platform_label() {
+        use gpui_kit::{KeybindingKeystroke, OperatingSystem::*};
+        let caps = |key, os| {
+            super::keycap_labels(
+                &KeybindingKeystroke::from_keystroke(Keystroke::parse(key).unwrap()),
+                os,
+            )
+        };
+        assert_eq!(caps("ctrl-shift-c", Windows), ["Ctrl", "Shift", "C"]);
+        assert_eq!(caps("cmd-shift-c", Mac), ["⇧", "⌘", "C"]);
+        assert_eq!(caps("cmd-p", Windows), ["Win", "P"]);
+        assert_eq!(caps("cmd-p", Linux), ["Super", "P"]);
+        assert_eq!(caps("f11", Windows), ["F11"]);
+        assert_eq!(caps("ctrl--", Linux), ["Ctrl", "-"]);
+        assert_eq!(caps("alt-pageup", Windows), ["Alt", "Page Up"]);
+    }
 
     #[test]
     fn shows_shortcuts_and_navigation_without_echoing_typed_characters() {

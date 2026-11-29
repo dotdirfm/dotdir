@@ -193,6 +193,16 @@ pub trait CompletionProvider {
         DEFAULT_INLINE_COMPLETION_DEBOUNCE
     }
 
+    /// Resolve deferred fields for an accepted item before applying its text edits.
+    fn resolve_completion_item(
+        &self,
+        _text: &Rope,
+        _item: &CompletionItem,
+        _: &mut App,
+    ) -> Option<Task<Result<CompletionItem>>> {
+        None
+    }
+
     fn resolve_completions(
         &self,
         _completion_indices: Vec<usize>,
@@ -412,12 +422,52 @@ impl InputBaseState<EditorMode> {
                     editor.extras.context_menu_content.completion.open = !completions.is_empty();
                     editor.extras.context_menu_content.completion.items = completions;
                     editor.extras.context_menu_content.completion.bump();
+                    editor.resolve_selected_completion(window, cx);
                     cx.notify();
                 })
                 .ok();
 
             Ok(())
         });
+    }
+
+    fn resolve_selected_completion(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &self.extras.context_menu_content.completion;
+        let (index, revision) = (menu.selected, menu.revision());
+        if menu.selected_item().is_none_or(|item| item.data.is_none()) {
+            return;
+        }
+        let timer = cx.background_executor().timer(Duration::from_millis(100));
+        cx.spawn_in(window, async move |editor, cx| {
+            timer.await;
+            let task = editor
+                .update(cx, |editor, cx| {
+                    let menu = &editor.extras.context_menu_content.completion;
+                    if menu.revision() != revision || menu.selected != index {
+                        return None;
+                    }
+                    editor
+                        .extras
+                        .lsp
+                        .completion_provider
+                        .as_ref()?
+                        .resolve_completion_item(&editor.text, menu.selected_item()?, cx)
+                })
+                .ok()
+                .flatten();
+            if let Some(task) = task
+                && let Ok(item) = task.await
+            {
+                let _ = editor.update(cx, |editor, cx| {
+                    let menu = &mut editor.extras.context_menu_content.completion;
+                    if menu.open && menu.revision() == revision {
+                        menu.items[index] = item;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn hide_context_menu(&mut self, cx: &mut Context<Self>) {
@@ -450,7 +500,22 @@ impl InputBaseState<EditorMode> {
         let Some((kind, handler)) = kind.zip(self.overlay_action_handler.clone()) else {
             return false;
         };
+        let previous = action.partial_eq(&crate::input::MoveUp);
+        let next = action.partial_eq(&crate::input::MoveDown);
         let handled = handler(kind, action, window, cx);
+        if handled && kind == super::InputOverlayKind::Completion && (previous || next) {
+            let menu = &mut self.extras.context_menu_content.completion;
+            let count = menu.items.len();
+            if count != 0 {
+                menu.selected = if previous {
+                    (menu.selected + count - 1) % count
+                } else {
+                    (menu.selected + 1) % count
+                };
+                self.resolve_selected_completion(window, cx);
+                cx.notify();
+            }
+        }
         if handled && closes_overlay {
             self.hide_context_menu(cx);
         }

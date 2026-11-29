@@ -7,7 +7,7 @@ use crate::{
     filesystems::ProviderPath,
     hex_view::ByteViewMode,
     icon_theme::IconTheme,
-    model::{Presentation, Settings, save_json},
+    model::{Directory, DirectoryBrowser, Presentation, Settings, SortOrder, save_json},
     theme::Palette,
     vscode_theme::ImportedTheme,
 };
@@ -20,12 +20,98 @@ use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc
 pub(crate) enum SavedTab {
     Directory {
         path: SavedLocation,
+        #[serde(default)]
+        columns: Vec<SavedColumn>,
+        #[serde(default)]
+        scroll_x: f32,
     },
     File {
         path: SavedLocation,
         readonly: bool,
         byte_mode: Option<ByteViewMode>,
     },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct SavedColumn {
+    path: SavedLocation,
+    cursor: Option<String>,
+    first: Option<String>,
+    #[serde(default)]
+    sort: SortOrder,
+}
+
+impl SavedTab {
+    pub fn directory(path: SavedLocation) -> Self {
+        Self::Directory {
+            path,
+            columns: Vec::new(),
+            scroll_x: 0.,
+        }
+    }
+
+    pub fn from_browser(browser: &DirectoryBrowser, scroll_x: f32) -> Self {
+        let columns = browser
+            .columns
+            .iter()
+            .map(|dir| SavedColumn {
+                path: (&dir.path).into(),
+                cursor: dir
+                    .restore_name
+                    .clone()
+                    .or_else(|| dir.focused().map(|e| e.name.clone())),
+                first: dir
+                    .restore_top
+                    .clone()
+                    .or_else(|| dir.entries.get(dir.top).map(|e| e.name.clone())),
+                sort: dir.sort,
+            })
+            .collect();
+        Self::Directory {
+            path: (&browser.current().path).into(),
+            columns,
+            scroll_x,
+        }
+    }
+}
+
+pub(crate) fn restore_browser(
+    path: SavedLocation,
+    columns: Vec<SavedColumn>,
+    scroll_x: f32,
+    id: u64,
+) -> Option<DirectoryBrowser> {
+    let mut restored: Vec<Directory> = Vec::new();
+    let mut active = None;
+    for saved in columns {
+        let current = saved.path == path;
+        let Some(location) = saved.path.restore(&ARCHIVE_FORMATS) else {
+            break;
+        };
+        if let Some(previous) = restored.last()
+            && location.parent().as_ref() != Some(&previous.path)
+        {
+            break;
+        }
+        if current {
+            active = Some(restored.len());
+        }
+        let mut dir = Directory::new(id + restored.len() as u64, location);
+        dir.show_parent = restored.is_empty();
+        dir.restore_name = saved.cursor;
+        dir.restore_top = saved.first;
+        dir.sort = saved.sort;
+        restored.push(dir);
+    }
+    if restored.is_empty() {
+        return Some(DirectoryBrowser::new(id, path.restore(&ARCHIVE_FORMATS)?));
+    }
+    Some(DirectoryBrowser {
+        id,
+        active: active.unwrap_or(restored.len() - 1),
+        columns: restored,
+        restored_scroll: scroll_x,
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -91,11 +177,7 @@ pub(crate) struct WindowSession {
 impl WindowSession {
     fn migrate(settings: &Settings) -> Self {
         let pane = |paths: &[SavedLocation], active| SavedPane {
-            tabs: paths
-                .iter()
-                .cloned()
-                .map(|path| SavedTab::Directory { path })
-                .collect(),
+            tabs: paths.iter().cloned().map(SavedTab::directory).collect(),
             active,
         };
         Self {
@@ -118,7 +200,7 @@ impl WindowSession {
 
     pub fn open_initial_path(&mut self, path: PathBuf) {
         let directory = |path| SavedPane {
-            tabs: vec![SavedTab::Directory { path }],
+            tabs: vec![SavedTab::directory(path)],
             active: 0,
         };
         if let Some(uri) = path
@@ -202,18 +284,16 @@ impl Workspace {
         if color_theme_name.is_none() {
             palette.apply(cx);
         }
-        let icon_theme =
-            settings
-                .icon_theme
-                .as_ref()
-                .and_then(|path| match IconTheme::load(path) {
-                    Ok(theme) => Some(Arc::new(theme)),
-                    Err(error) => {
-                        logs.source("dotdir", "DotDir")
-                            .error(&format!("Icon theme: {error:#}"));
-                        None
-                    }
-                });
+        let icon_theme = settings.icon_theme.as_ref().and_then(|path| {
+            match IconTheme::load(path, settings.icon_theme_id.as_deref()) {
+                Ok(theme) => Some(Arc::new(theme)),
+                Err(error) => {
+                    logs.source("dotdir", "DotDir")
+                        .error(&format!("Icon theme: {error:#}"));
+                    None
+                }
+            }
+        });
         let sessions: BTreeMap<_, _> = std::fs::read(settings_path.with_file_name("windows.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Vec<WindowSession>>(&bytes).ok())
@@ -318,7 +398,8 @@ impl Workspace {
 
     pub fn set_icon_theme(&self, theme: Option<IconTheme>) -> anyhow::Result<()> {
         self.update_settings(|settings| {
-            settings.icon_theme = theme.as_ref().map(|theme| theme.root.clone())
+            settings.icon_theme = theme.as_ref().map(|theme| theme.root.clone());
+            settings.icon_theme_id = theme.as_ref().map(|theme| theme.id.clone());
         })?;
         self.0.borrow_mut().shared.icon_theme = theme.map(Arc::new);
         Ok(())
@@ -463,4 +544,86 @@ pub(crate) fn open_window(
     workspace.0.borrow_mut().live.insert(id, view.downgrade());
     view.update(cx, |view, cx| view.persist(cx));
     Ok(handle)
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::{Directory, DirectoryBrowser, SavedTab, restore_browser};
+    use crate::model::read_directory;
+    use std::fs;
+
+    fn list(column: &mut Directory) {
+        column.apply(
+            column.generation,
+            read_directory(column.path.local().unwrap(), true, column.sort),
+        );
+    }
+
+    #[test]
+    fn restores_branch_cursor_and_viewport_after_reordered_async_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sub = root.join("nested");
+        fs::create_dir(&sub).unwrap();
+        for name in ["a", "b", "c", "d"] {
+            fs::write(sub.join(name), "").unwrap();
+        }
+        let mut original = DirectoryBrowser::new(1, root.into());
+        list(original.current_mut());
+        original.current_mut().cursor = 1;
+        assert_eq!(original.preview(2), Some(2));
+        original.active = 1;
+        list(original.current_mut());
+        original.current_mut().cursor = 3;
+        original.current_mut().top = 1;
+        let saved = serde_json::to_vec(&SavedTab::from_browser(&original, -70.)).unwrap();
+
+        fs::write(sub.join("0"), "").unwrap();
+        let SavedTab::Directory {
+            path,
+            columns,
+            scroll_x,
+        } = serde_json::from_slice(&saved).unwrap()
+        else {
+            panic!()
+        };
+        let mut browser = restore_browser(path, columns, scroll_x, 10).unwrap();
+        for column in &mut browser.columns {
+            column.loading = true;
+        }
+        list(&mut browser.columns[1]);
+        browser.reconcile();
+        list(&mut browser.columns[0]);
+        browser.reconcile();
+        assert_eq!(browser.active, 1);
+        assert_eq!(browser.restored_scroll, -70.);
+        assert_eq!(browser.columns[0].path.local(), Some(root));
+        let current = browser.current();
+        assert_eq!(current.id, 11);
+        assert_eq!(current.path.local(), Some(sub.as_path()));
+        assert_eq!(current.focused().unwrap().name, "d");
+        assert_eq!(current.entries[current.top].name, "b");
+        assert!(!current.entries.iter().any(|e| e.parent));
+    }
+
+    #[test]
+    fn accepts_legacy_directory_and_missing_saved_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = serde_json::json!({"kind":"directory","path":temp.path()});
+        let SavedTab::Directory {
+            path,
+            columns,
+            scroll_x,
+        } = serde_json::from_value(legacy).unwrap()
+        else {
+            panic!()
+        };
+        let mut browser = restore_browser(path, columns, scroll_x, 1).unwrap();
+        let dir = browser.current_mut();
+        dir.restore_name = Some("gone".into());
+        dir.restore_top = Some("gone".into());
+        list(dir);
+        assert!(dir.focused().unwrap().parent);
+        assert_eq!(dir.top, 0);
+    }
 }

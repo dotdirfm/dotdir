@@ -15,18 +15,36 @@ struct Transition {
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
     pub handle: ScrollHandle,
+    restore: Option<f32>,
     reveal: Option<usize>,
     transition: Option<Transition>,
     hold_position: bool,
 }
 
 impl ColumnScroll {
+    pub fn restored(x: f32) -> Self {
+        Self {
+            restore: (x.is_finite() && x < 0.).then_some(x),
+            ..Default::default()
+        }
+    }
+
+    pub fn saved_offset(&self) -> f32 {
+        self.restore.unwrap_or_else(|| {
+            self.transition
+                .as_ref()
+                .map_or(self.handle.offset().x.into(), |t| t.to)
+        })
+    }
+
     pub fn reveal(&mut self, index: usize) {
+        self.restore = None;
         self.hold_position = false;
         self.reveal = Some(index);
     }
 
     pub fn cancel(&mut self) {
+        self.restore = None;
         self.reveal = None;
         self.transition = None;
         self.hold_position = false;
@@ -115,6 +133,16 @@ impl ColumnScroll {
     }
 
     fn advance_with_width(&mut self, columns: usize, width: f32, now: Instant) -> bool {
+        if let Some(x) = self.restore {
+            if width <= 0. {
+                return true;
+            }
+            self.restore = None;
+            self.hold_position = true;
+            let mut offset = self.handle.offset();
+            offset.x = px(x.max(-(columns.saturating_sub(1) as f32 * COLUMN_WIDTH)));
+            self.handle.set_offset(offset);
+        }
         if self.hold_position {
             return false;
         }

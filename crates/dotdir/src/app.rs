@@ -55,12 +55,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "appearance.rs"]
+mod appearance;
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "prompt_ui.rs"]
+pub(crate) mod prompt_ui;
 #[path = "semantic_highlights.rs"]
 pub(crate) mod semantic_highlights;
 #[path = "symbol_commands.rs"]
@@ -200,6 +204,10 @@ impl DotDir {
             self.dismiss(window, cx);
             return;
         }
+        if let Some(Modal::ExtensionPrompt(form)) = &mut self.modal {
+            form.accept(cx);
+            return;
+        }
         if matches!(self.modal, Some(Modal::RemoteConnections { .. })) {
             self.save_remote_connection(window, cx);
             return;
@@ -324,7 +332,7 @@ impl DotDir {
                     self.save_to(id, target, None, window, cx);
                 }
                 PromptKind::IconTheme => {
-                    self.load_icon_theme(self.resolve_path(value.trim()), cx);
+                    self.choose_icon_theme(self.resolve_path(value.trim()), window, cx)?;
                 }
                 PromptKind::ColorTheme => {
                     anyhow::ensure!(
@@ -617,7 +625,11 @@ impl DotDir {
         }
     }
 
-    pub fn filtered_commands(&self, window: &Window, cx: &App) -> Vec<(String, String, String)> {
+    pub fn filtered_commands(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<(String, String, &'static str)> {
         let query = self.dialog_input.read(cx).value().to_lowercase();
         let state = self.command_state(cx);
         let values = self.vscode_context(window, cx);
@@ -645,19 +657,12 @@ impl DotDir {
                         | "escape"
                 )
             })
-            .map(|c| {
-                (
-                    c.id.to_string(),
-                    c.title(&state).to_string(),
-                    c.key.to_string(),
-                    None,
-                )
-            })
+            .map(|c| (c.id.to_string(), c.title(&state).to_string(), "", None))
             .chain(self.extensions.iter().flat_map(|e| {
                 e.contributions
                     .iter()
                     .filter(|c| c.viewer.is_none())
-                    .map(|c| (c.id.clone(), c.title.clone(), "Extension".into(), None))
+                    .map(|c| (c.id.clone(), c.title.clone(), "Extension", None))
             }))
             .chain(
                 self.vscode_commands()
@@ -666,13 +671,7 @@ impl DotDir {
                         (
                             command.id.clone(),
                             command.title.clone(),
-                            command
-                                .shortcuts
-                                .iter()
-                                .filter(|s| s.when.test(&values))
-                                .map(|s| s.key.clone())
-                                .next_back()
-                                .unwrap_or_else(|| "VS Code".into()),
+                            "VS Code",
                             command.original_title.as_deref(),
                         )
                     }),
@@ -687,7 +686,7 @@ impl DotDir {
                         || original.as_ref().is_some_and(|title| title.contains(q))
                 })
             })
-            .map(|(id, title, shortcut, _)| (id, title, shortcut))
+            .map(|(id, title, source, _)| (id, title, source))
             .collect()
     }
     pub fn command_state(&self, cx: &App) -> CommandState {
@@ -875,7 +874,6 @@ impl DotDir {
         let directory = self.settings_path.with_file_name("extensions");
         self.load_vscode_extensions(&directory, cx);
         crate::commands::bind_extensions(&self.vscode_extensions, cx);
-        self.reset_vscode_host();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
         let mut paths = std::fs::read_dir(directory)
             .into_iter()
@@ -934,6 +932,7 @@ impl DotDir {
             });
         }
         self.filesystems = filesystems;
+        self.reset_vscode_host();
     }
 
     fn report_extension_error(&mut self, error: String) {
@@ -1185,6 +1184,30 @@ impl DotDir {
 
     pub(crate) fn reset_vscode_host(&mut self) {
         self.vscode_host.reset();
+        let schemes: Vec<_> = self
+            .vscode_extensions
+            .iter()
+            .filter(|e| self.settings.vscode.enabled(&e.id) && !e.provides_language())
+            .flat_map(|e| e.filesystem_schemes().map(str::to_owned))
+            .collect();
+        if !schemes.is_empty() {
+            let mounted = self
+                .vscode_host
+                .start(&self.settings.vscode, &self.vscode_extensions)
+                .and_then(|_| {
+                    let endpoint = self
+                        .vscode_host
+                        .filesystem()
+                        .context("Filesystem host exited")?;
+                    for scheme in schemes {
+                        self.filesystems.mount_vscode(&scheme, &endpoint, false)?;
+                    }
+                    Ok(())
+                });
+            if let Err(error) = mounted {
+                self.report_extension_error(format!("{error:#}"));
+            }
+        }
         self.vscode_language_command = None;
         if self.status == VSCODE_RUNNING {
             self.status.clear();
@@ -1373,6 +1396,20 @@ impl DotDir {
         );
     }
 
+    fn handle_vscode_fs(
+        &mut self,
+        endpoint: Arc<crate::filesystems::vscode_fs::Endpoint>,
+        message: serde_json::Value,
+    ) {
+        match self.filesystems.handle_vscode_fs(endpoint, message) {
+            Ok(Some(scheme)) => self.refresh_directories(
+                |location| matches!(location, Location::Provider(p) if p.scheme() == scheme),
+            ),
+            Ok(None) => {}
+            Err(error) => self.report_extension_error(format!("{error:#}")),
+        }
+    }
+
     fn handle_vscode(&mut self, event: vscode::Event, window: &mut Window, cx: &mut Context<Self>) {
         if !self.vscode_host.is_current(event.process) {
             return;
@@ -1393,6 +1430,21 @@ impl DotDir {
             }
         };
         match reply {
+            vscode::Reply::Prompt { request } => {
+                if let Some(update) = self.vscode_host.prompt(request) {
+                    self.extension_prompt(update, window, cx);
+                }
+            }
+            vscode::Reply::ShowMessage { request } => {
+                if let Some(toast) = self.vscode_host.notification(request) {
+                    toast.present(&self.notifications, window, cx);
+                }
+            }
+            vscode::Reply::Filesystem { message } => {
+                if let Some(endpoint) = self.vscode_host.filesystem() {
+                    self.handle_vscode_fs(endpoint, message);
+                }
+            }
             vscode::Reply::Context { key, value } => {
                 if let Some(value) = value {
                     self.vscode_host.context.insert(key, value);
@@ -1756,6 +1808,9 @@ impl DotDir {
         }
     }
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&self.modal,Some(Modal::ExtensionPrompt(form)) if form.route.closed()) {
+            self.close_modal(window, cx);
+        }
         self.language_servers.expire_idle(Instant::now());
         let mut changed = self.sync_workspace(cx);
         // Editor selection and native focus can change without a pane redraw.
@@ -1771,24 +1826,34 @@ impl DotDir {
             .unwrap_or_default();
         changed |= self.shortcut_editor_state != editor_state;
         self.shortcut_editor_state = editor_state;
+        let positions = std::array::from_fn(|pane| {
+            let browser = self.browser(pane)?;
+            let dir = browser.current();
+            Some(PanelPosition {
+                directory: dir.id,
+                cursor: dir.cursor,
+                first: dir.top,
+                columns: browser.columns.len(),
+                scroll_x: self
+                    .panel_scrolls
+                    .get(&browser.id)
+                    .map_or(browser.restored_scroll, ColumnScroll::saved_offset),
+            })
+        });
+        if self.last_panel_positions != positions {
+            self.last_panel_positions = positions;
+            self.session_changed_at = Some(Instant::now());
+        }
         if self
-            .placement_changed
+            .session_changed_at
             .is_some_and(|changed| changed.elapsed() >= Duration::from_millis(200))
         {
-            self.placement_changed = None;
+            self.session_changed_at = None;
             self.persist(cx);
         }
         if self.panel_split_unsaved && !cx.has_active_drag() {
             self.panel_split_unsaved = false;
             self.persist(cx);
-        }
-        if let Some(pending) = self.vscode_host.expire() {
-            self.report_vscode_error(
-                &pending.extension,
-                &pending.command,
-                anyhow::anyhow!("Command timed out"),
-                cx,
-            );
         }
         for _ in 0..200 {
             let Ok(message) = self.rx.try_recv() else {
@@ -1831,6 +1896,45 @@ impl DotDir {
                     }
                 }
                 Message::Lsp(notice) => match notice {
+                    lsp::Notice::ShowVirtualDocument {
+                        source,
+                        document,
+                        subscription,
+                        respond,
+                    } => {
+                        respond(self.show_virtual_document(
+                            source,
+                            document,
+                            subscription,
+                            window,
+                            cx,
+                        ));
+                    }
+                    lsp::Notice::VirtualDocumentChanged {
+                        session,
+                        view,
+                        text,
+                    } => {
+                        for tab in self.panes.iter().flat_map(|pane| &pane.tabs) {
+                            if let TabContent::Virtual {
+                                subscription,
+                                input,
+                                ..
+                            } = &tab.content
+                                && subscription.session == session
+                                && subscription.view == view
+                            {
+                                input.update(cx, |editor, cx| {
+                                    let cursor = CursorPosition::capture(editor);
+                                    editor.set_value(text.clone(), window, cx);
+                                    cursor.restore(editor, cx);
+                                });
+                            }
+                        }
+                    }
+                    lsp::Notice::Filesystem { endpoint, message } => {
+                        self.handle_vscode_fs(endpoint, message)
+                    }
                     lsp::Notice::CommandsChanged => {}
                     lsp::Notice::EditorEdit {
                         document,
@@ -1868,29 +1972,10 @@ impl DotDir {
                             });
                         respond(accepted);
                     }
-                    lsp::Notice::QuickPick {
-                        session,
-                        request,
-                        reply,
-                    } => {
-                        if !self.has_dialog()
-                            && self
-                                .vscode_language_command
-                                .is_some_and(|(_, owner)| owner == session)
-                        {
-                            self.show_modal(
-                                Modal::QuickPick {
-                                    request,
-                                    action: QuickPickAction::Extension { session, reply },
-                                },
-                                window,
-                                cx,
-                            );
-                        }
+                    lsp::Notice::Notification(toast) => {
+                        toast.present(&self.notifications, window, cx)
                     }
-                    lsp::Notice::QuickPickClosed { session } => {
-                        self.dismiss_quick_pick(session, window, cx);
-                    }
+                    lsp::Notice::Prompt(update) => self.extension_prompt(update, window, cx),
                     lsp::Notice::EditorProviders {
                         session,
                         document,
@@ -1942,7 +2027,6 @@ impl DotDir {
                         }
                     }
                     lsp::Notice::Failed { session, error } => {
-                        self.dismiss_quick_pick(session, window, cx);
                         for doc in self.documents.values_mut().filter(|doc| {
                             doc.lsp
                                 .as_ref()
@@ -2024,8 +2108,15 @@ impl DotDir {
                                     !doc.readonly && buffer.revision() == revision,
                                     "The source document changed"
                                 );
-                                let uris: std::collections::HashSet<_> =
-                                    files.iter().map(|f| f.uri.as_str().to_owned()).collect();
+                                let uris: std::collections::HashSet<_> = files
+                                    .iter()
+                                    .filter_map(|f| match f {
+                                        vscode::WorkspaceChange::Text(f) => {
+                                            Some(f.uri.as_str().to_owned())
+                                        }
+                                        _ => None,
+                                    })
+                                    .collect();
                                 self.apply_workspace_edits(files, window, cx)?;
                                 let mut updated = Vec::new();
                                 for doc in self.documents.values() {
@@ -2604,6 +2695,14 @@ impl DotDir {
             self.quit_pending = false;
             self.focus_pane(self.active, window, cx);
         }
+        if let Some(pending) = self.vscode_host.expire() {
+            self.report_vscode_error(
+                &pending.extension,
+                &pending.command,
+                anyhow::anyhow!("Command timed out"),
+                cx,
+            );
+        }
         self.filesystems.archive_passwords.expire();
         if matches!(self.modal.as_ref(), Some(Modal::ArchivePassword { request, .. }) if request.cancel.is_cancelled())
         {
@@ -2812,6 +2911,13 @@ pub(crate) enum TabContent {
     },
     Directory(DirectoryBrowser),
     Document(u64),
+    Virtual {
+        id: u64,
+        uri: String,
+        name: String,
+        input: Entity<EditorState>,
+        subscription: Rc<lsp::VirtualSubscription>,
+    },
     Hex {
         id: u64,
         path: Location,
@@ -2846,7 +2952,8 @@ impl TabContent {
         match self {
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
-            Self::Panel { id, .. }
+            Self::Virtual { id, .. }
+            | Self::Panel { id, .. }
             | Self::SelectionInspector { id, .. }
             | Self::Hex { id, .. }
             | Self::Image { id, .. }
@@ -3020,11 +3127,16 @@ impl Pane {
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let id = *next_id;
             let tab = match tab {
-                SavedTab::Directory { path } => {
-                    let Some(location) = path.restore(&ARCHIVE_FORMATS) else {
+                SavedTab::Directory {
+                    path,
+                    columns,
+                    scroll_x,
+                } => {
+                    let Some(browser) = workspace::restore_browser(path, columns, scroll_x, id)
+                    else {
                         continue;
                     };
-                    Tab::new(TabContent::Directory(DirectoryBrowser::new(id, location)))
+                    Tab::new(TabContent::Directory(browser))
                 }
                 SavedTab::File {
                     path,
@@ -3046,8 +3158,11 @@ impl Pane {
             if index <= saved.active {
                 active = tabs.len();
             }
+            *next_id += match &tab.content {
+                TabContent::Directory(browser) => browser.columns.len() as u64,
+                _ => 1,
+            };
             tabs.push(tab);
-            *next_id += 1;
         }
         if tabs.is_empty() {
             let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
@@ -3064,11 +3179,7 @@ impl Pane {
     fn restore(paths: &[SavedLocation], active: usize, next_id: &mut u64) -> Self {
         Self::restore_tabs(
             SavedPane {
-                tabs: paths
-                    .iter()
-                    .cloned()
-                    .map(|path| SavedTab::Directory { path })
-                    .collect(),
+                tabs: paths.iter().cloned().map(SavedTab::directory).collect(),
                 active,
             },
             next_id,
@@ -3085,7 +3196,8 @@ impl Pane {
         let closed = self.tabs.remove(index);
         let file_tab = matches!(
             closed.content,
-            TabContent::Document(_)
+            TabContent::Virtual { .. }
+                | TabContent::Document(_)
                 | TabContent::Hex { .. }
                 | TabContent::Image { .. }
                 | TabContent::Media { .. }
@@ -3167,6 +3279,7 @@ pub(crate) enum PromptKind {
     Quit,
 }
 pub(crate) enum Modal {
+    ExtensionPrompt(Box<prompt_ui::Form>),
     ExternalChange {
         id: u64,
         target: Location,
@@ -3281,12 +3394,8 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
-    Extension {
-        session: u64,
-        reply: mpsc::Sender<usize>,
-    },
     Symbols(editor_assistance::SymbolSearch),
-    ColorTheme(Vec<ThemeSource>),
+    Appearance(Vec<appearance::ThemeChoice>),
     Locations(Vec<(Location, lsp_types::Position)>),
 }
 pub(crate) struct SearchState {
@@ -3323,6 +3432,15 @@ impl ErrorMessage {
     }
 }
 
+#[derive(PartialEq)]
+struct PanelPosition {
+    directory: u64,
+    cursor: usize,
+    first: usize,
+    columns: usize,
+    scroll_x: f32,
+}
+
 pub(crate) struct DotDir {
     pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
@@ -3338,7 +3456,8 @@ pub(crate) struct DotDir {
     window_id: u64,
     window_handle: AnyWindowHandle,
     placement: WindowPlacement,
-    placement_changed: Option<Instant>,
+    session_changed_at: Option<Instant>,
+    last_panel_positions: [Option<PanelPosition>; 2],
     shared_revision: u64,
     appearance_revision: u64,
     extensions_revision: u64,
@@ -3356,6 +3475,7 @@ pub(crate) struct DotDir {
     pub search_content: Entity<InputState>,
     pub modal: Option<Modal>,
     pub error_messages: VecDeque<ErrorMessage>,
+    pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
     pub mounted_roots: Vec<PathBuf>,
     pub panel_menu_scroll: ScrollHandle,
@@ -3376,6 +3496,7 @@ pub(crate) struct DotDir {
     grammars: crate::textmate::Grammars,
     pub vscode_extensions: Vec<vscode::Extension>,
     palette_editor_focus: bool,
+    pub(crate) palette_bindings: HashMap<String, KeyBinding>,
     shortcut_editor_state: (bool, bool),
     vscode_host: vscode::Host,
     vscode_language_command: Option<(u64, u64)>,
@@ -3461,6 +3582,7 @@ impl DotDir {
             cx.new(|cx| InputState::new(window, cx).placeholder("Containing text (optional)"));
         let subscriptions = vec![
             Self::observe_presentation_keystrokes(window, cx),
+            Self::observe_prompt_keys(window,cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.execute_shell(window, cx);
@@ -3498,6 +3620,7 @@ impl DotDir {
             ),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    if matches!(&this.modal,Some(Modal::ExtensionPrompt(form)) if !form.state.ignore_focus_out) {this.close_modal(window,cx);}
                     this.end_shift_selection();
                     if this.keystrokes.clear() {
                         cx.notify();
@@ -3506,7 +3629,7 @@ impl DotDir {
             }),
             cx.observe_window_bounds(window, |this, window, _| {
                 this.placement = WindowPlacement::capture(window);
-                this.placement_changed = Some(Instant::now());
+                this.session_changed_at = Some(Instant::now());
             }),
             cx.on_release(|this, _| {
                 if let Some(s) = &this.search {
@@ -3565,7 +3688,8 @@ impl DotDir {
             window_handle: window.window_handle(),
             workspace,
             placement,
-            placement_changed: None,
+            session_changed_at: None,
+            last_panel_positions: [None, None],
             shared_revision: shared.revision,
             appearance_revision: shared.appearance_revision,
             extensions_revision: shared.extensions_revision,
@@ -3580,6 +3704,8 @@ impl DotDir {
             search_content,
             modal: None,
             error_messages: VecDeque::new(),
+            notifications: cx
+                .new(|cx| gpui_kit::component::notification::NotificationList::new(window, cx)),
             palette_cursor: 0,
             mounted_roots: vec![],
             panel_menu_scroll: ScrollHandle::new(),
@@ -3600,6 +3726,7 @@ impl DotDir {
             grammars: Default::default(),
             vscode_extensions: vec![],
             palette_editor_focus: false,
+            palette_bindings: HashMap::new(),
             shortcut_editor_state: (false, false),
             vscode_host,
             vscode_language_command: None,
@@ -3647,7 +3774,13 @@ impl DotDir {
         let ids = this
             .panes
             .iter()
-            .flat_map(|p| p.tabs.iter().map(Tab::id))
+            .flat_map(|p| &p.tabs)
+            .filter_map(|tab| match &tab.content {
+                TabContent::Directory(b) => Some(&b.columns),
+                _ => None,
+            })
+            .flatten()
+            .map(|d| d.id)
             .collect::<Vec<_>>();
         let active_directory = this.directory(this.active).map(|dir| dir.id);
         for id in ids {
@@ -3683,14 +3816,15 @@ impl DotDir {
         this.focus_pane(this.active, window, cx);
         this
     }
-    pub fn load_icon_theme(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+
+    fn load_icon_choice(&mut self, path: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
         let request = self.workspace.next_icon_request();
         self.status = "Loading file icon theme…".into();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::IconTheme(
                 request,
-                IconTheme::load(&path).map(Box::new),
+                IconTheme::load(&path, id.as_deref()).map(Box::new),
             ));
         });
         cx.notify();
@@ -3752,33 +3886,12 @@ impl DotDir {
         if sources.len() == 1 {
             self.load_color_theme(sources.pop().unwrap(), cx);
         } else {
-            let items = sources
-                .iter()
-                .map(|source| vscode::QuickPickItem {
-                    label: source.label.clone().unwrap_or_else(|| {
-                        source
-                            .path
-                            .file_stem()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into()
-                    }),
-                    description: None,
-                    detail: None,
-                    separator: false,
-                })
-                .collect();
-            self.show_modal(
-                Modal::QuickPick {
-                    request: vscode::QuickPick {
-                        title: Some("VS Code Color Themes".into()),
-                        place_holder: None,
-                        items,
-                        match_on_description: false,
-                        match_on_detail: false,
-                    },
-                    action: QuickPickAction::ColorTheme(sources),
-                },
+            self.show_theme_choices(
+                "VS Code Color Themes",
+                sources
+                    .into_iter()
+                    .map(appearance::ThemeChoice::Color)
+                    .collect(),
                 window,
                 cx,
             );
@@ -3841,6 +3954,7 @@ impl DotDir {
         self.settings.theme = shared.settings.theme;
         self.settings.color_theme = shared.settings.color_theme;
         self.settings.icon_theme = shared.settings.icon_theme;
+        self.settings.icon_theme_id = shared.settings.icon_theme_id;
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
         self.settings.path_aliases = shared.settings.path_aliases;
@@ -4190,6 +4304,9 @@ impl DotDir {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
+            TabContent::Virtual { ref input, .. } => {
+                input.update(cx, |state, cx| state.focus(window, cx))
+            }
             TabContent::Media { ref view, .. } => {
                 window.focus(&view.read(cx).focus_handle(cx), cx);
             }
@@ -4256,6 +4373,10 @@ impl DotDir {
                 }
                 if matches!(&this.modal, Some(Modal::PanelMenu(menu)) if menu.is_jump()) {
                     this.jump_input.update(cx, |s, cx| s.focus(window, cx));
+                    return;
+                }
+                if let Some(Modal::ExtensionPrompt(form)) = &this.modal {
+                    form.input.update(cx, |s, cx| s.focus(window, cx));
                     return;
                 }
                 if let Some(Modal::ArchivePassword { input, .. }) = &this.modal {
@@ -4489,6 +4610,26 @@ impl DotDir {
                         window,
                         cx,
                     ),
+                    None,
+                )
+            }
+            TabContent::Virtual {
+                name,
+                uri,
+                input,
+                subscription,
+                ..
+            } => {
+                let text = input.read(cx).value();
+                let input = self.virtual_editor(name, text, window, cx);
+                (
+                    TabContent::Virtual {
+                        id,
+                        uri: uri.clone(),
+                        name: name.clone(),
+                        input,
+                        subscription: subscription.clone(),
+                    },
                     None,
                 )
             }
@@ -5121,6 +5262,10 @@ impl DotDir {
                 | Modal::CreateArchive(_)
         );
         if matches!(modal, Modal::Palette) {
+            self.palette_bindings = crate::commands::palette_bindings(
+                &cx.key_bindings().borrow(),
+                &window.context_stack(),
+            );
             self.palette_editor_focus = self
                 .vscode_document()
                 .is_some_and(|doc| doc.input.read(cx).focus_handle(cx).is_focused(window));
@@ -5149,27 +5294,17 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
-            QuickPickAction::Extension { reply, .. } => {
-                let _ = reply.send(index);
-            }
             QuickPickAction::Locations(locations) => {
                 if let Some((path, position)) = locations.into_iter().nth(index) {
                     self.open_definition_preview(self.active, path, Some(position), window, cx);
                 }
             }
             QuickPickAction::Symbols(search) => self.jump_to_symbol(search, index, window, cx),
-            QuickPickAction::ColorTheme(sources) => {
-                if let Some(source) = sources.into_iter().nth(index) {
-                    self.load_color_theme(source, cx);
+            QuickPickAction::Appearance(choices) => {
+                if let Some(choice) = choices.into_iter().nth(index) {
+                    self.apply_theme_choice(choice, window, cx);
                 }
             }
-        }
-    }
-
-    fn dismiss_quick_pick(&mut self, session: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(&self.modal, Some(Modal::QuickPick { action: QuickPickAction::Extension { session: owner, .. }, .. }) if *owner == session)
-        {
-            self.close_modal(window, cx);
         }
     }
 
@@ -5809,6 +5944,8 @@ Selected entries will be permanently removed from the archive."
                 self.keystrokes.clear();
             }
             "palette" => self.show_modal(Modal::Palette, window, cx),
+            "select-color-theme" => self.pick_appearance(false, window, cx),
+            "select-file-icon-theme" => self.pick_appearance(true, window, cx),
             "settings" => self.show_modal(Modal::Settings, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
             "find" => self.show_modal(Modal::Search, window, cx),
@@ -6644,6 +6781,117 @@ Selected entries will be permanently removed from the archive."
         self.open_source_at(pane, path.into(), position, window, cx);
     }
 
+    fn virtual_editor(
+        &self,
+        name: &str,
+        text: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        let path = Path::new(name);
+        let input = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language_for(path))
+                .soft_wrap(false)
+                .line_number(false)
+                .default_value(text)
+        });
+        input.update(cx, |state, cx| self.grammars.configure(path, state, cx));
+        input
+    }
+
+    fn show_virtual_document(
+        &mut self,
+        source: u64,
+        doc: lsp::VirtualDocument,
+        subscription: lsp::VirtualSubscription,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.documents.get(&source)?.lsp.as_ref()?.session() != subscription.session {
+            return None;
+        }
+        let source_pane = [self.active, 1 - self.active].into_iter().find(|&p| {
+            let pane = &self.panes[p];
+            pane.tabs
+                .get(pane.active)
+                .is_some_and(|tab| matches!(tab.content, TabContent::Document(id) if id == source))
+        })?;
+        let source_tab = self.panes[source_pane].tabs[self.panes[source_pane].active].id();
+        let pane = match doc.column {
+            -2 => 1 - source_pane,
+            1 => 0,
+            2 => 1,
+            _ => source_pane,
+        };
+        let tabs = &self.panes[pane].tabs;
+        let existing = tabs
+            .iter()
+            .enumerate()
+            .find_map(|(i, tab)| match &tab.content {
+                TabContent::Virtual {
+                    uri,
+                    subscription: owner,
+                    input,
+                    ..
+                } if *uri == doc.uri && owner.session == subscription.session => {
+                    Some((i, input.clone()))
+                }
+                _ => None,
+            });
+        let existing_index = existing.as_ref().map(|(i, _)| *i);
+        let slot =
+            existing_index.or_else(|| tabs.iter().position(|tab| doc.preview && tab.preview));
+        let id = slot
+            .map(|i| self.panes[pane].tabs[i].id())
+            .unwrap_or_else(|| self.id());
+        let input = if let Some((_, input)) = existing {
+            input.update(cx, |editor, cx| {
+                if editor.value().as_ref() != doc.text {
+                    let cursor = CursorPosition::capture(editor);
+                    editor.set_value(doc.text, window, cx);
+                    cursor.restore(editor, cx);
+                }
+            });
+            input
+        } else {
+            self.virtual_editor(&doc.name, doc.text.into(), window, cx)
+        };
+        if let Some(range) = doc.selection {
+            input.update(cx, |editor, cx| {
+                let text = editor.text();
+                let offset =
+                    |position| text.position_to_offset(&lsp::editor_position(text, position));
+                editor.set_selected_range(offset(range.start)..offset(range.end), cx);
+            });
+        }
+        let content = TabContent::Virtual {
+            id,
+            uri: doc.uri,
+            name: doc.name,
+            input,
+            subscription: Rc::new(subscription),
+        };
+        let mut tab = Tab::new(content);
+        tab.preview =
+            doc.preview && existing_index.is_none_or(|i| self.panes[pane].tabs[i].preview);
+        if tab.preview && pane != source_pane {
+            tab.preview_source = Some(source_tab);
+        }
+        if let Some(i) = slot {
+            self.panes[pane].tabs[i] = tab;
+            self.panes[pane].active = i;
+        } else {
+            self.panes[pane].insert_after_active(tab);
+        }
+        self.release_unused_documents(cx);
+        if !doc.preserve_focus || pane == source_pane {
+            self.focus_pane(pane, window, cx);
+        }
+        cx.notify();
+        Some(pane + 1)
+    }
+
     fn open_definition_preview(
         &mut self,
         pane: usize,
@@ -7144,7 +7392,15 @@ Selected entries will be permanently removed from the archive."
     fn saved_tab(&self, tab: &Tab, cx: &App) -> Option<SavedTab> {
         let path = SavedLocation::from(self.tab_location(&tab.content)?);
         let (readonly, byte_mode) = match &tab.content {
-            TabContent::Directory(_) => return Some(SavedTab::Directory { path }),
+            TabContent::Directory(browser) => {
+                return Some(SavedTab::from_browser(
+                    browser,
+                    self.panel_scrolls
+                        .get(&browser.id)
+                        .map_or(browser.restored_scroll, ColumnScroll::saved_offset),
+                ));
+            }
+
             TabContent::Document(id) => (self.documents.get(id)?.readonly, None),
             TabContent::Hex { view, .. } => {
                 let view = view.read(cx);
@@ -7176,9 +7432,9 @@ Selected entries will be permanently removed from the archive."
                 }
             }
             if tabs.is_empty() {
-                tabs.push(SavedTab::Directory {
-                    path: SavedLocation::from(&self.pane_location(index)),
-                });
+                tabs.push(SavedTab::directory(SavedLocation::from(
+                    &self.pane_location(index),
+                )));
             }
             SavedPane { tabs, active }
         });
@@ -7209,9 +7465,9 @@ Selected entries will be permanently removed from the archive."
         session.panels_visible = true;
         session.terminal_visible = false;
         session.panes = std::array::from_fn(|pane| SavedPane {
-            tabs: vec![SavedTab::Directory {
-                path: SavedLocation::from(&self.pane_location(pane)),
-            }],
+            tabs: vec![SavedTab::directory(SavedLocation::from(
+                &self.pane_location(pane),
+            ))],
             active: 0,
         });
         let mut extra = None;
@@ -7373,9 +7629,7 @@ mod tab_tests {
         let pane = Pane::restore_tabs(
             SavedPane {
                 tabs: vec![
-                    SavedTab::Directory {
-                        path: SavedLocation::Local(scratch.path().into()),
-                    },
+                    SavedTab::directory(SavedLocation::Local(scratch.path().into())),
                     SavedTab::File {
                         path: SavedLocation::Local(file.clone()),
                         readonly: true,

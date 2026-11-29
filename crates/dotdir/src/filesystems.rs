@@ -1,3 +1,7 @@
+#[path = "vscode_filesystem.rs"]
+pub(crate) mod vscode_fs;
+use vscode_fs::ExtensionProvider;
+
 use crate::{
     archive::PREVIEW_LIMIT,
     archive_passwords::{ArchiveAccess, ArchiveKey, ArchivePasswords, PasswordScope},
@@ -108,6 +112,10 @@ impl ProviderPath {
         self.parts.last().map(String::as_str)
     }
 
+    pub fn scheme(&self) -> &str {
+        &self.scheme
+    }
+
     pub fn is_log(&self) -> bool {
         self.scheme == LOG_SCHEME
     }
@@ -176,9 +184,12 @@ pub struct ProviderEntry {
 }
 
 #[derive(Clone)]
-pub struct RemoteDocument {
-    profile: Profile,
-    target: Arc<dyn EditTarget>,
+pub enum RemoteDocument {
+    Remote {
+        profile: Profile,
+        target: Arc<dyn EditTarget>,
+    },
+    Extension(vscode_fs::ExtensionDocument),
 }
 
 trait Provider: Send + Sync {
@@ -194,6 +205,7 @@ trait Provider: Send + Sync {
 #[derive(Clone)]
 pub struct Filesystems {
     providers: Arc<HashMap<String, Arc<dyn Provider>>>,
+    vscode: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
     remote: Arc<HashMap<String, RemoteProvider>>,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
@@ -205,6 +217,7 @@ impl Filesystems {
         Self {
             providers: Self::builtin_providers(logs),
             remote: Arc::new(HashMap::new()),
+            vscode: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
             interactive: true,
@@ -265,6 +278,9 @@ impl Filesystems {
     }
 
     pub fn check(&self, path: &ProviderPath) -> Result<()> {
+        if self.vscode_provider(&path.scheme).is_some() {
+            return Ok(());
+        }
         self.provider(path).map(|_| ())
     }
 
@@ -277,7 +293,11 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<Vec<ProviderEntry>> {
-        let entries = self.provider(path)?.read_directory(path, cancel)?;
+        let entries = if let Some(provider) = self.vscode_provider(&path.scheme) {
+            provider.read_directory(path, cancel)?
+        } else {
+            self.provider(path)?.read_directory(path, cancel)?
+        };
         let mut names = HashSet::new();
         for entry in &entries {
             ensure!(
@@ -301,7 +321,11 @@ impl Filesystems {
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
         ensure!(!cancel.is_cancelled(), "File read cancelled");
-        let data = self.provider(path)?.read_file(path, limit, cancel)?;
+        let data = if let Some(provider) = self.vscode_provider(&path.scheme) {
+            provider.read_file(path, limit, cancel)?
+        } else {
+            self.provider(path)?.read_file(path, limit, cancel)?
+        };
         ensure!(
             data.len() <= limit,
             "Files over 16 MiB require the streaming viewer"
@@ -364,11 +388,16 @@ impl Filesystems {
     }
 
     pub fn can_edit_remote(&self, path: &ProviderPath) -> bool {
+        if let Some(provider) = self.vscode_provider(&path.scheme) {
+            return provider.writable && path.name().is_some();
+        }
         self.can_create_remote_file(path) && path.parts.len() > 1
     }
 
     pub fn can_create_remote_file(&self, directory: &ProviderPath) -> bool {
-        directory.scheme == Protocol::S3.scheme() && self.can_upload_to(directory)
+        self.vscode_provider(&directory.scheme)
+            .is_some_and(|p| p.writable)
+            || directory.scheme == Protocol::S3.scheme() && self.can_upload_to(directory)
     }
 
     pub fn can_upload_to(&self, path: &ProviderPath) -> bool {
@@ -430,6 +459,22 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<()> {
+        if let Some(provider) = self.vscode_provider(&path.scheme) {
+            let uri = vscode_fs::panel_uri(path);
+            match provider.call(json!({"method":"stat","uri":uri}), cancel) {
+                Ok(stat) => {
+                    ensure!(
+                        stat["type"].as_u64().unwrap_or(0) & 2 == 0,
+                        "A folder already uses this name"
+                    );
+                }
+                Err(error) if error.to_string() == "FileNotFound" => {
+                    provider.call(json!({"method":"writeFile","uri":uri,"data":"","options":{"create":true,"overwrite":false}}), cancel)?;
+                }
+                Err(error) => return Err(error),
+            }
+            return Ok(());
+        }
         ensure!(
             self.can_edit_remote(path),
             "Choose a file inside an S3 connection"
@@ -531,6 +576,9 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<(RemoteFile, Option<RemoteDocument>)> {
+        if let Some(provider) = self.vscode_provider(&path.scheme) {
+            return provider.open_document(path, cancel);
+        }
         let provider = self
             .remote
             .get(&path.scheme)
@@ -541,7 +589,7 @@ impl Filesystems {
             .open_document(parts, cancel)?;
         Ok((
             file,
-            target.map(|target| RemoteDocument {
+            target.map(|target| RemoteDocument::Remote {
                 profile: mount.profile.clone(),
                 target,
             }),
@@ -551,24 +599,30 @@ impl Filesystems {
     pub fn save_remote_document(
         &self,
         path: &ProviderPath,
-        mut document: RemoteDocument,
+        document: RemoteDocument,
         bytes: Vec<u8>,
         cancel: &CancelToken,
     ) -> Result<RemoteDocument> {
         ensure!(
             bytes.len() as u64 <= PREVIEW_LIMIT,
-            "The S3 object exceeds the 16 MiB text editor limit. Your edits are still open."
+            "The file exceeds the 16 MiB text editor limit. Your edits are still open."
         );
+        let (profile, target) = match document {
+            RemoteDocument::Extension(target) => return target.save(self, path, bytes, cancel),
+            RemoteDocument::Remote { profile, target } => (profile, target),
+        };
         let current = self
             .remote
             .get(&path.scheme)
             .and_then(|provider| provider.mount(path).ok());
         ensure!(
-            current.is_some_and(|(mount, _)| mount.profile == document.profile),
+            current.is_some_and(|(mount, _)| mount.profile == profile),
             "The remote connection changed. Your edits are still open."
         );
-        document.target = document.target.save(bytes, cancel)?;
-        Ok(document)
+        Ok(RemoteDocument::Remote {
+            profile,
+            target: target.save(bytes, cancel)?,
+        })
     }
 
     pub fn open_remote(&self, path: &ProviderPath, cancel: &CancelToken) -> Result<RemoteFile> {

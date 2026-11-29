@@ -85,6 +85,11 @@ attaches the packages to that release and preserves its title and notes.
 
 ## Keyboard
 
+F1 displays shortcuts as individual keycaps for the current platform and focus,
+including custom bindings. On Windows and Linux, common application shortcuts
+use Ctrl (for example, Ctrl+Shift+C for Copy Path and Ctrl+N for New Window).
+Alt+D opens Go to Directory on those platforms. Ctrl+L focuses the command line.
+
 | Key | Action |
 | --- | --- |
 | Tab | Switch file pane |
@@ -166,7 +171,9 @@ and **`.*`** to toggle regular expressions.
 ## File pane presentations
 
 Each pane has its own **Brief / Large icons / Details / Columns** selector below
-its path. Choices are restored on restart and can also be changed in Settings.
+its path. Each directory tab remembers its focused file and first visible file.
+Columns also remembers the root, open column trail, active column, and horizontal
+scroll position. These positions are saved separately for each window.
 
 - **Large icons** (⌘2): a grid using the selected file-icon theme. Arrows follow
   the grid; only visible tiles are rendered.
@@ -285,7 +292,9 @@ that matches Node.js's architecture, or point `js/ts.tsdk.path` to the directory
 containing the SDK's `tsc` executable. On Apple Silicon this setting can point
 to an Intel SDK that runs under Rosetta. Edit supports diagnostics for unsaved
 changes, hovers, completions (**Ctrl+Space**), and Go to Definition
-(**⌘⌥↓**, **⌘-click**, or **F1**).
+(**⌘⌥↓**, **⌘-click**, or **F1**). Highlight a completion to see its detail and
+documentation excerpt in the editor status line. Accepting an auto-import
+applies the import and the completion together so one Undo removes both.
 
 In a local project, **Shift+F12** opens **Find References**. Filter the results
 by path and press **Enter** to jump to a location. **Shift+F6** opens **Rename
@@ -303,8 +312,28 @@ the current buffer and can be undone in one step.
 Commands can also submit text changes through `vscode.workspace.applyEdit`.
 DotDir checks each target before writing, including unsaved buffers in other
 windows. When a target changes, reopen Code Actions to request a fresh fix.
-Workspace edits that create, move or delete files, insert snippets, or require
-confirmation are currently unsupported.
+A local `WorkspaceEdit` can also create, rename, and delete files and combine
+those operations with text edits in order. Renaming a file or directory updates
+its open text tabs. Close a target's open editors before deleting or overwriting
+it. A mixed edit stops at the first failure and earlier successful operations
+remain applied. Snippet edits and entries requiring confirmation are unsupported.
+
+Enabled extensions can register a VS Code `FileSystemProvider`. Open its scheme
+(for example, `memfs://`) from a panel's location menu. F3 previews files and
+F4 edits files from writable providers. Provider changes refresh open directories.
+Command extensions can declare `onFileSystem:<scheme>` for activation on first
+access. Language extensions can register providers while their session is running.
+
+Extensions can use `vscode.workspace.fs` to read DotDir locations such as
+`ext-logs://` and configured remote connections. Writes depend on the provider.
+Remote copy and rename use native transfers within one connection when available.
+Native VFS reads through this API are limited to 16 MiB per file.
+
+Extensions can call `window.showInformationMessage`, `window.showWarningMessage`,
+and `window.showErrorMessage` to display a toast in the bottom-right of the
+window. Clicking a button returns its original string or `MessageItem` object.
+Closing the toast returns `undefined`. Messages with actions stay open until
+answered or dismissed. Messages without actions close automatically.
 
 **Ctrl+F12** runs **Go to Implementation**. To jump from a variable to its
 type declaration, use **F1 → Language: Go to Type Definition**. A single
@@ -404,7 +433,13 @@ save, and close events, workspace folders, file watches, diagnostic collections,
 and hover, completion, and definition providers. Literal `workspaceContains`
 entries in the manifest identify project roots for language extensions.
 
-Language extensions can open a single-selection picker with `window.showQuickPick`.
+Both Node extension hosts support `window.showInputBox`, `window.showQuickPick`,
+`window.createInputBox`, and `window.createQuickPick`. Extensions can validate
+text asynchronously, mask passwords, update choices while you type, and build
+multi-step prompts with Back and custom actions. In a multi-select picker,
+click rows or use **Ctrl+Space** to toggle the highlighted item. **Enter**
+confirms and **Escape** dismisses. A cancelled one-shot prompt returns
+`undefined`.
 Workspace settings changed by a language extension are stored in DotDir's
 profile for that extension and workspace.
 
@@ -472,7 +507,11 @@ guide](https://mpv.io/installation/) for runtime sources. Unsupported local
 files show an external-open action. See the
 [media viewer notes](extensions/image-viewer/README.md).
 
-For VS Code colors, open **F9 → Load VS Code Color Theme…** and enter a JSON,
+Open **F1 → Preferences: Color Theme…** or **Preferences: File Icon Theme…**
+to switch between built-in and installed themes. Each picker marks the current
+choice. The selection applies to all windows and survives a restart.
+
+To load a color theme by path, open **F9 → Load VS Code Color Theme…** and enter a JSON,
 JSONC, or TextMate theme file, or an unpacked VS Code extension directory.
 Choose a variant when the extension includes several. DotDir restores the
 selected theme on startup and maps its syntax styles to Tree-sitter captures.
@@ -489,14 +528,18 @@ names directly, including rules for nested scopes. Installed grammars can refere
 bundled grammars by scope, so Svelte script blocks and template expressions
 can use JavaScript and TypeScript highlighting.
 
+With the Svelte extension enabled, open a `.svelte` file and choose **Svelte:
+Show Compiled Code** or **Svelte: Show Compiled CSS** from F1. Both commands
+use the same read-only preview tab in the opposite panel. The preview updates
+as you edit, including before you save.
+
 For file icons, open **F11 → Load icon theme…** (also available in Settings)
 and enter the directory of a VS Code file-icon extension, such as Material Icon
-Theme. DotDir loads the first `contributes.iconThemes` entry from `package.json`
-and renders the SVG/image assets natively. Filename mappings take precedence over
+Theme. Choose a variant if the extension contributes multiple icon themes.
+DotDir renders the selected theme’s SVG/image assets natively. Filename mappings take precedence over
 compound extensions, then standard language IDs and defaults; named folders and
 light-theme overrides are supported. Mappings are loaded in the background and
-images are cached by GPUI. The selected directory is saved as `icon_theme` in
-settings; keep that directory installed. **Use built-in icons** restores the
+images are cached by GPUI. Settings store the selected directory and theme ID. **Use built-in icons** restores the
 default appearance. Font-based icon themes and VS Code configuration commands
 are not supported; the extension's JavaScript is not executed.
 

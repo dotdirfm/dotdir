@@ -126,3 +126,9 @@ impl Palette {
         });
     }
 }
+
+pub(crate) const BUILTIN_THEMES: [(&str, &str); 3] = [
+    ("ayu", "Ayu Mirage"),
+    ("mocha", "Catppuccin Mocha"),
+    ("light", "Catppuccin Latte"),
+];

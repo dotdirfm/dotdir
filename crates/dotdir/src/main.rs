@@ -26,11 +26,13 @@ mod media_mpv;
 mod media_native;
 mod mnemonics;
 mod model;
+mod notifications;
 mod open_vsx;
 mod open_vsx_media;
 mod operations;
 mod panel_menu;
 mod panels;
+mod prompts;
 mod quick_actions;
 mod remote_connections;
 mod remote_transfer;
@@ -85,6 +87,7 @@ fn main() {
         .with_assets(DotDirAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            app::prompt_ui::load_icon_font(cx);
             syntax::register_perl();
             commands::bind(cx, &config.join("keybindings.json"));
             cx.set_quit_mode(QuitMode::LastWindowClosed);
@@ -113,7 +116,13 @@ mod tests {
 
     #[test]
     fn editor_gutter_and_default_icons_are_bundled() {
-        for path in [quick_actions::ICON_PATH, IconName::Close.path().as_ref()] {
+        for path in [
+            quick_actions::ICON_PATH,
+            IconName::Close.path().as_ref(),
+            IconName::Info.path().as_ref(),
+            IconName::TriangleAlert.path().as_ref(),
+            IconName::CircleX.path().as_ref(),
+        ] {
             assert!(DotDirAssets.load(path).unwrap().is_some(), "{path}");
         }
     }

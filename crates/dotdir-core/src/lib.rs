@@ -5,5 +5,6 @@ pub mod move_op;
 pub mod ops;
 pub mod proto;
 mod rename;
+pub use rename::rename_no_replace;
 pub mod search;
 pub mod watch;

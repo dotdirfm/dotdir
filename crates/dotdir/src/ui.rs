@@ -529,6 +529,9 @@ impl DotDir {
                 | TabContent::Media { path, .. } => {
                     self.file_tab_label(path.file_name().unwrap_or_default(), IconKind::File)
                 }
+                TabContent::Virtual { name, .. } => {
+                    self.file_tab_label(OsStr::new(name), IconKind::File)
+                }
                 TabContent::Panel { title, .. } => {
                     (title.clone(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
@@ -797,7 +800,11 @@ impl DotDir {
                 } else if doc.readonly {
                     "Read only"
                 } else if doc.dirty() {
-                    "Modified · F2 / ⌘S to save"
+                    if cfg!(target_os = "macos") {
+                        "Modified · F2 / ⌘S to save"
+                    } else {
+                        "Modified · F2 / Ctrl+S to save"
+                    }
                 } else {
                     "Saved"
                 };
@@ -811,6 +818,31 @@ impl DotDir {
                 } else {
                     status
                 };
+                let completion = state
+                    .read(cx)
+                    .completion_menu_state()
+                    .selected_item()
+                    .filter(|_| active)
+                    .and_then(|item| {
+                        let docs = item
+                            .documentation
+                            .as_ref()
+                            .map(|docs| match docs {
+                                lsp_types::Documentation::String(s) => s.as_str(),
+                                lsp_types::Documentation::MarkupContent(content) => {
+                                    content.value.as_str()
+                                }
+                            })
+                            .and_then(|text| {
+                                text.lines().find(|line| {
+                                    !line.trim().is_empty() && !line.starts_with("```")
+                                })
+                            });
+                        match (item.detail.as_deref(), docs) {
+                            (Some(detail), Some(docs)) => Some(format!("{detail} · {docs}")),
+                            (detail, docs) => detail.or(docs).map(str::to_owned),
+                        }
+                    });
                 div()
                     .flex()
                     .flex_col()
@@ -866,10 +898,41 @@ impl DotDir {
                             .border_color(p.border)
                             .text_size(px(12.))
                             .text_color(p.muted)
-                            .child(self.signature_label(id, active && !retained, status, p.accent)),
+                            .child(completion.map(StyledText::new).unwrap_or_else(|| {
+                                self.signature_label(id, active && !retained, status, p.accent)
+                            })),
                     )
                     .into_any_element()
             }
+            TabContent::Virtual { uri, input, .. } => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .key_context("PreviewPane")
+                .child(text(uri.clone()).px(px(12.)).py(px(5.)).text_color(p.muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .font_family("Menlo")
+                        .child(
+                            Editor::new(input)
+                                .h_full()
+                                .appearance(false)
+                                .bordered(false)
+                                .readonly(true),
+                        ),
+                )
+                .child(
+                    text("Read only")
+                        .px(px(12.))
+                        .py(px(4.))
+                        .text_size(px(12.))
+                        .text_color(p.muted),
+                )
+                .into_any_element(),
             TabContent::Hex { path, view, .. } => {
                 view.update(cx, |view, _| view.palette = p);
                 div()
@@ -1696,6 +1759,7 @@ impl DotDir {
                     format!("{}\n{}", request.archive, request.member.display())
                 },
             ),
+            Modal::ExtensionPrompt(form) => (form.heading(), String::new()),
             Modal::QuickPick { request, .. } => (
                 request
                     .title
@@ -1774,6 +1838,22 @@ impl DotDir {
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1(),
+                    )
+                    .when_some(
+                        if let Modal::ExtensionPrompt(f) = modal {
+                            Some(f.as_ref())
+                        } else {
+                            None
+                        },
+                        |heading, f| {
+                            heading.children(
+                                f.state
+                                    .buttons
+                                    .iter()
+                                    .filter(|b| b.location.unwrap_or(1) == 1)
+                                    .map(|b| self.prompt_button(b, None, cx)),
+                            )
+                        },
                     )
                     .child(self.button(
                         "close-modal",
@@ -1925,7 +2005,7 @@ impl DotDir {
                 if commands.is_empty() {
                     list = list.child(text("No available commands").text_color(p.muted));
                 }
-                for (index, (id, title, key)) in
+                for (index, (id, title, source)) in
                     commands.into_iter().enumerate().skip(start).take(12)
                 {
                     let selected = index == self.palette_cursor;
@@ -1945,16 +2025,27 @@ impl DotDir {
                             })
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.selected))
-                            .child(text(title).flex_1())
-                            .child(
-                                text(key.replace("cmd-", "⌘"))
-                                    .text_color(if selected {
-                                        p.selected_fg.unwrap_or(p.accent)
-                                    } else {
-                                        p.accent
-                                    })
-                                    .text_size(px(11.)),
-                            )
+                            .gap(px(8.))
+                            .child(text(title).min_w_0().flex_1())
+                            .map(|row| {
+                                if let Some(binding) = self.palette_bindings.get(&id) {
+                                    row.child(crate::keystrokes::shortcut_keycaps(
+                                        binding,
+                                        cx.platform_info().os,
+                                        p,
+                                    ))
+                                } else if !source.is_empty() {
+                                    row.child(text(source).text_size(px(11.)).text_color(
+                                        if selected {
+                                            p.selected_fg.unwrap_or(p.accent)
+                                        } else {
+                                            p.accent
+                                        },
+                                    ))
+                                } else {
+                                    row
+                                }
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.dismiss(window, cx);
                                 this.run(&id, window, cx);
@@ -1963,6 +2054,7 @@ impl DotDir {
                 }
                 content = content.child(list);
             }
+            Modal::ExtensionPrompt(form) => content = content.child(self.prompt_content(form, cx)),
             Modal::QuickPick { request, action } => {
                 content = content
                     .child(self.input_label("Search", &self.dialog_input, cx))
@@ -2098,11 +2190,7 @@ impl DotDir {
                 content = content.child(self.icon_theme_controls("settings-icons", cx));
                 content = content.child(text("Appearance").font_weight(FontWeight::SEMIBOLD));
                 let mut themes = div().flex().gap(px(8.));
-                for (id, label) in [
-                    ("ayu", "Ayu Mirage"),
-                    ("mocha", "Catppuccin Mocha"),
-                    ("light", "Catppuccin Latte"),
-                ] {
+                for (id, label) in crate::theme::BUILTIN_THEMES {
                     themes = themes.child(self.button(
                         SharedString::from(id),
                         format!(
@@ -2190,7 +2278,7 @@ impl DotDir {
                         window, cx,
                     );
                 }, cx));
-                content=content.child(self.button("keybindings","Edit keybindings.json",|this,window,cx|{let path=this.settings_path.with_file_name("keybindings.json");if !path.exists(){let _=std::fs::write(&path,"[\n  {\"key\": \"cmd-l\", \"command\": \"location\", \"context\": \"DotDir\"}\n]\n");}this.dismiss(window,cx);this.open_document(this.active,path,false,window,cx);},cx));
+                content=content.child(self.button("keybindings","Edit keybindings.json",|this,window,cx|{let path=this.settings_path.with_file_name("keybindings.json");if !path.exists(){let _=std::fs::write(&path,"[\n  {\"key\": \"secondary-shift-c\", \"command\": \"copy-path\", \"context\": \"DotDir\"}\n]\n");}this.dismiss(window,cx);this.open_document(this.active,path,false,window,cx);},cx));
             }
             Modal::RemoteConnections { form, busy } => {
                 content = content.child(self.render_remote_connections(form.as_deref(), *busy, cx));
@@ -2581,6 +2669,19 @@ impl DotDir {
             }
         }
         dialog_backdrop(content)
+            .when(
+                matches!(modal,Modal::ExtensionPrompt(form) if !form.state.ignore_focus_out),
+                |backdrop| {
+                    // The dialog itself consumes mouse-down. Only an outside click reaches here.
+                    backdrop.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_modal(window, cx);
+                        }),
+                    )
+                },
+            )
             .items_start()
             .pt(px(
                 (f32::from(window.viewport_size().height) * 0.12).min(80.)
@@ -3141,12 +3242,15 @@ impl Render for DotDir {
         root = root.child(keybar);
         self.mnemonics
             .begin(self.has_dialog(), cx.keyboard_layout().id());
+        if !self.has_dialog() {
+            root = root.children(self.render_hover(window, cx));
+        }
+        // Toasts float above editor hints and below modal backdrops.
+        root = root.child(div().absolute().inset_0().child(self.notifications.clone()));
         if self.overlay_visible() {
             root = root.child(self.render_overlay(cx));
         } else if self.modal.is_some() {
             root = root.child(self.render_modal(window, cx));
-        } else {
-            root = root.children(self.render_hover(window, cx));
         }
         self.mnemonics.finish();
         root = root.children(self.render_presentation_keystroke(window));

@@ -106,6 +106,7 @@ struct Contribution {
 
 pub struct IconTheme {
     pub root: PathBuf,
+    pub id: String,
     pub name: String,
     pub version: String,
     dark: Associations,
@@ -113,19 +114,39 @@ pub struct IconTheme {
     icons: HashMap<String, PathBuf>,
 }
 impl IconTheme {
-    pub fn load(extension: &Path) -> Result<Self> {
+    pub fn choices(extension: &Path, locale: Option<&str>) -> Result<Vec<(String, String)>> {
+        let package = Self::package(extension)?;
+        let messages = crate::vscode_nls::Locale::detect(locale).manifest(extension);
+        Ok(package
+            .contributes
+            .icon_themes
+            .into_iter()
+            .map(|entry| {
+                let name = entry
+                    .label
+                    .or_else(|| package.display_name.clone())
+                    .unwrap_or_else(|| entry.id.clone());
+                (entry.id, messages.translate(&name).to_owned())
+            })
+            .collect())
+    }
+
+    fn package(extension: &Path) -> Result<Package> {
+        serde_json::from_slice(&std::fs::read(extension.join("package.json"))?)
+            .context("The directory must contain a VS Code icon-theme package.json")
+    }
+
+    pub fn load(extension: &Path, id: Option<&str>) -> Result<Self> {
         let root = extension
             .canonicalize()
             .context("Cannot open icon extension directory")?;
-        let package: Package =
-            serde_json::from_slice(&std::fs::read(root.join("package.json"))?)
-                .context("The directory must contain a VS Code icon-theme package.json")?;
+        let package = Self::package(&root)?;
         let contribution = package
             .contributes
             .icon_themes
             .into_iter()
-            .next()
-            .context("This extension does not contribute a file icon theme")?;
+            .find(|entry| id.is_none_or(|id| id == entry.id))
+            .context("File icon theme not found in the extension manifest")?;
         let path = confined_file(&root, &root, &contribution.path)?;
         let theme: ThemeFile = serde_json::from_slice(&std::fs::read(&path)?)
             .context("Cannot read icon-theme mappings")?;
@@ -146,6 +167,7 @@ impl IconTheme {
         light.overlay(theme.light.normalized());
         Ok(Self {
             root,
+            id: contribution.id.clone(),
             name: contribution
                 .label
                 .or(package.display_name)
@@ -299,9 +321,30 @@ mod tests {
             .into_owned()
     }
     #[test]
+    fn selects_individual_icon_themes_from_a_package() {
+        let dir = fixture();
+        let manifest = dir.path().join("package.json");
+        let mut package: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        package["contributes"]["iconThemes"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": "two", "label": "Second", "path": "dist/icons.json"}));
+        std::fs::write(manifest, package.to_string()).unwrap();
+        let choices = IconTheme::choices(dir.path(), None).unwrap();
+        assert_eq!(choices.len(), 2);
+        assert_eq!(choices[1], ("two".into(), "Second".into()));
+        assert_eq!(
+            IconTheme::load(dir.path(), Some("two")).unwrap().name,
+            "Second"
+        );
+        assert!(IconTheme::load(dir.path(), Some("missing")).is_err());
+    }
+
+    #[test]
     fn resolves_specific_names_before_compound_extensions_and_language_ids() {
         let dir = fixture();
-        let theme = IconTheme::load(dir.path()).unwrap();
+        let theme = IconTheme::load(dir.path(), None).unwrap();
         assert_eq!(
             icon_name(&theme, "SPECIAL.TEST.RS", IconKind::File, false),
             "named"
@@ -328,7 +371,7 @@ mod tests {
     #[test]
     fn light_overrides_keep_more_specific_base_associations() {
         let dir = fixture();
-        let theme = IconTheme::load(dir.path()).unwrap();
+        let theme = IconTheme::load(dir.path(), None).unwrap();
         assert_eq!(icon_name(&theme, "main.rs", IconKind::File, true), "light");
         assert_eq!(
             icon_name(&theme, "other.test.rs", IconKind::File, true),
@@ -343,7 +386,7 @@ mod tests {
     #[test]
     fn expanded_folders_resolve_by_name_and_color_mode() {
         let dir = fixture();
-        let theme = IconTheme::load(dir.path()).unwrap();
+        let theme = IconTheme::load(dir.path(), None).unwrap();
         assert_eq!(icon_name(&theme, "apps", IconKind::Folder, true), "named");
         assert_eq!(
             icon_name(&theme, "Apps", IconKind::ExpandedFolder, false),
@@ -374,7 +417,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            IconTheme::load(dir.path())
+            IconTheme::load(dir.path(), None)
                 .err()
                 .unwrap()
                 .to_string()

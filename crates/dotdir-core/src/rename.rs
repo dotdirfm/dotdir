@@ -2,7 +2,7 @@
 use std::{io, path::Path};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
+pub fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -32,7 +32,7 @@ pub(crate) fn rename_no_replace(source: &Path, destination: &Path) -> io::Result
 }
 
 #[cfg(windows)]
-pub(crate) fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
+pub fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
         let mut value: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -60,7 +60,7 @@ pub(crate) fn rename_no_replace(source: &Path, destination: &Path) -> io::Result
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-pub(crate) fn rename_no_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
+pub fn rename_no_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Atomic no-replace rename is unavailable",

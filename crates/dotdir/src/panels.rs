@@ -462,7 +462,9 @@ impl DotDir {
             .border_color(p.border)
             .child(self.panel_view_selector(pane, cx));
         let contents = if layout.presentation == Presentation::Columns {
-            let motion = self.panel_scrolls.entry(browser.id).or_default();
+            let motion = self.panel_scrolls.entry(browser.id).or_insert_with(|| {
+                crate::column_scroll::ColumnScroll::restored(browser.restored_scroll)
+            });
             let column_count = browser.columns.len();
             let animating = motion.advance(column_count, std::time::Instant::now());
             if cx.reduce_motion() {

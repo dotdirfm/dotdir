@@ -293,6 +293,32 @@ pub(crate) fn binding_command(binding: &KeyBinding) -> Option<&str> {
         .map(|command| command.id.as_str())
 }
 
+/// Resolve hints before F1 moves focus to its search input. Later bindings
+/// (including user overrides) are preferred if they win in the original context.
+pub(crate) fn palette_bindings(
+    keymap: &Keymap,
+    contexts: &[KeyContext],
+) -> std::collections::HashMap<String, KeyBinding> {
+    let mut result = std::collections::HashMap::new();
+    for binding in keymap.bindings().rev() {
+        let Some(id) = binding_command(binding) else {
+            continue;
+        };
+        if result.contains_key(id) {
+            continue;
+        }
+        let (matches, pending) = keymap.bindings_for_input(binding.keystrokes(), contexts);
+        if !pending
+            && matches
+                .first()
+                .is_some_and(|winner| winner.action().partial_eq(binding.action()))
+        {
+            result.insert(id.to_owned(), binding.clone());
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 fn function_key_command(
     keymap: &Keymap,
@@ -302,11 +328,23 @@ fn function_key_command(
 ) -> Option<String> {
     binding_command(&function_key_binding(keymap, contexts, number, modifiers)?).map(str::to_owned)
 }
+// GPUI's static bindings use explicit modifiers. Keep the platform choice at
+// the declaration so the keymap and every consumer see the same shortcut.
+macro_rules! primary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 pub const COMMANDS: &[Command] = &[
     Command {
         id: "keep-preview",
         title: "Keep Preview Tab",
-        key: "cmd-shift-enter",
+        key: primary!("shift-enter"),
         context: "DotDir",
         availability: Availability::Preview,
     },
@@ -390,7 +428,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "copy-path",
         title: "Copy Path",
-        key: "cmd-shift-c",
+        key: primary!("shift-c"),
         context: "DotDir",
         availability: Availability::CopyPath,
     },
@@ -430,6 +468,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::MutateSelection,
     },
     Command {
+        id: "select-color-theme",
+        title: "Preferences: Color Theme…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "select-file-icon-theme",
+        title: "Preferences: File Icon Theme…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "settings",
         title: "Settings",
         key: "f9",
@@ -439,14 +491,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "new-window",
         title: "New Window",
-        key: "cmd-n",
+        key: primary!("n"),
         context: "DotDir",
         availability: Availability::Always,
     },
     Command {
         id: "quit-app",
         title: "Quit DotDir",
-        key: "cmd-q",
+        key: primary!("q"),
         context: "DotDir",
         availability: Availability::Always,
     },
@@ -565,35 +617,35 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "home",
         title: "Go to Home Directory",
-        key: "cmd-home",
+        key: primary!("home"),
         context: "FilePane",
         availability: Availability::Directory,
     },
     Command {
         id: "refresh",
         title: "Refresh Directory",
-        key: "cmd-r",
+        key: primary!("r"),
         context: "FilePane",
         availability: Availability::Directory,
     },
     Command {
         id: "hidden",
         title: "Toggle Hidden Files",
-        key: "cmd-.",
+        key: primary!("."),
         context: "DotDir",
         availability: Availability::Always,
     },
     Command {
         id: "new-tab",
         title: "New Directory Tab",
-        key: "cmd-t",
+        key: primary!("t"),
         context: "DotDir",
         availability: Availability::Always,
     },
     Command {
         id: "close-tab",
         title: "Close Tab",
-        key: "cmd-w",
+        key: primary!("w"),
         context: "DotDir",
         availability: Availability::Tab,
     },
@@ -621,7 +673,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "select-all",
         title: "Mark All Entries",
-        key: "cmd-a",
+        key: primary!("a"),
         context: "FilePane",
         availability: Availability::Items,
     },
@@ -684,7 +736,11 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "location",
         title: "Go to Directory",
-        key: "cmd-l",
+        key: if cfg!(target_os = "macos") {
+            "cmd-l"
+        } else {
+            "alt-d"
+        },
         context: "DotDir",
         availability: Availability::Always,
     },
@@ -712,7 +768,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "save",
         title: "Save File",
-        key: "cmd-s",
+        key: primary!("s"),
         context: "DotDir",
         availability: Availability::Save,
     },
@@ -783,14 +839,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "document-symbols",
         title: "Language: Go to Symbol in File",
-        key: "cmd-shift-o",
+        key: primary!("shift-o"),
         context: "TextEditor",
         availability: Availability::DocumentSymbols,
     },
     Command {
         id: "workspace-symbols",
         title: "Language: Go to Symbol in Workspace",
-        key: "cmd-alt-o",
+        key: primary!("alt-o"),
         context: "TextEditor",
         availability: Availability::WorkspaceSymbols,
     },
@@ -825,7 +881,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "definition",
         title: "Language: Go to Definition",
-        key: "cmd-alt-down",
+        key: primary!("alt-down"),
         context: "Input",
         availability: Availability::LanguageServer,
     },
@@ -867,49 +923,49 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "media-refresh",
         title: "Media: Reload",
-        key: "cmd-r",
+        key: primary!("r"),
         context: "MediaViewer",
         availability: Availability::Media,
     },
     Command {
         id: "sync",
         title: "Open Current Directory in Opposite Panel",
-        key: "cmd-equal",
+        key: primary!("equal"),
         context: "FilePane",
         availability: Availability::Directory,
     },
     Command {
         id: "brief",
         title: "Toggle Brief / Details View",
-        key: "cmd-1",
+        key: primary!("1"),
         context: "FilePane",
         availability: Availability::Directory,
     },
     Command {
         id: "view-icons",
         title: "Large Icons View",
-        key: "cmd-2",
+        key: primary!("2"),
         context: "DotDir",
         availability: Availability::Directory,
     },
     Command {
         id: "view-details",
         title: "Details View",
-        key: "cmd-3",
+        key: primary!("3"),
         context: "DotDir",
         availability: Availability::Directory,
     },
     Command {
         id: "view-columns",
         title: "Finder Columns View",
-        key: "cmd-4",
+        key: primary!("4"),
         context: "DotDir",
         availability: Availability::Directory,
     },
     Command {
         id: "view-brief",
         title: "Brief View",
-        key: "cmd-shift-1",
+        key: primary!("shift-1"),
         context: "DotDir",
         availability: Availability::Directory,
     },
@@ -958,7 +1014,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "panels",
         title: "Toggle File Panels",
-        key: "cmd-o",
+        key: primary!("o"),
         context: "DotDir",
         availability: Availability::Always,
     },
@@ -1034,10 +1090,9 @@ pub fn bind_extensions(extensions: &[crate::vscode::Extension], cx: &mut App) {
 }
 
 pub fn bind(cx: &mut App, path: &std::path::Path) {
-    cx.bind_keys(COMMANDS.iter().filter_map(Command::binding));
     cx.bind_keys([
         KeyBinding::new(
-            "cmd-shift-p",
+            primary!("shift-p"),
             RunCommand {
                 id: "palette".into(),
             },
@@ -1071,6 +1126,15 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
             Some("FilePane"),
         ),
     ]);
+    cx.bind_keys(COMMANDS.iter().filter_map(Command::binding));
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([KeyBinding::new(
+        "ctrl-f3",
+        RunCommand {
+            id: "toggle-line-numbers".into(),
+        },
+        Some("TextEditor"),
+    )]);
     #[cfg(target_os = "windows")]
     cx.bind_keys(windows_preview_bindings());
     if let Ok(bytes) = std::fs::read(path) {
@@ -1597,6 +1661,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn palette_uses_the_winning_contextual_binding_and_preserves_chords() {
+        let bind = |key, id: &str, context| {
+            KeyBinding::new(key, RunCommand { id: id.into() }, Some(context))
+        };
+        let keymap = Keymap::new(vec![
+            bind("ctrl-n", "new-window", "DotDir"),
+            bind("ctrl-shift-c", "copy-path", "DotDir"),
+            bind("ctrl-k ctrl-c", "copy-path", "FilePane"),
+            bind("ctrl-n", "new-file", "FilePane"),
+        ]);
+        let context = |name| KeyContext::parse(name).unwrap();
+        let files = super::palette_bindings(&keymap, &[context("DotDir"), context("FilePane")]);
+        assert!(!files.contains_key("new-window"));
+        assert_eq!(files["new-file"].keystrokes()[0].key(), "n");
+        let chord = files["copy-path"].keystrokes();
+        assert_eq!(
+            chord.iter().map(|k| k.key()).collect::<Vec<_>>(),
+            ["k", "c"]
+        );
+        let editor = super::palette_bindings(&keymap, &[context("DotDir"), context("TextEditor")]);
+        assert!(editor.contains_key("new-window"));
+        assert!(!editor.contains_key("new-file"));
+        assert_eq!(editor["copy-path"].keystrokes().len(), 1);
     }
 
     #[test]

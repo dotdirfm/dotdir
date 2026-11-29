@@ -94,6 +94,103 @@ impl DiskEdit {
     }
 }
 
+impl vscode::ResourceEdit {
+    fn apply(self, mut guard_path: impl FnMut(&Path, Option<&Path>) -> Result<()>) -> Result<bool> {
+        use base64::Engine;
+        use std::fs;
+        use std::io::ErrorKind;
+        let local = |uri: &lsp_types::Uri| -> Result<PathBuf> {
+            let path = lsp::uri_to_path(uri).context("File operations require local files")?;
+            ensure!(
+                path.file_name().is_some(),
+                "Cannot change a filesystem root"
+            );
+            Ok(path)
+        };
+        match self {
+            Self::Create {
+                uri,
+                options,
+                contents,
+            } => {
+                let path = local(&uri)?;
+                if !options.overwrite
+                    && options.ignore_if_exists
+                    && fs::symlink_metadata(&path).is_ok()
+                {
+                    return Ok(false);
+                }
+                guard_path(&path, None)?;
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(contents.unwrap_or_default())?;
+                let parent = path.parent().context("Missing parent directory")?;
+                fs::create_dir_all(parent)?;
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                staged.write_all(&data)?;
+                if options.overwrite {
+                    if let Ok(meta) = fs::symlink_metadata(&path)
+                        && meta.is_file()
+                    {
+                        staged.as_file().set_permissions(meta.permissions())?;
+                    }
+                    staged.persist(&path)?;
+                } else if let Err(error) = staged.persist_noclobber(&path) {
+                    if !(options.ignore_if_exists && error.error.kind() == ErrorKind::AlreadyExists)
+                    {
+                        return Err(error.into());
+                    }
+                }
+            }
+            Self::Rename {
+                uri,
+                new_uri,
+                options,
+            } => {
+                let from = local(&uri)?;
+                let to = local(&new_uri)?;
+                fs::symlink_metadata(&from)?;
+                if from == to
+                    || (!options.overwrite
+                        && options.ignore_if_exists
+                        && fs::symlink_metadata(&to).is_ok())
+                {
+                    return Ok(false);
+                }
+                guard_path(&from, Some(&to))?;
+                guard_path(&to, None)?;
+                if options.overwrite {
+                    fs::rename(from, to)?;
+                } else if let Err(error) = dotdir_core::rename_no_replace(&from, &to) {
+                    if options.ignore_if_exists && error.kind() == ErrorKind::AlreadyExists {
+                        return Ok(false);
+                    }
+                    return Err(error.into());
+                }
+            }
+            Self::Delete { uri, options } => {
+                let path = local(&uri)?;
+                let meta = match fs::symlink_metadata(&path) {
+                    Err(error)
+                        if options.ignore_if_not_exists && error.kind() == ErrorKind::NotFound =>
+                    {
+                        return Ok(false);
+                    }
+                    result => result?,
+                };
+                guard_path(&path, None)?;
+                if meta.is_dir() && options.recursive {
+                    fs::remove_dir_all(path)?;
+                } else if meta.is_dir() {
+                    fs::remove_dir(path)?;
+                } else {
+                    fs::remove_file(path)?;
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
 impl DotDir {
     pub(super) fn request_symbol(
         &mut self,
@@ -250,6 +347,128 @@ impl DotDir {
 
     pub(super) fn apply_workspace_edits(
         &mut self,
+        changes: Vec<vscode::WorkspaceChange>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<usize> {
+        let count = changes.len();
+        ensure!(count > 0, "The language server returned no edits");
+        let mut text = Vec::new();
+        for change in changes {
+            match change {
+                vscode::WorkspaceChange::Text(file) => text.push(file),
+                vscode::WorkspaceChange::Resource(resource) => {
+                    if !text.is_empty() {
+                        self.apply_workspace_text(std::mem::take(&mut text), window, cx)?;
+                    }
+                    self.apply_file_operation(resource, cx)?;
+                }
+            }
+        }
+        if !text.is_empty() {
+            self.apply_workspace_text(text, window, cx)?;
+        }
+        Ok(count)
+    }
+
+    fn apply_file_operation(
+        &mut self,
+        edit: vscode::ResourceEdit,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let others: Vec<_> = self
+            .workspace
+            .other_windows(self.window_id)
+            .into_iter()
+            .filter_map(|w| w.upgrade())
+            .collect();
+        let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
+        let guard = LOCAL_SAVE_LOCK.lock().unwrap();
+        let applied = edit.apply(|path, destination| {
+            let canonical = path
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .zip(path.file_name())
+                .map(|(parent, name)| parent.join(name))
+                .unwrap_or_else(|| path.to_owned());
+            let mut inspect = |view: &Self| -> Result<()> {
+                for tab in view.panes.iter().flat_map(|p| &p.tabs) {
+                    let Some((location, saving, _)) = view.file_changes(&tab.content, cx) else {
+                        continue;
+                    };
+                    let Some(local) = location.local() else {
+                        continue;
+                    };
+                    let resolved = local.canonicalize().unwrap_or_else(|_| local.to_owned());
+                    let Some(relative) = local
+                        .strip_prefix(path)
+                        .ok()
+                        .or_else(|| resolved.strip_prefix(&canonical).ok())
+                    else {
+                        continue;
+                    };
+                    if let (Some(to), TabContent::Document(id), false) =
+                        (destination, &tab.content, saving)
+                    {
+                        let target = if relative.as_os_str().is_empty() {
+                            to.to_owned()
+                        } else {
+                            to.join(relative)
+                        };
+                        moved.entry(view.window_id).or_default().insert(*id, target);
+                    } else {
+                        anyhow::bail!(
+                            "Close open tabs under {} before replacing or deleting them",
+                            path.display()
+                        );
+                    }
+                }
+                Ok(())
+            };
+            inspect(self)?;
+            for other in &others {
+                inspect(other.read(cx))?;
+            }
+            Ok(())
+        })?;
+        drop(guard);
+        if applied && !moved.is_empty() {
+            self.retarget_workspace_documents(&mut moved, cx);
+            for other in others {
+                other.update(cx, |view, cx| {
+                    view.retarget_workspace_documents(&mut moved, cx)
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn retarget_workspace_documents(
+        &mut self,
+        moved: &mut HashMap<u64, HashMap<u64, PathBuf>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(paths) = moved.remove(&self.window_id) else {
+            return;
+        };
+        for (id, path) in paths {
+            let doc = self.documents.get_mut(&id).unwrap();
+            doc.clear_language_server(None, cx);
+            doc.path = Location::Local(path);
+            doc.last_disk_revision = None;
+            for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+                editor.update(cx, |state, cx| {
+                    self.grammars.configure(doc.path.name_path(), state, cx)
+                });
+            }
+            self.enable_language_server(id, cx);
+        }
+        self.persist(cx);
+        cx.notify();
+    }
+
+    fn apply_workspace_text(
+        &mut self,
         files: Vec<WorkspaceTextEdit>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -385,6 +604,144 @@ mod tests {
             fs::read_to_string(temp.path().join("two.ts")).unwrap(),
             "external change"
         );
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn node_workspace_file_operations_and_vfs_roundtrip() -> Result<()> {
+        use crate::filesystems::{Filesystems, ProviderPath};
+        use dotdir_core::copy::CancelToken;
+        use std::sync::mpsc;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let ext = root.join("extension-package");
+        fs::create_dir(&ext)?;
+        fs::write(ext.join("package.json"), json!({
+            "name":"fs","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+            "activationEvents":["onFileSystem:test-mem"],
+            "contributes":{"commands":[{"command":"fixture.exercise","title":"Exercise File API"}]}
+        }).to_string())?;
+        fs::write(
+            ext.join("main.cjs"),
+            include_str!("../tests/fixtures/workspace-fs.cjs"),
+        )?;
+        let settings = vscode::Settings {
+            enabled: vec!["fixture.fs".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&root, &settings);
+        let logs = ExtensionLogs::default();
+        logs.append("fixture", "hello from DotDir");
+        let files = Filesystems::new(logs.clone());
+        let (send, events) = mpsc::channel();
+        let mut host = vscode::Host::new(root.join("cache"), logs, move |e| {
+            let _ = send.send(e);
+        });
+        host.start(&settings, &extensions)?;
+        let endpoint = host.filesystem().unwrap();
+        let scheme = extensions[0].filesystem_schemes().next().unwrap();
+        files.mount_vscode(scheme, &endpoint, false)?;
+        let folder = ProviderPath::root(scheme);
+        let listed = files.read_directory(&folder)?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!((&*listed[0].name, listed[0].size), ("probe #.bin", 3));
+        let registration = events.recv_timeout(Duration::from_secs(5))?.reply?;
+        let vscode::Reply::Filesystem { message } = registration else {
+            panic!("Expected registration")
+        };
+        files.handle_vscode_fs(endpoint.clone(), message)?;
+        let path = folder.checked_child("probe #.bin")?;
+        let cancel = CancelToken::new();
+        assert_eq!(files.read_file(&path, 3, &cancel)?, [255, 0, 42]);
+        assert!(files.read_file(&path, 2, &cancel).is_err());
+        let (_, target) = files.open_remote_document(&path, &cancel)?;
+        let target = target.unwrap();
+        files.save_remote_document(&path, target.clone(), vec![9, 0], &cancel)?;
+        assert!(
+            files
+                .save_remote_document(&path, target, vec![7], &cancel)
+                .is_err()
+        );
+        let source = root.join("source.txt");
+        fs::write(&source, "source")?;
+        fs::write(root.join("remove"), "remove me")?;
+        let text = Rope::from("source");
+        let snapshot = || vscode::Snapshot::new(&source, 1, &text, 0..0, false);
+        let extension = &extensions[0];
+        host.run(
+            &settings,
+            &extensions,
+            extension.invocation(&extension.commands[0], 1, snapshot()),
+            1,
+            text.clone(),
+        )?;
+        loop {
+            match events.recv_timeout(Duration::from_secs(5))?.reply? {
+                vscode::Reply::Filesystem { message } => {
+                    files.handle_vscode_fs(endpoint.clone(), message)?;
+                }
+                vscode::Reply::WorkspaceEdit {
+                    files, id, serial, ..
+                } => {
+                    assert_eq!(files.len(), 5);
+                    for change in files {
+                        match change {
+                            vscode::WorkspaceChange::Text(file) => {
+                                let mut edits = [DiskEdit::prepare(
+                                    lsp::uri_to_path(&file.uri).unwrap(),
+                                    file,
+                                )?];
+                                DiskEdit::commit(&mut edits)?;
+                            }
+                            vscode::WorkspaceChange::Resource(file) => {
+                                file.apply(|_, _| Ok(()))?;
+                            }
+                        }
+                    }
+                    host.acknowledge(id, serial, Some(snapshot()))?;
+                }
+                vscode::Reply::Done { error, .. } => {
+                    if let Some(error) = error {
+                        return Err(error.into());
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(!root.join("new.txt").exists() && !root.join("remove").exists());
+        assert_eq!(fs::read(root.join("renamed.txt"))?, b"updated second");
+        assert!(files.check(&folder).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_resource_options_protect_existing_files_and_nonempty_folders() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("entry");
+        fs::create_dir(&path)?;
+        fs::write(path.join("child"), "keep")?;
+        let uri = url::Url::from_file_path(&path).unwrap().to_string();
+        let apply = |kind: &str, options| -> Result<()> {
+            serde_json::from_value::<vscode::ResourceEdit>(
+                json!({"kind":kind,"uri":uri,"options":options}),
+            )?
+            .apply(|_, _| Ok(()))
+            .map(|_| ())
+        };
+        assert!(apply("delete", json!({})).is_err());
+        apply("create", json!({"ignoreIfExists":true}))?;
+        assert_eq!(fs::read(path.join("child"))?, b"keep");
+        apply("delete", json!({"recursive":true}))?;
+        assert!(apply("delete", json!({})).is_err());
+        apply("delete", json!({"ignoreIfNotExists":true}))?;
+        apply("create", json!({}))?;
+        fs::write(&path, b"keep")?;
+        assert!(apply("create", json!({})).is_err());
+        assert_eq!(fs::read(&path)?, b"keep");
+        apply("create", json!({"overwrite":true,"ignoreIfExists":true}))?;
+        assert!(fs::read(&path)?.is_empty());
+        Ok(())
     }
 
     fn exercise_symbols(rust: bool) {

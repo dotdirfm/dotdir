@@ -2,7 +2,8 @@ use crate::{
     archive::Location,
     archive_typescript::{self, OpenFiles, Workspace},
     extension_logs::{ExtensionLogs, LogSource},
-    filesystems::Filesystems,
+    filesystems::{Filesystems, vscode_fs::Endpoint},
+    notifications::{MessageRequest, MessageRequests, Toast},
     vscode,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -69,7 +70,53 @@ pub enum SemanticMode {
     Full,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualDocument {
+    pub uri: String,
+    pub name: String,
+    pub text: String,
+    pub column: i32,
+    pub preview: bool,
+    pub preserve_focus: bool,
+    pub selection: Option<Range>,
+    view: u64,
+    source: String,
+}
+
+/// The host only re-reads a provider while at least one native tab uses its view.
+pub struct VirtualSubscription {
+    pub session: u64,
+    pub view: u64,
+    outgoing: mpsc::Sender<Value>,
+}
+
+impl Drop for VirtualSubscription {
+    fn drop(&mut self) {
+        let _ = self.outgoing.send(
+            json!({"jsonrpc":"2.0", "method":"dotdir/closeVirtualDocument",
+            "params":{"view":self.view}}),
+        );
+    }
+}
+
 pub enum Notice {
+    Notification(Toast),
+    Filesystem {
+        endpoint: Arc<Endpoint>,
+        message: Value,
+    },
+    ShowVirtualDocument {
+        source: u64,
+        document: VirtualDocument,
+        subscription: VirtualSubscription,
+        respond: Box<dyn FnOnce(Option<usize>) + Send>,
+    },
+    VirtualDocumentChanged {
+        session: u64,
+        view: u64,
+        text: String,
+    },
     CommandsChanged,
     PerformCodeAction {
         session: u64,
@@ -80,7 +127,7 @@ pub enum Notice {
         session: u64,
         document: u64,
         revision: i32,
-        files: Vec<vscode::WorkspaceTextEdit>,
+        files: Vec<vscode::WorkspaceChange>,
         respond: Box<dyn FnOnce(Value) + Send>,
     },
     EditorEdit {
@@ -95,14 +142,7 @@ pub enum Notice {
         document: u64,
         providers: EditorProviders,
     },
-    QuickPick {
-        session: u64,
-        request: vscode::QuickPick,
-        reply: mpsc::Sender<usize>,
-    },
-    QuickPickClosed {
-        session: u64,
-    },
+    Prompt(crate::prompts::Update),
     Ready {
         session: u64,
         document: u64,
@@ -886,6 +926,38 @@ impl CompletionProvider for EditorProvider {
         })
     }
 
+    fn resolve_completion_item(
+        &self,
+        text: &Rope,
+        item: &lsp_types::CompletionItem,
+        cx: &mut App,
+    ) -> Option<Task<Result<lsp_types::CompletionItem>>> {
+        let data = item.data.as_ref()?;
+        if data.get("uri")?.as_str()? != self.0.uri() || data.get("list")?.as_u64().is_none() {
+            return None;
+        }
+        let request = self
+            .0
+            .query(text, "completionItem/resolve", json!({ "data": data }), cx);
+        let text = text.clone();
+        let mut item = item.clone();
+        Some(cx.spawn(async move |_| {
+            if let Some(resolved) =
+                serde_json::from_value::<Option<lsp_types::CompletionItem>>(request.await?)?
+            {
+                item.detail = resolved.detail.or(item.detail);
+                item.documentation = resolved.documentation.or(item.documentation);
+                if let Some(mut edits) = resolved.additional_text_edits {
+                    for edit in &mut edits {
+                        edit.range = editor_range(&text, edit.range);
+                    }
+                    item.additional_text_edits = Some(edits);
+                }
+            }
+            Ok(item)
+        }))
+    }
+
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
         let mut chars = new_text.chars();
         chars
@@ -1223,13 +1295,9 @@ enum Pending {
     },
 }
 
-struct PendingQuickPick {
-    id: String,
-    command: u64,
-    reply: mpsc::Receiver<usize>,
-}
-
 struct Server {
+    messages: MessageRequests,
+    filesystem: Arc<Endpoint>,
     id: u64,
     child: Child,
     outgoing: mpsc::Sender<Value>,
@@ -1241,12 +1309,13 @@ struct Server {
     workspace_folders: Value,
     log: LogSource,
     commands: Arc<RwLock<CommandState>>,
-    quick_pick: Option<PendingQuickPick>,
+    prompts: crate::prompts::Host,
     archive: Option<Arc<Workspace>>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
+        self.filesystem.disconnect();
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
             let _ = self.child.wait();
@@ -1279,6 +1348,11 @@ impl Server {
         let stdout = child.stdout.take().expect("piped stdout");
         log.capture(child.stderr.take().expect("piped stderr"));
         let (outgoing, queue) = mpsc::channel();
+        let fs_out = outgoing.clone();
+        let filesystem = Endpoint::new(move |params| {
+            let _ =
+                fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":params}));
+        });
         let write_events = events.clone();
         std::thread::spawn(move || {
             let mut stream = BufWriter::new(stdin);
@@ -1289,11 +1363,19 @@ impl Server {
                 }
             }
         });
+        let fs_replies = Arc::downgrade(&filesystem);
         std::thread::spawn(move || {
             let mut stream = BufReader::new(stdout);
             loop {
                 match read_message(&mut stream) {
-                    Ok(message) => {
+                    Ok(mut message) => {
+                        if message["method"] == "dotdir/filesystem"
+                            && fs_replies
+                                .upgrade()
+                                .is_some_and(|fs| fs.receive_result(&mut message["params"]))
+                        {
+                            continue;
+                        }
                         if events.send(Event::Message(message)).is_err() {
                             break;
                         }
@@ -1305,9 +1387,15 @@ impl Server {
                 }
             }
         });
+        let prompt_tx = outgoing.clone();
+        let prompts = crate::prompts::Host::new(move |event| {
+            let _ = prompt_tx
+                .send(json!({"jsonrpc":"2.0","method":"dotdir/promptEvent","params":event}));
+        });
         Ok(Self {
             id,
             child,
+            filesystem,
             outgoing,
             receiver,
             next_request: 1,
@@ -1317,7 +1405,8 @@ impl Server {
             workspace_folders: Value::Null,
             log,
             commands,
-            quick_pick: None,
+            prompts,
+            messages: Default::default(),
             archive,
         })
     }
@@ -1402,7 +1491,8 @@ impl Server {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             }
             self.flush_due()?;
-            self.finish_quick_pick()?;
+            self.finish_messages()?;
+
             self.expire_requests();
             let now = Instant::now();
             ensure!(
@@ -1611,12 +1701,8 @@ impl Server {
             .requests
             .iter()
             .filter_map(|(&id, (deadline, pending))| {
-                let waiting_for_user = self
-                    .quick_pick
-                    .as_ref()
-                    .is_some_and(|picker| picker.command == id);
-                ((!waiting_for_user && *deadline <= now)
-                    || matches!(pending, Pending::Query { reply, .. } if reply.is_closed()))
+                ((*deadline <= now)
+                    || matches!(pending, Pending::Query {reply,..} if reply.is_closed()))
                 .then_some(id)
             })
             .collect::<Vec<_>>();
@@ -1668,6 +1754,7 @@ impl Server {
                             "error":{"code":-32000, "message":format!("{error:#}")}}))?,
                     }
                 }
+                "dotdir/filesystem" => notify(Notice::Filesystem {endpoint: self.filesystem.clone(), message: message["params"].clone()}),
                 "dotdir/workspaceEdit" => {
                     let params = &message["params"];
                     if let Some((document, revision)) = self.command_edit_origin(params)
@@ -1695,27 +1782,32 @@ impl Server {
                         });
                     } else {self.respond(&message,json!(false))?;}
                 }
-                "dotdir/showQuickPick" => {
-                    let params = &message["params"];
-                    if self.quick_pick.is_none()
-                        && let Some(id) = message["id"].as_str()
-                        && let Some(command) = params["command"].as_u64()
-                        && matches!(self.requests.get(&command), Some((_, Pending::Query {command_document: Some(_), ..})))
-                        && let Ok(request) = serde_json::from_value::<vscode::QuickPick>(params.clone())
+                "dotdir/showVirtualDocument" => {
+                    if let Ok(document) = serde_json::from_value::<VirtualDocument>(message["params"].clone())
+                        && let Some((&source, _)) = self.documents.iter().find(|(_, doc)| doc.uri == document.source)
                     {
-                        let (reply, receive) = mpsc::channel();
-                        self.quick_pick = Some(PendingQuickPick { id: id.into(), command, reply: receive });
-                        notify(Notice::QuickPick { session: self.id, request, reply });
-                    } else {
-                        self.respond(&message, Value::Null)?;
+                        let outgoing = self.outgoing.clone();
+                        let id = message["id"].clone();
+                        let subscription = VirtualSubscription {session: self.id, view: document.view, outgoing: outgoing.clone()};
+                        notify(Notice::ShowVirtualDocument { source, document, subscription, respond: Box::new(move |column| {
+                            let _ = outgoing.send(json!({"jsonrpc":"2.0","id":id,"result":column}));
+                        })});
+                    } else { self.respond(&message, Value::Null)?; }
+                }
+                "dotdir/virtualDocumentChanged" => {
+                    let params = &message["params"];
+                    if let (Some(view), Some(text)) = (params["view"].as_u64(), params["text"].as_str()) {
+                        notify(Notice::VirtualDocumentChanged { session: self.id, view, text: text.into() });
                     }
                 }
-                "dotdir/cancelQuickPick" => {
-                    if self.quick_pick.as_ref().is_some_and(|picker| {
-                        Some(picker.id.as_str()) == message["params"]["id"].as_str()
-                    }) {
-                        self.reply_to_quick_pick(None)?;
-                        notify(Notice::QuickPickClosed { session: self.id });
+                "dotdir/showMessage" => {
+                    let request: MessageRequest = serde_json::from_value(message["params"].clone())?;
+                    request.log_to(&self.log);
+                    notify(Notice::Notification(self.messages.open(request)));
+                }
+                "dotdir/prompt" => {
+                    if let Some(update)=self.prompts.receive(serde_json::from_value(message["params"].clone())?) {
+                        notify(Notice::Prompt(update));
                     }
                 }
                 "dotdir/editorProviders" => {
@@ -1801,14 +1893,6 @@ impl Server {
         if let Some(request) = message["id"].as_u64()
             && let Some((_, pending)) = self.requests.remove(&request)
         {
-            if self
-                .quick_pick
-                .as_ref()
-                .is_some_and(|picker| picker.command == request)
-            {
-                self.quick_pick = None;
-                notify(Notice::QuickPickClosed { session: self.id });
-            }
             let result = response_result(message);
             match pending {
                 Pending::Query { reply, .. } => {
@@ -1835,26 +1919,30 @@ impl Server {
         Ok(())
     }
 
-    fn finish_quick_pick(&mut self) -> Result<()> {
-        let Some(picker) = &self.quick_pick else {
+    fn finish_messages(&mut self) -> Result<()> {
+        if self.messages.is_empty() && !self.prompts.is_open() {
             return Ok(());
-        };
-        let selection = match picker.reply.try_recv() {
-            Ok(index) => Some(index),
-            Err(mpsc::TryRecvError::Disconnected) => None,
-            Err(mpsc::TryRecvError::Empty) => return Ok(()),
-        };
-        self.reply_to_quick_pick(selection)
-    }
-
-    fn reply_to_quick_pick(&mut self, selection: Option<usize>) -> Result<()> {
-        let Some(picker) = self.quick_pick.take() else {
-            return Ok(());
-        };
-        if let Some((deadline, _)) = self.requests.get_mut(&picker.command) {
-            *deadline = Instant::now() + REQUEST_TIMEOUT;
         }
-        self.write(json!({"jsonrpc": "2.0", "id": picker.id, "result": selection}))
+        let now = Instant::now();
+        let mut blocked = self.messages.waiting_on_activation() || self.prompts.activating();
+        for (&id, (deadline, _)) in &mut self.requests {
+            if self.messages.waiting_on_command(id) || self.prompts.waiting(id) {
+                *deadline = now + REQUEST_TIMEOUT;
+                blocked = true;
+            }
+        }
+        // didOpen runs on the same JS dispatch queue as the awaiting command.
+        if blocked {
+            for doc in self.documents.values_mut() {
+                if let Some(deadline) = &mut doc.ready_deadline {
+                    *deadline = now + ACTIVATION_TIMEOUT;
+                }
+            }
+        }
+        for (id, choice) in self.messages.take_answers() {
+            self.notify("dotdir/messageChoice", json!({"id":id,"choice":choice}))?;
+        }
+        Ok(())
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<u64> {
@@ -2448,6 +2536,11 @@ mod tests {
         let source = "import { createContext } from \"rea\";";
         fs::write(&path, source).unwrap();
         fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        fs::write(
+            root.join("helper.ts"),
+            "/** A documented helper. */\nexport const dotdirAutoImport = 42;",
+        )
+        .unwrap();
         let packages = [
             "react",
             "react-reconciler",
@@ -2525,6 +2618,50 @@ mod tests {
             &edit.new_text,
         );
         assert_eq!(accepted, r#"import { createContext } from "react";"#);
+
+        let draft = "export const result = dotdirAuto";
+        let text = Rope::from(draft);
+        buffer.change(text.clone());
+        let mut params = buffer.position_params(&text, draft.len());
+        params["context"] = json!({"triggerKind": 1});
+        let list = buffer
+            .request("textDocument/completion", params)
+            .unwrap()
+            .recv_blocking()
+            .unwrap()
+            .unwrap();
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["label"] == "dotdirAutoImport")
+            .expect("auto-import suggestion from helper.ts");
+        let resolve = || {
+            buffer
+                .request("completionItem/resolve", item.clone())
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap()
+        };
+        let resolved = resolve();
+        assert!(
+            resolved["additionalTextEdits"]
+                .to_string()
+                .contains("import { dotdirAutoImport }"),
+            "{resolved}"
+        );
+        assert!(
+            resolved["detail"]
+                .as_str()
+                .is_some_and(|s| s.contains("./helper")),
+            "{resolved}"
+        );
+        buffer.change(Rope::from("export const result = 1"));
+        assert!(
+            resolve().is_null(),
+            "an item from an older version must expire"
+        );
     }
 
     #[test]
@@ -3032,7 +3169,11 @@ mod tests {
             "mod helper;\npub fn example() -> u32 {\n    helper::answer()\n}\nmod broken;\n";
         let saved_error = "fn broken() { let _ = ; }\n";
         fs::write(&file, source).unwrap();
-        fs::write(&helper, "pub fn answer() -> u32 { 42 }\n").unwrap();
+        fs::write(
+            &helper,
+            "/// The answer for this example.\npub fn answer() -> u32 { 42 }\n",
+        )
+        .unwrap();
         fs::write(&broken, saved_error).unwrap();
 
         let (events, notices) = mpsc::channel();
@@ -3119,6 +3260,28 @@ mod tests {
             if understood {
                 assert!(serde_json::from_value::<GotoDefinitionResponse>(definition).is_ok());
                 assert!(serde_json::from_value::<Hover>(hover).is_ok());
+                let answer = completion["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| {
+                        item["label"]
+                            .as_str()
+                            .is_some_and(|label| label.starts_with("answer"))
+                    })
+                    .unwrap();
+                let resolved = buffer
+                    .request("completionItem/resolve", answer.clone())
+                    .unwrap()
+                    .recv_blocking()
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    resolved["documentation"]
+                        .to_string()
+                        .contains("The answer for this example"),
+                    "{resolved}"
+                );
                 assert!(serde_json::from_value::<CompletionResponse>(completion).is_ok());
                 break;
             }
@@ -3225,7 +3388,9 @@ mod tests {
                     (buffer.session(), buffer.id, buffer.revision())
                 );
                 assert_eq!(files.len(), 1);
-                let file = files.pop().unwrap();
+                let vscode::WorkspaceChange::Text(file) = files.pop().unwrap() else {
+                    panic!("expected text edit")
+                };
                 assert_eq!(file.uri.as_str(), buffer.uri());
                 let draft = buffer.text.borrow().clone();
                 let batch = file.prepare(&draft).unwrap();
@@ -3243,6 +3408,88 @@ mod tests {
                 "Code action did not submit a workspace edit"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn language_host_serves_files_while_a_command_awaits_workspace_fs() -> Result<()> {
+        use crate::filesystems::ProviderPath;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let ext = root.join("extension");
+        fs::create_dir(&ext)?;
+        fs::write(ext.join("package.json"), json!({
+            "name":"fs","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+            "activationEvents":["onLanguage:typescript"],"contributes":{"commands":[{"command":"fixture.readVfs","title":"Read VFS"}]}
+        }).to_string())?;
+        fs::write(
+            ext.join("main.cjs"),
+            include_str!("../tests/fixtures/workspace-fs.cjs"),
+        )?;
+        let settings = vscode::Settings {
+            enabled: vec!["fixture.fs".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&root, &settings);
+        let path = root.join("source.ts");
+        fs::write(&path, "")?;
+        let logs = ExtensionLogs::default();
+        logs.append("fixture", "hello from the language host");
+        let files = Filesystems::new(logs.clone());
+        let (send, notices) = mpsc::channel();
+        let mut servers = LanguageServers::new(root.join("profile"), logs, move |n| {
+            let _ = send.send(n);
+        });
+        let text = Rope::from("");
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                &extensions[0],
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let next = || notices.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        while !buffer.command_available("fixture.readVfs")
+            || files.check(&ProviderPath::root("test-mem")).is_err()
+        {
+            match next()? {
+                Notice::Filesystem { endpoint, message } => {
+                    files.handle_vscode_fs(endpoint, message)?;
+                }
+                Notice::Failed { error, .. } => bail!("{error}"),
+                _ => {}
+            }
+        }
+        let reply = buffer.execute_command("fixture.readVfs", &text, 0, 0)?;
+        loop {
+            if let Notice::Filesystem { endpoint, message } = next()? {
+                let waiting = message["op"] == "request";
+                if waiting {
+                    // The command is parked on its native read. A panel must still
+                    // be able to call a provider in that very same Node process.
+                    assert_eq!(
+                        files.read_directory(&ProviderPath::root("test-mem"))?.len(),
+                        1
+                    );
+                }
+                files.handle_vscode_fs(endpoint, message)?;
+                if waiting {
+                    break;
+                }
+            }
+        }
+        reply.recv_blocking()??;
+        let output = files.read_file(
+            &ProviderPath::root("test-mem").child("from-log".into()),
+            4096,
+            &dotdir_core::copy::CancelToken::new(),
+        )?;
+        assert!(String::from_utf8(output)?.contains("hello from the language host"));
+        Ok(())
     }
 
     #[test]
@@ -3388,33 +3635,39 @@ mod tests {
                 .execute_command("typescript.native-preview.selectVersion", &unsaved, 0, 0)
                 .unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
-            let (picker, reply) = loop {
+            loop {
                 match notices
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                     .unwrap()
                 {
-                    Notice::QuickPick {
-                        session,
-                        request,
-                        reply,
-                    } if session == buffer.session() => {
-                        break (request, reply);
+                    Notice::Prompt(update) => {
+                        let Some(row) = update
+                            .request
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.rows.as_ref())
+                            .and_then(|rows| {
+                                rows.iter()
+                                    .find(|item| item.label.contains("Use TypeScript 7"))
+                            })
+                        else {
+                            continue;
+                        };
+                        assert!(row.detail.as_deref().unwrap().ends_with(executable));
+                        if accept {
+                            update
+                                .route
+                                .event(json!({"kind":"selection","ids":[row.id]}));
+                            update.route.event(json!({"kind":"accept"}));
+                        } else {
+                            update.route.event(json!({"kind":"hide"}));
+                        }
+                        break;
                     }
                     Notice::Failed { error, .. } => panic!("{error}"),
                     _ => {}
                 }
-            };
-            let (index, item) = picker
-                .items
-                .iter()
-                .enumerate()
-                .find(|(_, item)| item.label.contains("Use TypeScript 7"))
-                .expect("TypeScript 7 version option");
-            assert!(item.detail.as_deref().unwrap().ends_with(executable));
-            if accept {
-                reply.send(index).unwrap();
             }
-            drop(reply);
             command.recv_blocking().unwrap().unwrap();
         }
         let storage = fs::read_dir(temp.path().join("vscode-storage"))
@@ -3687,6 +3940,104 @@ mod tests {
                 .iter()
                 .any(|link| uri_to_path(&link.target_uri).as_ref() == Some(&component))
         );
+    }
+
+    #[test]
+    #[ignore = "requires the installed Svelte for VS Code extension and Node.js"]
+    fn installed_svelte_compiled_previews_follow_unsaved_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("Hello.svelte");
+        let initial = "<h1>firstMarker</h1><style>h1 { color: coral; }</style>";
+        fs::write(&path, initial).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        let (events, notices) = mpsc::channel();
+        let logs = ExtensionLogs::default();
+        let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |event| {
+            let _ = events.send(event);
+        });
+        let mut source = initial.to_string();
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from(initial),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let next = |deadline: Instant| match notices
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(Notice::Failed { error, .. }) => panic!("{error}"),
+            Ok(notice) => notice,
+            Err(error) => panic!("{error}\n{}", logs.snapshot()),
+        };
+        for (command, name, before, after) in [
+            (
+                "svelte.showCompiledCodeToSide",
+                "preview.js",
+                "firstMarker",
+                "secondMarker",
+            ),
+            (
+                "svelte.showCompiledCSSToSide",
+                "preview.css",
+                "coral",
+                "tomato",
+            ),
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !buffer.command_available(command) {
+                next(deadline);
+            }
+            let result = buffer
+                .execute_command(command, &Rope::from(source.as_str()), 0, 0)
+                .unwrap();
+            let subscription = loop {
+                if let Notice::ShowVirtualDocument {
+                    source,
+                    document,
+                    subscription,
+                    respond,
+                } = next(deadline)
+                {
+                    assert_eq!(source, 1);
+                    assert_eq!(document.uri, format!("svelte-compiled:///{name}"));
+                    assert!(document.preview && document.preserve_focus);
+                    assert_eq!(document.column, -2);
+                    assert!(document.text.contains(before), "{}", document.text);
+                    respond(Some(2));
+                    break subscription;
+                }
+            };
+            result.recv_blocking().unwrap().unwrap();
+            source = source.replace(before, after);
+            buffer.change(Rope::from(source.as_str()));
+            loop {
+                if let Notice::VirtualDocumentChanged {
+                    session,
+                    view,
+                    text,
+                } = next(deadline)
+                    && session == buffer.session()
+                    && view == subscription.view
+                    && text.contains(after)
+                {
+                    assert!(!text.contains(before));
+                    break;
+                }
+            }
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), initial);
     }
 
     #[test]

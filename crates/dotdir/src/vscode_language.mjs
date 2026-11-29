@@ -4,28 +4,6 @@ import { matchesGlob } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
-class Disposable {
-  constructor(dispose) { this.dispose = dispose; }
-  static from(...items) { return new Disposable(() => items.forEach(item => item.dispose())); }
-}
-
-class EventEmitter {
-  listeners = new Set();
-  event = (listener, receiver, subscriptions) => {
-    const callback = event => listener.call(receiver, event);
-    this.listeners.add(callback);
-    const disposable = new Disposable(() => this.listeners.delete(callback));
-    subscriptions?.push(disposable);
-    return disposable;
-  };
-  fire(event) {
-    for (const listener of this.listeners) {
-      try { listener(event); } catch (error) { console.error(error); }
-    }
-  }
-  dispose() { this.listeners.clear(); }
-}
-
 class MarkdownString {
   constructor(value = '') { this.value = value; }
   appendMarkdown(value) { this.value += value; return this; }
@@ -73,20 +51,6 @@ class SemanticTokensBuilder {
     }
     return new SemanticTokens(data, resultId);
   }
-}
-
-class CancellationTokenSource {
-  constructor() {
-    this.cancelled = new EventEmitter();
-    this.token = { isCancellationRequested: false, onCancellationRequested: this.cancelled.event };
-  }
-  cancel() {
-    if (!this.token.isCancellationRequested) {
-      this.token.isCancellationRequested = true;
-      this.cancelled.fire();
-    }
-  }
-  dispose() { this.cancelled.dispose(); }
 }
 
 class TabInputText {
@@ -273,13 +237,19 @@ class LanguageSession {
   visibleEditorsChanged = new EventEmitter();
   configurationChanged = new EventEmitter();
   contentProviders = new Map();
+  virtualViews = new Map();
+  nextVirtualView = 0;
+  virtualShowQueue = Promise.resolve();
   readers = new Set();
   diagnosticCollections = new Set();
   folders = [];
   requests = new Map();
   codeActions = new Map();
+  // Keep the provider's original instances (including language-client conversion metadata).
+  completionLists = new Map();
+  nextCompletionList = 0;
   nextCodeAction = 0;
-  nextQuickPick = 0;
+
   nextEdit = 0;
   editReplies = new Map();
 
@@ -316,11 +286,12 @@ class LanguageSession {
       viewColumn: 1
     };
     this.tabGroup = group;
-    const alerts = message => { console.error(message); return Promise.resolve(undefined); };
     Object.assign(api.window, {
       onDidChangeActiveTextEditor: this.active.event,
       onDidChangeVisibleTextEditors: this.visibleEditorsChanged.event,
       onDidChangeTextEditorSelection: emptyEvent,
+      onDidOpenTerminal: emptyEvent, onDidCloseTerminal: emptyEvent,
+      onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
       tabGroups: { all: [group], activeTabGroup: group, onDidChangeTabs: this.tabsChanged.event, onDidChangeTabGroups: emptyEvent },
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
       registerTreeDataProvider: emptyEvent,
@@ -331,16 +302,9 @@ class LanguageSession {
         reveal: async () => {}, dispose() {}
       }),
       createTextEditorDecorationType: () => new Disposable(() => {}),
-      showTextDocument: async value => {
-        const uri = value.uri ?? value;
-        const editor = session.editor;
-        if (editor && editor.document.uri.toString() === uri.toString()) return editor;
-        throw new Error('Showing another editor during an extension command is not supported');
-      },
-      showErrorMessage: alerts,
-      showWarningMessage: alerts,
-      showInformationMessage: alerts,
-      showQuickPick: (items, options, token) => this.showQuickPick(items, options, token),
+      showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
+      setStatusBarMessage: message => { console.error(message); return emptyEvent(); },
+
       withProgress: (_options, task) => task({ report() {} }, new CancellationTokenSource().token)
     });
     Object.defineProperties(api.window, {
@@ -385,8 +349,22 @@ class LanguageSession {
       createFileSystemWatcher: (...args) => session.watcher(...args),
       findFiles: (...args) => session.findFiles(...args),
       registerTextDocumentContentProvider(scheme, provider) {
+        if (session.contentProviders.has(scheme)) throw new Error('Content provider already registered for ' + scheme);
         session.contentProviders.set(scheme, provider);
-        return new Disposable(() => session.contentProviders.delete(scheme));
+        const changes = provider.onDidChange?.(uri => {
+          for (const view of session.virtualViews.values()) {
+            if (view.uri.toString() !== uri.toString()) continue;
+            view.dirty = true;
+            if (view.open) void session.refreshVirtualView(view).catch(error => console.error(error));
+          }
+        });
+        return new Disposable(() => {
+          changes?.dispose();
+          session.contentProviders.delete(scheme);
+          for (const view of session.virtualViews.values()) {
+            if (view.uri.scheme === scheme) session.virtualViews.delete(view.id);
+          }
+        });
       },
       openTextDocument: async value => {
         const uri = typeof value === 'string' ? Uri.file(value) : value;
@@ -395,20 +373,10 @@ class LanguageSession {
         const provider = session.contentProviders.get(uri.scheme);
         const text = provider
           ? await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token)
-          : await fs.readFile(uri.fsPath, 'utf8');
+          : Buffer.from(await api.workspace.fs.readFile(uri)).toString('utf8');
         return new TextDocument({ fileName: uri.fsPath, uri, text, version: 1, languageId: 'plaintext' });
       },
-      fs: {
-        readFile: uri => fs.readFile(fileURLToPath(uri.toString())),
-        writeFile: (uri, data) => fs.writeFile(fileURLToPath(uri.toString()), data),
-        createDirectory: uri => fs.mkdir(fileURLToPath(uri.toString()), { recursive: true }),
-        readDirectory: async uri => (await fs.readdir(fileURLToPath(uri.toString()), { withFileTypes: true }))
-          .map(entry => [entry.name, entry.isDirectory() ? 2 : entry.isSymbolicLink() ? 64 : 1]),
-        stat: async uri => {
-          const info = await fs.stat(fileURLToPath(uri.toString()));
-          return { type: info.isDirectory() ? 2 : 1, ctime: info.ctimeMs, mtime: info.mtimeMs, size: info.size };
-        }
-      }
+
     });
     Object.defineProperties(api.workspace, {
       workspaceFolders: { get: () => session.folders },
@@ -456,8 +424,7 @@ class LanguageSession {
         contains(kind) { return !this.value || kind.value === this.value || kind.value.startsWith(this.value + '.'); }
         intersects(kind) { return this.contains(kind) || kind.contains(this); }
       },
-      ThemeIcon: class ThemeIcon { constructor(id, color) { Object.assign(this, { id, color }); } },
-      ThemeColor: class ThemeColor { constructor(id) { this.id = id; } },
+
       TreeItem: class TreeItem {
         constructor(value, collapsibleState = 0) {
           if (typeof value === 'string') this.label = value;
@@ -551,7 +518,81 @@ class LanguageSession {
     };
   }
 
+  async showTextDocument(value, options = {}, preserveFocus) {
+    const uri = value.uri ?? value;
+    if (this.editor?.document.uri.toString() === uri.toString()) return this.editor;
+    const provider = this.contentProviders.get(uri.scheme);
+    if (!provider) throw new Error('No virtual document provider for ' + uri.scheme);
+    const source = this.editor?.document.uri.toString();
+    if (!source) throw new Error('Showing a virtual document requires a source editor');
+    if (typeof options === 'number') options = { viewColumn: options, preserveFocus };
+    const show = async () => {
+      const id = ++this.nextVirtualView;
+      const view = { id, uri, provider, open: false, dirty: false };
+      this.virtualViews.set(id, view);
+      const reply = 'virtual-view:' + id;
+      try {
+        const text = value.uri ? value.getText() : await this.virtualText(view, true);
+        const document = value.uri ? value : new TextDocument({ uri, fileName: uri.path, text, version: 1, languageId: 'plaintext' });
+        view.document = document;
+        const column = await new Promise(finish => {
+          this.editReplies.set(reply, finish);
+          this.send({ id: reply, method: 'dotdir/showVirtualDocument', params: {
+            source, view: id, uri: uri.toString(), name: posix.basename(uri.path) || uri.authority || uri.scheme,
+            text, selection: options.selection, column: options.viewColumn ?? -1, preview: options.preview !== false,
+            preserveFocus: options.preserveFocus ?? (options.viewColumn === -2)
+          } });
+        });
+        if (!column) throw new Error('The source editor is no longer open');
+        view.open = true;
+        if (view.dirty) void this.refreshVirtualView(view).catch(error => console.error(error));
+        const editor = this.textEditor(document, options.selection
+          ? new Selection(options.selection.start, options.selection.end) : new Selection(0, 0, 0, 0));
+        editor.viewColumn = column;
+        editor.edit = async () => false;
+        return editor;
+      } catch (error) {
+        this.virtualViews.delete(id);
+        throw error;
+      } finally {
+        this.editReplies.delete(reply);
+      }
+    };
+    const shown = this.virtualShowQueue.then(show);
+    this.virtualShowQueue = shown.catch(() => {});
+    return shown;
+  }
+
+  async virtualText(view, opening = false) {
+    // A provider can register its command before its language client has synced the source.
+    const token = new CancellationTokenSource().token;
+    for (const delay of opening ? [0, 150, 500] : [0]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!this.virtualViews.has(view.id)) throw new Error('Virtual document was closed');
+      const text = await view.provider.provideTextDocumentContent(view.uri, token);
+      if (typeof text === 'string') return text;
+    }
+    throw new Error('No content for ' + view.uri.toString());
+  }
+
+  async refreshVirtualView(view) {
+    if (view.loading) return;
+    view.loading = true;
+    try {
+      while (view.dirty && this.virtualViews.has(view.id)) {
+        view.dirty = false;
+        const text = await this.virtualText(view);
+        if (view.dirty || !this.virtualViews.has(view.id) || text === view.document.getText()) continue;
+        this.send({ method: 'dotdir/virtualDocumentChanged', params: { view: view.id, text } });
+        view.document.update(text, view.document.version + 1);
+      }
+    } finally {
+      view.loading = false;
+    }
+  }
+
   async updateConfiguration(key, value, target) {
+    if ((target === 1 || target === true) && value === undefined && !Object.hasOwn(this.configurationOverrides, key)) return;
     if (target !== 2 && target !== false) {
       throw new Error('DotDir supports workspace-scoped configuration updates');
     }
@@ -567,37 +608,7 @@ class LanguageSession {
     });
   }
 
-  async showQuickPick(items, options = {}, token) {
-    const command = this.commandRequest;
-    items = await items;
-    if (token?.isCancellationRequested || !items.length) return;
-    if (command === undefined || command !== this.commandRequest) {
-      throw new Error('DotDir quick picks require an active extension command');
-    }
-    if (options.canPickMany) throw new Error('DotDir quick picks support single selection');
-    if (this.quickPickReply) throw new Error('Another quick pick is already open');
-    const id = 'quick-pick:' + (++this.nextQuickPick);
-    const selected = new Promise(finish => { this.quickPickReply = { id, finish }; });
-    const cancel = token?.onCancellationRequested(() => {
-      this.send({ method: 'dotdir/cancelQuickPick', params: { id } });
-    });
-    try {
-      const rows = items.map(item => typeof item === 'string' ? { label: item } : {
-        label: item.label, description: item.description, detail: item.detail, separator: item.kind === -1
-      });
-      this.send({ id, method: 'dotdir/showQuickPick', params: {
-        command: command.id, items: rows, title: options.title, placeHolder: options.placeHolder,
-        matchOnDescription: !!options.matchOnDescription, matchOnDetail: !!options.matchOnDetail
-      } });
-      const index = await selected;
-      if (!token?.isCancellationRequested && Number.isInteger(index) && !rows[index]?.separator) {
-        return items[index];
-      }
-    } finally {
-      cancel?.dispose();
-      this.quickPickReply = undefined;
-    }
-  }
+
 
   async goToLocations(_uri, _position, locations, multiple, noResultsMessage) {
     const command = this.commandRequest;
@@ -616,7 +627,7 @@ class LanguageSession {
         detail: location.uri.fsPath,
         location
       }));
-      const choice = await this.showQuickPick(items, { placeHolder: 'Select a source location', matchOnDetail: true });
+      const choice = await showQuickPick(items, { placeHolder: 'Select a source location', matchOnDetail: true });
       if (!choice) return;
       location = choice.location;
     }
@@ -976,7 +987,7 @@ class LanguageSession {
     const apply = typeof options?.apply === 'string' ? options.apply.toLowerCase() : 'never';
     const selected = apply === 'first' || (apply === 'ifsingle' && choices.length === 1)
       ? choices[0]
-      : (await this.showQuickPick(choices.map(entry => ({ label: entry.action.title, entry })),
+      : (await showQuickPick(choices.map(entry => ({ label: entry.action.title, entry })),
           { placeHolder: 'Select a source action' }, command.token))?.entry;
     if (selected) await this.applyCodeAction(document, version, selected, command.token);
   }
@@ -1022,7 +1033,9 @@ class LanguageSession {
   send(message) {
     if (this.disconnected) return;
     const body = JSON.stringify({ jsonrpc: '2.0', ...message });
-    protocol('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    const length = Buffer.byteLength(body);
+    if (length > 64 * 1024 * 1024) throw new Error('Extension message exceeds the 64 MiB transport limit');
+    protocol('Content-Length: ' + length + '\r\n\r\n' + body);
   }
 
   stop() {
@@ -1059,7 +1072,13 @@ class LanguageSession {
             this.editReplies.get(message.id)(message.result);
             this.editReplies.delete(message.id);
           }
-          if (this.quickPickReply && message.id === this.quickPickReply.id) this.quickPickReply.finish(message.result);
+
+        } else if (message.method === 'dotdir/promptEvent') {
+          visibleQuickInput?.receive(message.params);
+        } else if (message.method === 'dotdir/messageChoice') {
+          messageReplies.get(message.params.id)?.(message.params.choice);
+        } else if (message.method === 'dotdir/filesystem') {
+          void receiveFilesystem(message.params);
         } else if (message.method === '$/cancelRequest') {
           this.requests.get(message.params.id)?.cancel();
         } else if (message.method === 'exit') {
@@ -1085,7 +1104,8 @@ class LanguageSession {
     const isCommand = method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction';
     if (isCommand) this.commandRequest = { id, token: token.token, baseline: workspaceBaseline(this.documents) };
     try {
-      const result = await this.handle(method, params, token?.token, activateExtension);
+      const result = await messageContext.run({command: id},
+        () => this.handle(method, params, token?.token, activateExtension));
       if (id !== undefined) this.send({ id, result: result ?? null });
     } catch (error) {
       if (id !== undefined) {
@@ -1120,6 +1140,10 @@ class LanguageSession {
         implementationProvider: true, typeDefinitionProvider: true
       } };
     }
+    if (method === 'dotdir/closeVirtualDocument') {
+      this.virtualViews.delete(params.view);
+      return;
+    }
     if (method === 'shutdown') {
       await this.stop();
       return;
@@ -1140,7 +1164,7 @@ class LanguageSession {
       this.tabs.set(item.uri, tab);
       this.editor = this.textEditor(document, new Selection(0, 0, 0, 0));
       if (!this.activating) {
-        this.activating = Promise.resolve().then(() => activateExtension(this.request, this.context(this.request)));
+        this.activating = messageContext.run({activating: true}, () => Promise.resolve().then(() => activateExtension(this.request, this.context(this.request))));
         try {
           await this.activating;
           this.activated = true;
@@ -1163,6 +1187,7 @@ class LanguageSession {
       const document = this.documents.get(params.textDocument.uri);
       if (!document || document.version >= params.textDocument.version) return;
       this.codeActions.delete(params.textDocument.uri);
+      this.completionLists.delete(params.textDocument.uri);
       const contentChanges = params.contentChanges.map(({ range, text }) => {
         const start = range ? document.offsetAt(range.start) : 0;
         const end = range ? document.offsetAt(range.end) : document.text.length;
@@ -1187,6 +1212,7 @@ class LanguageSession {
       this.documents.delete(uri);
       this.tabs.delete(uri);
       this.codeActions.delete(uri);
+      this.completionLists.delete(uri);
       document.isClosed = true;
       this.close.fire(document);
       const activeChanged = this.editor?.document === document;
@@ -1287,6 +1313,19 @@ class LanguageSession {
       await this.activating;
       return this.listCodeActions(params, token);
     }
+    if (method === 'completionItem/resolve') {
+      const { uri, list, index } = params.data ?? {};
+      const batch = this.completionLists.get(uri);
+      if (!batch || batch.id !== list || !batch.items[index]) return null;
+      const item = batch.items[index];
+      if (!batch.resolved.has(index)) {
+        batch.resolved.set(index, Promise.resolve(batch.provider.resolveCompletionItem(item, token))
+          .then(resolved => wireCompletionItem(resolved ?? item))
+          .catch(error => { batch.resolved.delete(index); throw error; }));
+      }
+      const resolved = await batch.resolved.get(index);
+      return this.completionLists.get(uri) === batch && !token.isCancellationRequested ? resolved : null;
+    }
     const selected = providerKinds.get(method);
     if (!selected) return;
     await this.activating;
@@ -1294,6 +1333,7 @@ class LanguageSession {
     if (!document) return;
     const [kind, action] = selected;
     const position = new Position(params.position.line, params.position.character);
+    if (kind === 'CompletionItem') this.completionLists.delete(params.textDocument.uri);
     for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
       if (!documentMatches(selector, document)) continue;
       let context = { triggerKind: (params.context?.triggerKind ?? 1) - 1, triggerCharacter: params.context?.triggerCharacter };
@@ -1302,7 +1342,16 @@ class LanguageSession {
         context = { triggerKind: 0 };
       }
       const result = await provider[action](document, position, token, context);
-      if (result != null) return languageResult(kind, result);
+      if (result == null) continue;
+      if (kind !== 'CompletionItem') return languageResult(kind, result);
+      const items = Array.isArray(result) ? result : result.items;
+      const uri = params.textDocument.uri;
+      const list = ++this.nextCompletionList;
+      const canResolve = typeof provider.resolveCompletionItem === 'function';
+      if (canResolve) this.completionLists.set(uri, { id: list, provider, items, resolved: new Map() });
+      return { isIncomplete: !!result.isIncomplete, items: items.map((item, index) => ({
+        ...wireCompletionItem(item), data: canResolve ? { uri, list, index } : undefined
+      })) };
     }
   }
 }
@@ -1325,26 +1374,23 @@ function languageResult(kind, result) {
       : { uri: item.uri.toString(), range: item.range };
     return Array.isArray(result) ? result.map(location) : location(result);
   }
-  const items = Array.isArray(result) ? result : result.items;
+}
+
+function wireCompletionItem(item) {
+  const label = typeof item.label === 'string' ? item.label : item.label.label;
+  const snippet = typeof item.insertText?.value === 'string';
+  const insertText = snippet ? item.insertText.value : item.insertText;
+  const replacement = insertText ?? label;
+  const textEdit = item.range?.inserting
+    ? { insert: item.range.inserting, replace: item.range.replacing, newText: replacement }
+    : item.range && { range: item.range, newText: replacement };
   return {
-    isIncomplete: !!result.isIncomplete,
-    items: items.map(item => {
-      const label = typeof item.label === 'string' ? item.label : item.label.label;
-      const snippet = typeof item.insertText?.value === 'string';
-      const insertText = snippet ? item.insertText.value : item.insertText;
-      const replacement = insertText ?? label;
-      const textEdit = item.range?.inserting
-        ? { insert: item.range.inserting, replace: item.range.replacing, newText: replacement }
-        : item.range && { range: item.range, newText: replacement };
-      return {
-        label, kind: item.kind === undefined ? undefined : item.kind + 1, detail: item.detail,
-        documentation: typeof item.documentation === 'object'
-          ? { kind: 'markdown', value: item.documentation.value } : item.documentation,
-        insertText, insertTextFormat: snippet ? 2 : 1, sortText: item.sortText,
-        filterText: item.filterText, preselect: item.preselect,
-        textEdit: item.textEdit ?? textEdit,
-        additionalTextEdits: item.additionalTextEdits, commitCharacters: item.commitCharacters
-      };
-    })
+    label, kind: item.kind === undefined ? undefined : item.kind + 1, detail: item.detail,
+    documentation: typeof item.documentation === 'object'
+      ? { kind: 'markdown', value: item.documentation.value } : item.documentation,
+    insertText, insertTextFormat: snippet ? 2 : 1, sortText: item.sortText,
+    filterText: item.filterText, preselect: item.preselect,
+    textEdit: item.textEdit ?? textEdit,
+    additionalTextEdits: item.additionalTextEdits, commitCharacters: item.commitCharacters
   };
 }
