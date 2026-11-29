@@ -15,6 +15,16 @@ pub(crate) fn register_perl() {
     );
 }
 
+/// VS Code language and scope for bundled TextMate grammars.
+pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static str)> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "jsx" => Some(("javascriptreact", "source.js.jsx")),
+        "tsx" => Some(("typescriptreact", "source.tsx")),
+        "cs" | "csx" | "cake" => Some(("csharp", "source.cs")),
+        _ => None,
+    }
+}
+
 pub(crate) fn language_for(path: &Path) -> &'static str {
     let extension = path.extension().and_then(|extension| extension.to_str());
     match extension.map(str::to_ascii_lowercase).as_deref() {

@@ -580,7 +580,9 @@ pub(crate) fn language_id(path: &Path) -> &'static str {
     {
         Some("jsx") => "javascriptreact",
         Some("tsx") => "typescriptreact",
-        _ if language == "text" => "plaintext",
+        _ if language == "text" => {
+            crate::syntax::bundled_textmate(path).map_or("plaintext", |(id, _)| id)
+        }
         _ => language,
     }
 }

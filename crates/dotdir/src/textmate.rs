@@ -113,7 +113,7 @@ impl Grammars {
 
     fn lookup(&self, path: &Path) -> Option<(&str, &str)> {
         let name = path.file_name()?.to_str()?.to_lowercase();
-        let language = self
+        if let Some(language) = self
             .filenames
             .get(&name)
             .into_iter()
@@ -121,17 +121,28 @@ impl Grammars {
                 name.match_indices('.')
                     .filter_map(|(pos, _)| self.extensions.get(&name[pos..])),
             )
-            .find(|language| self.languages.contains_key(*language))?;
-        Some((language, self.languages.get(language)?))
+            .find(|language| self.languages.contains_key(*language))
+        {
+            return Some((language, &self.languages[language]));
+        }
+        let (language, scope) = crate::syntax::bundled_textmate(path)?;
+        Some((
+            language,
+            self.languages.get(language).map_or(scope, String::as_str),
+        ))
     }
 
     pub fn configure(&self, path: &Path, editor: &mut EditorState, cx: &mut Context<EditorState>) {
         let builtin = crate::syntax::language_for(path);
+        let grammar = self.registry.as_ref().and_then(|registry| {
+            self.lookup(path)
+                .map(|(language, scope)| (registry, language, scope))
+        });
+        let theme = cx.try_global::<ActiveTheme>().and_then(|t| t.0.clone());
         if builtin == "text"
-            && let Some((language, scope)) = self.lookup(path)
-            && let Some(registry) = &self.registry
+            && let Some((registry, language, scope)) = grammar
         {
-            let theme = cx.try_global::<ActiveTheme>().and_then(|t| t.0.clone());
+            editor.set_color_highlighter(None, cx);
             let scope = scope.to_owned();
             let registry = registry.clone();
             editor.set_highlighter(language.to_owned(), cx);
@@ -146,10 +157,23 @@ impl Grammars {
                 }),
                 cx,
             );
-        } else if editor.language_name().as_ref() != builtin {
+            return;
+        }
+        if editor.language_name().as_ref() != builtin {
             editor.clear_highlighter_factory(cx);
             editor.set_highlighter(builtin, cx);
         }
+        // JSX needs its component-tag scopes for color, while the native parser handles folding.
+        let colors = grammar
+            .filter(|_| crate::syntax::bundled_textmate(path).is_some())
+            .and_then(|(registry, language, scope)| {
+                TextMate::new(language, scope, registry.clone(), theme)
+            })
+            .map(|mut grammar| {
+                grammar.replace(editor.text(), 0);
+                Box::new(grammar) as Box<dyn InputHighlighter>
+            });
+        editor.set_color_highlighter(colors, cx);
     }
 }
 
@@ -203,7 +227,7 @@ impl TextMate {
         registry: Arc<Registry>,
         theme: Option<Arc<irosashi::Theme>>,
     ) -> Option<Self> {
-        let grammar = registry.grammar(scope).ok()?;
+        let grammar = registry.grammar_by_scope(scope).ok()?;
         Some(Self {
             language: language.to_owned().into(),
             text: Rope::new(),
@@ -424,6 +448,71 @@ mod tests {
                     .join("dev.dotdir.native/extensions")
             });
         Grammars::discover(&root, |err| eprintln!("{err}"))
+    }
+
+    #[test]
+    fn csharp_highlights_without_a_contributed_grammar() {
+        let root = tempfile::tempdir().unwrap();
+        let grams = Grammars::discover(root.path(), |err| panic!("{err}"));
+        for filename in ["Program.cs", "Program.CS", "script.csx", "build.cake"] {
+            let path = Path::new(filename);
+            assert_eq!(crate::vscode::language_id(path), "csharp");
+            assert_eq!(grams.lookup(path), Some(("csharp", "source.cs")));
+        }
+        let mut grammar =
+            TextMate::new("csharp", "source.cs", grams.registry.unwrap(), None).unwrap();
+        let source = "class Program { string Name() { /* note */ return \"hello\"; } }";
+        grammar.replace(&Rope::from(source), 0);
+        assert_paint(&grammar, source, "return", "keyword");
+        assert_paint(&grammar, source, "note", "comment");
+        assert_paint(&grammar, source, "hello", "string");
+    }
+
+    #[test]
+    fn jsx_and_tsx_use_component_tag_scopes_in_opening_and_closing_tags() {
+        let root = tempfile::tempdir().unwrap();
+        let grams = Grammars::discover(root.path(), |error| panic!("{error}"));
+        let theme = Arc::new(
+            irosashi::Theme::parse(
+                br##"{"tokenColors":[
+            {"scope":"entity.name.tag","settings":{"foreground":"#39773d"}},
+            {"scope":"support.class.component","settings":{"foreground":"#6d57b4"}}
+        ]}"##,
+            )
+            .unwrap(),
+        );
+        let code = "const tree = <React.StrictMode><App /><div /></React.StrictMode>;";
+        for path in ["main.jsx", "main.tsx"] {
+            let (language, scope) = grams.lookup(Path::new(path)).unwrap();
+            let mut grammar = TextMate::new(
+                language,
+                scope,
+                grams.registry.clone().unwrap(),
+                Some(theme.clone()),
+            )
+            .unwrap();
+            grammar.replace(&Rope::from(code), 0);
+            for (tag, color) in [
+                ("React.StrictMode", "#6d57b4"),
+                ("App", "#6d57b4"),
+                ("div", "#39773d"),
+            ] {
+                for (start, _) in code.match_indices(tag) {
+                    let range = start..start + tag.len();
+                    let styles = grammar.styles(&range, &Resolver);
+                    assert_eq!(
+                        styles.iter().map(|(span, _)| span.len()).sum::<usize>(),
+                        tag.len()
+                    );
+                    assert!(
+                        styles.iter().all(
+                            |(_, style)| style.color == crate::vscode_theme::parse_color(color)
+                        ),
+                        "{path} {tag}: {styles:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

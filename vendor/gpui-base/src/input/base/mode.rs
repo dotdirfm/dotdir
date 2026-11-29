@@ -50,6 +50,8 @@ pub(crate) enum LayoutMode {
         active_line_only_when_focused: bool,
         highlighter: Rc<RefCell<Option<Box<dyn InputHighlighter>>>>,
         highlighter_factory: Option<InputHighlighterFactory>,
+        /// Optional color grammar. The primary parser still supplies fold ranges.
+        color_highlighter: Rc<RefCell<Option<Box<dyn InputHighlighter>>>>,
         diagnostics: DiagnosticSet,
         /// Automatic delimiter ranges, adjusted with document edits.
         auto_closed_pairs: super::auto_close::AutoClosedPairs,
@@ -84,6 +86,7 @@ impl LayoutMode {
             language: Box::new(language),
             highlighter: Rc::new(RefCell::new(None)),
             highlighter_factory: None,
+            color_highlighter: Default::default(),
             line_number: true,
             indent_guides: true,
             folding: true,
@@ -297,13 +300,16 @@ impl LayoutMode {
                 language,
                 highlighter,
                 highlighter_factory,
+                color_highlighter,
                 folding,
                 ..
             } => {
                 if !update.force && highlighter.borrow().is_some() {
                     return;
                 }
-                if !ensure_highlighter(highlighter, highlighter_factory.as_ref(), language) {
+                if !ensure_highlighter(highlighter, highlighter_factory.as_ref(), language)
+                    && color_highlighter.borrow().is_none()
+                {
                     return;
                 }
 
@@ -315,6 +321,16 @@ impl LayoutMode {
                         update.change_text,
                     )
                 });
+                if color_highlighter.borrow().is_some() {
+                    M::drive_highlighter(
+                        color_highlighter,
+                        edit,
+                        update.new_text,
+                        false,
+                        window,
+                        cx,
+                    );
+                }
                 M::drive_highlighter(highlighter, edit, update.new_text, *folding, window, cx);
             }
             _ => {}
@@ -333,12 +349,16 @@ impl LayoutMode {
             language,
             highlighter,
             highlighter_factory,
+            color_highlighter,
             folding,
             ..
         } = &self
         else {
             return;
         };
+        if color_highlighter.borrow().is_some() {
+            M::drive_highlighter_batch(color_highlighter, edits, false, window, cx);
+        }
         if !ensure_highlighter(highlighter, highlighter_factory.as_ref(), language) {
             return;
         }
@@ -474,6 +494,7 @@ mod tests {
             language: Box::default(),
             highlighter: Default::default(),
             highlighter_factory: None,
+            color_highlighter: Default::default(),
             diagnostics: DiagnosticSet::new(&Rope::new()),
             auto_closed_pairs: Default::default(),
             auto_close: false,

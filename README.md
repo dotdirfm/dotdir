@@ -476,6 +476,9 @@ selected theme on startup and maps its syntax styles to Tree-sitter captures.
 For file types without a built-in highlighter, **F3 View** and **F4 Edit**
 use TextMate grammars from installed VS Code extensions. For example, installing
 the VS Code HTML language pack enables highlighting for `.html` and `.htm`.
+DotDir includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
+JSX and TSX use TextMate component-tag scopes for syntax colors, including
+when a language server supplies no semantic token for a tag.
 Use **F11 → Reload Extensions** after unpacking a grammar manually. Grammar-only
 extensions work without Node.js. VS Code themes style the grammar’s scope
 names directly, including rules for nested scopes. Installed grammars can reference

@@ -3082,9 +3082,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         let (mut highlighter, diagnostics) = match &state.mode {
             LayoutMode::CodeEditor {
                 highlighter,
+                color_highlighter,
                 diagnostics,
                 ..
-            } => (highlighter.borrow_mut(), diagnostics),
+            } => {
+                let colors = if color_highlighter.borrow().is_some() {
+                    color_highlighter
+                } else {
+                    highlighter
+                };
+                (colors.borrow_mut(), diagnostics)
+            }
             _ => {
                 return (!state.masked)
                     .then(|| {

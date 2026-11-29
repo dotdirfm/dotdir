@@ -13929,6 +13929,24 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
+    /// Use an additional grammar for syntax colors while retaining the primary parser for folding.
+    /// The supplied highlighter must be initialized with the editor's current text.
+    pub fn set_color_highlighter(
+        &mut self,
+        colors: Option<Box<dyn crate::input::InputHighlighter>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let LayoutMode::CodeEditor {
+            color_highlighter, ..
+        } = &self.mode
+            && (colors.is_some() || color_highlighter.borrow().is_some())
+        {
+            color_highlighter.replace(colors);
+            self.token_layout_cache = None;
+            cx.notify();
+        }
+    }
+
     /// Attach display-only labels at UTF-8 source offsets. Unaffected anchors follow subsequent edits.
     pub fn set_inlay_hints(
         &mut self,
