@@ -18,7 +18,7 @@ base64 = "0.22"
 anyhow.workspace = true
 schemars = "1"
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core = { path = "../dotdir-core" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
@@ -72,6 +72,8 @@ resvg = { version = "0.46", default-features = false, features = ["text"] }
 smallvec = "1"
 irosashi = "0.3.2"
 color = "0.3.3"
+fontsan = { version = "0.7", default-features = false, features = ["libz-rs", "woff2"] }
+ttf-parser = "0.25"
 
 [build-dependencies]
 cc = "1"

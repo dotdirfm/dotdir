@@ -6,32 +6,45 @@ use std::ops::Range as Rows;
 
 #[derive(Deserialize)]
 pub(crate) struct Tokens {
+    #[serde(default)]
+    language: String,
     legend: SemanticTokensLegend,
     #[serde(flatten)]
     tokens: SemanticTokens,
 }
 
 impl Tokens {
+    #[cfg(test)]
     pub(crate) fn highlights(&self, text: &Rope) -> Vec<(Range, SharedString)> {
-        let captures: Vec<SharedString> = self
-            .legend
-            .token_types
-            .iter()
-            .map(|kind| {
-                let capture = match kind.as_str() {
-                    "class" | "interface" | "struct" | "typeParameter" | "namespace" | "trait"
-                    | "typeAlias" => "type",
-                    "enumMember" => "variant",
-                    "method" | "macro" => "function",
-                    "parameter" | "selfKeyword" => "variable",
-                    "decorator" => "attribute",
-                    "regexp" => "string.regex",
-                    "modifier" => "keyword",
-                    other => other,
-                };
-                SharedString::from(capture.to_owned())
-            })
-            .collect();
+        self.decode(text, |kind, _| {
+            Some(crate::semantic_theme::capture(kind).to_owned().into())
+        })
+    }
+
+    fn styled(
+        &self,
+        text: &Rope,
+        resolver: &crate::semantic_theme::Resolver,
+    ) -> (
+        Vec<(Range, SharedString)>,
+        HashMap<SharedString, HighlightStyle>,
+    ) {
+        let mut palette = HashMap::new();
+        let ranges = self.decode(text, |kind, modifiers| {
+            let style = resolver.resolve(kind, modifiers, &self.language)?;
+            let key: SharedString = format!("semantic.{}", palette.len()).into();
+            palette.insert(key.clone(), style);
+            Some(key)
+        });
+        (ranges, palette)
+    }
+
+    fn decode(
+        &self,
+        text: &Rope,
+        mut classify: impl FnMut(&str, &[&str]) -> Option<SharedString>,
+    ) -> Vec<(Range, SharedString)> {
+        let mut cache = HashMap::new();
         let mut line = 0u32;
         let mut column = 0u32;
         let mut styles = Vec::with_capacity(self.tokens.data.len());
@@ -51,7 +64,24 @@ impl Tokens {
             if line as usize >= lines {
                 break;
             }
-            let Some(capture) = captures.get(token.token_type as usize) else {
+            let Some(kind) = self.legend.token_types.get(token.token_type as usize) else {
+                continue;
+            };
+            let Some(capture) = cache
+                .entry((token.token_type, token.token_modifiers_bitset))
+                .or_insert_with(|| {
+                    let modifiers: Vec<_> = self
+                        .legend
+                        .token_modifiers
+                        .iter()
+                        .take(32)
+                        .enumerate()
+                        .filter(|(i, _)| token.token_modifiers_bitset & (1u32 << i) != 0)
+                        .map(|(_, m)| m.as_str())
+                        .collect();
+                    classify(kind.as_str(), &modifiers)
+                })
+            else {
                 continue;
             };
             let Some(end) = start.checked_add(token.length) else {
@@ -83,6 +113,8 @@ pub(super) struct View {
     session: u64,
     revision: i32,
     generation: u64,
+    appearance: u64,
+    extensions: u64,
     rows: Rows<usize>,
     _task: Task<()>,
 }
@@ -100,6 +132,10 @@ impl DotDir {
             .configuration
             .get("editor.semanticHighlighting.enabled")
             .and_then(serde_json::Value::as_bool)
+            .or_else(|| {
+                cx.try_global::<crate::semantic_theme::ThemeRules>()
+                    .and_then(|s| s.enabled)
+            })
             != Some(false);
         for pane in 0..self.panes.len() {
             if !self.panels_visible || !enabled {
@@ -137,6 +173,8 @@ impl DotDir {
             let previous = self.semantic_views.get(&key);
             let current = previous.is_some_and(|view| {
                 (view.session, view.revision, view.generation) == (session, revision, generation)
+                    && view.appearance == self.appearance_revision
+                    && view.extensions == self.extensions_revision
             });
             if current
                 && previous
@@ -161,6 +199,19 @@ impl DotDir {
             if !current {
                 editor.update(cx, |s, cx| s.set_semantic_highlights(Vec::new(), cx));
             }
+            let resolver = crate::semantic_theme::Resolver {
+                contributions: self.grammars.semantics.clone(),
+                rules: cx
+                    .try_global::<crate::semantic_theme::ThemeRules>()
+                    .cloned()
+                    .unwrap_or_default(),
+                textmate: cx
+                    .try_global::<crate::textmate::ActiveTheme>()
+                    .and_then(|t| t.0.clone()),
+                editor: gpui_kit::component::Theme::global(cx)
+                    .highlight_theme
+                    .clone(),
+            };
             let target = editor.clone();
             let log = self
                 .extension_logs
@@ -169,7 +220,7 @@ impl DotDir {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                let result: anyhow::Result<Option<Vec<_>>> = async {
+                let result: anyhow::Result<Option<_>> = async {
                     let reply = buffer
                         .request("dotdir/semanticTokens", params)?
                         .recv()
@@ -177,7 +228,7 @@ impl DotDir {
                     cx.background_executor()
                         .spawn(async move {
                             let tokens: Option<Tokens> = serde_json::from_value(reply)?;
-                            Ok(tokens.map(|tokens| tokens.highlights(&text)))
+                            Ok(tokens.map(|tokens| tokens.styled(&text, &resolver)))
                         })
                         .await
                 }
@@ -188,9 +239,9 @@ impl DotDir {
                     return;
                 }
                 match result {
-                    Ok(Some(highlights)) => {
+                    Ok(Some((highlights, palette))) => {
                         let _ = target.update(cx, |state, cx| {
-                            state.set_semantic_highlights(highlights, cx)
+                            state.set_styled_semantic_highlights(highlights, palette, cx)
                         });
                     }
                     Ok(None) => {}
@@ -204,6 +255,8 @@ impl DotDir {
                     session,
                     revision,
                     generation,
+                    appearance: self.appearance_revision,
+                    extensions: self.extensions_revision,
                     rows,
                     _task: task,
                 },
@@ -225,6 +278,37 @@ impl DotDir {
 mod tests {
     use super::{Rope, RopeExt, Tokens};
     use serde_json::json;
+
+    #[test]
+    fn resolves_modifier_bits_using_the_document_providers_legend() {
+        let text = Rope::from("abc");
+        let tokens: Tokens = serde_json::from_value(json!({
+            "language":"java", "legend":{"tokenTypes":["record"],"tokenModifiers":["private","public"]},
+            "data":[0,0,1,0,2, 0,1,1,0,1, 0,1,1,0,2]
+        })).unwrap();
+        let mut rules = crate::semantic_theme::ThemeRules::default();
+        rules.extend(
+            None,
+            &json!({"*.private:java":"#123456","*.public:java":"#654321"}),
+        );
+        let resolver = crate::semantic_theme::Resolver {
+            rules,
+            contributions: Default::default(),
+            textmate: None,
+            editor: gpui_kit::component::highlighter::HighlightTheme::default_dark(),
+        };
+        let (ranges, styles) = tokens.styled(&text, &resolver);
+        assert_eq!(ranges.len(), 3);
+        assert_eq!(ranges[0].1, ranges[2].1);
+        assert_eq!(
+            styles[&ranges[0].1].color,
+            crate::vscode_theme::parse_color("#654321")
+        );
+        assert_eq!(
+            styles[&ranges[1].1].color,
+            crate::vscode_theme::parse_color("#123456")
+        );
+    }
 
     #[test]
     fn decodes_delta_tokens_and_skips_invalid_utf16_boundaries() {

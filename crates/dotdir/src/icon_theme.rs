@@ -1,6 +1,9 @@
 //! Declarative VS Code file-icon themes. No extension code is executed.
+#[path = "icon_font.rs"]
+mod icon_font;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use std::sync::Arc;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -75,11 +78,17 @@ impl Associations {
 #[serde(rename_all = "camelCase")]
 struct Definition {
     icon_path: Option<PathBuf>,
+    font_character: Option<String>,
+    font_color: Option<String>,
+    font_size: Option<String>,
+    font_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThemeFile {
+    #[serde(default)]
+    fonts: Vec<icon_font::Font>,
     icon_definitions: HashMap<String, Definition>,
     #[serde(flatten)]
     associations: Associations,
@@ -106,6 +115,11 @@ struct Contribution {
     path: PathBuf,
 }
 
+pub(crate) enum ThemeIcon {
+    Image(PathBuf),
+    Glyph { shape: Arc<str>, color: Option<u32> },
+}
+
 pub struct IconTheme {
     pub root: PathBuf,
     pub id: String,
@@ -113,7 +127,7 @@ pub struct IconTheme {
     pub version: String,
     dark: Associations,
     light: Associations,
-    icons: HashMap<String, PathBuf>,
+    icons: HashMap<String, ThemeIcon>,
 }
 impl IconTheme {
     pub fn choices(extension: &Path, locale: Option<&str>) -> Result<Vec<(String, String)>> {
@@ -150,19 +164,53 @@ impl IconTheme {
             .find(|entry| id.is_none_or(|id| id == entry.id))
             .context("File icon theme not found in the extension manifest")?;
         let path = confined_file(&root, &root, &contribution.path)?;
-        let theme: ThemeFile = serde_json::from_slice(&std::fs::read(&path)?)
-            .context("Cannot read icon-theme mappings")?;
+        let theme: ThemeFile = jsonc_parser::parse_to_serde_value(
+            std::fs::read_to_string(&path)?.trim_start_matches('\u{feff}'),
+            &Default::default(),
+        )
+        .context("Cannot read icon-theme mappings")?;
+        let base = path.parent().unwrap();
+        let mut fonts = Vec::new();
+        let mut font_error = None;
+        let default_size = theme
+            .fonts
+            .first()
+            .and_then(|font| icon_font::scale(font.size.as_deref()))
+            .unwrap_or(1.5);
+        for font in &theme.fonts {
+            match font.load(&root, base) {
+                Ok(bytes) => fonts.push((
+                    font.id.clone(),
+                    bytes,
+                    icon_font::scale(font.size.as_deref()).unwrap_or(default_size),
+                )),
+                Err(error) => font_error = Some(error),
+            }
+        }
+        let default_font = theme.fonts.first().map(|font| font.id.as_str());
+        let mut glyphs = icon_font::Glyphs::new(&fonts)?;
         let mut icons = HashMap::new();
         for (id, definition) in theme.icon_definitions {
-            if let Some(icon_path) = definition.icon_path {
-                icons.insert(
-                    id,
-                    confined_file(&root, path.parent().unwrap(), &icon_path)?,
-                );
+            if let Some(path) = definition.icon_path {
+                icons.insert(id, ThemeIcon::Image(confined_file(&root, base, &path)?));
+            } else if let Some(font) = definition.font_id.as_deref().or(default_font)
+                && let Some(ch) = definition
+                    .font_character
+                    .as_deref()
+                    .and_then(icon_font::character)
+                && let Some(shape) =
+                    glyphs.shape(font, ch, icon_font::scale(definition.font_size.as_deref()))
+            {
+                let color = definition
+                    .font_color
+                    .as_deref()
+                    .and_then(crate::vscode_theme::parse_rgba);
+                icons.insert(id, ThemeIcon::Glyph { shape, color });
             }
         }
         if icons.is_empty() {
-            bail!("This theme has no image icons (font icon themes are not supported)");
+            return Err(font_error
+                .unwrap_or_else(|| anyhow::anyhow!("This theme has no usable file icons")));
         }
         let dark = theme.associations.normalized();
         let mut light = dark.clone();
@@ -181,10 +229,10 @@ impl IconTheme {
         })
     }
     /// Maps were loaded once; lookup does no filesystem work. GPUI caches images.
-    pub(crate) fn icon(&self, name: &str, kind: IconKind, light: bool) -> Option<&Path> {
+    pub(crate) fn icon(&self, name: &str, kind: IconKind, light: bool) -> Option<&ThemeIcon> {
         let associations = if light { &self.light } else { &self.dark };
         let name = name.to_lowercase();
-        let asset = |id: &str| self.icons.get(id).map(PathBuf::as_path);
+        let asset = |id: &str| self.icons.get(id);
         if kind == IconKind::File {
             return associations
                 .file_icon(&name)
@@ -314,13 +362,10 @@ mod tests {
         dir
     }
     fn icon_name(theme: &IconTheme, name: &str, kind: IconKind, light: bool) -> String {
-        theme
-            .icon(name, kind, light)
-            .unwrap()
-            .file_stem()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
+        let ThemeIcon::Image(path) = theme.icon(name, kind, light).unwrap() else {
+            panic!("expected image")
+        };
+        path.file_stem().unwrap().to_string_lossy().into_owned()
     }
     #[test]
     fn selects_individual_icon_themes_from_a_package() {
@@ -405,6 +450,70 @@ mod tests {
         assert_eq!(
             icon_name(&theme, "other", IconKind::ExpandedFolder, true),
             "folder-open"
+        );
+    }
+
+    fn render_font_icon(theme: &IconTheme, filename: &str, light: bool) -> u32 {
+        let Some(ThemeIcon::Glyph {
+            shape,
+            color: Some(color),
+        }) = theme.icon(filename, IconKind::File, light)
+        else {
+            panic!("expected a colored font icon for {filename}")
+        };
+        let renderer = gpui_kit::SvgRenderer::new(Arc::new(()));
+        let bytes = SvgSource::Glyph(GlyphKey(shape.clone()), *color)
+            .bytes()
+            .unwrap();
+        let svg = renderer.parse_svg(&bytes).unwrap();
+        let image = renderer
+            .render_parsed(
+                &svg,
+                gpui_kit::SvgSize::Size(gpui_kit::size(
+                    gpui_kit::DevicePixels(32),
+                    gpui_kit::DevicePixels(32),
+                )),
+            )
+            .unwrap();
+        assert!(
+            image
+                .as_bytes(0)
+                .unwrap()
+                .chunks_exact(4)
+                .any(|bgra| bgra[3] > 128 && bgra[..3] != [0; 3])
+        );
+        *color
+    }
+
+    #[test]
+    fn renders_glyphs_with_font_sources_and_theme_variants() {
+        let dir = fixture();
+        std::fs::write(
+            dir.path().join("icons/glyph.ttf"),
+            include_bytes!("../assets/codicons/codicon.ttf"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("dist/icons.json"), json!({
+            "fonts":[{"id":"icons","src":[{"path":"missing.woff"},{"path":"../icons/glyph.ttf"}],"size":"100%"}],
+            "file":"normal","light":{"file":"light"},
+            "iconDefinitions":{
+                "normal":{"fontCharacter":"\\ea60","fontColor":"#1020ff"},
+                "light":{"fontCharacter":"\u{ea60}","fontId":"icons","fontColor":"#ff3010","fontSize":"80%"}
+            }
+        }).to_string()).unwrap();
+        let theme = IconTheme::load(dir.path(), None).unwrap();
+        assert_eq!(render_font_icon(&theme, "test.rs", false), 0x1020ffff);
+        assert_eq!(render_font_icon(&theme, "test.rs", true), 0xff3010ff);
+    }
+
+    #[test]
+    #[ignore = "requires the VS Code Seti file icon extension"]
+    fn renders_installed_seti_woff() {
+        let dir = std::env::var_os("DOTDIR_TEST_SETI").unwrap();
+        let theme = IconTheme::load(Path::new(&dir), None).unwrap();
+        assert_ne!(
+            render_font_icon(&theme, "file.rs", false),
+            render_font_icon(&theme, "file.rs", true)
         );
     }
 
@@ -502,9 +611,45 @@ fn svg_icon_paints(bytes: &[u8]) -> Cow<'_, [u8]> {
 /// Color SVG icons must be rasterized at their displayed size, rather than
 /// enlarging the 16px intrinsic image. GPUI caches this by path and device size.
 #[derive(Clone)]
-pub enum SizedThemeSvg {}
+enum SizedThemeSvg {}
+
+// A glyph outline can contain thousands of coordinates. Its shared allocation
+// is stable for the lifetime of the theme and the cached image.
+#[derive(Clone)]
+struct GlyphKey(Arc<str>);
+impl PartialEq for GlyphKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for GlyphKey {}
+impl std::hash::Hash for GlyphKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(self.0.as_ptr(), state);
+    }
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum SvgSource {
+    File(PathBuf),
+    Glyph(GlyphKey, u32),
+}
+impl SvgSource {
+    fn bytes(&self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::File(path) => {
+                let bytes = std::fs::read(path)?;
+                Ok(match svg_icon_paints(&bytes) {
+                    Cow::Borrowed(_) => bytes,
+                    Cow::Owned(converted) => converted,
+                })
+            }
+            Self::Glyph(GlyphKey(shape), color) => Ok(format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100' fill='#{color:08x}'>{shape}</svg>").into_bytes()),
+        }
+    }
+}
 impl gpui_kit::Asset for SizedThemeSvg {
-    type Source = (PathBuf, i32);
+    type Source = (SvgSource, i32);
     type Output =
         std::result::Result<std::sync::Arc<gpui_kit::RenderImage>, gpui_kit::ImageCacheError>;
     fn load(
@@ -513,8 +658,7 @@ impl gpui_kit::Asset for SizedThemeSvg {
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
         async move {
-            let bytes = std::fs::read(source.0)?;
-            let svg = renderer.parse_svg(&svg_icon_paints(&bytes))?;
+            let svg = renderer.parse_svg(&source.0.bytes()?)?;
             renderer
                 .render_parsed(
                     &svg,
@@ -527,12 +671,27 @@ impl gpui_kit::Asset for SizedThemeSvg {
         }
     }
 }
-pub fn sized_icon(path: &Path, logical_size: f32) -> gpui_kit::ImageSource {
-    let path = path.to_path_buf();
-    gpui_kit::ImageSource::Custom(std::sync::Arc::new(move |window, cx| {
-        let pixels = (logical_size * window.scale_factor())
-            .ceil()
-            .clamp(1., 512.) as i32;
-        window.use_asset::<SizedThemeSvg>(&(path.clone(), pixels), cx)
-    }))
+impl ThemeIcon {
+    pub fn image(&self, logical_size: f32, foreground: gpui_kit::Hsla) -> gpui_kit::ImageSource {
+        let source = match self {
+            Self::Image(path)
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("svg")) =>
+            {
+                SvgSource::File(path.clone())
+            }
+            Self::Image(path) => return path.clone().into(),
+            Self::Glyph { shape, color } => SvgSource::Glyph(
+                GlyphKey(shape.clone()),
+                color.unwrap_or_else(|| foreground.to_rgb().into()),
+            ),
+        };
+        gpui_kit::ImageSource::Custom(std::sync::Arc::new(move |window, cx| {
+            let pixels = (logical_size * window.scale_factor())
+                .ceil()
+                .clamp(1., 512.) as i32;
+            window.use_asset::<SizedThemeSvg>(&(source.clone(), pixels), cx)
+        }))
+    }
 }

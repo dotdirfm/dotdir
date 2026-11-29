@@ -51,7 +51,14 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "themes" | "iconThemes" | "grammars" | "commands" | "extensionDependencies" => Supported,
+        "semanticTokenTypes"
+        | "semanticTokenModifiers"
+        | "semanticTokenScopes"
+        | "themes"
+        | "iconThemes"
+        | "grammars"
+        | "commands"
+        | "extensionDependencies" => Supported,
         "menus" if section == "commandPalette" => Partial,
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
@@ -115,7 +122,23 @@ pub(crate) fn features(manifest: &Value) -> Features {
             });
         };
         for item in items(value) {
-            if key == "configuration"
+            if key == "semanticTokenScopes"
+                && let Some(scopes) = item["scopes"].as_object()
+            {
+                for (selector, values) in scopes {
+                    let scopes = items(values)
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    add(
+                        field(item, "language").unwrap_or_default(),
+                        selector.clone(),
+                        scopes,
+                        Support::Supported,
+                    );
+                }
+            } else if key == "configuration"
                 && let Some(props) = item["properties"].as_object()
             {
                 for (name, spec) in props {

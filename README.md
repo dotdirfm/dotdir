@@ -364,7 +364,9 @@ For TypeScript variable types, set `js/ts.inlayHints.variableTypes.enabled` to
 
 Editors use semantic tokens from language extensions to color symbols such as
 types, functions, and properties with the active syntax theme. DotDir requests
-the visible region when the extension supports range requests. Set
+the visible region when the extension supports range requests. Themes can style custom
+types and modifiers with selectors such as `method.private:java`. DotDir also
+resolves contributed supertypes and language-specific TextMate scope mappings. Set
 `editor.semanticHighlighting.enabled` to `false` in `vscode.configuration` to
 use syntax highlighting alone.
 
@@ -553,12 +555,13 @@ as you edit, including before you save.
 For file icons, open **F11 → Load icon theme…** (also available in Settings)
 and enter the directory of a VS Code file-icon extension, such as Material Icon
 Theme. Choose a variant if the extension contributes multiple icon themes.
-DotDir renders the selected theme’s SVG/image assets natively. Filename mappings take precedence over
-compound extensions, then standard language IDs and defaults; named folders and
-light-theme overrides are supported. Mappings are loaded in the background and
-images are cached by GPUI. Settings store the selected directory and theme ID. **Use built-in icons** restores the
-default appearance. Font-based icon themes and VS Code configuration commands
-are not supported; the extension's JavaScript is not executed.
+File panels and tabs can mix images with glyphs from TTF, OTF, WOFF, and WOFF2
+fonts. DotDir uses each definition’s glyph, color, and size. Exact filenames
+take precedence over compound extensions, language IDs, and defaults. Named
+folders and light-theme overrides use the same rules for images and glyphs.
+DotDir loads these declarative mappings in the background and caches rendered
+icons at the display resolution. **Use built-in icons** restores the default
+appearance. Extension-specific icon configuration commands remain unsupported.
 
 Open **F11 → Selection Inspector**, or find it with F1. The built-in inspector
 opens in the opposite pane and can refresh the selection without leaving the

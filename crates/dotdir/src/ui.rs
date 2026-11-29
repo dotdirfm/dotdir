@@ -272,19 +272,11 @@ impl DotDir {
             )
     }
     fn themed_file_icon(&self, name: &str, kind: IconKind, size: f32) -> Option<ImageSource> {
-        let path = self
-            .icon_theme
-            .as_ref()?
-            .icon(name, kind, !self.palette.mode.is_dark())?;
         Some(
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-            {
-                crate::icon_theme::sized_icon(path, size)
-            } else {
-                ImageSource::from(path.to_path_buf())
-            },
+            self.icon_theme
+                .as_ref()?
+                .icon(name, kind, !self.palette.mode.is_dark())?
+                .image(size, self.palette.fg),
         )
     }
     fn file_tab_label(&self, name: &OsStr, kind: IconKind) -> (String, TabIcon) {

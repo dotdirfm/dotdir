@@ -99,7 +99,11 @@ impl Lsp {
                     return None;
                 }
 
-                let style = theme.style(name.as_ref())?;
+                let style = self
+                    .semantic_styles
+                    .get(name)
+                    .copied()
+                    .or_else(|| theme.style(name.as_ref()))?;
                 Some((start..end, style))
             })
             .collect()
@@ -138,7 +142,10 @@ impl Lsp {
                 if let Ok(tokens) = task.await {
                     let decoded = decode_semantic_tokens(&tokens, &legend);
                     let _ = input_state.update(cx, |input_state, cx| {
-                        if decoded != input_state.extras.lsp.semantic_tokens {
+                        if decoded != input_state.extras.lsp.semantic_tokens
+                            || !input_state.extras.lsp.semantic_styles.is_empty()
+                        {
+                            input_state.extras.lsp.semantic_styles.clear();
                             input_state.extras.lsp.semantic_tokens = decoded;
                             cx.notify();
                         }

@@ -74,6 +74,7 @@ pub struct Lsp {
     /// Cached semantic tokens as absolute position ranges + theme token-type
     /// names. Color is resolved from the name at paint time so theme switches
     /// take effect without a refetch.
+    pub(crate) semantic_styles: std::collections::HashMap<SharedString, gpui::HighlightStyle>,
     pub(crate) semantic_tokens: Vec<(lsp_types::Range, SharedString)>,
     pub(crate) _hover_task: Task<Result<()>>,
     pub(crate) _definition_task: Task<Result<()>>,
@@ -95,6 +96,7 @@ impl Default for Lsp {
             show_document: None,
             show_definition: None,
             document_colors: vec![],
+            semantic_styles: Default::default(),
             semantic_tokens: vec![],
             _hover_task: Task::ready(Ok(())),
             _definition_task: Task::ready(Ok(())),
@@ -138,6 +140,7 @@ impl Lsp {
     pub(crate) fn reset(&mut self) {
         self.document_colors.clear();
         self.semantic_tokens.clear();
+        self.semantic_styles.clear();
         self._hover_task = Task::ready(Ok(()));
         self._definition_task = Task::ready(Ok(()));
         self._document_color_task = Task::ready(());

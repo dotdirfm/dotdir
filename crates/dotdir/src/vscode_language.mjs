@@ -1255,7 +1255,7 @@ class LanguageSession {
         ? await entry.provider.provideDocumentRangeSemanticTokens(document, makeRange(params.range), token)
         : await entry.provider.provideDocumentSemanticTokens(document, token);
       if (token.isCancellationRequested || document.version !== params.version || this.semanticGeneration !== params.generation) return null;
-      return { legend: entry.legend, data: Array.from(value?.data ?? []) };
+      return { language: document.languageId, legend: entry.legend, data: Array.from(value?.data ?? []) };
     }
     if (method === 'textDocument/inlayHint') {
       await this.activating;

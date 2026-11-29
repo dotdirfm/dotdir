@@ -40,6 +40,7 @@ mod quick_actions;
 mod remote_connections;
 mod remote_transfer;
 mod selection_inspector;
+mod semantic_theme;
 mod syntax;
 mod terminal;
 mod text_file;

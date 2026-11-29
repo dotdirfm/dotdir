@@ -22,6 +22,7 @@ impl gpui_kit::Global for ActiveTheme {}
 
 #[derive(Default)]
 pub(crate) struct Grammars {
+    pub semantics: Arc<crate::semantic_theme::Contributions>,
     registry: Option<Arc<Registry>>,
     languages: HashMap<String, String>,
     filenames: HashMap<String, String>,
@@ -68,6 +69,9 @@ impl Grammars {
             .expect("bundled TextMate grammar index");
         for (_, root, manifest) in packages.into_values() {
             let contributes = &manifest["contributes"];
+            Arc::get_mut(&mut result.semantics)
+                .unwrap()
+                .register(contributes);
             for language in contributes["languages"].as_array().into_iter().flatten() {
                 let Some(id) = language["id"].as_str() else {
                     continue;
@@ -274,26 +278,7 @@ impl Cache {
                     if let Some(theme) = &self.theme
                         && theme.token_color_count() > 0
                     {
-                        let rule = theme.resolve(&scopes);
-                        let font = rule.font_style.unwrap_or_default();
-                        let color = |id| crate::vscode_theme::parse_color(theme.color(id));
-                        return Paint::Style(HighlightStyle {
-                            color: rule.foreground.and_then(color),
-                            background_color: rule.background.and_then(color),
-                            font_style: font.is_italic().then_some(gpui_kit::FontStyle::Italic),
-                            font_weight: font.is_bold().then_some(gpui_kit::FontWeight::BOLD),
-                            underline: font.is_underline().then(|| gpui_kit::UnderlineStyle {
-                                thickness: gpui_kit::px(1.),
-                                ..Default::default()
-                            }),
-                            strikethrough: font.is_strikethrough().then(|| {
-                                gpui_kit::StrikethroughStyle {
-                                    thickness: gpui_kit::px(1.),
-                                    ..Default::default()
-                                }
-                            }),
-                            ..Default::default()
-                        });
+                        return Paint::Style(theme_style(theme, &scopes));
                     }
                     Paint::Capture(scopes.into_iter().rev().find_map(capture))
                 });
@@ -303,7 +288,30 @@ impl Cache {
     }
 }
 
-fn capture(scope: &str) -> Option<&'static str> {
+pub(crate) fn theme_style(theme: &irosashi::Theme, scopes: &[&str]) -> HighlightStyle {
+    let rule = theme.resolve(scopes);
+    let font = rule.font_style.unwrap_or_default();
+    let color = |id| crate::vscode_theme::parse_color(theme.color(id));
+    HighlightStyle {
+        color: rule.foreground.and_then(color),
+        background_color: rule.background.and_then(color),
+        font_style: font.is_italic().then_some(gpui_kit::FontStyle::Italic),
+        font_weight: font.is_bold().then_some(gpui_kit::FontWeight::BOLD),
+        underline: font.is_underline().then(|| gpui_kit::UnderlineStyle {
+            thickness: gpui_kit::px(1.),
+            ..Default::default()
+        }),
+        strikethrough: font
+            .is_strikethrough()
+            .then(|| gpui_kit::StrikethroughStyle {
+                thickness: gpui_kit::px(1.),
+                ..Default::default()
+            }),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn capture(scope: &str) -> Option<&'static str> {
     fn matches(scope: &str, prefix: &str) -> bool {
         scope == prefix
             || scope

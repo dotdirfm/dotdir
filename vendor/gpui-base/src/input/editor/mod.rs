@@ -318,7 +318,20 @@ impl EditorState {
         highlights: Vec<(lsp_types::Range, gpui::SharedString)>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.extras.lsp.semantic_tokens != highlights {
+        self.set_styled_semantic_highlights(highlights, Default::default(), cx);
+    }
+
+    /// Install a provider-local palette for semantic classifications supplied by the host.
+    pub fn set_styled_semantic_highlights(
+        &mut self,
+        highlights: Vec<(lsp_types::Range, gpui::SharedString)>,
+        styles: std::collections::HashMap<gpui::SharedString, gpui::HighlightStyle>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.extras.lsp.semantic_tokens != highlights
+            || self.extras.lsp.semantic_styles != styles
+        {
+            self.extras.lsp.semantic_styles = styles;
             self.extras.lsp.semantic_tokens = highlights;
             cx.notify();
         }

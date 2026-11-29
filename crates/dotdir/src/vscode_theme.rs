@@ -82,6 +82,7 @@ pub(crate) struct ImportedTheme {
     pub source: ThemeSource,
     pub name: String,
     pub palette: Palette,
+    semantic: crate::semantic_theme::ThemeRules,
     editor: Arc<HighlightTheme>,
     textmate: Arc<irosashi::Theme>,
     colors: ThemeColors,
@@ -220,6 +221,7 @@ impl ImportedTheme {
             source,
             name,
             palette,
+            semantic: theme.semantic,
             editor: Arc::new(editor),
             textmate: Arc::new(irosashi::Theme::parse(&serde_json::to_vec(&json!({
                 "tokenColors": theme.tokens
@@ -231,6 +233,7 @@ impl ImportedTheme {
     pub fn apply(&self, cx: &mut App) {
         let palette = self.palette;
         palette.apply(cx);
+        cx.set_global(self.semantic.clone());
         cx.set_global(crate::textmate::ActiveTheme(Some(self.textmate.clone())));
         Theme::update(cx, |theme| {
             theme.highlight_theme = self.editor.clone();
@@ -286,6 +289,10 @@ fn color(colors: &ThemeColors, names: &[&str]) -> Option<Hsla> {
 }
 
 pub(crate) fn parse_color(text: &str) -> Option<Hsla> {
+    parse_rgba(text).map(|value| rgba(value).into())
+}
+
+pub(crate) fn parse_rgba(text: &str) -> Option<u32> {
     let hex = text.strip_prefix('#')?;
     if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -306,11 +313,12 @@ pub(crate) fn parse_color(text: &str) -> Option<Hsla> {
         8 => value,
         _ => return None,
     };
-    Some(rgba(value).into())
+    Some(value)
 }
 
 #[derive(Default)]
 struct ThemeData {
+    semantic: crate::semantic_theme::ThemeRules,
     name: Option<String>,
     mode: Option<String>,
     colors: ThemeColors,
@@ -320,6 +328,9 @@ struct ThemeData {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ColorThemeFile {
+    semantic_highlighting: Option<bool>,
+    #[serde(default)]
+    semantic_token_colors: serde_json::Value,
     name: Option<String>,
     #[serde(rename = "type")]
     mode: Option<String>,
@@ -407,6 +418,8 @@ impl ThemeData {
         if let Some(include) = file.include {
             self.read(root, &directory.join(include), includes)?;
         }
+        self.semantic
+            .extend(file.semantic_highlighting, &file.semantic_token_colors);
         self.name = file.name.or(self.name.take());
         self.mode = file.mode.or(self.mode.take());
         self.colors.extend(file.colors);
