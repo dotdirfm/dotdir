@@ -270,7 +270,9 @@ password only for the operation in progress. Passwords are never stored on disk.
 
 Open **F11 → Browse Open VSX…** to browse or search the registry by name,
 extension ID, or Open VSX page URL. Select a result to read its README and
-install a compatible release. README screenshots and animated GIFs render
+install a compatible release. Open **Features** to inspect its declared themes, commands,
+settings and other contributions. Badges identify partial or unsupported contributions
+in DotDir. The Installed view reads the installed version’s manifest. README screenshots and animated GIFs render
 inline. Direct video embeds play on macOS, with a browser link also available.
 Use **Installed** to find local packages,
 enable or disable executable extensions, and apply installed color or file

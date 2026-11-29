@@ -36,7 +36,7 @@ pub(crate) struct Readme {
 impl Readme {
     pub fn new(body: String, base: Url, repository: Option<&str>) -> Self {
         Self {
-            body: body.into(),
+            body: normalize_readme_images(body).into(),
             base,
             repository: repository.and_then(repository_base),
             images: Mutex::new(HashSet::new()),
@@ -181,6 +181,65 @@ impl MediaRequest {
     }
 }
 
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
+pub(crate) enum IconSource {
+    Registry(String),
+    Installed(std::path::PathBuf, std::path::PathBuf),
+}
+
+pub(crate) struct MarketIcon;
+
+impl Asset for MarketIcon {
+    type Source = IconSource;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        source: IconSource,
+        _: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move {
+            media_job(move || {
+                const LIMIT: u64 = 2 * 1024 * 1024;
+                let (bytes, svg) = match source {
+                    IconSource::Registry(url) => {
+                        let svg = Url::parse(&url)?
+                            .path()
+                            .to_ascii_lowercase()
+                            .ends_with(".svg");
+                        (crate::open_vsx::bytes(&url, LIMIT)?, svg)
+                    }
+                    IconSource::Installed(root, relative) => {
+                        let root = root.canonicalize()?;
+                        let path = root.join(relative).canonicalize()?;
+                        ensure!(
+                            path.starts_with(root) && path.is_file(),
+                            "Invalid installed icon"
+                        );
+                        let svg = path
+                            .extension()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("svg"));
+                        (read_bytes(std::fs::File::open(path)?, LIMIT)?, svg)
+                    }
+                };
+                if svg {
+                    return decode_svg(&bytes, 128., 128.);
+                }
+                let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+                let mut limits = Limits::default();
+                limits.max_image_width = Some(4096);
+                limits.max_image_height = Some(4096);
+                limits.max_alloc = Some(DECODE_LIMIT as u64);
+                reader.limits(limits);
+                let mut frame = Frame::new(reader.decode()?.thumbnail(128, 128).into_rgba8());
+                to_bgra(&mut frame);
+                Ok(Arc::new(RenderImage::new(smallvec![frame])))
+            })
+            .await
+            .map_err(Into::into)
+        }
+    }
+}
+
 struct ReadmeImage;
 
 impl Asset for ReadmeImage {
@@ -207,7 +266,7 @@ impl Asset for ReadmeImage {
     }
 }
 
-async fn media_job<T: Send + 'static>(
+pub(super) async fn media_job<T: Send + 'static>(
     run: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     type Job = Box<dyn FnOnce() + Send>;
@@ -402,7 +461,7 @@ fn download(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
 
 fn decode_image(bytes: &[u8], svg: bool) -> Result<Arc<RenderImage>> {
     if svg {
-        return decode_svg(bytes);
+        return decode_svg(bytes, 1600., 2400.);
     }
     let format = image::guess_format(bytes)?;
     let mut limits = Limits::default();
@@ -502,7 +561,11 @@ fn to_bgra(frame: &mut Frame) {
     }
 }
 
-fn decode_svg(bytes: &[u8]) -> Result<Arc<RenderImage>> {
+pub(super) fn decode_svg(
+    bytes: &[u8],
+    max_width: f32,
+    max_height: f32,
+) -> Result<Arc<RenderImage>> {
     use resvg::{tiny_skia, usvg};
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     ensure!(
@@ -525,7 +588,9 @@ fn decode_svg(bytes: &[u8]) -> Result<Arc<RenderImage>> {
     };
     let tree = usvg::Tree::from_data(bytes, &options)?;
     let size = tree.size();
-    let scale = (1600. / size.width()).min(2400. / size.height()).min(1.);
+    let scale = (max_width / size.width())
+        .min(max_height / size.height())
+        .min(1.);
     let width = (size.width() * scale).ceil() as u32;
     let height = (size.height() * scale).ceil() as u32;
     let mut buffer = tiny_skia::Pixmap::new(width, height).context("Invalid SVG image size")?;
@@ -578,14 +643,121 @@ fn video_extension(bytes: &[u8], content_type: &str) -> Option<&'static str> {
     None
 }
 
-fn html_video(html: &str) -> Option<(Vec<String>, Option<String>)> {
-    let dom = parse_fragment(
+// markdown-rs ends an unquoted HTML attribute at the first slash in its URL.
+// Recover image tags split into prose/autolinks, leaving code and escaped markup literal.
+fn normalize_readme_images(source: String) -> String {
+    if !source
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"<img"))
+    {
+        return source;
+    }
+    let Ok(Ok(root)) =
+        std::panic::catch_unwind(|| markdown::to_mdast(&source, &markdown::ParseOptions::gfm()))
+    else {
+        return source;
+    };
+    let mut pending = vec![&root];
+    let mut normalized = String::new();
+    let mut consumed = 0;
+    while let Some(node) = pending.pop() {
+        if let Some(children) = node.children() {
+            pending.extend(children.iter().rev());
+        }
+        let Node::Text(text) = node else { continue };
+        let Some(position) = &text.position else {
+            continue;
+        };
+        let raw = &source[position.start.offset..position.end.offset];
+        for (ix, _) in raw.match_indices('<') {
+            let start = position.start.offset + ix;
+            if !raw
+                .as_bytes()
+                .get(ix..ix + 4)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"<img"))
+                || source[..start]
+                    .bytes()
+                    .rev()
+                    .take_while(|c| *c == b'\\')
+                    .count()
+                    % 2
+                    == 1
+            {
+                continue;
+            }
+            if start < consumed {
+                continue;
+            }
+            let tag = &source[start..];
+            if !tag.as_bytes().get(4).is_some_and(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let mut quote = None;
+            let end = tag
+                .char_indices()
+                .skip(4)
+                .find_map(|(i, c)| {
+                    match (quote, c) {
+                        (Some(q), _) if q == c => quote = None,
+                        (None, '\'' | '"') => quote = Some(c),
+                        (None, '>') => return Some(Some(i + 1)),
+                        (None, '<') => return Some(None),
+                        _ => {}
+                    }
+                    None
+                })
+                .flatten();
+            let Some(end) = end else { continue };
+            let dom = html_fragment(&tag[..end]);
+            let mut elements = vec![dom.document.clone()];
+            while let Some(element) = elements.pop() {
+                if let NodeData::Element { name, .. } = &element.data
+                    && name.local == local_name!("img")
+                {
+                    if attribute(&element, "src").is_none() {
+                        break;
+                    }
+                    let mut html = String::from("<img");
+                    for key in ["src", "alt", "title", "width", "height", "style"] {
+                        if let Some(value) = attribute(&element, key) {
+                            let value = value
+                                .replace('&', "&amp;")
+                                .replace('"', "&quot;")
+                                .replace('<', "&lt;")
+                                .replace('>', "&gt;");
+                            html.push_str(&format!(" {key}=\"{value}\""));
+                        }
+                    }
+                    html.push('>');
+                    normalized.push_str(&source[consumed..start]);
+                    normalized.push_str(&html);
+                    consumed = start + end;
+                    break;
+                }
+                elements.extend(element.children.borrow().iter().cloned());
+            }
+        }
+    }
+    if consumed == 0 {
+        return source;
+    }
+    normalized.push_str(&source[consumed..]);
+    normalized
+}
+
+fn html_fragment(html: &str) -> RcDom {
+    parse_fragment(
         RcDom::default(),
         Default::default(),
         html5ever::QualName::new(None, ns!(html), local_name!("div")),
         vec![],
     )
-    .one(html);
+    .one(html)
+}
+
+fn html_video(html: &str) -> Option<(Vec<String>, Option<String>)> {
+    let dom = html_fragment(html);
     let mut pending = vec![dom.document.clone()];
     while let Some(node) = pending.pop() {
         let children = node.children.borrow();
@@ -695,6 +867,35 @@ mod tests {
             Some("mp4")
         );
         assert_eq!(video_extension(b"<html></html>", "text/html"), None);
+    }
+
+    #[test]
+    fn recovers_python_readme_images_inside_lists_and_preserves_code() {
+        let tag = "<img src=https://example.com/images/demo.gif width=280 height=100>";
+        let source = format!(
+            "-   Pick an interpreter\n\n     {tag}\n\nInline {tag} after.\n\n`{tag}`\n\n```html\n{tag}\n```\n\n\\{tag}"
+        );
+        let normalized = normalize_readme_images(source);
+        let ast = markdown::to_mdast(&normalized, &markdown::ParseOptions::gfm()).unwrap();
+        let mut stack = vec![&ast];
+        let mut images = Vec::new();
+        while let Some(node) = stack.pop() {
+            if let Node::Html(html) = node {
+                images.push(&html.value);
+            }
+            if let Some(children) = node.children() {
+                stack.extend(children);
+            }
+        }
+        assert_eq!(images.len(), 2, "{ast:#?}");
+        assert!(
+            images
+                .iter()
+                .all(|tag| tag.contains("width=\"280\" height=\"100\""))
+        );
+        assert!(normalized.contains(&format!("`{tag}`")));
+        assert!(normalized.contains(&format!("\n{tag}\n```")));
+        assert!(normalized.ends_with(&format!("\\{tag}")));
     }
 
     #[test]

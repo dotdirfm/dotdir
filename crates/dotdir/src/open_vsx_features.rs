@@ -1,0 +1,205 @@
+//! Static extension contributions. A supported declaration can still invoke a runtime API
+//! that its extension host does not implement.
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Support {
+    Supported,
+    Partial,
+    Unsupported,
+}
+
+pub(crate) struct Feature {
+    pub section: String,
+    pub label: String,
+    pub detail: String,
+    pub support: Support,
+}
+
+pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
+
+fn words(key: &str) -> String {
+    let mut result = String::new();
+    for c in key.chars() {
+        if result.is_empty() {
+            result.extend(c.to_uppercase());
+        } else {
+            if c.is_uppercase() {
+                result.push(' ');
+            }
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn field<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
+    let v = &item[key];
+    v.as_str()
+        .or_else(|| v["value"].as_str())
+        .filter(|s| !s.is_empty() && !(s.starts_with('%') && s.ends_with('%')))
+}
+
+fn items(value: &Value) -> &[Value] {
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(std::slice::from_ref(value))
+}
+
+fn support(key: &str, section: &str) -> Support {
+    use Support::*;
+    match key {
+        "themes" | "iconThemes" | "grammars" | "commands" | "extensionDependencies" => Supported,
+        "menus" if section == "commandPalette" => Partial,
+        "configuration" | "languages" | "keybindings" | "main" => Partial,
+        "activationEvents" => match section.split(':').next() {
+            Some("onCommand" | "onFileSystem" | "onLanguage") => Supported,
+            Some("workspaceContains") => Partial,
+            _ => Unsupported,
+        },
+        _ => Unsupported,
+    }
+}
+
+fn describe(item: &Value) -> (String, String) {
+    if let Some(value) = item.as_str() {
+        return (value.to_owned(), String::new());
+    }
+    let label = [
+        "label",
+        "title",
+        "name",
+        "id",
+        "command",
+        "scopeName",
+        "language",
+        "type",
+        "path",
+        "view",
+        "key",
+    ]
+    .into_iter()
+    .find_map(|key| field(item, key))
+    .or_else(|| item.get("aliases")?.as_array()?.first()?.as_str());
+    let detail = ["command", "id", "scopeName", "path", "description"]
+        .into_iter()
+        .filter_map(|key| field(item, key))
+        .find(|value| Some(*value) != label);
+    (
+        label.map(str::to_owned).unwrap_or_else(|| item.to_string()),
+        detail.unwrap_or_default().to_owned(),
+    )
+}
+
+pub(crate) fn features(manifest: &Value) -> Features {
+    let mut groups = Features::new();
+    let mut collect = |key: &str, value: &Value| {
+        let (group, default_section) = match key {
+            "themes" => ("Themes".into(), "Color Themes".into()),
+            "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
+            "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),
+            "configuration" => ("Settings".into(), String::new()),
+            "main" | "browser" => ("Extension Host".into(), words(key)),
+            _ => (words(key), String::new()),
+        };
+        let mut add = |section: &str, label: String, detail: String, status: Support| {
+            groups.entry(group.clone()).or_default().push(Feature {
+                section: section.into(),
+                label,
+                detail,
+                support: status,
+            });
+        };
+        for item in items(value) {
+            if key == "configuration"
+                && let Some(props) = item["properties"].as_object()
+            {
+                for (name, spec) in props {
+                    let desc = field(spec, "markdownDescription")
+                        .or_else(|| field(spec, "description"))
+                        .unwrap_or("");
+                    add(
+                        field(item, "title").unwrap_or_default(),
+                        name.clone(),
+                        desc.into(),
+                        support(key, ""),
+                    );
+                }
+            } else if let Some(map) = item.as_object().filter(|_| {
+                matches!(
+                    key,
+                    "menus" | "views" | "viewsContainers" | "configurationDefaults"
+                ) || !value.is_array() && !matches!(key, "keybindings" | "configuration")
+            }) {
+                for (section, entries) in map {
+                    for entry in items(entries) {
+                        let (label, detail) = describe(entry);
+                        add(section, label, detail, support(key, section));
+                    }
+                }
+            } else {
+                let (mut label, mut detail) = describe(item);
+                if key == "commands"
+                    && let Some(category) = field(item, "category")
+                {
+                    label = format!("{category}: {label}");
+                }
+                if key == "keybindings" {
+                    detail = ["key", "mac", "win", "linux", "when"]
+                        .into_iter()
+                        .filter_map(|k| field(item, k).map(|v| format!("{k}: {v}")))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                }
+                let status = support(key, &label);
+                add(&default_section, label, detail, status);
+            }
+        }
+    };
+    if let Some(contributions) = manifest["contributes"].as_object() {
+        for (key, value) in contributions {
+            collect(key, value);
+        }
+    }
+    for key in [
+        "activationEvents",
+        "extensionPack",
+        "extensionDependencies",
+        "main",
+        "browser",
+    ] {
+        if let Some(value) = manifest.get(key) {
+            collect(key, value);
+        }
+    }
+    // Keep headings together even when the publisher contributed multiple settings sections.
+    for rows in groups.values_mut() {
+        rows.sort_by(|a, b| a.section.cmp(&b.section));
+    }
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lists_declarations_and_marks_individual_menu_locations() {
+        let catalog = features(&serde_json::json!({"contributes":{
+            "themes":[{"label":"Ayu Light","path":"./light.json"}],"iconThemes":[{"label":"Ayu","id":"ayu"}],
+            "menus":{"commandPalette":[{"command":"a"}],"editor/context":[{"command":"b"}]},
+            "configuration":[{"properties":{"a.b":{"default":3}}}],"futurePoint":[{"name":"Example"}]
+        },"activationEvents":["onLanguage:svelte","onDebug"],"browser":"./web.js"}));
+        assert_eq!(catalog["Themes"].len(), 2);
+        assert_eq!(catalog["Themes"][0].section, "Color Themes");
+        assert_eq!(catalog["Settings"][0].label, "a.b");
+        assert_eq!(catalog["Future Point"][0].support, Support::Unsupported);
+        assert_eq!(catalog["Menus"][0].support, Support::Partial);
+        assert_eq!(catalog["Menus"][1].support, Support::Unsupported);
+        assert_eq!(
+            catalog["Activation Events"][1].support,
+            Support::Unsupported
+        );
+    }
+}

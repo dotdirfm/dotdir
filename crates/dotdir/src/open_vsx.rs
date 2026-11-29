@@ -1,10 +1,14 @@
-use crate::open_vsx_media::Readme;
+use crate::{
+    open_vsx_features::{Features, features},
+    open_vsx_media::{IconSource, Readme},
+    vscode_nls::Locale,
+};
 use anyhow::{Context, Result, ensure};
-use gpui_kit::{Image, ImageFormat, ScrollHandle};
+use gpui_kit::ScrollHandle;
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
     path::{Component, Path, PathBuf},
@@ -24,6 +28,7 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
+    Features(u64, Result<Features>),
     Installed(InstallSource, Result<Box<Installed>>),
 }
 
@@ -57,6 +62,34 @@ impl Entry {
         format!("{}.{}", self.namespace, self.name).to_ascii_lowercase()
     }
 
+    pub fn icon(&self) -> Option<IconSource> {
+        self.files
+            .icon
+            .as_ref()
+            .map(|url| IconSource::Registry(url.clone()))
+    }
+
+    pub fn features(&self, local: Option<&Path>, locale: Option<&str>) -> Result<Features> {
+        let manifest = if let Some(root) = local {
+            let mut manifest = serde_json::from_slice(&read_bytes(
+                File::open(root.join("package.json"))?,
+                4 * 1024 * 1024,
+            )?)?;
+            Locale::detect(locale)
+                .manifest(root)
+                .localize(&mut manifest);
+            manifest
+        } else {
+            json(
+                self.files
+                    .manifest
+                    .as_deref()
+                    .context("Open VSX did not provide a feature manifest for this release")?,
+            )?
+        };
+        Ok(features(&manifest))
+    }
+
     pub fn title(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.name)
     }
@@ -72,6 +105,7 @@ struct Files {
     sha256: Option<String>,
     readme: Option<String>,
     icon: Option<String>,
+    manifest: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -88,7 +122,6 @@ pub(crate) struct SearchPage {
 pub(crate) struct Detail {
     pub release: Entry,
     pub readme: Option<Arc<Readme>>,
-    pub icon: Option<Arc<Image>>,
 }
 
 pub(crate) struct Installed {
@@ -97,6 +130,7 @@ pub(crate) struct Installed {
     pub color_theme: bool,
     pub icon_theme: bool,
     pub local_vsix: bool,
+    pub icon: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -107,6 +141,11 @@ pub(crate) struct Market {
     pub installed_only: bool,
     pub selected: Option<Entry>,
     pub detail: Option<Detail>,
+    pub show_features: bool,
+    pub features: Option<Result<Features, String>>,
+    pub feature_request: Option<u64>,
+    pub feature_group: usize,
+    pub icons: HashSet<IconSource>,
     pub video: Option<crate::marketplace::MarketVideo>,
     pub search_request: Option<u64>,
     pub detail_request: Option<u64>,
@@ -168,26 +207,7 @@ pub(crate) fn details(entry: &Entry) -> Result<Detail> {
             release.repository.as_deref(),
         )))
     });
-    let icon = release
-        .files
-        .icon
-        .as_deref()
-        .and_then(|url| bytes(url, 2 * 1024 * 1024).ok())
-        .and_then(|data| {
-            let format = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-                ImageFormat::Png
-            } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-                ImageFormat::Jpeg
-            } else {
-                return None;
-            };
-            Some(Arc::new(Image::from_bytes(format, data)))
-        });
-    Ok(Detail {
-        release,
-        readme,
-        icon,
-    })
+    Ok(Detail { release, readme })
 }
 
 impl SearchPage {
@@ -324,7 +344,7 @@ pub(crate) fn read_bytes(reader: impl Read, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     asset_url(url)?;
     read_bytes(response(url)?.body_mut().as_reader(), limit)
 }
@@ -641,6 +661,7 @@ fn read_installed(root: &Path) -> Result<Installed> {
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
+        icon: manifest["icon"].as_str().map(PathBuf::from),
         local_vsix: root.file_name().is_some_and(|name| name == "extension")
             && root
                 .parent()
@@ -687,6 +708,44 @@ mod tests {
         );
         assert!(extension_id("https://example.com/extension/Tyriar/sort-lines").is_none());
         assert!(extension_id("sort lines").is_none());
+    }
+
+    #[test]
+    #[ignore = "uses the public Open VSX registry"]
+    fn registry_features_icons_and_readme() {
+        let ayu = release("teabyii", "ayu").unwrap().unwrap();
+        let catalog = ayu.features(None, None).unwrap();
+        let themes = &catalog["Themes"];
+        assert!(themes.iter().any(|row| row.label == "Ayu Light"));
+        assert!(themes.iter().any(|row| row.section == "File Icon Themes"));
+        let python = release("ms-python", "python").unwrap().unwrap();
+        let python = details(&python).unwrap();
+        let features = python.release.features(None, None).unwrap();
+        assert!(
+            features["Debuggers"]
+                .iter()
+                .all(|f| f.support == crate::open_vsx_features::Support::Unsupported)
+        );
+        let body = &python.readme.unwrap().body;
+        assert!(body.contains(r#"InterpreterSelectionZoom.gif" width="280""#));
+        let results = search("", 0).unwrap();
+        for entry in results
+            .extensions
+            .iter()
+            .filter(|e| e.icon().is_some())
+            .take(3)
+        {
+            let data = bytes(entry.files.icon.as_deref().unwrap(), 2 * 1024 * 1024).unwrap();
+            assert!(!data.is_empty());
+        }
+        assert!(
+            results
+                .extensions
+                .iter()
+                .filter(|e| e.icon().is_some())
+                .count()
+                >= 3
+        );
     }
 
     fn package_file(entries: &[(&str, &str)]) -> File {

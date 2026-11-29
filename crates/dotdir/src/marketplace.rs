@@ -3,7 +3,8 @@ use crate::{
     archive::VirtualFile,
     media_native::NativeMedia,
     open_vsx::{self, Detail, Entry, Event, InstallSource, Installed},
-    open_vsx_media::{Readme, ReadmeVideo, VIDEO_BLOCK},
+    open_vsx_features::Support,
+    open_vsx_media::{IconSource, MarketIcon, Readme, ReadmeVideo, VIDEO_BLOCK},
     ui::text,
 };
 use gpui_kit::{
@@ -32,6 +33,16 @@ enum VideoState {
     Loading,
     Playing(NativeMedia),
     Error(String),
+}
+
+fn downloads(count: u64) -> String {
+    for (unit, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
+        if count >= unit - unit / 20_000 {
+            let rounded = (count as f64 / unit as f64 * 10.).round() / 10.;
+            return format!("{rounded}{suffix}");
+        }
+    }
+    count.to_string()
 }
 
 impl DotDir {
@@ -173,8 +184,77 @@ impl DotDir {
             .collect()
     }
 
+    fn icon_source(&self, entry: &Entry) -> Option<IconSource> {
+        entry.icon().or_else(|| {
+            let installed = self.market.installed.get(&entry.id())?;
+            Some(IconSource::Installed(
+                installed.root.clone(),
+                installed.icon.clone()?,
+            ))
+        })
+    }
+
+    pub(crate) fn close_market_media(&mut self, cx: &mut Context<Self>) {
+        self.clear_market_media(cx);
+        for icon in self.market.icons.drain() {
+            cx.remove_asset::<MarketIcon>(&icon);
+        }
+    }
+
+    fn load_market_features(&mut self, cx: &mut Context<Self>) {
+        if !self.market.show_features
+            || self.market.feature_request.is_some()
+            || self.market.features.is_some()
+        {
+            return;
+        }
+        let Some(selected) = self.market.selected.as_ref() else {
+            return;
+        };
+        let root = self
+            .market
+            .installed_only
+            .then(|| {
+                self.market
+                    .installed
+                    .get(&selected.id())
+                    .map(|i| i.root.clone())
+            })
+            .flatten();
+        let entry = if root.is_some() {
+            selected
+        } else if let Some(detail) = &self.market.detail {
+            &detail.release
+        } else {
+            return;
+        };
+        let entry = entry.clone();
+        let locale = self.settings.vscode.locale.clone();
+        let id = self.id();
+        self.market.feature_request = Some(id);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Message::Market(Event::Features(
+                id,
+                entry.features(root.as_deref(), locale.as_deref()),
+            )));
+        });
+        cx.notify();
+    }
+
     fn sync_market_selection(&mut self, cx: &mut Context<Self>) {
         let entries = self.market_entries(cx);
+        let icons = entries
+            .iter()
+            .filter_map(|entry| self.icon_source(entry))
+            .collect();
+        for icon in self.market.icons.difference(&icons) {
+            cx.remove_asset::<MarketIcon>(icon);
+        }
+        for icon in icons.difference(&self.market.icons) {
+            cx.fetch_asset::<MarketIcon>(icon);
+        }
+        self.market.icons = icons;
         if let Some(current) = &self.market.selected
             && entries.iter().any(|entry| entry.id() == current.id())
         {
@@ -203,6 +283,9 @@ impl DotDir {
         }
         self.clear_market_media(cx);
         self.market.selected = Some(entry.clone());
+        self.market.features = None;
+        self.market.feature_request = None;
+        self.market.feature_group = 0;
         self.market.detail = None;
         self.market.detail_error = None;
         self.market.details_scroll.set_offset(point(px(0.), px(0.)));
@@ -217,11 +300,12 @@ impl DotDir {
             self.market.detail = Some(Detail {
                 release: entry,
                 readme: None,
-                icon: None,
             });
+            self.load_market_features(cx);
             cx.notify();
             return;
         }
+        self.load_market_features(cx);
         let request = self.id();
         self.market.detail_request = Some(request);
         let tx = self.tx.clone();
@@ -437,9 +521,16 @@ impl DotDir {
             Event::Selected(id, result) if self.market.detail_request == Some(id) => {
                 self.market.detail_request = None;
                 match result {
-                    Ok(detail) => self.market.detail = Some(*detail),
+                    Ok(detail) => {
+                        self.market.detail = Some(*detail);
+                        self.load_market_features(cx);
+                    }
                     Err(error) => self.market.detail_error = Some(format!("{error:#}")),
                 }
+            }
+            Event::Features(id, result) if self.market.feature_request == Some(id) => {
+                self.market.feature_request = None;
+                self.market.features = Some(result.map_err(|e| format!("{e:#}")));
             }
             Event::Installed(source, result) => {
                 self.market.installing = None;
@@ -679,17 +770,7 @@ impl DotDir {
                     })
                     .hover(move |s| s.bg(p.selected).text_color(p.selected_fg.unwrap_or(p.fg)))
                     .cursor_pointer()
-                    .child(
-                        self.market_icon(
-                            &entry,
-                            self.market
-                                .detail
-                                .as_ref()
-                                .filter(|detail| detail.release.id() == entry.id())
-                                .and_then(|detail| detail.icon.as_ref()),
-                            32.,
-                        ),
-                    )
+                    .child(self.market_icon(&entry, 32.))
                     .child(
                         div()
                             .flex()
@@ -844,43 +925,44 @@ impl DotDir {
             .child(self.render_market_detail(cx))
     }
 
-    fn market_icon(
-        &self,
-        entry: &Entry,
-        icon: Option<&std::sync::Arc<Image>>,
-        size: f32,
-    ) -> AnyElement {
+    fn market_icon(&self, entry: &Entry, size: f32) -> AnyElement {
         let p = self.palette;
-        if let Some(icon) = icon {
-            return img(icon.clone())
-                .size(px(size))
+        let initial = entry
+            .title()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default();
+        let fallback = move || {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
                 .flex_shrink_0()
+                .size(px(size))
                 .rounded(px(5.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element();
-        }
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .size(px(size))
-            .rounded(px(5.))
-            .bg(p.bg)
-            .border_1()
-            .border_color(p.border)
-            .text_color(p.accent)
-            .text_size(px(size * 0.49))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                entry
-                    .title()
-                    .chars()
-                    .next()
-                    .map(|initial| initial.to_uppercase().to_string())
-                    .unwrap_or_default(),
-            )
-            .into_any_element()
+                .bg(p.bg)
+                .border_1()
+                .border_color(p.border)
+                .text_color(p.accent)
+                .text_size(px(size * 0.49))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(initial.clone())
+                .into_any_element()
+        };
+        let Some(source) = self.icon_source(entry) else {
+            return fallback();
+        };
+        img(ImageSource::from(
+            move |window: &mut Window, cx: &mut App| window.use_asset::<MarketIcon>(&source, cx),
+        ))
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(5.))
+        .object_fit(ObjectFit::Contain)
+        .with_loading(fallback.clone())
+        .with_fallback(fallback)
+        .into_any_element()
     }
 
     fn render_market_detail(&self, cx: &Context<Self>) -> AnyElement {
@@ -905,7 +987,10 @@ impl DotDir {
             metadata.push_str("  ·  Pre-release");
         }
         if release.download_count > 0 {
-            metadata.push_str(&format!("  ·  {} downloads", release.download_count));
+            metadata.push_str(&format!(
+                "  ·  {} downloads",
+                downloads(release.download_count)
+            ));
         }
         if let Some(rating) = release.average_rating {
             metadata.push_str(&format!("  ·  ★ {rating:.1}"));
@@ -962,8 +1047,11 @@ impl DotDir {
                 .border_b_1()
                 .border_color(p.border)
                 .child(self.market_icon(
-                    release,
-                    detail.and_then(|detail| detail.icon.as_ref()),
+                    if self.icon_source(selected).is_some() {
+                        selected
+                    } else {
+                        release
+                    },
                     62.,
                 ))
                 .child(
@@ -1001,6 +1089,48 @@ impl DotDir {
                         ),
                 ),
         );
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .px(px(16.))
+                .border_b_1()
+                .border_color(p.border)
+                .children(
+                    [("Details", false), ("Features", true)].map(|(label, features)| {
+                        let active = self.market.show_features == features;
+                        div()
+                            .id(label)
+                            .role(Role::Tab)
+                            .aria_selected(active)
+                            .aria_label(label)
+                            .cursor_pointer()
+                            .py(px(7.))
+                            .border_b_2()
+                            .border_color(if active {
+                                p.accent
+                            } else {
+                                p.border.opacity(0.)
+                            })
+                            .text_color(if active { p.fg } else { p.muted })
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.market.show_features = features;
+                                if features {
+                                    this.market.video = None;
+                                    this.load_market_features(cx);
+                                }
+                                cx.notify();
+                            }))
+                    }),
+                ),
+        );
+        if self.market.show_features {
+            return panel
+                .child(self.render_market_features(cx))
+                .into_any_element();
+        }
         panel
             .child(
                 div()
@@ -1079,6 +1209,148 @@ impl DotDir {
             .into_any_element()
     }
 
+    fn render_market_features(&self, cx: &Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let pane = div().flex().flex_1().min_h_0().min_w_0();
+        let groups = match self.market.features.as_ref() {
+            Some(Ok(groups)) if !groups.is_empty() => groups,
+            Some(Ok(_)) => {
+                return pane
+                    .p(px(16.))
+                    .child("This extension declares no features.")
+                    .into_any_element();
+            }
+            other => {
+                let error = other
+                    .and_then(|r| r.as_ref().err())
+                    .or(self.market.detail_error.as_ref());
+                return pane
+                    .p(px(16.))
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.))
+                    .text_color(p.muted)
+                    .child(error.cloned().unwrap_or_else(|| "Loading features…".into()))
+                    .when(error.is_some(), |s| {
+                        s.child(self.button(
+                            "features-retry",
+                            "Retry",
+                            |this, _, cx| {
+                                this.market.features = None;
+                                if this.market.detail.is_none() {
+                                    if let Some(entry) = this.market.selected.clone() {
+                                        this.select_market_entry(entry, cx);
+                                    }
+                                }
+                                this.load_market_features(cx);
+                            },
+                            cx,
+                        ))
+                    })
+                    .into_any_element();
+            }
+        };
+        let index = self.market.feature_group.min(groups.len() - 1);
+        let (name, rows) = groups.iter().nth(index).unwrap();
+        let mut nav = div()
+            .id("feature-groups")
+            .overflow_y_scroll()
+            .min_h_0()
+            .w(relative(0.32))
+            .max_w(px(195.))
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(p.border)
+            .p(px(6.));
+        for (i, (name, rows)) in groups.iter().enumerate() {
+            let unsupported = rows.iter().all(|r| r.support == Support::Unsupported);
+            nav = nav.child(
+                div()
+                    .id(("feature-group", i))
+                    .role(Role::Tab)
+                    .aria_selected(i == index)
+                    .aria_label(name.clone())
+                    .cursor_pointer()
+                    .rounded(px(4.))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .text_size(px(12.))
+                    .when(i == index, |s| s.bg(p.selected))
+                    .when(unsupported, |s| s.text_color(p.error))
+                    .child(name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.market.feature_group = i;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut body = div()
+            .id(SharedString::from(format!("feature-body-{name}")))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(14.))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .mb(px(8.))
+                    .child(name.clone()),
+            );
+        let mut previous = "";
+        for row in rows {
+            if previous != row.section {
+                previous = &row.section;
+                body = body.child(
+                    div()
+                        .mt(px(8.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(row.section.clone()),
+                );
+            }
+            body = body.child(
+                div()
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(row.label.clone())
+                            .when(row.support != Support::Supported, |s| {
+                                let (label, color) = if row.support == Support::Unsupported {
+                                    ("Unsupported", p.error)
+                                } else {
+                                    ("Partial support", p.accent)
+                                };
+                                s.child(
+                                    div()
+                                        .px(px(4.))
+                                        .rounded(px(3.))
+                                        .bg(color.opacity(0.1))
+                                        .text_color(color)
+                                        .text_size(px(11.))
+                                        .child(label),
+                                )
+                            }),
+                    )
+                    .when(!row.detail.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(row.detail.clone()),
+                        )
+                    }),
+            );
+        }
+        pane.child(nav).child(body).into_any_element()
+    }
+
     fn market_install_controls(
         &self,
         release: &Entry,
@@ -1139,5 +1411,24 @@ impl DotDir {
             }
         }
         actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::downloads;
+    #[test]
+    fn rounds_downloads_and_promotes_units() {
+        for (count, expected) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1K"),
+            (1_550, "1.6K"),
+            (999_950, "1M"),
+            (65_019_735, "65M"),
+            (4_255_908, "4.3M"),
+        ] {
+            assert_eq!(downloads(count), expected);
+        }
     }
 }

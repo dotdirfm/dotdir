@@ -28,6 +28,7 @@ mod mnemonics;
 mod model;
 mod notifications;
 mod open_vsx;
+mod open_vsx_features;
 mod open_vsx_media;
 mod operations;
 mod panel_menu;
