@@ -110,6 +110,7 @@ pub fn move_tree(
         conflict_policy: ConflictPolicy::Overwrite, // conflicts already handled by move_tree
         copy_permissions: true,
         copy_xattrs: true,
+        remove_quarantine: false,
         sparse_files: false,
         use_cow: false,
         symlink_mode: SymlinkMode::AlwaysLink,
@@ -128,7 +129,7 @@ pub fn move_tree(
             .unwrap_or_default();
 
         let meta = fs::symlink_metadata(source).map_err(FsError::from_io)?;
-        let dest_path = dest_dir.join(&source_name);
+        let dest_path = dest_dir.join(source.file_name().ok_or(FsError::InvalidInput)?);
 
         // Handle conflict
         let actual_dest = copy::handle_conflict(
@@ -191,6 +192,7 @@ pub fn move_tree(
         // Cross-device fallback: copy + delete
         if meta.file_type().is_symlink() {
             copy::copy_symlink(source, &actual_dest)?;
+            let _ = crate::provenance::inherit(source, &actual_dest);
             fs::remove_file(source).map_err(FsError::from_io)?;
             files_done.set(files_done.get() + 1);
         } else if meta.is_dir() {
@@ -263,6 +265,7 @@ fn copy_dir_for_move(
     }
 
     fs::create_dir_all(dest_dir).map_err(FsError::from_io)?;
+    let _ = crate::provenance::inherit(src_dir, dest_dir);
     let _ = copy::copy_permissions(src_dir, dest_dir);
 
     let entries = fs::read_dir(src_dir).map_err(FsError::from_io)?;
@@ -271,9 +274,9 @@ fn copy_dir_for_move(
             break;
         }
         let entry = entry.map_err(FsError::from_io)?;
-        let entry_name = entry.file_name().to_string_lossy().into_owned();
         let src_path = entry.path();
-        let dest_path = dest_dir.join(&entry_name);
+        let dest_path = dest_dir.join(entry.file_name());
+        let entry_name = entry.file_name().to_string_lossy().into_owned();
 
         let meta = match fs::symlink_metadata(&src_path) {
             Ok(m) => m,
@@ -285,6 +288,7 @@ fn copy_dir_for_move(
 
         if meta.file_type().is_symlink() {
             copy::copy_symlink(&src_path, &dest_path)?;
+            let _ = crate::provenance::inherit(&src_path, &dest_path);
             files_done.set(files_done.get() + 1);
         } else if meta.is_dir() {
             let canonical = match src_path.canonicalize() {

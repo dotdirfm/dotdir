@@ -23,6 +23,15 @@ pub(crate) struct ConnectionForm {
     region: Entity<InputState>,
     aws_profile: Entity<InputState>,
     password: Entity<InputState>,
+    /// The user accepted sending credentials over an unencrypted connection.
+    allow_cleartext: bool,
+}
+
+/// FTP and WebDAV over plain `ftp://` or `http://` send passwords and files
+/// readable by anyone on the network path.
+fn unencrypted(endpoint: &str) -> bool {
+    let endpoint = endpoint.trim().to_ascii_lowercase();
+    endpoint.starts_with("ftp://") || endpoint.starts_with("http://")
 }
 
 impl ConnectionForm {
@@ -53,6 +62,7 @@ impl ConnectionForm {
             region,
             aws_profile,
             password: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            allow_cleartext: false,
         }
     }
 
@@ -192,6 +202,10 @@ impl DotDir {
                         .any(|saved| saved.protocol == profile.protocol
                             && saved.name == profile.name),
                 "A connection with that name already exists"
+            );
+            ensure!(
+                !unencrypted(&profile.endpoint) || profile.user.is_empty() || form.allow_cleartext,
+                "This connection is not encrypted. Use ftps:// or https://, or confirm that the password may be sent without encryption"
             );
             Ok(profile)
         }) {
@@ -433,11 +447,34 @@ impl DotDir {
         }
         let endpoint_label = match protocol {
             Protocol::Ftp => "Server URL (ftps:// or ftp://)",
-            Protocol::WebDav => "Server URL (https://)",
+            Protocol::WebDav => "Server URL (https:// or http://)",
             Protocol::Smb => "Server URL (smb://)",
             Protocol::S3 => "S3 endpoint (optional for AWS)",
         };
         view = view.child(field(endpoint_label, &form.endpoint));
+        if unencrypted(&form.endpoint.read(cx).value()) {
+            view = view
+                .child(
+                    text("Not encrypted: anyone on the network can read the password and files.")
+                        .text_color(p.error)
+                        .text_size(px(12.)),
+                )
+                .child(self.dialog_checkbox(
+                    "allow-cleartext",
+                    "Send the password without encryption",
+                    form.allow_cleartext,
+                    |this, checked, _, cx| {
+                        if let Some(Modal::RemoteConnections {
+                            form: Some(form), ..
+                        }) = &mut this.modal
+                        {
+                            form.allow_cleartext = checked;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                ));
+        }
         if protocol == Protocol::Smb {
             view = view.child(field("Share", &form.share));
         } else if protocol == Protocol::S3 {
@@ -523,5 +560,19 @@ impl DotDir {
                 );
         }
         view.child(buttons).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unencrypted;
+
+    #[test]
+    fn plain_ftp_and_http_are_unencrypted() {
+        assert!(unencrypted("ftp://files.example"));
+        assert!(unencrypted(" HTTP://dav.example/"));
+        assert!(!unencrypted("ftps://files.example"));
+        assert!(!unencrypted("https://dav.example"));
+        assert!(!unencrypted("smb://nas"));
     }
 }

@@ -241,6 +241,8 @@ impl Location {
         }
     }
 
+    /// The local file whose download marker applies to data read from this
+    /// location, or `None` when the data comes from a remote filesystem.
     pub fn host_path(&self) -> Option<&Path> {
         match self {
             Self::Local(path) => Some(path),
@@ -850,11 +852,10 @@ impl Archive {
         destination: &Path,
         moving: bool,
         mut policy: ConflictPolicy,
-        filesystems: &Filesystems,
-        cancel: &CancelToken,
-        emit: &dyn Fn(CopyEvent),
-        conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
+        ctx: &crate::archive_ops::TransferContext<'_>,
     ) -> Result<Vec<PathBuf>> {
+        let (filesystems, cancel, emit, conflict) =
+            (ctx.filesystems, ctx.cancel, ctx.emit, ctx.conflict);
         let mounted = self.mounted(filesystems, cancel)?;
         let entries = mounted.index()?;
         let base = destination.canonicalize()?;
@@ -985,6 +986,13 @@ impl Archive {
                     }
                     if moving {
                         file.as_file().sync_all()?;
+                    }
+                    // Extracted files inherit the archive's quarantine / Mark of the Web.
+                    if !ctx.remove_quarantine {
+                        if matches!(mode, WriteMode::Append) {
+                            let _ = dotdir_core::provenance::inherit(&target, file.path());
+                        }
+                        apply_origin(&self.source, file.path());
                     }
                     let written = if matches!(mode, WriteMode::New) {
                         file.persist_noclobber(&target)?
@@ -1127,6 +1135,17 @@ fn build_index(reader: &dyn ArchiveReader) -> Result<Index> {
         Ok(())
     })?;
     Ok(entries)
+}
+
+/// Gives a file written from `source` the same download marker as its origin:
+/// the local archive's quarantine / Mark of the Web, or a fresh marker when the
+/// data came from a remote filesystem. Failures are ignored because marking is
+/// best effort on filesystems without extended attributes or streams.
+pub(crate) fn apply_origin(source: &Location, target: &Path) {
+    let _ = match source.host_path() {
+        Some(host) => dotdir_core::provenance::inherit(host, target),
+        None => dotdir_core::provenance::mark_downloaded(target, Some(&source.display())),
+    };
 }
 
 pub(crate) fn valid_component(name: &str) -> bool {
@@ -1639,6 +1658,64 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn extraction_quarantine_option_only_affects_the_copy() {
+        use crate::operations::{Operation, OperationEvent, OperationKind};
+        use dotdir_core::copy::CopyOptions;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("download.zip");
+        fixture(&path);
+        dotdir_core::provenance::mark_downloaded(&path, None).unwrap();
+        let root = mount_zip(path.clone());
+        let Location::Archive { archive, .. } = root else {
+            panic!()
+        };
+        let marked = |file: &Path| {
+            std::process::Command::new("/usr/bin/xattr")
+                .arg("-p")
+                .arg("com.apple.quarantine")
+                .arg(file)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        for remove in [false, true] {
+            let dest = tmp.path().join(format!("copy-{remove}"));
+            fs::create_dir(&dest).unwrap();
+            let source = Location::Archive {
+                archive: archive.clone(),
+                member: PathBuf::from("docs/hello.txt"),
+            };
+            let op = Operation::transfer(
+                1,
+                OperationKind::Extract,
+                vec![source],
+                dest.clone().into(),
+                CopyOptions {
+                    remove_quarantine: remove,
+                    ..Default::default()
+                },
+                Filesystems::new(Default::default()),
+            );
+            loop {
+                if let OperationEvent::Settled(result) = op
+                    .events
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap()
+                {
+                    result.unwrap();
+                    break;
+                }
+            }
+            let copy = dest.join("hello.txt");
+            assert_eq!(fs::read(&copy).unwrap(), b"hello");
+            assert_eq!(marked(&copy), !remove);
+        }
+        assert!(marked(&path));
+    }
+
     #[test]
     fn zip_extraction_streams_selected_trees_and_respects_conflicts() {
         let temp = tempfile::tempdir().unwrap();
@@ -1656,10 +1733,13 @@ mod tests {
                     &dest,
                     false,
                     policy,
-                    &Filesystems::new(Default::default()),
-                    &CancelToken::new(),
-                    &|_| {},
-                    conflict,
+                    &crate::archive_ops::TransferContext {
+                        filesystems: &Filesystems::new(Default::default()),
+                        cancel: &CancelToken::new(),
+                        emit: &|_| {},
+                        conflict,
+                        remove_quarantine: false,
+                    },
                 )
                 .unwrap();
         };
@@ -1700,10 +1780,13 @@ mod tests {
                     &dest,
                     false,
                     ConflictPolicy::Overwrite,
-                    &Filesystems::new(Default::default()),
-                    &CancelToken::new(),
-                    &|_| {},
-                    &|_, _| unreachable!()
+                    &crate::archive_ops::TransferContext {
+                        filesystems: &Filesystems::new(Default::default()),
+                        cancel: &CancelToken::new(),
+                        emit: &|_| {},
+                        conflict: &|_, _| unreachable!(),
+                        remove_quarantine: false
+                    },
                 )
                 .is_err()
         );
@@ -1806,10 +1889,13 @@ mod mixed_format_tests {
                 temp.path(),
                 false,
                 ConflictPolicy::Ask,
-                &filesystems,
-                &CancelToken::new(),
-                &|_| {},
-                &|_, _| unreachable!(),
+                &crate::archive_ops::TransferContext {
+                    filesystems: &filesystems,
+                    cancel: &CancelToken::new(),
+                    emit: &|_| {},
+                    conflict: &|_, _| unreachable!(),
+                    remove_quarantine: false,
+                },
             )
             .unwrap();
         assert_eq!(

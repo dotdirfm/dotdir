@@ -99,7 +99,7 @@ impl DotDir {
                 directory.id
             )))
             .role(Role::ListBoxOption)
-            .aria_label(entry.name.clone())
+            .aria_label(crate::display_name::display_name(&entry.name).into_owned())
             .aria_description(format!(
                 "{}; {} bytes; {}; mode {:o}",
                 kind(entry),
@@ -156,7 +156,14 @@ impl DotDir {
             .when(interactive && !cursor && !marked, |s| {
                 s.hover(move |s| s.bg(p.selected))
             });
-        let name = format!("{}{}", entry.name, if entry.symlink { " ↗" } else { "" });
+        let warning = (!entry.parent)
+            .then(|| crate::display_name::name_warning(&entry.name))
+            .flatten();
+        let name = format!(
+            "{}{}",
+            crate::display_name::display_name(&entry.name),
+            if entry.symlink { " ↗" } else { "" }
+        );
         let expanded = entry.parent
             || (entry.directory
                 && presentation == Presentation::Columns
@@ -202,7 +209,12 @@ impl DotDir {
                         .text_center()
                         .text_size(px(12.))
                         .line_clamp(2)
-                        .child(name),
+                        .when(warning.is_some(), |s| s.text_color(p.error))
+                        .child(if warning.is_some() {
+                            format!("⚠ {name}")
+                        } else {
+                            name
+                        }),
                 );
         } else {
             item = item
@@ -211,12 +223,23 @@ impl DotDir {
                 .px(px(10.))
                 .gap(px(8.))
                 .child(icon)
+                .when_some(warning, |item, warning| {
+                    item.child(
+                        div()
+                            .id("name-warning")
+                            .flex_shrink_0()
+                            .text_color(p.error)
+                            .aria_label(warning)
+                            .child("⚠"),
+                    )
+                })
                 .child(
                     text(name)
                         .flex_1()
                         .min_w_0()
                         .when(entry.directory, |s| s.font_weight(FontWeight::SEMIBOLD))
-                        .when(entry.hidden && !entry.directory, |s| s.text_color(p.muted)),
+                        .when(entry.hidden && !entry.directory, |s| s.text_color(p.muted))
+                        .when(warning.is_some(), |s| s.text_color(p.error)),
                 );
             if presentation == Presentation::Details {
                 item = item
@@ -713,7 +736,20 @@ impl DotDir {
                     .border_color(p.border)
                     .text_size(px(11.))
                     .text_color(p.muted)
-                    .child(text(focused.map(|e| e.name.clone()).unwrap_or_default()).flex_1())
+                    .child(
+                        text(
+                            focused
+                                .map(|e| match crate::display_name::name_warning(&e.name) {
+                                    Some(warning) if !e.parent => format!(
+                                        "⚠ {} — {warning}",
+                                        crate::display_name::display_name(&e.name)
+                                    ),
+                                    _ => crate::display_name::display_name(&e.name).into_owned(),
+                                })
+                                .unwrap_or_default(),
+                        )
+                        .flex_1(),
+                    )
                     .child(
                         div()
                             .id(("focused-entry-size", pane))

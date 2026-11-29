@@ -79,6 +79,8 @@ pub enum Availability {
     Items,
     Copy,
     CopyPath,
+    #[cfg(target_os = "macos")]
+    RemoveQuarantine,
     RemoteConnections,
     MutateSelection,
     CreateArchive,
@@ -146,6 +148,14 @@ impl Availability {
                     && dotdir_remote::Protocol::ALL
                         .into_iter()
                         .any(dotdir_remote::Protocol::enabled)
+            }
+            #[cfg(target_os = "macos")]
+            Self::RemoveQuarantine => {
+                local
+                    && state.panels_visible
+                    && state.directory
+                    && state.selection
+                    && state.operation_idle
             }
             Self::CopyPath => {
                 state.panels_visible && (state.directory && state.selection || state.file_tab)
@@ -424,6 +434,14 @@ pub const COMMANDS: &[Command] = &[
         key: "f5",
         context: "FilePane",
         availability: Availability::Copy,
+    },
+    #[cfg(target_os = "macos")]
+    Command {
+        id: "remove-quarantine",
+        title: "Remove Quarantine",
+        key: "",
+        context: "FilePane",
+        availability: Availability::RemoveQuarantine,
     },
     Command {
         id: "copy-path",

@@ -1131,7 +1131,10 @@ impl Process {
         logs: &ExtensionLogs,
         notify: &Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Result<Self> {
+        // A file manager can be launched from any directory, including an untrusted project.
+        std::fs::create_dir_all(cache).context("Preparing the extension host directory")?;
         let mut child = host_command(node, cache, HOST)
+            .current_dir(cache)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

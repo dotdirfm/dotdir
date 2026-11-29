@@ -27,6 +27,8 @@ pub enum OperationKind {
     Move,
     Trash,
     DeletePermanently,
+    #[cfg(target_os = "macos")]
+    RemoveQuarantine,
     Extract,
     DeleteEntries,
     DeleteRemote,
@@ -44,6 +46,8 @@ impl OperationKind {
             Self::Upload => "Upload",
             Self::Move => "Move",
             Self::Trash => "Move to Trash",
+            #[cfg(target_os = "macos")]
+            Self::RemoveQuarantine => "Remove Quarantine",
             Self::DeletePermanently => "Delete Permanently",
             Self::Extract => "Extract Archive",
             Self::DeleteEntries => "Delete Archive Entries",
@@ -74,6 +78,31 @@ pub struct Operation {
     pub fraction: Option<f32>,
 }
 impl Operation {
+    #[cfg(target_os = "macos")]
+    pub fn remove_quarantine(id: u64, paths: Vec<PathBuf>) -> Self {
+        Self::spawn(
+            id,
+            OperationKind::RemoveQuarantine,
+            move |cancel, emit, _| {
+                for (index, path) in paths.iter().enumerate() {
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    dotdir_core::provenance::remove_quarantine(path)
+                        .with_context(|| format!("Removing quarantine from {}", path.display()))?;
+                    emit(CopyEvent::Progress(copy::CopyProgress {
+                        current_file: path.display().to_string(),
+                        files_total: paths.len() as u32,
+                        files_done: index as u32 + 1,
+                        bytes_copied: 0,
+                        bytes_total: 0,
+                    }));
+                }
+                Ok(())
+            },
+        )
+    }
+
     pub fn rename(id: u64, source: PathBuf, name: String) -> Self {
         Self::spawn(id, OperationKind::Rename, move |cancel, _, _| {
             if !cancel.is_cancelled() {
@@ -244,6 +273,7 @@ impl Operation {
                     moving,
                     options.conflict_policy,
                     &TransferContext {
+                        remove_quarantine: !moving && options.remove_quarantine,
                         filesystems: &filesystems,
                         cancel,
                         emit,
@@ -270,6 +300,7 @@ impl Operation {
         Self::spawn(id, kind, move |cancel, emit, conflict| {
             let filesystems = filesystems.archive_operation();
             let ctx = TransferContext {
+                remove_quarantine: !moving && options.remove_quarantine,
                 filesystems: &filesystems,
                 cancel,
                 emit,
@@ -318,6 +349,7 @@ impl Operation {
                 remote_transfer::delete(
                     sources,
                     &TransferContext {
+                        remove_quarantine: false,
                         filesystems: &filesystems,
                         cancel,
                         emit,
@@ -384,6 +416,7 @@ impl Operation {
             move |cancel, emit, conflict| {
                 let filesystems = filesystems.archive_operation();
                 let ctx = TransferContext {
+                    remove_quarantine: false,
                     filesystems: &filesystems,
                     cancel,
                     emit,

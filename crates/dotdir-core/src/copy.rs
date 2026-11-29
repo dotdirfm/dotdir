@@ -47,8 +47,10 @@ pub enum SymlinkMode {
 }
 
 impl Default for SymlinkMode {
+    /// Copying links as links never pulls in data from outside the selection,
+    /// such as a link to `~/.ssh` inside a downloaded folder.
     fn default() -> Self {
-        Self::Smart
+        Self::AlwaysLink
     }
 }
 
@@ -61,6 +63,8 @@ pub struct CopyOptions {
     pub copy_permissions: bool,
     #[serde(default)]
     pub copy_xattrs: bool,
+    #[serde(default)]
+    pub remove_quarantine: bool,
     #[serde(default)]
     pub sparse_files: bool,
     #[serde(default)]
@@ -85,6 +89,7 @@ impl Default for CopyOptions {
             conflict_policy: ConflictPolicy::default(),
             copy_permissions: true,
             copy_xattrs: false,
+            remove_quarantine: false,
             sparse_files: false,
             use_cow: false,
             symlink_mode: SymlinkMode::default(),
@@ -234,23 +239,18 @@ pub(crate) fn pre_walk(sources: &[PathBuf]) -> PreWalkResult {
 // ── Unique name generation ──────────────────────────────────────────
 
 pub fn generate_unique_name(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|s| format!(".{}", s.to_string_lossy()))
-        .unwrap_or_default();
     let parent = path.parent().unwrap_or(path);
-
-    let candidate = parent.join(format!("{stem}_copy{ext}"));
-    if candidate.symlink_metadata().is_err() {
-        return candidate;
-    }
-
-    for i in 2.. {
-        let candidate = parent.join(format!("{stem}_copy{i}{ext}"));
+    for i in 1.. {
+        let mut name = path.file_stem().unwrap_or_default().to_os_string();
+        name.push("_copy");
+        if i > 1 {
+            name.push(i.to_string());
+        }
+        if let Some(extension) = path.extension() {
+            name.push(".");
+            name.push(extension);
+        }
+        let candidate = parent.join(name);
         if candidate.symlink_metadata().is_err() {
             return candidate;
         }
@@ -305,7 +305,10 @@ fn copy_single_file_platform(
             if !options.copy_xattrs {
                 let strip = || -> io::Result<()> {
                     for key in xattr::list(dest)? {
-                        xattr::remove(dest, key)?;
+                        // Keep download markers so Gatekeeper still vets the copy.
+                        if !crate::provenance::is_provenance_xattr(&key) {
+                            xattr::remove(dest, key)?;
+                        }
                     }
                     Ok(())
                 };
@@ -617,6 +620,9 @@ pub(crate) fn copy_xattrs(src: &Path, dest: &Path) -> Result<(), FsError> {
         Err(_) => return Ok(()),
     };
     for attr in attrs {
+        if crate::provenance::is_provenance_xattr(&attr) {
+            continue;
+        }
         if let Ok(Some(value)) = xattr::get(src, &attr) {
             let _ = xattr::set(dest, &attr, &value);
         }
@@ -626,6 +632,17 @@ pub(crate) fn copy_xattrs(src: &Path, dest: &Path) -> Result<(), FsError> {
 
 #[cfg(not(unix))]
 pub(crate) fn copy_xattrs(_src: &Path, _dest: &Path) -> Result<(), FsError> {
+    Ok(())
+}
+
+fn copy_download_marker(src: &Path, dest: &Path, options: &CopyOptions) -> Result<(), FsError> {
+    if cfg!(target_os = "macos") && options.remove_quarantine {
+        #[cfg(target_os = "macos")]
+        crate::provenance::remove_quarantine(dest).map_err(FsError::from_io)?;
+    } else {
+        // Some destination filesystems do not support download metadata.
+        let _ = crate::provenance::inherit(src, dest);
+    }
     Ok(())
 }
 
@@ -645,11 +662,12 @@ pub(crate) fn copy_single_file(
         copy_single_file_chunked(src, dest, options, token, on_progress)?;
     }
 
+    if options.copy_xattrs {
+        copy_xattrs(src, dest)?;
+    }
+    copy_download_marker(src, dest, options)?;
     if options.copy_permissions {
         let _ = copy_permissions(src, dest);
-    }
-    if options.copy_xattrs {
-        let _ = copy_xattrs(src, dest);
     }
 
     Ok(())
@@ -1059,11 +1077,14 @@ impl CopyJob<'_> {
                 for child in children {
                     self.copy(child, &dest.join(&child.name))?;
                 }
-                if self.options.copy_permissions {
-                    copy_permissions(&entry.source, &dest)?;
-                }
                 if self.options.copy_xattrs {
                     copy_xattrs(&entry.source, &dest)?;
+                }
+                if current.is_none() || !self.options.remove_quarantine {
+                    copy_download_marker(&entry.source, &dest, self.options)?;
+                }
+                if self.options.copy_permissions {
+                    copy_permissions(&entry.source, &dest)?;
                 }
             }
             CopyEntryKind::Link(target) => {
@@ -1075,7 +1096,7 @@ impl CopyJob<'_> {
                     if self.options.copy_xattrs {
                         copy_xattrs(&entry.source, staged)?;
                     }
-                    Ok(())
+                    copy_download_marker(&entry.source, staged, self.options)
                 })?;
                 self.files += 1;
                 self.report(entry, 0);
@@ -1145,13 +1166,18 @@ impl CopyJob<'_> {
                                 self.token,
                                 &progress,
                             )?;
+                            if self.options.copy_xattrs {
+                                copy_xattrs(&entry.source, staged)?;
+                            }
+                            // The output includes bytes from both files.
+                            if !self.options.remove_quarantine {
+                                let _ = crate::provenance::inherit(&dest, staged);
+                            }
+                            copy_download_marker(&entry.source, staged, self.options)?;
                             if self.options.copy_permissions {
                                 copy_permissions(&entry.source, staged)?;
                             } else {
                                 copy_permissions(&dest, staged)?;
-                            }
-                            if self.options.copy_xattrs {
-                                copy_xattrs(&entry.source, staged)?;
                             }
                             Ok(())
                         })?;
@@ -1680,6 +1706,53 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read(&target).unwrap(), b"concurrent");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn copy_quarantine_is_per_destination_and_independent_of_other_attributes() {
+        let (_tmp, source, dest) = fixture();
+        let source = source.join("download");
+        fs::write(&source, "content").unwrap();
+        let key = "com.apple.quarantine";
+        let marker = b"0083;0;Test;";
+        xattr::set(&source, key, marker).unwrap();
+        xattr::set(&source, "user.dotdir_test", b"keep").unwrap();
+        for remove in [false, true] {
+            for clone in [false, true] {
+                for attrs in [false, true] {
+                    let options = CopyOptions {
+                        use_cow: clone,
+                        copy_xattrs: attrs,
+                        remove_quarantine: remove,
+                        conflict_policy: ConflictPolicy::Overwrite,
+                        ..Default::default()
+                    };
+                    copy_tree(
+                        std::slice::from_ref(&source),
+                        &dest,
+                        &options,
+                        &CancelToken::new(),
+                        &|_| {},
+                        &unexpected_conflict,
+                    )
+                    .unwrap();
+                    let output = dest.join("download");
+                    assert_eq!(
+                        xattr::get(&output, key).unwrap().as_deref(),
+                        (!remove).then_some(marker.as_slice())
+                    );
+                    assert_eq!(
+                        xattr::get(&output, "user.dotdir_test").unwrap().is_some(),
+                        attrs
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            xattr::get(&source, key).unwrap().as_deref(),
+            Some(marker.as_slice())
+        );
     }
 
     #[cfg(target_os = "macos")]

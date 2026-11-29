@@ -334,6 +334,10 @@ fn write_local(
         progress(job.size - remaining);
     }
     ensure!(!ctx.cancel.is_cancelled(), "Remote operation cancelled");
+    // Downloads get Mark of the Web / quarantine before they become visible.
+    if !ctx.remove_quarantine {
+        crate::archive::apply_origin(&job.source, output.path());
+    }
     ensure_directory(base, relative)?;
     if let Some(previous) = previous {
         ensure!(
@@ -941,6 +945,7 @@ mod download_tests {
         let file = Location::Provider(folder.child("sample.bin".into()));
         let cancel = CancelToken::new();
         let ctx = TransferContext {
+            remove_quarantine: false,
             filesystems: &filesystems,
             cancel: &cancel,
             emit: &|_| {},

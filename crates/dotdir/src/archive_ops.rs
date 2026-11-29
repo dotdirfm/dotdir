@@ -18,6 +18,7 @@ use std::{
 };
 
 pub(crate) struct TransferContext<'a> {
+    pub remove_quarantine: bool,
     pub filesystems: &'a Filesystems,
     pub cancel: &'a CancelToken,
     pub emit: &'a dyn Fn(CopyEvent),
@@ -702,16 +703,7 @@ pub(crate) fn extract(
     } else {
         None
     };
-    let extracted = archive.extract(
-        members,
-        destination,
-        moving,
-        policy,
-        ctx.filesystems,
-        ctx.cancel,
-        ctx.emit,
-        ctx.conflict,
-    )?;
+    let extracted = archive.extract(members, destination, moving, policy, ctx)?;
     if let Some(stamp) = stamp
         && !extracted.is_empty()
         && !ctx.cancel.is_cancelled()
@@ -764,6 +756,7 @@ mod tests {
 
     fn context<'a>(filesystems: &'a Filesystems, cancel: &'a CancelToken) -> TransferContext<'a> {
         TransferContext {
+            remove_quarantine: false,
             filesystems,
             cancel,
             emit: &|_| {},

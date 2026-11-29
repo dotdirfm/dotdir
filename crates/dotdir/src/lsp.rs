@@ -162,8 +162,8 @@ pub enum Notice {
 type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Project {
-    root: PathBuf,
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
     detached: Option<PathBuf>,
 }
 
@@ -392,6 +392,24 @@ impl LanguageServers {
         Buffer::open(id, file, text, language, connection)
     }
 
+    pub(crate) fn project_for(
+        &self,
+        path: &Path,
+        extension: &vscode::Extension,
+        language: &str,
+    ) -> Option<Project> {
+        let project =
+            Project::for_extension(path, extension, self.workspace_markers.files(language))?;
+        Some(
+            self.active_workspaces
+                .get(&extension.id)
+                .filter(|workspace| project.detached.is_some() && workspace.contains(path))
+                .cloned()
+                .unwrap_or(project),
+        )
+    }
+
+    #[cfg(test)]
     pub fn attach_extension(
         &mut self,
         id: u64,
@@ -401,15 +419,21 @@ impl LanguageServers {
         extension: &vscode::Extension,
         settings: &vscode::Settings,
     ) -> Option<Rc<Buffer>> {
+        let project = self.project_for(path, extension, language)?;
+        self.attach_project(project, id, path, text, language, extension, settings)
+    }
+
+    pub(crate) fn attach_project(
+        &mut self,
+        project: Project,
+        id: u64,
+        path: &Path,
+        text: Rope,
+        language: &str,
+        extension: &vscode::Extension,
+        settings: &vscode::Settings,
+    ) -> Option<Rc<Buffer>> {
         let uri = file_uri(path)?;
-        let project =
-            Project::for_extension(path, extension, self.workspace_markers.files(language))?;
-        let project = self
-            .active_workspaces
-            .get(&extension.id)
-            .filter(|workspace| project.detached.is_some() && workspace.contains(path))
-            .cloned()
-            .unwrap_or(project);
         let connection = self.extension_connection(extension, project, settings);
         Buffer::open(id, uri, text, language, connection).ok()
     }
@@ -429,23 +453,12 @@ impl LanguageServers {
     pub fn activate_extension(
         &mut self,
         extension: &vscode::Extension,
-        workspace: Option<PathBuf>,
+        root: PathBuf,
         settings: &vscode::Settings,
     ) -> Vec<u64> {
-        let project = match workspace {
-            Some(root) => Project {
-                root,
-                detached: None,
-            },
-            None => {
-                let Ok(root) = std::env::current_dir() else {
-                    return Vec::new();
-                };
-                Project {
-                    root,
-                    detached: Some(PathBuf::new()),
-                }
-            }
+        let project = Project {
+            root,
+            detached: None,
         };
         let connection = self.extension_connection(extension, project.clone(), settings);
         // A document can open before a downward glob search finds its workspace.
@@ -3290,7 +3303,7 @@ mod tests {
         assert_eq!(owner, root);
         assert!(
             servers
-                .activate_extension(extension, Some(owner), &settings)
+                .activate_extension(extension, owner, &settings)
                 .is_empty()
         );
         let deadline = Instant::now() + Duration::from_secs(30);

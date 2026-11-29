@@ -234,11 +234,17 @@ fn file_icon(kind: IconKind, palette: Palette, size: f32) -> AnyElement {
     }
 }
 pub(crate) fn text(value: impl Into<SharedString>) -> Div {
+    let value = value.into();
+    // Labels often embed file names; never let them reorder or hide text.
+    let value = match crate::display_name::sanitize_label(&value) {
+        std::borrow::Cow::Borrowed(_) => value,
+        std::borrow::Cow::Owned(escaped) => escaped.into(),
+    };
     div()
         .overflow_hidden()
         .text_ellipsis()
         .whitespace_nowrap()
-        .child(value.into())
+        .child(value)
 }
 impl DotDir {
     fn icon_theme_controls(&self, prefix: &'static str, cx: &Context<Self>) -> Div {
@@ -280,9 +286,10 @@ impl DotDir {
         )
     }
     fn file_tab_label(&self, name: &OsStr, kind: IconKind) -> (String, TabIcon) {
-        let label = name.to_string_lossy().into_owned();
+        let name = name.to_string_lossy();
+        let label = crate::display_name::display_name(&name).into_owned();
         let icon = self
-            .themed_file_icon(&label, kind, 16.)
+            .themed_file_icon(&name, kind, 16.)
             .map(TabIcon::Themed)
             .unwrap_or(TabIcon::File(kind));
         (label, icon)
@@ -1465,7 +1472,7 @@ impl DotDir {
             .child(popup)
     }
 
-    fn dialog_checkbox(
+    pub(crate) fn dialog_checkbox(
         &self,
         id: &'static str,
         label: &'static str,
@@ -1587,6 +1594,27 @@ impl DotDir {
             )
             .child(self.transfer_dropdown("transfer-policy", "Existing files", options.conflict_policy, choices,
                 |this, policy| this.copy_options.conflict_policy = policy, cx));
+        #[cfg(target_os = "macos")]
+        {
+            self.mnemonics.reserve("Remove quarantine from copies");
+            if virtual_target.is_none()
+                && matches!(
+                    kind,
+                    OperationKind::Copy | OperationKind::Extract | OperationKind::Download
+                )
+            {
+                form = form.child(self.dialog_checkbox(
+                    "copy-remove-quarantine",
+                    "Remove quarantine from copies",
+                    options.remove_quarantine,
+                    |this, checked, _, cx| {
+                        this.copy_options.remove_quarantine = checked;
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
+        }
         if !local_copy {
             return form;
         }
@@ -1604,7 +1632,7 @@ impl DotDir {
         ));
         if options.symlink_mode == SymlinkMode::Smart {
             form = form.child(
-                text("Keep links within the selection and copy the contents of external targets.")
+                text("Keep links within the selection and copy the contents of external targets. Check that no link points at private files.")
                     .text_color(p.muted)
                     .text_size(px(12.)),
             );
@@ -1859,7 +1887,7 @@ impl DotDir {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(description),
+                    .child(crate::display_name::sanitize_label(&description).into_owned()),
             );
         }
         match modal {
@@ -2149,6 +2177,18 @@ impl DotDir {
                             .child(Input::new(&self.dialog_input).aria_label(label));
                     }
                 }
+                if let PromptKind::OpenExternal { can_skip: true, .. } = kind {
+                    content = content.child(self.dialog_checkbox(
+                        "skip-run-confirmation",
+                        "Don't ask again before running programs",
+                        self.skip_run_confirmation,
+                        |this, checked, _, cx| {
+                            this.skip_run_confirmation = checked;
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
                 let confirm = match kind {
                     PromptKind::RemoveLocal {
                         permanent: true, ..
@@ -2161,6 +2201,8 @@ impl DotDir {
                         "Discard Changes"
                     }
                     PromptKind::Quit | PromptKind::QuitApplication => "Close Without Saving",
+                    PromptKind::OpenExternal { .. } => "Open Anyway",
+                    PromptKind::TrustFolder(_) => "Trust Folder",
                     PromptKind::Transfer { kind, .. } => kind.title(),
                     _ => "OK",
                 };
@@ -2231,6 +2273,28 @@ impl DotDir {
                         this.settings.show_hidden = !this.settings.show_hidden;
                         this.refresh_all();
                         this.persist(cx);
+                        cx.notify();
+                    },
+                    cx,
+                ));
+                content = content.child(self.button(
+                    "confirm-run-programs",
+                    format!(
+                        "{} Ask before running programs and scripts",
+                        if self.settings.confirm_run_programs {
+                            "☑"
+                        } else {
+                            "☐"
+                        }
+                    ),
+                    |this, _, cx| {
+                        let confirm = !this.settings.confirm_run_programs;
+                        if let Err(error) = this.update_shared_settings(
+                            |settings| settings.confirm_run_programs = confirm,
+                            cx,
+                        ) {
+                            this.error(error, cx);
+                        }
                         cx.notify();
                     },
                     cx,

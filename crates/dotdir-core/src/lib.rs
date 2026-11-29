@@ -4,6 +4,7 @@ pub mod error;
 pub mod move_op;
 pub mod ops;
 pub mod proto;
+pub mod provenance;
 mod rename;
 pub use rename::rename_no_replace;
 pub mod search;

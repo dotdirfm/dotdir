@@ -69,7 +69,8 @@ pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Res
     .into_iter()
     .filter(|e| hidden || !e.hidden)
     .map(|e: EntryInfo| {
-        let child = path.join(&e.name);
+        // Join the exact name: the lossy display name could alias another file.
+        let child = path.join(&e.file_name);
         Entry {
             directory: matches!(e.kind, EntryKind::Directory)
                 || (matches!(e.kind, EntryKind::Symlink) && child.is_dir()),
@@ -738,6 +739,12 @@ pub struct Settings {
     pub panel_split: f32,
     pub terminal_height: f32,
     pub archive_password_cache_minutes: u64,
+    /// Ask before Enter opens a program, script, installer or link file.
+    pub confirm_run_programs: bool,
+    /// Folders whose code language servers and VS Code extensions may run,
+    /// for example build scripts. Subfolders are trusted too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trusted_folders: Vec<PathBuf>,
     #[serde(
         rename = "pathAliases",
         alias = "path_aliases",
@@ -768,6 +775,8 @@ impl Default for Settings {
             panel_split: 0.5,
             terminal_height: 240.,
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
+            confirm_run_programs: true,
+            trusted_folders: Vec::new(),
             path_aliases: BTreeMap::new(),
             remote_connections: Vec::new(),
             vscode: Default::default(),
@@ -775,6 +784,19 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Whether code in `path` may run through language servers and extensions.
+    pub fn trusts(&self, path: &Path) -> bool {
+        self.trusted_path(path).is_some()
+    }
+
+    pub fn trusted_path(&self, path: &Path) -> Option<PathBuf> {
+        let target = path.canonicalize().ok()?;
+        self.trusted_folders
+            .iter()
+            .any(|root| root.is_absolute() && target.starts_with(root))
+            .then_some(target)
+    }
+
     pub fn presentation(&self, pane: usize) -> Presentation {
         self.presentations
             .map(|p| p[pane])
@@ -841,6 +863,52 @@ pub fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_folders_cover_their_subfolders_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let trusted = dir.path().join("trusted");
+        let other = dir.path().join("trusted-not");
+        std::fs::create_dir_all(trusted.join("crate")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let settings = Settings {
+            trusted_folders: vec![trusted.canonicalize().unwrap()],
+            ..Default::default()
+        };
+        assert!(settings.trusts(&trusted.join("crate")));
+        assert!(!settings.trusts(&other));
+        assert!(!settings.trusts(&trusted.join("missing")));
+        #[cfg(unix)]
+        {
+            let link = trusted.join("linked");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            assert!(!settings.trusts(&link));
+        }
+        assert!(!Settings::default().trusts(&trusted));
+        assert!(Settings::default().confirm_run_programs);
+    }
+
+    // macOS filesystems reject names that are not valid UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn invalid_utf8_names_keep_their_own_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let invalid = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"report\xff.txt"));
+        let lookalike = dir.path().join("report\u{FFFD}.txt");
+        std::fs::write(&invalid, b"invalid").unwrap();
+        std::fs::write(&lookalike, b"lookalike").unwrap();
+        let entries = read_directory(dir.path(), true, SortOrder::default()).unwrap();
+        let paths: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.parent)
+            .filter_map(|entry| entry.path.local().map(Path::to_path_buf))
+            .collect();
+        assert!(paths.contains(&invalid), "{paths:?}");
+        assert!(paths.contains(&lookalike), "{paths:?}");
+    }
 
     #[test]
     fn panel_split_tracks_the_pointer_and_preserves_minimum_widths() {

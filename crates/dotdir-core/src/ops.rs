@@ -100,7 +100,11 @@ impl EntryKind {
 
 #[derive(Debug, Clone)]
 pub struct EntryInfo {
+    /// The name for display. Bytes that are not valid Unicode are replaced,
+    /// so never build a path from it; use `file_name`.
     pub name: String,
+    /// The exact on-disk name.
+    pub file_name: std::ffi::OsString,
     pub kind: EntryKind,
     pub size: f64,
     pub mtime_ms: f64,
@@ -304,7 +308,8 @@ pub fn entries(dir_path: &str) -> Result<Vec<EntryInfo>, FsError> {
                 continue;
             }
         };
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy().into_owned();
         let ft = match entry.file_type() {
             Ok(ft) => ft,
             Err(e) => {
@@ -348,6 +353,7 @@ pub fn entries(dir_path: &str) -> Result<Vec<EntryInfo>, FsError> {
 
         result.push(EntryInfo {
             name,
+            file_name,
             kind,
             size,
             mtime_ms,

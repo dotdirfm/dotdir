@@ -569,6 +569,44 @@ impl DotDir {
                 PromptKind::CloseOtherTabs { pane, keep, ids } => {
                     self.close_tabs(pane, &ids, Some(keep), window, cx);
                 }
+                PromptKind::TrustFolder(folder) => {
+                    anyhow::ensure!(
+                        folder.canonicalize()? == folder && folder.is_dir(),
+                        "This folder changed. Open it again to review its location."
+                    );
+                    self.update_shared_settings(
+                        |settings| {
+                            if !settings.trusted_folders.contains(&folder) {
+                                settings.trusted_folders.push(folder.clone());
+                            }
+                        },
+                        cx,
+                    )?;
+                    self.declined_trust.clear();
+                    // Rescan the active folder and start language servers now allowed.
+                    self.activation_scan = None;
+                    self.check_extension_workspace(cx);
+                    let waiting: Vec<_> = self
+                        .documents
+                        .values()
+                        .filter(|doc| doc.lsp.is_none() && !doc.readonly)
+                        .map(|doc| doc.id)
+                        .collect();
+                    for id in waiting {
+                        self.enable_language_server(id, cx);
+                    }
+                }
+                PromptKind::OpenExternal { path, can_skip } => {
+                    if can_skip && self.skip_run_confirmation {
+                        self.update_shared_settings(
+                            |settings| settings.confirm_run_programs = false,
+                            cx,
+                        )?;
+                    }
+                    std::thread::spawn(move || {
+                        let _ = open::that(path);
+                    });
+                }
                 PromptKind::QuitApplication => self.request_quit_application(true, window, cx),
                 PromptKind::Quit => {
                     if let Some(op) = &self.operation {
@@ -1213,7 +1251,11 @@ impl DotDir {
         }
         self.language_servers.leave_workspace();
         let directory = directory.map(Path::to_owned);
-        if let Err(error) = self.vscode_host.set_workspace(directory.clone()) {
+        if let Err(error) = self.vscode_host.set_workspace(
+            directory
+                .as_deref()
+                .and_then(|p| self.settings.trusted_path(p)),
+        ) {
             self.report_extension_error(format!("{error:#}"));
         }
         let rules: Vec<_> = self
@@ -1300,6 +1342,17 @@ impl DotDir {
         let Some(document) = self.vscode_document() else {
             return;
         };
+        let local = document.path.local().expect("local editor");
+        if !self.settings.trusts(local) {
+            if let Ok(path) = local.canonicalize()
+                && let Some(folder) = path.parent()
+            {
+                self.trust_prompt = Some(folder.to_owned());
+            }
+            self.status = "Trust this folder to run extension commands".into();
+            cx.notify();
+            return;
+        }
         let Some((extension, command)) = self
             .vscode_commands()
             .find(|(_, command)| command.id == command_id)
@@ -1883,6 +1936,21 @@ impl DotDir {
         }
     }
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_none()
+            && let Some(folder) = self.trust_prompt.take().and_then(|p| p.canonicalize().ok())
+        {
+            let shown = crate::display_name::display_name(&folder.to_string_lossy()).into_owned();
+            self.prompt(
+                PromptKind::TrustFolder(folder),
+                "Trust This Folder?",
+                format!(
+                    "Language servers and extensions for “{shown}” can run code from it, such as build scripts and project tools.\nTrust it only if you trust its authors. Without trust, files open with editing but no language features."
+                ),
+                String::new(),
+                window,
+                cx,
+            );
+        }
         if matches!(&self.modal,Some(Modal::ExtensionPrompt(form)) if form.route.closed()) {
             self.close_modal(window, cx);
         }
@@ -2646,21 +2714,45 @@ impl DotDir {
                     {
                         continue;
                     }
+                    if self
+                        .activation_scan
+                        .as_ref()
+                        .and_then(|scan| scan.directory.as_ref())
+                        .is_some_and(|dir| !self.settings.trusts(dir))
+                    {
+                        continue;
+                    }
                     let (extension, root) = match event {
                         crate::activation::Event::Workspace(root) => {
-                            if let Err(error) = self.vscode_host.set_workspace(root) {
+                            if let Err(error) = self
+                                .vscode_host
+                                .set_workspace(root.and_then(|p| self.settings.trusted_path(&p)))
+                            {
                                 self.report_extension_error(format!("{error:#}"));
                             }
                             continue;
                         }
                         crate::activation::Event::Activate(id, root) => (id, root),
                     };
+                    // Extensions found by a folder's contents run that folder's
+                    // tools (build scripts, linters). Only do that in trusted folders.
+                    if let Some(root) = root.as_deref().filter(|root| !self.settings.trusts(root)) {
+                        self.status = format!(
+                            "Language features are off in {}: open a file for editing to choose whether to trust it",
+                            root.display()
+                        );
+                        continue;
+                    }
                     if let Some(ext) = self
                         .vscode_extensions
                         .iter()
                         .find(|e| e.id == extension && self.settings.vscode.enabled(&e.id))
                     {
                         if ext.provides_language() {
+                            let Some(root) = root.and_then(|p| self.settings.trusted_path(&p))
+                            else {
+                                continue;
+                            };
                             let detached = self.language_servers.activate_extension(
                                 ext,
                                 root,
@@ -3462,6 +3554,13 @@ pub(crate) enum PromptKind {
     },
     QuitApplication,
     Quit,
+    TrustFolder(PathBuf),
+    OpenExternal {
+        path: PathBuf,
+        /// The file is a program with an ordinary name, so the user may turn
+        /// these confirmations off.
+        can_skip: bool,
+    },
 }
 pub(crate) enum Modal {
     ExtensionPrompt(Box<prompt_ui::Form>),
@@ -3681,6 +3780,12 @@ pub(crate) struct DotDir {
     pub saving_file: Option<String>,
     pub copy_options: CopyOptions,
     pub copy_multiple: bool,
+    /// "Don't ask again" state of the run-program confirmation.
+    pub skip_run_confirmation: bool,
+    /// Folders the user chose not to trust in this session; not asked again.
+    declined_trust: std::collections::HashSet<PathBuf>,
+    /// A folder to ask about trusting once the window can show a dialog.
+    trust_prompt: Option<PathBuf>,
     pub copy_use_filter: bool,
     pub copy_filter: Entity<InputState>,
     pub transfer_dropdown_open: Option<&'static str>,
@@ -3915,6 +4020,9 @@ impl DotDir {
             saving_file: None,
             copy_options: CopyOptions::default(),
             copy_multiple: false,
+            skip_run_confirmation: false,
+            declined_trust: std::collections::HashSet::new(),
+            trust_prompt: None,
             copy_use_filter: false,
             copy_filter,
             transfer_dropdown_open: None,
@@ -4168,6 +4276,8 @@ impl DotDir {
         self.settings.icon_theme_id = shared.settings.icon_theme_id;
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
+        self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
+        self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
         self.settings.vscode = shared.settings.vscode;
@@ -4618,6 +4728,8 @@ impl DotDir {
                             | PromptKind::CloseOtherTabs { .. }
                             | PromptKind::QuitApplication
                             | PromptKind::Quit
+                            | PromptKind::OpenExternal { .. }
+                            | PromptKind::TrustFolder(_)
                     ),
                     None => return,
                     _ => false,
@@ -5153,6 +5265,7 @@ impl DotDir {
             self.transfer_prompt_id += 1;
             self.transfer_dropdown_open = None;
             self.copy_multiple = false;
+            self.copy_options.remove_quarantine = false;
             self.copy_use_filter = false;
             self.copy_options.conflict_policy = ConflictPolicy::Ask;
             self.copy_filter
@@ -5167,6 +5280,8 @@ impl DotDir {
                 | PromptKind::CloseOtherTabs { .. }
                 | PromptKind::QuitApplication
                 | PromptKind::Quit
+                | PromptKind::OpenExternal { .. }
+                | PromptKind::TrustFolder(_)
         );
         self.modal = Some(Modal::Prompt {
             kind,
@@ -5982,6 +6097,17 @@ impl DotDir {
                     }
                 }
             }
+            #[cfg(target_os = "macos")]
+            "remove-quarantine" => {
+                if let Some(directory) = self.directory(self.active) {
+                    let paths = directory
+                        .selected()
+                        .into_iter()
+                        .filter_map(|entry| entry.path.local().map(Path::to_owned))
+                        .collect();
+                    self.operation = Some(Operation::remove_quarantine(self.id(), paths));
+                }
+            }
             "copy-path" => {
                 let paths = if let Some(directory) = self.directory(self.active) {
                     directory
@@ -6648,6 +6774,40 @@ Selected entries will be permanently removed from the archive."
             }
         } else if let Some(path) = entry.path.local().filter(|_| external) {
             let path = path.to_path_buf();
+            let warning = crate::display_name::name_warning(&entry.name);
+            let risk = crate::display_name::launch_risk(&entry.name, entry.mode)
+                .filter(|_| warning.is_some() || self.settings.confirm_run_programs);
+            if warning.is_some() || risk.is_some() {
+                // Never let a disguised name or a program open on a single keypress.
+                let title = if risk.is_some() {
+                    "Run Program?"
+                } else {
+                    "Open Suspicious File?"
+                };
+                let shown = crate::display_name::display_name(&entry.name);
+                let mut description = format!("Open “{shown}” with the system?");
+                for reason in [warning.map(|w| format!("{w}.")), risk]
+                    .into_iter()
+                    .flatten()
+                {
+                    description.push('\n');
+                    description.push_str(&reason);
+                }
+                self.skip_run_confirmation = false;
+                self.prompt(
+                    PromptKind::OpenExternal {
+                        path,
+                        // Disguised names always ask; only plain programs can opt out.
+                        can_skip: warning.is_none(),
+                    },
+                    title,
+                    description,
+                    String::new(),
+                    window,
+                    cx,
+                );
+                return;
+            }
             std::thread::spawn(move || {
                 let _ = open::that(path);
             });
@@ -6932,17 +7092,44 @@ Selected entries will be permanently removed from the archive."
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
         let buffer = if let Some(local) = path.local() {
-            vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, local)
-                .and_then(|(extension, language)| {
-                    self.language_servers.attach_extension(
-                        id,
-                        local,
-                        text,
-                        language,
-                        extension,
-                        &self.settings.vscode,
-                    )
-                })
+            let found =
+                vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, local);
+            let Some((extension, language)) = found else {
+                return;
+            };
+            let Some(target) = local.canonicalize().ok() else {
+                return;
+            };
+            let Some(project) = self
+                .language_servers
+                .project_for(local, extension, language)
+            else {
+                return;
+            };
+            let untrusted = if !self.settings.trusts(&project.root) {
+                Some(project.root.as_path())
+            } else if !self.settings.trusts(&target) {
+                target.parent()
+            } else {
+                None
+            };
+            if let Some(root) = untrusted {
+                self.documents.get_mut(&id).unwrap().lsp_status =
+                    Some("Language server off: this folder is not trusted".into());
+                if self.trust_prompt.is_none() && self.declined_trust.insert(root.to_owned()) {
+                    self.trust_prompt = Some(root.to_owned());
+                }
+                return;
+            }
+            self.language_servers.attach_project(
+                project,
+                id,
+                local,
+                text,
+                language,
+                extension,
+                &self.settings.vscode,
+            )
         } else if path.archive_member().is_some() {
             self.language_servers
                 .archive_text(&path, Some(text.clone()));

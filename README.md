@@ -268,6 +268,42 @@ Change the duration under **F9 → Archive password cache**, or set
 `archive_password_cache_minutes` in `settings.json`. Set it to 0 to keep a
 password only for the operation in progress. Passwords are never stored on disk.
 
+## Opening files safely
+
+**Enter** opens a file with the system's default application. When the file is
+a program, script, installer or link file (for example `.exe`, `.bat`, `.msi`,
+`.lnk`, `.command`, `.pkg`, `.sh`, `.desktop`, or any file with an execute
+bit), DotDir asks first and shows the real file type. Tick **Don't ask again**
+in that dialog, or switch **F9 → Ask before running programs and scripts** off,
+to skip the question. The setting is `confirm_run_programs` in `settings.json`.
+
+Ordinary Unicode names, including `Солнце.txt` and names that mix writing
+systems, keep their original spelling. DotDir makes directional overrides,
+invisible formatting and control characters visible (for example, `⟨U+202E⟩`).
+It flags these names and undecodable names and asks before opening them externally.
+
+Local copies preserve macOS quarantine and Windows Mark of the Web by default.
+Extracted files inherit their archive’s download marker. Remote downloads receive
+a marker on filesystems that support it.
+
+On macOS, select a downloaded item in the file panel and use **F1 → Remove
+Quarantine**. This affects the selected entries themselves. To remove the marker
+only from newly copied files, tick **Remove quarantine from copies** in the
+Copy, Extract, or Download dialog. The option starts unchecked for each operation.
+
+Copies keep symbolic links as links by default. **Smart** and **Always copy
+target** in the copy dialog copy what links point to, which can include files
+outside the selection.
+
+Language servers and VS Code extensions that a folder's contents activate can
+run that folder's code, such as Cargo build scripts. DotDir starts them only in
+trusted folders. Opening a file for editing in an untrusted project asks once
+per session; **Trust Folder** adds it to `trusted_folders` in `settings.json`,
+and its subfolders are trusted too. Remove an entry there to revoke trust.
+
+Remote connections over plain `ftp://` or `http://` show a warning, and saving a
+password for one requires confirming that it may be sent unencrypted.
+
 ## Extensions
 
 Open **F11 → Browse Open VSX…** to browse or search the registry by name,
