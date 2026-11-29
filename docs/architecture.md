@@ -175,7 +175,20 @@ registered diagnostics, hover, completion, and definition through DotDir's
 existing LSP client. Red Hat YAML, TypeScript 7, and rust-analyzer exercise
 this path with their published JavaScript clients. Literal
 `workspaceContains` activation entries identify project markers. A file
-outside those projects opens in a session with an empty workspace.
+outside those projects opens in a session with an empty workspace when no
+contributed marker matches. For extensions without literal activation markers,
+DotDir also recognizes Git roots and falls back to the file's parent directory.
+
+Native extensions can declare root markers for any LSP language ID in
+`extension.json` using `"runtime": "declarative"`, `"api_version": 1`, and
+a `workspaceRootMarkers` array. Each rule has a `languages` array and a
+`files` array of literal file names. The closest matching ancestor wins.
+The bundled [JavaScript workspace extension](../extensions/javascript-workspace/extension.json)
+supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
+
+A window keeps each language session alive for 30 seconds after its last
+editor closes. Opening another matching file during that interval reuses the
+session and cancels shutdown.
 
 ## Filesystem extensions
 

@@ -26,7 +26,7 @@ use std::{
     process::{Child, Command, Stdio},
     rc::Rc,
     sync::{
-        Arc, RwLock, Weak,
+        Arc, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -34,6 +34,7 @@ use std::{
 };
 use url::Url;
 
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -116,24 +117,85 @@ struct Project {
     detached: Option<PathBuf>,
 }
 
+pub(crate) struct WorkspaceMarkers(HashMap<String, Vec<String>>);
+
+impl WorkspaceMarkers {
+    pub fn bundled() -> Self {
+        let mut markers = Self(HashMap::new());
+        let manifest = include_str!("../../../extensions/javascript-workspace/extension.json");
+        markers
+            .register(serde_json::from_str(manifest).expect("bundled workspace manifest"))
+            .expect("valid bundled workspace markers");
+        markers
+    }
+
+    pub fn register(&mut self, manifest: Value) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Rule {
+            languages: Vec<String>,
+            files: Vec<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Manifest {
+            api_version: u32,
+            #[serde(rename = "workspaceRootMarkers")]
+            workspace_root_markers: Vec<Rule>,
+        }
+        let manifest: Manifest = serde_json::from_value(manifest)?;
+        ensure!(
+            manifest.api_version == dotdir_extension_host::API_VERSION,
+            "Unsupported extension API version"
+        );
+        for rule in &manifest.workspace_root_markers {
+            ensure!(
+                !rule.languages.is_empty() && rule.languages.iter().all(|s| !s.is_empty()),
+                "Expected language IDs for workspace markers"
+            );
+            ensure!(
+                !rule.files.is_empty()
+                    && rule.files.iter().all(|name| {
+                        Path::new(name).file_name() == Some(name.as_ref())
+                            && !name.contains(['/', '\\', ':', '\0'])
+                    }),
+                "Workspace markers must be literal file names"
+            );
+        }
+        for rule in manifest.workspace_root_markers {
+            for language in rule.languages {
+                let files = self.0.entry(language).or_default();
+                for name in &rule.files {
+                    if !files.contains(name) {
+                        files.push(name.clone());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn files(&self, language: &str) -> &[String] {
+        self.0.get(language).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
 impl Project {
-    fn for_extension(path: &Path, extension: &vscode::Extension) -> Option<Self> {
+    fn for_extension(
+        path: &Path,
+        extension: &vscode::Extension,
+        contributed: &[String],
+    ) -> Option<Self> {
         let parent = path.parent()?;
-        let mut markers = extension.workspace_markers().peekable();
-        let workspace = if markers.peek().is_some() {
-            parent.ancestors().find(|dir| {
-                extension
-                    .workspace_markers()
-                    .any(|marker| dir.join(marker).exists())
+        let requires_marker = extension.workspace_markers().next().is_some();
+        let workspace = parent
+            .ancestors()
+            .find(|dir| {
+                contributed.iter().any(|name| dir.join(name).is_file())
+                    || extension
+                        .workspace_markers()
+                        .any(|name| dir.join(name).exists())
+                    || (!requires_marker && dir.join(".git").exists())
             })
-        } else {
-            Some(
-                parent
-                    .ancestors()
-                    .find(|dir| dir.join(".git").exists())
-                    .unwrap_or(parent),
-            )
-        };
+            .or_else(|| (!requires_marker).then_some(parent));
         Some(Self {
             root: workspace.unwrap_or(parent).into(),
             detached: workspace.is_none().then(|| path.into()),
@@ -151,8 +213,9 @@ pub(crate) struct Launch {
 pub struct LanguageServers {
     config: PathBuf,
     logs: ExtensionLogs,
-    sessions: HashMap<(String, Project), Weak<Connection>>,
-    archive_sessions: HashMap<Location, Weak<Connection>>,
+    pub(crate) workspace_markers: WorkspaceMarkers,
+    sessions: HashMap<(String, Project), Rc<Connection>>,
+    archive_sessions: HashMap<Location, Rc<Connection>>,
     archive_files: OpenFiles,
     next_session: u64,
     notify: Notify,
@@ -167,12 +230,20 @@ impl LanguageServers {
         Self {
             config,
             logs,
+            workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
             archive_sessions: HashMap::new(),
             archive_files: OpenFiles::default(),
             next_session: 0,
             notify: Arc::new(notify),
         }
+    }
+
+    pub fn expire_idle(&mut self, now: Instant) {
+        self.sessions
+            .retain(|_, connection| connection.retain_until_idle(now));
+        self.archive_sessions
+            .retain(|_, connection| connection.retain_until_idle(now));
     }
 
     pub fn forget_extension_sessions(&mut self) {
@@ -194,7 +265,7 @@ impl LanguageServers {
         };
         drop(files);
         if changed
-            && let Some(connection) = self.archive_sessions.get(&root).and_then(Weak::upgrade)
+            && let Some(connection) = self.archive_sessions.get(&root)
             && let Some(file) = connection
                 .archive
                 .as_ref()
@@ -215,18 +286,12 @@ impl LanguageServers {
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
         let root = path.archive_root().context("Expected an archive member")?;
-        self.archive_sessions
-            .retain(|_, weak| weak.strong_count() > 0);
+        self.expire_idle(Instant::now());
         self.archive_files
             .write()
             .unwrap()
             .insert(path.clone(), text.clone());
-        let connection = if let Some(active) = self
-            .archive_sessions
-            .get(&root)
-            .and_then(Weak::upgrade)
-            .filter(|connection| connection.running.load(Ordering::Relaxed))
-        {
+        let connection = if let Some(active) = self.archive_sessions.get(&root).cloned() {
             active
         } else {
             self.next_session += 1;
@@ -250,8 +315,7 @@ impl LanguageServers {
                 self.logs.clone(),
                 self.notify.clone(),
             );
-            self.archive_sessions
-                .insert(root, Arc::downgrade(&connection));
+            self.archive_sessions.insert(root, connection.clone());
             connection
         };
         let file = connection
@@ -273,14 +337,11 @@ impl LanguageServers {
         settings: &vscode::Settings,
     ) -> Option<Rc<Buffer>> {
         let uri = file_uri(path)?;
-        let project = Project::for_extension(path, extension)?;
+        let project =
+            Project::for_extension(path, extension, self.workspace_markers.files(language))?;
         let key = (extension.id.clone(), project);
-        self.sessions.retain(|_, weak| weak.strong_count() > 0);
-        let active = self
-            .sessions
-            .get(&key)
-            .and_then(Weak::upgrade)
-            .filter(|connection| connection.running.load(Ordering::Relaxed));
+        self.expire_idle(Instant::now());
+        let active = self.sessions.get(&key).cloned();
         let connection = if let Some(active) = active {
             active
         } else {
@@ -295,7 +356,7 @@ impl LanguageServers {
                 self.logs.clone(),
                 self.notify.clone(),
             );
-            self.sessions.insert(key, Arc::downgrade(&connection));
+            self.sessions.insert(key, connection.clone());
             connection
         };
         Buffer::open(id, uri, text, language, connection).ok()
@@ -313,7 +374,7 @@ pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
 pub struct Buffer {
     id: u64,
     uri: String,
-    connection: Arc<Connection>,
+    connection: Rc<Connection>,
     closed: Cell<bool>,
     pub providers: RefCell<EditorProviders>,
     text: RefCell<Rope>,
@@ -335,7 +396,7 @@ impl Buffer {
         uri: String,
         text: Rope,
         language: &str,
-        connection: Arc<Connection>,
+        connection: Rc<Connection>,
     ) -> Result<Rc<Self>> {
         connection.send(Event::Open {
             id,
@@ -343,6 +404,8 @@ impl Buffer {
             language: language.into(),
             text: text.clone(),
         })?;
+        connection.documents.set(connection.documents.get() + 1);
+        connection.idle_until.set(None);
         Ok(Rc::new(Self {
             id,
             uri,
@@ -371,6 +434,13 @@ impl Buffer {
     pub fn close(&self) {
         if !self.closed.replace(true) {
             let _ = self.connection.send(Event::Close(self.id));
+            let remaining = self.connection.documents.get() - 1;
+            self.connection.documents.set(remaining);
+            if remaining == 0 {
+                self.connection
+                    .idle_until
+                    .set(Some(Instant::now() + SESSION_IDLE_TIMEOUT));
+            }
         }
     }
 
@@ -986,6 +1056,8 @@ struct CommandState {
 }
 
 struct Connection {
+    documents: Cell<usize>,
+    idle_until: Cell<Option<Instant>>,
     id: u64,
     extension: String,
     name: String,
@@ -1004,12 +1076,14 @@ impl Connection {
         archive: Option<Arc<Workspace>>,
         logs: ExtensionLogs,
         notify: Notify,
-    ) -> Arc<Self> {
+    ) -> Rc<Self> {
         let (events, receiver) = mpsc::channel();
         let running = Arc::new(AtomicBool::new(true));
         let commands = Arc::new(RwLock::new(CommandState::default()));
         let log = logs.source(&extension, &format!("{} #{id}", launch.name));
-        let connection = Arc::new(Self {
+        let connection = Rc::new(Self {
+            documents: Cell::new(0),
+            idle_until: Cell::new(Some(Instant::now() + SESSION_IDLE_TIMEOUT)),
             id,
             extension,
             name: launch.name.clone(),
@@ -1058,6 +1132,23 @@ impl Connection {
         connection
     }
 
+    fn retain_until_idle(&self, now: Instant) -> bool {
+        if self
+            .idle_until
+            .get()
+            .is_some_and(|deadline| deadline <= now)
+        {
+            self.stop();
+        }
+        self.running.load(Ordering::Relaxed)
+    }
+
+    fn stop(&self) {
+        if self.running.swap(false, Ordering::Relaxed) {
+            let _ = self.send(Event::Stop);
+        }
+    }
+
     fn send(&self, event: Event) -> Result<()> {
         self.events
             .send(event)
@@ -1067,7 +1158,7 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        let _ = self.send(Event::Stop);
+        self.stop();
     }
 }
 
@@ -2528,14 +2619,19 @@ mod tests {
                 r#"{"compilerOptions":{"types":[],"jsx":"preserve","strict":true}}"#,
             )
             .unwrap();
-            ["first", "second", "third", "fourth"]
-                .map(|name| {
-                    let path = project.join(format!("{name}.tsx"));
-                    fs::write(&path, format!("export const {name}: number = \"wrong\";\n"))
-                        .unwrap();
-                    path
-                })
-                .to_vec()
+            [
+                ("demo", "first"),
+                ("src", "second"),
+                ("src", "third"),
+                ("demo", "fourth"),
+            ]
+            .map(|(dir, name)| {
+                fs::create_dir_all(project.join(dir)).unwrap();
+                let path = project.join(dir).join(format!("{name}.tsx"));
+                fs::write(&path, format!("export const {name}: number = \"wrong\";\n")).unwrap();
+                path
+            })
+            .to_vec()
         };
         assert!(paths.len() >= 2);
         let root = std::env::var_os("DOTDIR_TEST_TYPESCRIPT_EXTENSIONS")
@@ -2612,10 +2708,21 @@ mod tests {
         );
         diagnostics((2..=paths.len() as u64).collect());
 
+        let session = first.session();
+        drop(first);
+        servers.expire_idle(Instant::now() + SESSION_IDLE_TIMEOUT);
         drop(buffers);
+        servers.expire_idle(Instant::now() + Duration::from_secs(29));
         let reopened = open(&mut servers, paths.len() as u64 + 1, &paths[1]);
-        assert_eq!(reopened.session(), first.session());
+        assert_eq!(reopened.session(), session);
+        servers.expire_idle(Instant::now() + SESSION_IDLE_TIMEOUT);
         diagnostics(HashSet::from([paths.len() as u64 + 1]));
+
+        reopened.close();
+        servers.expire_idle(Instant::now() + SESSION_IDLE_TIMEOUT);
+        let fresh = open(&mut servers, paths.len() as u64 + 2, &paths[0]);
+        assert_ne!(fresh.session(), session);
+        diagnostics(HashSet::from([paths.len() as u64 + 2]));
     }
 
     #[test]
@@ -2740,6 +2847,87 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_last_buffer_starts_a_cancelable_shutdown_deadline() {
+        let (events, receiver) = mpsc::channel();
+        let connection = Rc::new(Connection {
+            id: 1,
+            extension: "fixture".into(),
+            name: "fixture".into(),
+            events,
+            documents: Cell::new(0),
+            idle_until: Cell::new(None),
+            running: Arc::new(AtomicBool::new(true)),
+            commands: Default::default(),
+            archive: None,
+        });
+        let open = |id| {
+            Buffer::open(
+                id,
+                format!("file:///{id}"),
+                Rope::from(""),
+                "fixture",
+                connection.clone(),
+            )
+            .unwrap()
+        };
+        let a = open(1);
+        let b = open(2);
+        a.close();
+        assert!(connection.idle_until.get().is_none());
+        b.close();
+        let deadline = connection.idle_until.get().unwrap();
+        assert!(connection.retain_until_idle(deadline - Duration::from_millis(1)));
+        let c = open(3);
+        assert!(connection.retain_until_idle(deadline));
+        // GPUI can release already-closed editor handles later.
+        drop((a, b));
+        assert!(connection.idle_until.get().is_none());
+        drop(c);
+        assert!(!connection.retain_until_idle(connection.idle_until.get().unwrap()));
+        assert!(matches!(receiver.try_iter().last(), Some(Event::Stop)));
+    }
+
+    #[test]
+    fn workspace_markers_choose_nearest_matching_directory_for_the_language() {
+        let temp = tempfile::tempdir().unwrap();
+        let package = temp.path().join("extensions/fixture");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("package.json"),
+            r#"{"publisher":"test","name":"fixture","version":"1.0.0","main":"main.js"}"#,
+        )
+        .unwrap();
+        let extensions = vscode::discover(&temp.path().join("extensions"), &Default::default());
+        let mut markers = WorkspaceMarkers::bundled();
+        markers
+            .register(json!({"api_version": 1, "workspaceRootMarkers": [
+                {"languages": ["fixture"], "files": ["project.cfg"]}
+            ]}))
+            .unwrap();
+        let project = temp.path().join("project");
+        let nested = project.join("packages/nested");
+        let file = nested.join("src/code");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::create_dir(project.join(".git")).unwrap();
+        fs::write(project.join("package.json"), "{}").unwrap();
+        fs::write(nested.join("tsconfig.json"), "{}").unwrap();
+        let root = |language| {
+            Project::for_extension(&file, &extensions[0], markers.files(language))
+                .unwrap()
+                .root
+        };
+        assert_eq!(root("typescript"), nested);
+        assert_eq!(root("svelte"), nested);
+        assert_eq!(root("fixture"), project);
+        fs::write(nested.join("project.cfg"), "").unwrap();
+        assert_eq!(root("fixture"), nested);
+        fs::remove_file(nested.join("tsconfig.json")).unwrap();
+        assert_eq!(root("typescript"), project);
+        fs::create_dir(nested.join(".git")).unwrap();
+        assert_eq!(root("typescript"), nested);
+    }
+
+    #[test]
     fn uses_manifest_workspace_markers_and_isolates_detached_files() {
         let temp = tempfile::tempdir().unwrap();
         let package = temp.path().join("extensions/fixture.language");
@@ -2760,7 +2948,7 @@ mod tests {
         fs::write(root.join("project.toml"), "").unwrap();
         assert_eq!(extension.language_for(&path), Some("fixture"));
         assert_eq!(
-            Project::for_extension(&path, extension),
+            Project::for_extension(&path, extension, &[]),
             Some(Project {
                 root,
                 detached: None
@@ -2768,7 +2956,7 @@ mod tests {
         );
         let standalone = temp.path().join("example.src");
         assert_eq!(
-            Project::for_extension(&standalone, extension),
+            Project::for_extension(&standalone, extension, &[]),
             Some(Project {
                 root: temp.path().into(),
                 detached: Some(standalone),
@@ -3210,7 +3398,7 @@ mod tests {
                 &settings,
             )
             .unwrap();
-        assert_ne!(session, reopened.session());
+        assert_eq!(session, reopened.session());
         assert!(!query(&reopened, "textDocument/hover", 1, 2).is_null());
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -3277,10 +3465,73 @@ mod tests {
             replacement = typescript
                 .attach_extension(id, &path, Rope::from(input), language, extension, &settings)
                 .unwrap();
-            assert_ne!(replacement.session(), previous_session);
+            assert_eq!(replacement.session(), previous_session);
             diagnostic(id, 1, &has_type_error);
             assert!(!query(&replacement, "textDocument/definition", 1, 2).is_null());
         }
+    }
+
+    #[test]
+    #[ignore = "requires the installed Svelte for VS Code extension and Node.js"]
+    fn installed_svelte_navigates_to_an_imported_component() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("demo")).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        let path = root.join("demo/App.svelte");
+        let component = root.join("src/Child.svelte");
+        fs::write(&component, "<button>Click</button>").unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let source =
+            "<script lang=\"ts\">\nimport Child from '../src/Child.svelte';\n</script>\n<Child />";
+        fs::write(&path, source).unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        let (events, notices) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = events.send(event);
+            },
+        );
+        let buffer = servers
+            .attach_extension(1, &path, Rope::from(source), language, extension, &settings)
+            .unwrap();
+        let child = servers
+            .attach_extension(
+                2,
+                &component,
+                Rope::from("<button>Click</button>"),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        assert_eq!(buffer.session(), child.session());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match notices
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::EditorProviders { providers, .. } if providers.references => break,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let locations = query(&buffer, "textDocument/definition", 3, 3);
+        let links: Vec<LocationLink> = serde_json::from_value(locations).unwrap();
+        assert!(
+            links
+                .iter()
+                .any(|link| uri_to_path(&link.target_uri).as_ref() == Some(&component))
+        );
     }
 
     #[test]

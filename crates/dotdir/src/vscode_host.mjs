@@ -238,6 +238,7 @@ function installPackages(packages) {
       commands: {
         ...api.commands,
         registerCommand: scoped(api.commands.registerCommand),
+        registerTextEditorCommand: scoped(api.commands.registerTextEditorCommand),
         executeCommand: scoped(api.commands.executeCommand)
       },
       l10n: {
@@ -491,6 +492,17 @@ const api = {
           languageSession?.publishCommands();
         }
       } };
+    },
+    registerTextEditorCommand(id, callback, thisArg) {
+      return api.commands.registerCommand(id, async (...args) => {
+        const editor = api.window.activeTextEditor;
+        if (!editor) return;
+        let result;
+        const applied = editor.edit(builder => { result = callback.call(thisArg, editor, builder, ...args); });
+        const [ok, value] = await Promise.all([applied, result]);
+        if (!ok) throw new Error('Editor changed before applying ' + id);
+        return value;
+      });
     },
     async getCommands(filterInternal = false) {
       return [...new Set([...contributed.keys(), ...registered.keys(), 'setContext'])]

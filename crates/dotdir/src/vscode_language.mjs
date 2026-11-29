@@ -294,6 +294,7 @@ class LanguageSession {
         return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
       }),
       createFileSystemWatcher: (...args) => session.watcher(...args),
+      findFiles: (...args) => session.findFiles(...args),
       registerTextDocumentContentProvider(scheme, provider) {
         session.contentProviders.set(scheme, provider);
         return new Disposable(() => session.contentProviders.delete(scheme));
@@ -722,6 +723,42 @@ class LanguageSession {
         }))
       }));
     this.send({ method: 'textDocument/publishDiagnostics', params: { uri, version: document.version, diagnostics } });
+  }
+
+  async findFiles(include, exclude, maxResults = Infinity, token) {
+    const files = [];
+    const defaults = this.configuration['files.exclude'] ?? {};
+    const exclusions = exclude === undefined
+      ? Object.entries({ '**/.git': true, ...defaults, ...this.configurationOverrides['files.exclude'] })
+          .filter(([, value]) => value === true).map(([pattern]) => pattern)
+      : exclude === null ? [] : [exclude];
+    for (const { uri } of this.folders) {
+      if (uri.scheme !== 'file') continue;
+      const root = uri.fsPath;
+      const pending = [root];
+      while (pending.length && files.length < maxResults && !token?.isCancellationRequested) {
+        const dir = pending.pop();
+        let entries;
+        try { entries = await fs.readdir(dir, { withFileTypes: true }); }
+        catch (error) {
+          if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) continue;
+          throw error;
+        }
+        for (const entry of entries) {
+          const path = resolve(dir, entry.name);
+          const matches = (pattern, value) => pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, value);
+          if (exclusions.some(pattern => matches(pattern, path) ||
+            (entry.isDirectory() && typeof pattern === 'string' && pattern.endsWith('/**') && matches(pattern.slice(0, -3), path)))) continue;
+          if (entry.isDirectory()) pending.push(path);
+          else if (matches(include, path) && (entry.isFile() ||
+            (entry.isSymbolicLink() && (await fs.stat(path).catch(() => undefined))?.isFile()))) {
+            files.push(Uri.file(path));
+            if (files.length >= maxResults) break;
+          }
+        }
+      }
+    }
+    return files;
   }
 
   watcher(pattern, ignoreCreate, ignoreChange, ignoreDelete) {

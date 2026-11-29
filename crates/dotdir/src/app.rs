@@ -870,6 +870,7 @@ impl DotDir {
         self.load_vscode_extensions(&directory, cx);
         crate::commands::bind_extensions(&self.vscode_extensions, cx);
         self.reset_vscode_host();
+        self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
         let mut paths = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -887,22 +888,31 @@ impl DotDir {
             if let Some(manifest) = std::fs::read(manifest_path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                .filter(|manifest| manifest["runtime"].as_str() == Some("node"))
             {
-                let result = serde_json::from_value(manifest)
-                    .map_err(Into::into)
-                    .and_then(|package| {
-                        filesystems.register(
-                            package,
-                            &path,
-                            self.settings.vscode.node.clone(),
-                            self.extension_logs.clone(),
-                        )
-                    });
-                if let Err(error) = result {
-                    self.report_extension_error(format!("{}: {error:#}", path.display()));
+                let result = match manifest["runtime"].as_str() {
+                    Some("declarative") => {
+                        Some(self.language_servers.workspace_markers.register(manifest))
+                    }
+                    Some("node") => Some(
+                        serde_json::from_value(manifest)
+                            .map_err(Into::into)
+                            .and_then(|package| {
+                                filesystems.register(
+                                    package,
+                                    &path,
+                                    self.settings.vscode.node.clone(),
+                                    self.extension_logs.clone(),
+                                )
+                            }),
+                    ),
+                    _ => None,
+                };
+                if let Some(result) = result {
+                    if let Err(error) = result {
+                        self.report_extension_error(format!("{}: {error:#}", path.display()));
+                    }
+                    continue;
                 }
-                continue;
             }
             let rx = self
                 .extension_host
@@ -1740,6 +1750,7 @@ impl DotDir {
         }
     }
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.language_servers.expire_idle(Instant::now());
         let mut changed = self.sync_workspace(cx);
         // Editor selection and native focus can change without a pane redraw.
         let editor_state = self

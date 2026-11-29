@@ -126,8 +126,14 @@ pub(crate) fn language_extension<'a>(
 ) -> Option<(&'a Extension, &'a str)> {
     extensions
         .iter()
+        .rev() // Keep discovery order for equally specific matches.
         .filter(|extension| settings.enabled(&extension.id))
-        .find_map(|extension| Some((extension, extension.language_for(path)?)))
+        .filter_map(|extension| {
+            let (score, language) = extension.language_match(path)?;
+            Some((score, extension, language))
+        })
+        .max_by_key(|(score, _, _)| *score)
+        .map(|(_, extension, language)| (extension, language))
 }
 
 #[derive(Debug, Deserialize)]
@@ -457,6 +463,10 @@ impl Extension {
     }
 
     pub fn language_for<'a>(&'a self, path: &Path) -> Option<&'a str> {
+        self.language_match(path).map(|(_, language)| language)
+    }
+
+    fn language_match(&self, path: &Path) -> Option<(u8, &str)> {
         let name = path.file_name()?.to_str()?;
         let lower = name.to_ascii_lowercase();
         if let Some(language) = self.languages.iter().find(|language| {
@@ -466,15 +476,24 @@ impl Extension {
                     .iter()
                     .any(|suffix| lower.ends_with(&suffix.to_ascii_lowercase()))
         }) {
-            return Some(&language.id);
+            return Some((3, &language.id));
         }
         let language = language_id(path);
+        if self
+            .activation_events
+            .iter()
+            .any(|e| e.strip_prefix("onLanguage:") == Some(language))
+        {
+            // Some clients also activate on their host language to install plugins.
+            // Prefer a dedicated client over one contributing other file types.
+            let dedicated =
+                self.languages.is_empty() || self.languages.iter().any(|l| l.id == language);
+            return Some((if dedicated { 2 } else { 1 }, language));
+        }
         self.activation_events
             .iter()
-            .any(|event| {
-                event == "onLanguage" || event.strip_prefix("onLanguage:") == Some(language)
-            })
-            .then_some(language)
+            .any(|e| e == "onLanguage")
+            .then_some((0, language))
     }
 
     pub fn language_launch(&self, settings: &Settings, config: &Path) -> crate::lsp::Launch {
@@ -1177,6 +1196,38 @@ mod tests {
         );
         assert_eq!(base[0].commands[0].title, "Files: Open");
         assert!(base[0].commands[0].original_title.is_none());
+    }
+
+    #[test]
+    fn file_association_and_dedicated_language_client_win_over_incidental_activation() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, languages) in [
+            (
+                "components",
+                serde_json::json!([{"id":"component","extensions":[".component"]}]),
+            ),
+            ("typescript", serde_json::json!([])),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            let manifest = serde_json::json!({"name":name,"publisher":"test","version":"1","main":"main.js",
+                "activationEvents":["onLanguage:typescript"],"contributes":{"languages":languages}});
+            std::fs::write(path.join("package.json"), manifest.to_string()).unwrap();
+        }
+        let settings = Settings {
+            enabled: vec!["test.components".into(), "test.typescript".into()],
+            ..Default::default()
+        };
+        let packages = discover(dir.path(), &settings);
+        for (file, expected) in [
+            ("file.ts", "test.typescript"),
+            ("file.component", "test.components"),
+        ] {
+            let (extension, _) =
+                super::language_extension(&packages, &settings, std::path::Path::new(file))
+                    .unwrap();
+            assert_eq!(extension.id, expected);
+        }
     }
 
     #[test]
