@@ -867,7 +867,7 @@ impl DotDir {
             .rebuild_providers(self.extension_logs.clone());
         filesystems.set_remote_profiles(&self.settings.remote_connections, &self.settings_path);
         let directory = self.settings_path.with_file_name("extensions");
-        self.load_vscode_extensions(&directory);
+        self.load_vscode_extensions(&directory, cx);
         crate::commands::bind_extensions(&self.vscode_extensions, cx);
         self.reset_vscode_host();
         let mut paths = std::fs::read_dir(directory)
@@ -927,10 +927,24 @@ impl DotDir {
         self.extension_errors.push(error);
     }
 
-    pub(crate) fn load_vscode_extensions(&mut self, directory: &Path) {
+    pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut App) {
+        self.grammars = crate::textmate::Grammars::discover(directory, |error| {
+            self.report_extension_error(error);
+        });
+        self.refresh_grammar_highlighters(cx);
         self.vscode_extensions = vscode::discover(directory, &self.settings.vscode);
         for extension in &self.vscode_extensions {
             self.extension_logs.register(&extension.id);
+        }
+    }
+
+    fn refresh_grammar_highlighters(&self, cx: &mut App) {
+        for doc in self.documents.values() {
+            for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+                editor.update(cx, |state, cx| {
+                    self.grammars.configure(doc.path.name_path(), state, cx)
+                });
+            }
         }
     }
 
@@ -1214,12 +1228,15 @@ impl DotDir {
         );
         let document_id = document.id;
         let extension_id = extension.id.clone();
-        let mut invocation = extension.invocation(command, &self.settings.vscode, id, snapshot);
+        let mut invocation = extension.invocation(command, id, snapshot);
         invocation.args = args;
-        match self
-            .vscode_host
-            .run(&self.settings.vscode, invocation, document_id, text)
-        {
+        match self.vscode_host.run(
+            &self.settings.vscode,
+            &self.vscode_extensions,
+            invocation,
+            document_id,
+            text,
+        ) {
             Ok(()) => self.status = VSCODE_RUNNING.into(),
             Err(error) => self.report_vscode_error(&extension_id, &command_name, error, cx),
         }
@@ -2203,6 +2220,9 @@ impl DotDir {
                                         .line_number(false)
                                         .default_value(text)
                                 });
+                                input.update(cx, |state, cx| {
+                                    self.grammars.configure(path.name_path(), state, cx)
+                                });
                                 if let Some(cursor) = cursor {
                                     input.update(cx, |editor, cx| cursor.restore(editor, cx));
                                 }
@@ -2300,12 +2320,11 @@ impl DotDir {
                                     self.language_servers.archive_text(&d.path, None);
                                     d.clear_language_server(None, cx);
                                     d.path = target.clone();
-                                    let language = language_for(target.name_path());
                                     for editor in
                                         std::iter::once(&d.input).chain(d.inactive_editor())
                                     {
                                         editor.update(cx, |state, cx| {
-                                            state.set_highlighter(language, cx)
+                                            self.grammars.configure(target.name_path(), state, cx)
                                         });
                                     }
                                 }
@@ -3338,6 +3357,7 @@ pub(crate) struct DotDir {
     pub panels_visible: bool,
     pub extensions: Vec<LoadedExtension>,
     extension_host: Option<ExtensionHost>,
+    grammars: crate::textmate::Grammars,
     pub vscode_extensions: Vec<vscode::Extension>,
     palette_editor_focus: bool,
     shortcut_editor_state: (bool, bool),
@@ -3560,6 +3580,7 @@ impl DotDir {
             panels_visible: session.panels_visible,
             extensions: vec![],
             extension_host: None,
+            grammars: Default::default(),
             vscode_extensions: vec![],
             palette_editor_focus: false,
             shortcut_editor_state: (false, false),
@@ -3810,6 +3831,7 @@ impl DotDir {
             self.palette = shared.palette;
             self.color_theme_name = shared.color_theme_name;
             self.refresh_diagnostic_decorations(cx);
+            self.refresh_grammar_highlighters(cx);
             self.dismiss_hover(cx);
         }
         if cache_changed {
@@ -4536,6 +4558,9 @@ impl DotDir {
                     .soft_wrap(doc.line_wrap.unwrap_or(false))
                     .line_number(doc.line_numbers)
                     .default_value(text)
+            });
+            input.update(cx, |state, cx| {
+                self.grammars.configure(doc.path.name_path(), state, cx)
             });
             let mut diagnostics = DiagnosticDecorations::default();
             diagnostics.set(&input, doc.diagnostic_styles(cx), cx);

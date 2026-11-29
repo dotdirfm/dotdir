@@ -325,11 +325,6 @@ class LanguageSession {
       rootPath: { get: () => session.folders[0]?.uri.fsPath },
       textDocuments: { get: () => [...session.documents.values()] }
     });
-    api.extensions = {
-      get all() { return session.extension ? [session.extension] : []; },
-      getExtension: id => session.extension?.id.toLowerCase() === id.toLowerCase() ? session.extension : undefined,
-      onDidChange: emptyEvent
-    };
     api.tasks = { registerTaskProvider: () => new Disposable(() => {}) };
     Object.assign(api.env, {
       appName: 'DotDir', appHost: 'desktop', uriScheme: 'dotdir', uiKind: 1,
@@ -446,14 +441,8 @@ class LanguageSession {
     const workspace = resolve(storage, 'workspace', hash(root ?? ''));
     const configuration = resolve(storage, 'workspace', hash(root ?? process.cwd()));
     this.workspaceConfiguration = memento(configuration, 'configuration.json');
-    const pkg = request.localization?.packageJson ?? JSON.parse(readFileSync(resolve(request.root, 'package.json'), 'utf8'));
-    this.extension = {
-      id: request.extension, extensionUri: Uri.file(request.root), extensionPath: request.root,
-      packageJSON: pkg, isActive: true,
-      get exports() { return undefined; }
-    };
     return {
-      extension: this.extension, extensionUri: this.extension.extensionUri, extensionMode: 1,
+      extensionMode: 1,
       globalStorageUri: Uri.file(storage), storageUri: Uri.file(workspace),
       logUri: Uri.file(resolve(storage, 'logs')),
       globalState: memento(storage, 'state.json'), workspaceState: memento(workspace, 'state.json'),

@@ -1764,6 +1764,7 @@ dependencies = [
  "gpui-kit",
  "html5ever",
  "image",
+ "irosashi",
  "jsonc-parser",
  "libloading",
  "lsp-types",
@@ -2199,6 +2200,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ferroni"
+version = "2.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9a8c89dc9c918cd3050d9bf656ae9285be5af24f34194fbe5616154b4011934"
+dependencies = [
+ "aho-corasick",
+ "bitflags 2.13.2",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+ "smallvec",
 ]
 
 [[package]]
@@ -4339,6 +4354,20 @@ name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+
+[[package]]
+name = "irosashi"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "529e9f17ea70aabcbe8c18abb908a665c7423dd50b7e655cd18dfecd1fbc37ff"
+dependencies = [
+ "bitflags 2.13.2",
+ "ferroni",
+ "miniz_oxide 0.9.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "is-docker"

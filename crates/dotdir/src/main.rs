@@ -38,6 +38,7 @@ mod selection_inspector;
 mod syntax;
 mod terminal;
 mod text_file;
+mod textmate;
 mod theme;
 mod ui;
 mod vscode;

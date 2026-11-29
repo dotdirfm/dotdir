@@ -83,6 +83,7 @@ pub(crate) struct ImportedTheme {
     pub name: String,
     pub palette: Palette,
     editor: Arc<HighlightTheme>,
+    textmate: Arc<irosashi::Theme>,
     colors: ThemeColors,
 }
 
@@ -212,11 +213,17 @@ impl ImportedTheme {
         editor.style.editor_gutter_background = color(&theme.colors, &["editorGutter.background"]);
         editor.style.editor_invisible = color(&theme.colors, &["editorWhitespace.foreground"]);
         theme.apply_token_colors(&mut editor)?;
+        // Irosashi keeps the first equally specific rule. VS Code theme includes
+        // load base rules first and allow later rules to override them.
+        theme.tokens.reverse();
         Ok(Self {
             source,
             name,
             palette,
             editor: Arc::new(editor),
+            textmate: Arc::new(irosashi::Theme::parse(&serde_json::to_vec(&json!({
+                "tokenColors": theme.tokens
+            }))?)?),
             colors: theme.colors,
         })
     }
@@ -224,6 +231,7 @@ impl ImportedTheme {
     pub fn apply(&self, cx: &mut App) {
         let palette = self.palette;
         palette.apply(cx);
+        cx.set_global(crate::textmate::ActiveTheme(Some(self.textmate.clone())));
         Theme::update(cx, |theme| {
             theme.highlight_theme = self.editor.clone();
             let colors = &mut theme.colors;
@@ -277,7 +285,7 @@ fn color(colors: &ThemeColors, names: &[&str]) -> Option<Hsla> {
         .find_map(|name| parse_color(colors.get(*name)?.as_deref()?))
 }
 
-fn parse_color(text: &str) -> Option<Hsla> {
+pub(crate) fn parse_color(text: &str) -> Option<Hsla> {
     let hex = text.strip_prefix('#')?;
     if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -334,7 +342,7 @@ struct TextMateTheme {
     settings: Vec<TokenRule>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct TokenRule {
     #[serde(default, deserialize_with = "read_scopes")]
     scope: Vec<String>,
@@ -349,13 +357,13 @@ fn read_scopes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<
         Multiple(Vec<String>),
     }
     Ok(match Option::<Scopes>::deserialize(deserializer)? {
-        Some(Scopes::Single(scope)) => vec![scope],
+        Some(Scopes::Single(scope)) => scope.split(',').map(|s| s.trim().to_owned()).collect(),
         Some(Scopes::Multiple(scopes)) => scopes,
         None => vec![],
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TokenStyle {
     foreground: Option<String>,
@@ -486,7 +494,7 @@ impl ThemeData {
 
 // Tree-sitter captures are broader than TextMate scopes. Use representative
 // scopes for each capture and prefer a more specific matching rule.
-const CAPTURE_SCOPES: &[(&str, &[&str])] = &[
+pub(crate) const CAPTURE_SCOPES: &[(&str, &[&str])] = &[
     (
         "attribute",
         &["entity.other.attribute-name", "meta.annotation"],
@@ -620,6 +628,14 @@ mod tests {
             theme.editor.style.editor_background,
             Some(rgba(0xf0e0d0ff).into())
         );
+        let resolved = theme
+            .textmate
+            .resolve(&["text.html.basic", "string.quoted.double.html"]);
+        assert_eq!(
+            theme.textmate.color(resolved.foreground.unwrap()),
+            "#008000"
+        );
+        assert!(resolved.font_style.unwrap().is_bold());
         let syntax = &theme.editor.style.syntax;
         let string = syntax.style("string").unwrap();
         assert_eq!(string.color, Some(rgba(0x008000ff).into()));

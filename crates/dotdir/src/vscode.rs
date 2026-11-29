@@ -410,7 +410,7 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
         activation_events: manifest.activation_events,
         languages: manifest.contributes.languages,
     };
-    (!extension.commands.is_empty() || extension.provides_language()).then_some(extension)
+    Some(extension)
 }
 
 fn command_title(category: Option<&str>, title: &str) -> String {
@@ -512,24 +512,12 @@ impl Extension {
         }
     }
 
-    pub fn invocation(
-        &self,
-        command: &ExtensionCommand,
-        settings: &Settings,
-        id: u64,
-        editor: Snapshot,
-    ) -> Invocation {
-        let mut configuration = self.configuration.clone();
-        configuration.extend(settings.configuration.clone());
+    pub fn invocation(&self, command: &ExtensionCommand, id: u64, editor: Snapshot) -> Invocation {
         Invocation {
             args: None,
             id,
             extension: self.id.clone(),
-            root: self.root.clone(),
-            main: self.main.clone(),
             command: command.command.clone(),
-            localization: self.localization.clone(),
-            configuration,
             editor,
         }
     }
@@ -716,22 +704,30 @@ impl EditBatch {
 }
 
 #[derive(Serialize)]
+struct CommandPackage {
+    extension: String,
+    root: PathBuf,
+    main: PathBuf,
+    localization: ExtensionLocalization,
+}
+
+#[derive(Serialize)]
 pub(crate) struct Invocation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<Value>,
     id: u64,
     extension: String,
-    root: PathBuf,
-    main: PathBuf,
     command: String,
-    localization: ExtensionLocalization,
-    configuration: Map<String, Value>,
     editor: Snapshot,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
+    Initialize {
+        packages: Vec<CommandPackage>,
+        configuration: Map<String, Value>,
+    },
     Run(Invocation),
     Ack {
         id: u64,
@@ -833,6 +829,7 @@ impl Host {
     pub fn run(
         &mut self,
         settings: &Settings,
+        extensions: &[Extension],
         invocation: Invocation,
         document: u64,
         text: Rope,
@@ -853,6 +850,25 @@ impl Host {
                 &self.logs,
                 &self.notify,
             )?);
+            let mut configuration = Map::new();
+            let packages = extensions
+                .iter()
+                .filter(|ext| settings.enabled(&ext.id) && !ext.provides_language())
+                .map(|ext| {
+                    configuration.extend(ext.configuration.clone());
+                    CommandPackage {
+                        extension: ext.id.clone(),
+                        root: ext.root.clone(),
+                        main: ext.main.clone(),
+                        localization: ext.localization.clone(),
+                    }
+                })
+                .collect();
+            configuration.extend(settings.configuration.clone());
+            self.send(Request::Initialize {
+                packages,
+                configuration,
+            })?;
         }
         let id = invocation.id;
         let version = invocation.editor.version;
@@ -1241,6 +1257,125 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn command_extensions_activate_dependencies_and_share_exports() {
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        for (name, commands, dependencies, js) in [
+            (
+                "api",
+                vec![],
+                vec![],
+                r#"
+                const vscode = require('vscode');
+                exports.activate = context => {
+                    if (context.extension.isActive) throw Error('premature activation');
+                    return { localize: () => vscode.l10n.t('origin'), echo: x => x };
+                };
+            "#,
+            ),
+            (
+                "lazy",
+                vec!["fixture.echo"],
+                vec![],
+                r#"
+                const vscode = require('vscode');
+                exports.activate = () => vscode.commands.registerCommand('fixture.echo', x => x);
+            "#,
+            ),
+            (
+                "client",
+                vec!["fixture.run"],
+                vec!["fixture.api"],
+                r#"
+                const v = require('vscode');
+                const assert = require('node:assert/strict');
+                exports.activate = ctx => {
+                    const api = v.extensions.getExtension('Fixture.API');
+                    assert.ok(api.isActive);
+                    assert.equal(api.exports.localize(), 'api');
+                    assert.equal(v.l10n.t('origin'), 'client');
+                    assert.ok(v.extensions.all.includes(ctx.extension));
+                    assert.equal(v.extensions.getExtension('fixture.disabled'), undefined);
+                    return v.commands.registerCommand('fixture.run', async () => {
+                        const lazy = v.extensions.getExtension('fixture.lazy');
+                        assert.equal(lazy.isActive, false);
+                        assert.ok((await v.commands.getCommands()).includes('fixture.echo'));
+                        const value = {};
+                        assert.equal(await v.commands.executeCommand('fixture.echo', value), value);
+                        assert.equal(lazy.isActive, true);
+                        assert.equal(await api.activate(), api.exports);
+                        assert.equal(api.exports.echo(value),value);
+                    });
+                };
+            "#,
+            ),
+            (
+                "disabled",
+                vec![],
+                vec![],
+                "throw Error('disabled extension loaded')",
+            ),
+        ] {
+            let dir = root.path().join(name);
+            std::fs::create_dir_all(dir.join("l10n")).unwrap();
+            let commands = commands
+                .into_iter()
+                .map(|id| json!({"command":id,"title":id}))
+                .collect::<Vec<_>>();
+            std::fs::write(dir.join("package.json"), json!({
+                "publisher":"fixture", "name":name, "version":"1.0.0", "main":"main.js", "l10n":"./l10n",
+                "extensionDependencies": dependencies, "contributes":{"commands":commands}
+            }).to_string()).unwrap();
+            std::fs::write(dir.join("main.js"), js).unwrap();
+            std::fs::write(
+                dir.join("l10n/bundle.l10n.fr.json"),
+                json!({"origin":name}).to_string(),
+            )
+            .unwrap();
+        }
+        let settings = Settings {
+            locale: Some("fr".into()),
+            enabled: ["api", "client", "lazy"]
+                .map(|n| format!("fixture.{n}"))
+                .to_vec(),
+            ..Default::default()
+        };
+        let packages = discover(root.path(), &settings);
+        let client = packages.iter().find(|e| e.id == "fixture.client").unwrap();
+        let (send, recv) = mpsc::channel();
+        let mut host = Host::new(
+            root.path().join("cache"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
+        let text = Rope::from("abc");
+        let editor = Snapshot::new(&root.path().join("test.txt"), 1, &text, 0..0, false);
+        host.run(
+            &settings,
+            &packages,
+            client.invocation(&client.commands[0], 1, editor),
+            1,
+            text,
+        )
+        .unwrap();
+        match recv
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap()
+            .reply
+            .unwrap()
+        {
+            Reply::Done { error: None, .. } => {}
+            Reply::Done {
+                error: Some(error), ..
+            } => panic!("{:#}", anyhow::Error::from(error)),
+            _ => panic!("expected command result"),
+        }
+    }
+
+    #[test]
     #[ignore = "requires Node.js and the published Sort Lines VSIX unpacked in DOTDIR_SORT_LINES_EXTENSIONS"]
     fn real_sort_lines_runs_in_node_and_waits_for_the_editor() {
         let root = PathBuf::from(env::var_os("DOTDIR_SORT_LINES_EXTENSIONS").unwrap());
@@ -1263,14 +1398,18 @@ mod tests {
                 let _ = send.send(event);
             },
         );
-        let settings = Settings::default();
+        let settings = Settings {
+            enabled: vec![extension.id.clone()],
+            ..Default::default()
+        };
         let path = root.join("fixture.txt");
         let text = Rope::from("header\r\nzebra\r\nbanana\r\napple\r\nfooter");
         let selection = 8..28;
         let snapshot = Snapshot::new(&path, 1, &text, selection, false);
         host.run(
             &settings,
-            extension.invocation(command, &settings, 1, snapshot),
+            &extensions,
+            extension.invocation(command, 1, snapshot),
             42,
             text.clone(),
         )

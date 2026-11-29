@@ -367,6 +367,11 @@ extension manifest and accepts overrides in `vscode.configuration` using
 dotted keys such as `sortLines.ignoreUnselectedLastLine`. Enabled extensions
 run with the same OS permissions as DotDir.
 
+Enabled packages in the command host can discover each other with
+`vscode.extensions.getExtension`, activate declared dependencies, call
+exported APIs, and execute each other’s registered commands. Language servers
+run in separate project hosts.
+
 VS Code extension labels and runtime messages use the system locale and the
 translations bundled with each extension. Set `vscode.locale` in
 `settings.json` and restart DotDir to choose a locale such as `fr-CA`.
@@ -457,6 +462,15 @@ For VS Code colors, open **F9 → Load VS Code Color Theme…** and enter a JSON
 JSONC, or TextMate theme file, or an unpacked VS Code extension directory.
 Choose a variant when the extension includes several. DotDir restores the
 selected theme on startup and maps its syntax styles to Tree-sitter captures.
+
+For file types without a built-in highlighter, **F3 View** and **F4 Edit**
+use TextMate grammars from installed VS Code extensions. For example, installing
+the VS Code HTML language pack enables highlighting for `.html` and `.htm`.
+Use **F11 → Reload Extensions** after unpacking a grammar manually. Grammar-only
+extensions work without Node.js. VS Code themes style the grammar’s scope
+names directly, including rules for nested scopes. Installed grammars can reference
+bundled grammars by scope, so Svelte script blocks and template expressions
+can use JavaScript and TypeScript highlighting.
 
 For file icons, open **F11 → Load icon theme…** (also available in Settings)
 and enter the directory of a VS Code file-icon extension, such as Material Icon

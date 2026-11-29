@@ -1155,7 +1155,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         factory: InputHighlighterFactory,
         cx: &mut Context<Self>,
     ) {
-        self.mode.set_highlighter_factory(factory);
+        self.mode.set_highlighter_factory(Some(factory));
+        self._pending_update = true;
+        self.token_layout_cache = None;
+        cx.notify();
+    }
+
+    /// Restore the default highlighter on the next editor render.
+    pub fn clear_highlighter_factory(&mut self, cx: &mut Context<Self>) {
+        self.mode.set_highlighter_factory(None);
         self._pending_update = true;
         self.token_layout_cache = None;
         cx.notify();

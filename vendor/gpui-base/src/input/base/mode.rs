@@ -368,14 +368,14 @@ impl LayoutMode {
         }
     }
 
-    pub(super) fn set_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
+    pub(super) fn set_highlighter_factory(&mut self, factory: Option<InputHighlighterFactory>) {
         if let LayoutMode::CodeEditor {
             highlighter_factory,
             highlighter,
             ..
         } = self
         {
-            *highlighter_factory = Some(factory);
+            *highlighter_factory = factory;
             *highlighter.borrow_mut() = None;
         }
     }

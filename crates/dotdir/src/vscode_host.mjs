@@ -68,11 +68,7 @@ class Uri {
 }
 
 function localization() {
-  const extensionId = commandLog.getStore();
-  const extension = extensionId && extensionId !== current?.extensionId
-    ? extensions.get(extensionId)
-    : current?.extension;
-  return extension?.localization;
+  return extensions.get(commandLog.getStore() ?? current?.extensionId)?.request.localization;
 }
 
 function translate(messageOrOptions, ...args) {
@@ -216,6 +212,89 @@ class TextDocument {
 }
 
 const extensions = new Map();
+const registered = new Map();
+const contributed = new Map();
+let commandConfiguration = {};
+
+function installPackages(packages) {
+  for (const request of packages) {
+    const id = request.extension;
+    const manifest = request.localization.packageJson;
+    const record = { request, active: false, waiting: new Set() };
+    record.metadata = {
+      id, packageJSON: manifest, extensionPath: request.root, extensionUri: Uri.file(request.root),
+      extensionKind: 2,
+      get isActive() { return record.active; },
+      get exports() { return record.exports; },
+      activate: () => activatePackage(record, extensions.get(commandLog.getStore()))
+    };
+    extensions.set(id, record);
+    record.apiUrl = pathToFileURL(resolve(request.root, '.dotdir-vscode-api.cjs')).href;
+    record.rootUrl = pathToFileURL(request.root + sep).href;
+    const scoped = callback => (...args) => commandLog.run(id, () => callback(...args));
+    const language = request.localization;
+    apiModules.set(record.apiUrl, {
+      ...api,
+      commands: {
+        ...api.commands,
+        registerCommand: scoped(api.commands.registerCommand),
+        executeCommand: scoped(api.commands.executeCommand)
+      },
+      l10n: {
+        t: scoped(translate),
+        get bundle() { return language?.bundle?.messages; },
+        get uri() { return language?.bundle?.path && Uri.file(language.bundle.path); }
+      }
+    });
+    for (const command of manifest.contributes?.commands ?? []) {
+      if (!contributed.has(command.command)) contributed.set(command.command, record);
+    }
+    for (const event of manifest.activationEvents ?? []) {
+      if (event.startsWith('onCommand:') && !contributed.has(event.slice(10))) {
+        contributed.set(event.slice(10), record);
+      }
+    }
+  }
+}
+
+// Include activation() calls made in parallel as well as manifest dependencies.
+function waitsFor(record, target, visited = new Set()) {
+  if (record === target) return true;
+  if (visited.has(record)) return false;
+  visited.add(record);
+  return [...record.waiting].some(next => waitsFor(next, target, visited));
+}
+
+async function activatePackage(record, caller) {
+  if (record.active) return record.exports;
+  if (caller?.activating && waitsFor(record, caller)) {
+    throw new Error('Circular extension activation: ' + caller.metadata.id + ' → ' + record.metadata.id);
+  }
+  if (caller?.activating) caller.waiting.add(record);
+  try {
+    record.activating ??= Promise.resolve().then(() => commandLog.run(record.metadata.id, async () => {
+      for (const id of record.metadata.packageJSON.extensionDependencies ?? []) {
+        const dependency = extensions.get(id.toLowerCase());
+        if (!dependency) throw new Error(record.metadata.id + ' requires an enabled extension in this host: ' + id);
+        await activatePackage(dependency, record);
+      }
+      try {
+        const loaded = await loadExtension(record);
+        record.exports = loaded.exports;
+        record.deactivate = loaded.deactivate;
+        record.active = true;
+      } catch (error) {
+        for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
+        throw error;
+      }
+      return record.exports;
+    })).finally(() => { record.activating = undefined; });
+    return await record.activating;
+  } finally {
+    caller?.waiting.delete(record);
+  }
+}
+
 let current;
 let nextEdit = 0;
 
@@ -338,6 +417,13 @@ function textEditor(job, snapshot) {
 
 const api = {
   Uri,
+  ExtensionKind: { UI: 1, Workspace: 2 },
+  extensions: {
+    get all() { return [...extensions.values()].map(record => record.metadata); },
+    getExtension(id) { return extensions.get(id.toLowerCase())?.metadata; },
+    // Reloading the installed set restarts the host.
+    onDidChange() { return { dispose() {} }; }
+  },
   Position,
   Range,
   Selection, TextEdit, WorkspaceEdit,
@@ -382,7 +468,7 @@ const api = {
       return transaction;
     },
     getConfiguration(section) {
-      const values = current?.configuration ?? {};
+      const values = commandConfiguration;
       const key = (name) => section ? section + '.' + name : name;
       return {
         get(name, defaultValue) { return Object.hasOwn(values, key(name)) ? values[key(name)] : defaultValue; },
@@ -392,19 +478,23 @@ const api = {
   },
   commands: {
     registerCommand(id, callback, thisArg) {
-      const commands = current?.extension.commands;
-      if (!commands || commands.has(id) || typeof callback !== 'function') {
+      const owner = extensions.get(commandLog.getStore() ?? current?.extensionId);
+      if (!owner || registered.has(id) || typeof callback !== 'function') {
         throw new Error('Cannot register command ' + id);
       }
-      const command = callback.bind(thisArg);
-      commands.set(id, command);
+      const entry = { owner, callback: callback.bind(thisArg) };
+      registered.set(id, entry);
       languageSession?.publishCommands();
       return { dispose() {
-        if (commands.get(id) === command) {
-          commands.delete(id);
+        if (registered.get(id) === entry) {
+          registered.delete(id);
           languageSession?.publishCommands();
         }
       } };
+    },
+    async getCommands(filterInternal = false) {
+      return [...new Set([...contributed.keys(), ...registered.keys(), 'setContext'])]
+        .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
       if (id === 'setContext') {
@@ -449,9 +539,13 @@ const api = {
       if (id === 'editor.action.goToLocations' && languageSession) {
         return await languageSession.goToLocations(...args);
       }
-      const callback = current?.extension.commands.get(id);
-      if (!callback) throw new Error('Unsupported command ' + id);
-      return await callback(...args);
+      let entry = registered.get(id);
+      if (!entry && contributed.has(id)) {
+        await activatePackage(contributed.get(id), extensions.get(commandLog.getStore()));
+        entry = registered.get(id);
+      }
+      if (!entry) throw new Error('Unsupported command ' + id);
+      return commandLog.run(entry.owner.metadata.id, () => entry.callback(...args));
     }
   }
 };
@@ -477,21 +571,21 @@ if (languageSession && process.platform === 'win32') {
   syncBuiltinESMExports();
 }
 const apiKey = Symbol.for('dotdir.vscode.api');
-globalThis[apiKey] = api;
-const apiUrl = pathToFileURL(resolve('.dotdir-vscode-api.cjs')).href;
-const apiSource = Object.keys(api)
-  .map((key) => 'exports.' + key + ' = globalThis[Symbol.for("dotdir.vscode.api")].' + key + ';')
-  .join('\n');
+const apiModules = globalThis[apiKey] = new Map();
 registerHooks({
   resolve(name, context, next) {
-    return name === 'vscode'
-      ? { url: apiUrl, format: 'commonjs', shortCircuit: true }
-      : next(name, context);
+    if (name !== 'vscode') return next(name, context);
+    const owner = [...extensions.values()].find(record => context.parentURL?.startsWith(record.rootUrl))
+      ?? extensions.get(commandLog.getStore() ?? current?.extensionId);
+    if (!owner) return next(name, context);
+    return { url: owner.apiUrl, format: 'commonjs', shortCircuit: true };
   },
   load(url, context, next) {
-    return url === apiUrl
-      ? { format: 'commonjs', source: apiSource, shortCircuit: true }
-      : next(url, context);
+    const module = apiModules.get(url);
+    if (!module) return next(url, context);
+    const source = ['const api = globalThis[Symbol.for("dotdir.vscode.api")].get(' + JSON.stringify(url) + ');',
+      ...Object.keys(module).map(key => 'exports.' + key + ' = api.' + key + ';')].join('\n');
+    return { format: 'commonjs', source, shortCircuit: true };
   }
 });
 
@@ -501,7 +595,8 @@ async function disposeSubscriptions(subscriptions) {
   }
 }
 
-async function activate(job, request, context = {}) {
+async function loadExtension(record) {
+  const { request, metadata, context } = record;
   const root = realpathSync.native(request.root);
   const require = createRequire(resolve(root, 'package.json'));
   const entry = realpathSync.native(require.resolve(resolve(root, request.main)));
@@ -512,49 +607,39 @@ async function activate(job, request, context = {}) {
   const module = await import(pathToFileURL(entry).href);
   const extension = module.default?.activate ? module.default : module;
   const subscriptions = [];
-  const metadata = context.extension ?? {
-    id: request.extension,
-    extensionPath: root,
-    extensionUri: Uri.file(root),
-    packageJSON: request.localization?.packageJson ?? JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
-    isActive: true
-  };
+  let exports;
   try {
-    const exports = await extension.activate?.({
+    exports = await extension.activate?.({
       ...context,
       extension: metadata,
       subscriptions,
-      extensionPath: root,
+      extensionPath: root, extensionUri: metadata.extensionUri,
       asAbsolutePath: (path) => resolve(root, path)
     });
-    Object.defineProperty(metadata, 'exports', { value: exports });
   } catch (error) {
     await disposeSubscriptions(subscriptions);
     throw error;
   }
-  job.extension.subscriptions = subscriptions;
-  extensions.set(request.extension, job.extension);
   flushCompileCache();
-  return async () => {
+  return { exports, deactivate: async () => {
     try { await extension.deactivate?.(); } finally { await disposeSubscriptions(subscriptions); }
-  };
+  } };
 }
 
 async function run(request) {
   const job = {
     id: request.id, started: Date.now(),
     extensionId: request.extension,
-    extension: extensions.get(request.extension) ?? { commands: new Map() },
-    configuration: request.configuration,
     edits: new Map(),
     transactions: []
   };
-  job.extension.localization = request.localization;
   job.editor = textEditor(job, request.editor);
   current = job;
   let error = null;
   try {
-    if (!extensions.has(request.extension)) await activate(job, request);
+    const record = extensions.get(request.extension);
+    if (!record) throw new Error('Extension is not enabled in this host: ' + request.extension);
+    await activatePackage(record);
     await api.commands.executeCommand(request.command, ...(Object.hasOwn(request, 'args') ? [request.args] : []));
   } catch (failure) {
     error = errorDetails(failure);
@@ -566,16 +651,23 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...(current?.extension.commands.keys() ?? [])];
+  languageSession.registeredCommands = () => [...registered.keys()];
   languageSession.start(async (request, context) => {
-    current = { extensionId: request.extension, extension: { commands: new Map(), localization: request.localization } };
-    languageSession.deactivate = await activate(current, request, context);
+    installPackages([request]);
+    const record = extensions.get(request.extension);
+    record.context = context;
+    current = { extensionId: request.extension };
+    await activatePackage(record);
+    languageSession.deactivate = record.deactivate;
   });
 } else {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   input.on('line', (line) => {
     const message = JSON.parse(line);
-    if (message.type === 'ack') {
+    if (message.type === 'initialize') {
+      installPackages(message.packages);
+      commandConfiguration = message.configuration;
+    } else if (message.type === 'ack') {
       if (current?.id !== message.id) return;
       const finish = current.edits.get(message.serial);
       current.edits.delete(message.serial);
