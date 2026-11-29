@@ -505,7 +505,8 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      return [...new Set([...contributed.keys(), ...registered.keys(), 'setContext'])]
+      const builtins = languageSession ? ['setContext', 'editor.action.sourceAction'] : ['setContext'];
+      return [...new Set([...contributed.keys(), ...registered.keys(), ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
@@ -547,6 +548,9 @@ const api = {
         } finally {
           cancellation.dispose();
         }
+      }
+      if (id === 'editor.action.sourceAction' && languageSession) {
+        return await languageSession.sourceAction(...args);
       }
       if (id === 'editor.action.goToLocations' && languageSession) {
         return await languageSession.goToLocations(...args);

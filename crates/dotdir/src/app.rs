@@ -61,6 +61,8 @@ mod editor_assistance;
 mod inlay_hints;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "semantic_highlights.rs"]
+pub(crate) mod semantic_highlights;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
 
@@ -2642,6 +2644,7 @@ impl DotDir {
         {
             self.extension_log_scroll.scroll_to_bottom();
         }
+        self.update_semantic_highlights(window, cx);
         self.update_inlay_hints(window, cx);
         changed |= self.update_signature(false, window, cx);
         changed |= self.update_quick_actions(window, cx);
@@ -3378,6 +3381,7 @@ pub(crate) struct DotDir {
     pub hover: HoverHints,
     pub(crate) keystrokes: PresentationKeystrokes,
     signature: editor_assistance::SignatureState,
+    semantic_views: HashMap<EntityId, semantic_highlights::View>,
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
     navigation: navigation::NavigationHistory,
@@ -3601,6 +3605,7 @@ impl DotDir {
             hover: HoverHints::default(),
             keystrokes: PresentationKeystrokes::default(),
             signature: Default::default(),
+            semantic_views: HashMap::new(),
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
             navigation: Default::default(),

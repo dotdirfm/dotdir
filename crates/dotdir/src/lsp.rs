@@ -44,6 +44,9 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct EditorProviders {
     #[serde(default)]
     pub supported_code_action: String,
+    pub semantic_tokens: Option<SemanticMode>,
+    #[serde(default)]
+    pub semantic_generation: u64,
     pub inlay_hints: bool,
     pub inlay_generation: u64,
     pub signature_help: bool,
@@ -57,6 +60,13 @@ pub struct EditorProviders {
     pub rename: bool,
     pub formatting: bool,
     pub range_formatting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SemanticMode {
+    Range,
+    Full,
 }
 
 pub enum Notice {
@@ -2116,13 +2126,14 @@ mod tests {
             )
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(40);
-        loop {
+        let mut generation = loop {
             match rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .expect("navigation registrations")
             {
                 Notice::EditorProviders { providers, .. }
-                    if providers.inlay_hints
+                    if providers.semantic_tokens.is_some()
+                        && providers.inlay_hints
                         && providers.implementation
                         && providers.type_definition
                         && providers.signature_help
@@ -2130,12 +2141,12 @@ mod tests {
                         && providers.workspace_symbols
                         && providers.signature_triggers.iter().any(|t| t == "(") =>
                 {
-                    break;
+                    break providers.semantic_generation;
                 }
                 Notice::Failed { error, .. } => panic!("{error}"),
                 _ => {}
             }
-        }
+        };
         buffer.change(text.clone());
         for (method, cursor, targets) in [
             (
@@ -2184,6 +2195,45 @@ mod tests {
                 .unwrap()
                 .unwrap()
         };
+        // Ask for tokens from the unsaved buffer, including a call after a non-BMP character.
+        loop {
+            for notice in rx.try_iter() {
+                if let Notice::EditorProviders { providers, .. } = notice {
+                    generation = providers.semantic_generation;
+                }
+            }
+            let value = request(
+                "dotdir/semanticTokens",
+                json!({
+                    "textDocument": {"uri": buffer.uri()}, "version": buffer.revision(),
+                    "generation": generation, "range": {
+                        "start":{"line":0,"character":0}, "end":wire_position(&text, text.len())
+                    }
+                }),
+            );
+            let tokens: Option<crate::app::semantic_highlights::Tokens> =
+                serde_json::from_value(value).expect("semantic tokens with the provider's legend");
+            let highlights = tokens
+                .map(|tokens| tokens.highlights(&text))
+                .unwrap_or_default();
+            let has_function = |symbol: &str| {
+                let start = source.rfind(symbol).unwrap();
+                let end = start + symbol.find('(').unwrap();
+                highlights.iter().any(|(range, capture)| {
+                    capture.as_ref() == "function"
+                        && text.position_to_offset(&range.start) == start
+                        && text.position_to_offset(&range.end) == end
+                })
+            };
+            if has_function("combine(1, 2)") && has_function("work(packet);") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{id} failed to highlight calls: {highlights:?}"
+            );
+            std::thread::sleep(Duration::from_millis(150));
+        }
         for (needle, trigger, parameter) in
             [("combine(", "(", "left"), ("combine(1,", ",", "right")]
         {
@@ -3149,6 +3199,14 @@ mod tests {
         let request = buffer.request("dotdir/performCodeAction", json!({
             "textDocument":{"uri":buffer.uri}, "anchor":pos,"active":pos,"action":action["data"]
         })).unwrap();
+        accept_workspace_edit(buffer, notices, request)
+    }
+
+    fn accept_workspace_edit(
+        buffer: &Buffer,
+        notices: &mpsc::Receiver<Notice>,
+        request: async_channel::Receiver<Result<Value>>,
+    ) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Ok(result) = request.try_recv() {
@@ -3421,6 +3479,24 @@ mod tests {
         assert!(edited.contains("x: number;"), "{edited}");
         assert_ne!(edited, missing_member);
         assert_eq!(fs::read_to_string(&path).unwrap(), clean);
+
+        fs::write(
+            project.join("exports.ts"),
+            "export const zebra = 1, apple = 2;",
+        )
+        .unwrap();
+        let draft = "import { zebra, apple } from './exports';\nconsole.log(zebra); // unsaved\n";
+        for (command, expected_import) in [
+            ("typescript.native-preview.sortImports", "apple, zebra"),
+            ("typescript.native-preview.removeUnusedImports", "zebra"),
+        ] {
+            let request = reopened
+                .execute_command(command, &Rope::from(draft), 0, 0)
+                .unwrap();
+            let edited = accept_workspace_edit(&reopened, &notices, request);
+            assert_eq!(edited, draft.replace("zebra, apple", expected_import));
+            assert_eq!(fs::read_to_string(&path).unwrap(), clean);
+        }
 
         // An editor or an outstanding LSP request can still hold the old
         // buffer after its tab has closed.

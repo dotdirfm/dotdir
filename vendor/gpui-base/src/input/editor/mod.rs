@@ -311,6 +311,19 @@ impl EditorState {
         &mut self.extras.lsp
     }
 
+    /// Replace semantic styles supplied by a host that schedules its own viewport requests.
+    /// Ranges are sorted by start and use the editor's character columns.
+    pub fn set_semantic_highlights(
+        &mut self,
+        highlights: Vec<(lsp_types::Range, gpui::SharedString)>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.extras.lsp.semantic_tokens != highlights {
+            self.extras.lsp.semantic_tokens = highlights;
+            cx.notify();
+        }
+    }
+
     /// Syntax context at `offset`, or `Code` when the language has no provider.
     pub(crate) fn syntax_context_at(&self, offset: usize) -> super::SyntaxContext {
         self.mode.syntax_context_at(&self.text, offset)

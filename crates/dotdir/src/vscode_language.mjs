@@ -33,6 +33,48 @@ class MarkdownString {
   appendCodeblock(value, language = '') { return this.appendMarkdown('\n```' + language + '\n' + value + '\n```\n'); }
 }
 
+class SemanticTokensLegend {
+  constructor(tokenTypes, tokenModifiers = []) { Object.assign(this, { tokenTypes, tokenModifiers }); }
+}
+
+class SemanticTokens {
+  constructor(data, resultId) { Object.assign(this, { data, resultId }); }
+}
+
+class SemanticTokensBuilder {
+  constructor(legend) { this.legend = legend; this.tokens = []; }
+
+  push(line, character, length, type, modifiers = 0) {
+    if (typeof line !== 'number') {
+      const range = line;
+      type = this.legend?.tokenTypes.indexOf(character) ?? -1;
+      if (type < 0 || !range.isSingleLine) throw new Error('Invalid semantic token type or range');
+      modifiers = 0;
+      for (const name of length ?? []) {
+        const index = this.legend.tokenModifiers.indexOf(name);
+        if (index < 0 || index >= 32) throw new Error('Invalid semantic token modifier: ' + name);
+        modifiers |= 1 << index;
+      }
+      line = range.start.line;
+      character = range.start.character;
+      length = range.end.character - character;
+    }
+    this.tokens.push([line, character, length, type, modifiers]);
+  }
+
+  build(resultId) {
+    const data = new Uint32Array(this.tokens.length * 5);
+    let lastLine = 0, lastCharacter = 0, index = 0;
+    for (const [line, character, length, type, modifiers] of this.tokens.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      data.set([line - lastLine, line === lastLine ? character - lastCharacter : character, length, type, modifiers], index);
+      lastLine = line;
+      lastCharacter = character;
+      index += 5;
+    }
+    return new SemanticTokens(data, resultId);
+  }
+}
+
 class CancellationTokenSource {
   constructor() {
     this.cancelled = new EventEmitter();
@@ -172,6 +214,7 @@ class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
   inlayGeneration = 0;
+  semanticGeneration = 0;
   signatures = new WeakMap();
   documents = new Map();
   tabs = new Map();
@@ -368,6 +411,7 @@ class LanguageSession {
       },
       TreeItemCollapsibleState: enumValues(['None', 'Collapsed', 'Expanded']),
       Disposable, EventEmitter, CancellationTokenSource, MarkdownString, TabInputText,
+      SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
       CancellationError: class CancellationError extends Error {},
       Diagnostic: class Diagnostic { constructor(range, message, severity = 0) { Object.assign(this, { range, message, severity }); } },
       DiagnosticRelatedInformation: class DiagnosticRelatedInformation { constructor(location, message) { Object.assign(this, { location, message }); } },
@@ -534,16 +578,20 @@ class LanguageSession {
     const providers = this.providers.get(kind) ?? new Set();
     this.providers.set(kind, providers);
     const metadata = kind === 'SignatureHelp' && typeof args[0] === 'object' ? args[0] : undefined;
-    const item = { selector, provider, codeActionKinds: kind === 'CodeActions' ? args[0]?.providedCodeActionKinds : undefined, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
+    const semantic = kind === 'DocumentRangeSemanticTokens' || kind === 'DocumentSemanticTokens';
+    const item = { selector, provider, legend: semantic ? args[0] : undefined, codeActionKinds: kind === 'CodeActions' ? args[0]?.providedCodeActionKinds : undefined, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
     providers.add(item);
+    const refreshTokens = () => { this.semanticGeneration++; this.publishEditorProviders(); };
     const refreshHints = () => { this.inlayGeneration++; this.publishEditorProviders(); };
-    const subscription = kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
+    const subscription = semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
     if (kind === 'InlayHints') this.inlayGeneration++;
-    const affectsCommands = ['CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    if (semantic) this.semanticGeneration++;
+    const affectsCommands = semantic || ['CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
+      if (semantic) this.semanticGeneration++;
       if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
     });
@@ -555,6 +603,7 @@ class LanguageSession {
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
       this.send({ method: 'dotdir/editorProviders', params: { uri, supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
+        semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
@@ -562,6 +611,21 @@ class LanguageSession {
         implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
         formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
+  }
+
+  semanticProvider(document) {
+    let best;
+    let score = 0;
+    for (const [kind, mode] of [['DocumentRangeSemanticTokens', 'range'], ['DocumentSemanticTokens', 'full']]) {
+      for (const item of this.providers.get(kind) ?? []) {
+        const match = documentScore(item.selector, document);
+        if (match > score) {
+          best = { mode, provider: item.provider, legend: item.legend };
+          score = match;
+        }
+      }
+    }
+    return best;
   }
 
   async inlayHints(uri, range, token) {
@@ -799,37 +863,76 @@ class LanguageSession {
     };
   }
 
-  async listCodeActions(params, token) {
-    const uri = params.textDocument.uri;
-    const document = this.documents.get(uri);
-    if (!document || document.version !== params.version) return [];
-    const range = makeRange(params.range);
+  async collectCodeActions(document, range, token, only) {
+    const uri = document.uri.toString();
+    const version = document.version;
     const diagnostics = [...this.diagnosticCollections]
       .flatMap(items => items.get(uri) ?? [])
       .filter(item => !item.range.end.isBefore(range.start) && !item.range.start.isAfter(range.end));
     const baseline = workspaceBaseline(this.documents);
-    const actions = new Map();
     const result = [];
-    for (const { selector, provider } of this.providers.get('CodeActions') ?? []) {
+    for (const { selector, provider, codeActionKinds } of this.providers.get('CodeActions') ?? []) {
       if (!documentMatches(selector, document)) continue;
-      const items = await provider.provideCodeActions(document, range, { diagnostics, triggerKind: 1 }, token);
-      if (token.isCancellationRequested || document.version !== params.version) return [];
+      if (only && codeActionKinds && !codeActionKinds.some(kind => only.intersects(kind))) continue;
+      const items = await provider.provideCodeActions(document, range, { diagnostics, only, triggerKind: 1 }, token);
+      if (token.isCancellationRequested || document.version !== version) return [];
       for (const action of items ?? []) {
+        if (only && (!action.kind || !only.contains(action.kind))) continue;
         if (!action.title || action.disabled || (!action.edit && !action.command && !provider.resolveCodeAction)) continue;
-        const id = ++this.nextCodeAction;
-        actions.set(id, { action, provider, baseline });
-        result.push({ title: action.title, kind: action.kind?.value, isPreferred: action.isPreferred,
-          data: { uri, version: params.version, id } });
+        result.push({ action, provider, baseline });
       }
     }
-    this.codeActions.set(uri, actions);
     return result;
   }
 
-  async performCodeAction({ uri, version, id }, token) {
+  async listCodeActions(params, token) {
+    const uri = params.textDocument.uri;
     const document = this.documents.get(uri);
+    if (!document || document.version !== params.version) return [];
+    const entries = await this.collectCodeActions(document, makeRange(params.range), token);
+    if (token.isCancellationRequested || document.version !== params.version) return [];
+    const actions = new Map();
+    this.codeActions.set(uri, actions);
+    return entries.map(entry => {
+      const id = ++this.nextCodeAction;
+      actions.set(id, entry);
+      const { action } = entry;
+      return { title: action.title, kind: action.kind?.value, isPreferred: action.isPreferred,
+        data: { uri, version: params.version, id } };
+    });
+  }
+
+  async sourceAction(options) {
+    const command = this.commandRequest;
+    const document = command?.document;
+    if (!document || document !== this.editor?.document) return;
+    const version = document.version;
+    const kind = typeof options?.kind === 'string' ? options.kind : 'source';
+    const only = new api.CodeActionKind(kind);
+    const entries = api.CodeActionKind.Source.contains(only)
+      ? await this.collectCodeActions(document, this.editor.selection, command.token, only) : [];
+    if (command.token.isCancellationRequested) return;
+    const choices = entries.filter(({ action }) => options?.preferred !== true || action.isPreferred);
+    if (!choices.length) {
+      command.result = { type: 'status', message: 'No source actions available for ' + kind };
+      return;
+    }
+    const apply = typeof options?.apply === 'string' ? options.apply.toLowerCase() : 'never';
+    const selected = apply === 'first' || (apply === 'ifsingle' && choices.length === 1)
+      ? choices[0]
+      : (await this.showQuickPick(choices.map(entry => ({ label: entry.action.title, entry })),
+          { placeHolder: 'Select a source action' }, command.token))?.entry;
+    if (selected) await this.applyCodeAction(document, version, selected, command.token);
+  }
+
+  async performCodeAction({ uri, version, id }, token) {
     const pending = this.codeActions.get(uri)?.get(id);
+    const document = this.documents.get(uri);
     if (!pending || document?.version !== version) throw new Error('Code action expired. Open Code Actions again.');
+    await this.applyCodeAction(document, version, pending, token);
+  }
+
+  async applyCodeAction(document, version, pending, token) {
     let { action, provider, baseline } = pending;
     this.commandRequest.baseline = baseline;
     if (!action.edit && typeof action.command !== 'string' && provider.resolveCodeAction) {
@@ -924,7 +1027,7 @@ class LanguageSession {
     const token = id === undefined ? undefined : new CancellationTokenSource();
     if (token) this.requests.set(id, token);
     const isCommand = method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction';
-    if (isCommand) this.commandRequest = { id, baseline: workspaceBaseline(this.documents) };
+    if (isCommand) this.commandRequest = { id, token: token.token, baseline: workspaceBaseline(this.documents) };
     try {
       const result = await this.handle(method, params, token?.token, activateExtension);
       if (id !== undefined) this.send({ id, result: result ?? null });
@@ -1055,6 +1158,17 @@ class LanguageSession {
       else await this.commands.executeCommand(params.command, ...(params.arguments ?? []));
       const result = this.commandRequest.result;
       return result && { ...result, documentVersion: document.version };
+    }
+    if (method === 'dotdir/semanticTokens') {
+      await this.activating;
+      const document = this.documents.get(params.textDocument.uri);
+      const entry = document && this.semanticProvider(document);
+      if (!entry || document.version !== params.version || this.semanticGeneration !== params.generation) return null;
+      const value = entry.mode === 'range'
+        ? await entry.provider.provideDocumentRangeSemanticTokens(document, makeRange(params.range), token)
+        : await entry.provider.provideDocumentSemanticTokens(document, token);
+      if (token.isCancellationRequested || document.version !== params.version || this.semanticGeneration !== params.generation) return null;
+      return { legend: entry.legend, data: Array.from(value?.data ?? []) };
     }
     if (method === 'textDocument/inlayHint') {
       await this.activating;

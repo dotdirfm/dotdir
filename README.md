@@ -292,6 +292,10 @@ without an open editor are updated on disk.
 
 The editor lightbulb opens Code Actions. A quick fix can edit several local
 text files, run an extension command, or apply edits and then run its command.
+In a TypeScript 7 editor, **F1 → TypeScript: Sort Imports** keeps unused imports.
+**F1 → TypeScript: Remove Unused Imports** removes them. Each command edits
+the current buffer and can be undone in one step.
+
 Commands can also submit text changes through `vscode.workspace.applyEdit`.
 DotDir checks each target before writing, including unsaved buffers in other
 windows. When a target changes, reopen Code Actions to request a fresh fix.
@@ -314,6 +318,12 @@ Inlay hints appear beside arguments and inferred types in the editor. Choose
 DotDir enables TypeScript parameter hints for literal arguments by default.
 For TypeScript variable types, set `js/ts.inlayHints.variableTypes.enabled` to
 `true` in `vscode.configuration`. Rust uses rust-analyzer’s inlay hint settings.
+
+Editors use semantic tokens from language extensions to color symbols such as
+types, functions, and properties with the active syntax theme. DotDir requests
+the visible region when the extension supports range requests. Set
+`editor.semanticHighlighting.enabled` to `false` in `vscode.configuration` to
+use syntax highlighting alone.
 
 Use **Language: Go to Symbol in File** (**⌘⇧O** on macOS) to filter the current
 file's outline, or **Language: Go to Symbol in Workspace** (**⌘⌥O** on macOS)
