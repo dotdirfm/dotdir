@@ -41,6 +41,8 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorProviders {
+    pub inlay_hints: bool,
+    pub inlay_generation: u64,
     pub signature_help: bool,
     pub signature_triggers: Vec<String>,
     pub signature_retriggers: Vec<String>,
@@ -934,7 +936,7 @@ fn completion_items(
 }
 
 // GPUI Kit counts Unicode scalars while the servers use UTF-16 code units.
-fn wire_position(text: &Rope, byte: usize) -> Position {
+pub(crate) fn wire_position(text: &Rope, byte: usize) -> Position {
     let point = text.offset_to_point(byte);
     let character = text.slice_line(point.row).byte_to_utf16_idx(point.column);
     Position::new(point.row as u32, character as u32)
@@ -1864,13 +1866,13 @@ mod tests {
 
     #[test]
     #[ignore = "requires the installed TypeScript 7 extension"]
-    fn typescript_signature_help_and_symbol_navigation() {
+    fn typescript_inlay_hints_signature_help_and_symbol_navigation() {
         exercise_navigation("typescriptteam.native-preview");
     }
 
     #[test]
     #[ignore = "requires the installed rust-analyzer extension"]
-    fn rust_signature_help_and_symbol_navigation() {
+    fn rust_inlay_hints_signature_help_and_symbol_navigation() {
         exercise_navigation("rust-lang.rust-analyzer");
     }
 
@@ -1937,6 +1939,9 @@ mod tests {
             settings
                 .configuration
                 .insert("js/ts.tsdk.path".into(), json!(sdk));
+            settings
+                .configuration
+                .insert("js/ts.inlayHints.variableTypes.enabled".into(), json!(true));
         }
         let (tx, rx) = mpsc::channel();
         let mut servers =
@@ -1961,7 +1966,8 @@ mod tests {
                 .expect("navigation registrations")
             {
                 Notice::EditorProviders { providers, .. }
-                    if providers.implementation
+                    if providers.inlay_hints
+                        && providers.implementation
                         && providers.type_definition
                         && providers.signature_help
                         && providers.document_symbols
@@ -2073,6 +2079,47 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "Workspace symbols: {results}");
             std::thread::sleep(Duration::from_millis(150));
+        }
+        // Exercise the same viewport requests as the editor, including an unsaved edit
+        // that moves every hint past a non-BMP character on the same line.
+        for prefix in ["", "/* 🦀 */ "] {
+            let binding = if rust { "let" } else { "const" };
+            let draft = source.replace(
+                "combine(1, 2);",
+                &format!("{prefix}{binding} inferred = combine(1, 2);"),
+            );
+            let text = Rope::from(draft.as_str());
+            buffer.change(text.clone());
+            let call = draft.rfind("combine(1, 2)").unwrap();
+            let pos = |at| wire_position(&text, at);
+            let first = pos(call + "combine(".len());
+            let second = pos(call + "combine(1, ".len());
+            let variable = pos(draft.rfind("inferred =").unwrap() + "inferred".len());
+            let range = json!({"start":Position::new(first.line,0),"end":pos(text.len())});
+            loop {
+                let hints = request(
+                    "textDocument/inlayHint",
+                    json!({"textDocument":{"uri":buffer.uri()},"range":range}),
+                );
+                let expected = [
+                    (first, 2, "left"),
+                    (second, 2, "right"),
+                    (variable, 1, if rust { "u32" } else { "number" }),
+                ];
+                if expected.iter().all(|(pos, kind, name)| {
+                    hints.as_array().unwrap().iter().any(|h| {
+                        h["position"] == json!(pos)
+                            && h["kind"] == *kind
+                            && h["label"]
+                                .as_str()
+                                .is_some_and(|label| label.contains(name))
+                    })
+                }) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{id} inlay hints: {hints}");
+                std::thread::sleep(Duration::from_millis(150));
+            }
         }
     }
 

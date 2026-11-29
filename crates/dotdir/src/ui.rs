@@ -822,7 +822,9 @@ impl DotDir {
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
-                            .when(!retained, |editor| editor.key_context("TextEditor"))
+                            .when(!retained, |editor| {
+                                editor.key_context(self.editor_navigation_context())
+                            })
                             .when(code_action_gutter, |editor| {
                                 editor.pl(quick_actions::GUTTER_WIDTH)
                             })

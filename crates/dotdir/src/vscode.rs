@@ -103,6 +103,14 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    pub fn show_inlay_hints(&self) -> bool {
+        match self.configuration.get("editor.inlayHints.enabled") {
+            Some(Value::Bool(enabled)) => *enabled,
+            Some(Value::String(mode)) => mode != "off",
+            _ => true,
+        }
+    }
+
     pub fn enabled(&self, id: &str) -> bool {
         self.enabled
             .iter()
@@ -333,6 +341,11 @@ impl Extension {
             .unwrap_or_else(env::temp_dir)
             .join("dev.dotdir.native/node");
         let configured_node = settings.node.clone();
+        // This preference normally comes from VS Code's built-in language features.
+        let mut configuration = self.configuration.clone();
+        configuration
+            .entry("js/ts.inlayHints.parameterNames.enabled")
+            .or_insert(json!("literals"));
         crate::lsp::Launch {
             name: self.title.clone(),
             script: LANGUAGE_HOST,
@@ -351,7 +364,7 @@ impl Extension {
                 "root": self.root,
                 "main": self.main,
                 "localization": self.localization,
-                "configuration": self.configuration,
+                "configuration": configuration,
                 "configurationOverrides": settings.configuration,
                 "storage": config.join("vscode-storage"),
             }),

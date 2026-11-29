@@ -31,10 +31,13 @@ pub struct CommandState {
     pub file_tab: bool,
     pub parent: bool,
     pub can_save: bool,
+    pub navigate_back: bool,
+    pub navigate_forward: bool,
     pub line_wrap: Option<bool>,
     pub show_keystrokes: bool,
     pub language_server: bool,
     pub signature_help: bool,
+    pub inlay_hints: bool,
     pub document_symbols: bool,
     pub workspace_symbols: bool,
     pub references: bool,
@@ -80,9 +83,12 @@ pub enum Availability {
     Parent,
     RenameOrSave,
     Save,
+    NavigateBack,
+    NavigateForward,
     TextDocument,
     LanguageServer,
     SignatureHelp,
+    InlayHints,
     DocumentSymbols,
     WorkspaceSymbols,
     References,
@@ -154,9 +160,12 @@ impl Availability {
                     || state.can_save
             }
             Self::Save => state.can_save,
+            Self::NavigateBack => state.panels_visible && state.navigate_back,
+            Self::NavigateForward => state.panels_visible && state.navigate_forward,
             Self::TextDocument => state.panels_visible && state.line_wrap.is_some(),
             Self::Implementation => state.panels_visible && state.implementation,
             Self::TypeDefinition => state.panels_visible && state.type_definition,
+            Self::InlayHints => state.panels_visible && state.inlay_hints,
             Self::SignatureHelp => state.panels_visible && state.signature_help,
             Self::DocumentSymbols => state.panels_visible && state.document_symbols,
             Self::WorkspaceSymbols => state.panels_visible && state.workspace_symbols,
@@ -687,6 +696,28 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Save,
     },
     Command {
+        id: "navigate-back",
+        title: "Navigate Back",
+        key: if cfg!(target_os = "macos") {
+            "cmd-left"
+        } else {
+            "alt-left"
+        },
+        context: "NavigationBack > Input",
+        availability: Availability::NavigateBack,
+    },
+    Command {
+        id: "navigate-forward",
+        title: "Navigate Forward",
+        key: if cfg!(target_os = "macos") {
+            "cmd-right"
+        } else {
+            "alt-right"
+        },
+        context: "NavigationForward > Input",
+        availability: Availability::NavigateForward,
+    },
+    Command {
         id: "toggle-line-wrap",
         title: "Toggle Line Wrap",
         key: "",
@@ -713,6 +744,13 @@ pub const COMMANDS: &[Command] = &[
         key: "",
         context: "TextEditor",
         availability: Availability::FormatSelection,
+    },
+    Command {
+        id: "toggle-inlay-hints",
+        title: "Language: Toggle Inlay Hints",
+        key: "",
+        context: "TextEditor",
+        availability: Availability::InlayHints,
     },
     Command {
         id: "signature-help",
@@ -918,6 +956,12 @@ pub struct UserBinding {
     pub command: String,
     pub context: Option<String>,
 }
+#[cfg(any(target_os = "windows", test))]
+fn windows_preview_bindings() -> [KeyBinding; 2] {
+    [("alt-f3", "quick-view"), ("alt-f4", "quick-edit")]
+        .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("FilePane")))
+}
+
 pub fn bind(cx: &mut App, path: &std::path::Path) {
     cx.bind_keys(COMMANDS.iter().filter_map(Command::binding));
     cx.bind_keys([
@@ -956,6 +1000,8 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
             Some("FilePane"),
         ),
     ]);
+    #[cfg(target_os = "windows")]
+    cx.bind_keys(windows_preview_bindings());
     if let Ok(bytes) = std::fs::read(path) {
         match serde_json::from_slice::<Vec<UserBinding>>(&bytes) {
             Ok(bindings) => {
@@ -1401,6 +1447,69 @@ mod tests {
         }
         for id in ["copy", "switch", "close-tab", "media-refresh", "save"] {
             assert!(!available(id, &terminal_only), "{id}");
+        }
+    }
+
+    #[test]
+    fn navigation_shortcuts_override_editor_movement_only_with_history() {
+        for (id, marker) in [
+            ("navigate-back", "NavigationBack"),
+            ("navigate-forward", "NavigationForward"),
+        ] {
+            let command = COMMANDS.iter().find(|c| c.id == id).unwrap();
+            let keymap = Keymap::new(vec![
+                KeyBinding::new(
+                    command.key,
+                    RunCommand {
+                        id: "movement".into(),
+                    },
+                    Some("Input"),
+                ),
+                command.binding().unwrap(),
+            ]);
+            let stroke = [Keystroke::parse(command.key).unwrap()];
+            let winner = |contexts: &[KeyContext]| {
+                keymap.bindings_for_input(&stroke, contexts).0[0]
+                    .action()
+                    .as_any()
+                    .downcast_ref::<RunCommand>()
+                    .unwrap()
+                    .id
+                    .clone()
+            };
+            let contexts = |editor: &str| {
+                [
+                    KeyContext::parse("DotDir").unwrap(),
+                    KeyContext::parse(editor).unwrap(),
+                    KeyContext::parse("Input mode=editor").unwrap(),
+                ]
+            };
+            assert_eq!(winner(&contexts(&format!("TextEditor {marker}"))), id);
+            assert_eq!(winner(&contexts("TextEditor")), "movement");
+            assert_eq!(winner(&[KeyContext::parse("Input").unwrap()]), "movement");
+        }
+    }
+
+    #[test]
+    fn windows_alt_preview_shortcuts_only_apply_in_file_panes() {
+        let keymap = Keymap::new(super::windows_preview_bindings().into());
+        for (number, id) in [(3, "quick-view"), (4, "quick-edit")] {
+            for (context, expected) in [
+                ("FilePane", Some(id)),
+                ("TextEditor", None),
+                ("Input", None),
+            ] {
+                assert_eq!(
+                    function_key_command(
+                        &keymap,
+                        &[KeyContext::parse(context).unwrap()],
+                        number,
+                        Modifiers::alt()
+                    )
+                    .as_deref(),
+                    expected
+                );
+            }
         }
     }
 

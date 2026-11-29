@@ -207,6 +207,7 @@ function bufferEdits(edit, uri) {
 class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
+  inlayGeneration = 0;
   signatures = new WeakMap();
   documents = new Map();
   tabs = new Map();
@@ -378,6 +379,9 @@ class LanguageSession {
       TextEdit, WorkspaceEdit,
       CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
       CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
+      InlayHint: class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } },
+      InlayHintLabelPart: class InlayHintLabelPart { constructor(value) { this.value = value; } },
+      InlayHintKind: enumValues(['Type', 'Parameter'], 1),
       SignatureHelp: class SignatureHelp { signatures = []; activeSignature = 0; activeParameter = 0; },
       SignatureInformation: class SignatureInformation { parameters = []; constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
       ParameterInformation: class ParameterInformation { constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
@@ -429,7 +433,7 @@ class LanguageSession {
     })) api.CodeActionKind[name] = new api.CodeActionKind(value);
     // These value types are subclassed when language clients load. Providers
     // for their corresponding features are registered independently here.
-    for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'InlayHint', 'TypeHierarchyItem']) {
+    for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'TypeHierarchyItem']) {
       api[name] = class {};
     }
   }
@@ -541,10 +545,15 @@ class LanguageSession {
     const metadata = kind === 'SignatureHelp' && typeof args[0] === 'object' ? args[0] : undefined;
     const item = { selector, provider, triggerCharacters: metadata ? metadata.triggerCharacters ?? [] : args, retriggerCharacters: metadata?.retriggerCharacters ?? [] };
     providers.add(item);
-    const affectsCommands = ['SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const refreshHints = () => { this.inlayGeneration++; this.publishEditorProviders(); };
+    const subscription = kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
+    if (kind === 'InlayHints') this.inlayGeneration++;
+    const affectsCommands = ['InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     return new Disposable(() => {
+      subscription?.dispose();
       providers.delete(item);
+      if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
     });
   }
@@ -555,12 +564,27 @@ class LanguageSession {
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
       this.send({ method: 'dotdir/editorProviders', params: { uri, references: supports('Reference'), rename: supports('Rename'),
+        inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
         implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
         formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
+  }
+
+  async inlayHints(uri, range, token) {
+    const document = this.documents.get(uri.toString());
+    if (!document) return [];
+    const providers = [...(this.providers.get('InlayHints') ?? [])].filter(p => documentMatches(p.selector, document));
+    const replies = await Promise.allSettled(providers.map(async p => p.provider.provideInlayHints(document, range, token)));
+    if (token.isCancellationRequested) return [];
+    if (replies.length && replies.every(reply => reply.status === 'rejected')) throw replies[0].reason;
+    return replies.flatMap(reply => {
+      if (reply.status === 'fulfilled') return reply.value ?? [];
+      console.error(reply.reason);
+      return [];
+    }).filter(hint => range.contains(hint.position)).sort((a, b) => a.position.compareTo(b.position));
   }
 
   async signatureHelp(uri, position, token, context) {
@@ -1000,6 +1024,15 @@ class LanguageSession {
       if (changed) this.active.fire(this.editor);
       await this.commands.executeCommand(params.command);
       return this.commandRequest.result;
+    }
+    if (method === 'textDocument/inlayHint') {
+      await this.activating;
+      const hints = await this.inlayHints(params.textDocument.uri, makeRange(params.range), token);
+      return hints.map(hint => ({
+        position: hint.position, kind: hint.kind,
+        label: typeof hint.label === 'string' ? hint.label : hint.label.map(part => part.value).join(''),
+        paddingLeft: !!hint.paddingLeft, paddingRight: !!hint.paddingRight
+      }));
     }
     if (method === 'textDocument/signatureHelp') {
       await this.activating;

@@ -310,9 +310,10 @@ const api = {
     },
     async executeCommand(id, ...args) {
       if (id === 'setContext') return;
-      if (languageSession && ['vscode.executeSignatureHelpProvider', 'vscode.executeDocumentSymbolProvider', 'vscode.executeWorkspaceSymbolProvider'].includes(id)) {
+      if (languageSession && ['vscode.executeInlayHintProvider', 'vscode.executeSignatureHelpProvider', 'vscode.executeDocumentSymbolProvider', 'vscode.executeWorkspaceSymbolProvider'].includes(id)) {
         const cancellation = new CancellationTokenSource();
         try {
+          if (id === 'vscode.executeInlayHintProvider') return await languageSession.inlayHints(args[0], args[1], cancellation.token);
           if (id === 'vscode.executeSignatureHelpProvider') return await languageSession.signatureHelp(args[0], args[1], cancellation.token,
             { triggerKind: args[2] ? 2 : 1, triggerCharacter: args[2], isRetrigger: false });
           const workspace = id === 'vscode.executeWorkspaceSymbolProvider';

@@ -57,6 +57,10 @@ use std::{
 
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
+#[path = "inlay_hints.rs"]
+mod inlay_hints;
+#[path = "navigation.rs"]
+mod navigation;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
 
@@ -724,8 +728,11 @@ impl DotDir {
                         let view = view.read(cx);
                         !view.readonly && !view.buffer.read(cx).saving
                     })),
+            navigate_back: document.is_some() && self.navigation.can_go(true),
+            navigate_forward: document.is_some() && self.navigation.can_go(false),
             line_wrap: document.and_then(|doc| doc.line_wrap),
             show_keystrokes: self.keystrokes.enabled,
+            inlay_hints: providers.inlay_hints,
             signature_help: providers.signature_help && editable.is_some(),
             document_symbols: providers.document_symbols,
             workspace_symbols: providers.workspace_symbols,
@@ -1765,6 +1772,10 @@ impl DotDir {
                     } else {
                         None
                     };
+                    if tab.is_none() && !matches!(&result, Ok(OpenedFile::Text { .. })) {
+                        self.navigation
+                            .finish_without_document(pane, request, result.is_err());
+                    }
                     match result {
                         Err(e) => {
                             if let Some(id) = tab {
@@ -1904,6 +1915,7 @@ impl DotDir {
                                         readonly,
                                         line_wrap: Some(false),
                                         line_numbers: false,
+                                        show_inlays: self.settings.vscode.show_inlay_hints(),
                                         saving: false,
                                         edited: false,
                                         last_disk_revision: disk_revision,
@@ -2256,6 +2268,7 @@ impl DotDir {
         {
             self.extension_log_scroll.scroll_to_bottom();
         }
+        self.update_inlay_hints(window, cx);
         changed |= self.update_signature(false, window, cx);
         changed |= self.update_quick_actions(window, cx);
         if changed || logs_changed {
@@ -2282,6 +2295,7 @@ pub(crate) struct Document {
     pub readonly: bool,
     line_wrap: Option<bool>,
     line_numbers: bool,
+    show_inlays: bool,
     pub saving: bool,
     edited: bool,
     last_disk_revision: Option<DiskRevision>,
@@ -2987,7 +3001,9 @@ pub(crate) struct DotDir {
     pub hover: HoverHints,
     pub(crate) keystrokes: PresentationKeystrokes,
     signature: editor_assistance::SignatureState,
+    inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
+    navigation: navigation::NavigationHistory,
     source_jump: [Option<(u64, lsp_types::Position)>; 2],
     pub extension_errors: Vec<String>,
     pub extension_logs: ExtensionLogs,
@@ -3205,7 +3221,9 @@ impl DotDir {
             hover: HoverHints::default(),
             keystrokes: PresentationKeystrokes::default(),
             signature: Default::default(),
+            inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
+            navigation: Default::default(),
             source_jump: [None, None],
             extension_errors: vec![],
             filesystems: {
@@ -3769,7 +3787,13 @@ impl DotDir {
         }
         match tab.content {
             TabContent::Document(id) => {
-                if let Some(position) = tab.source_position.take() {
+                let position = tab.source_position.take();
+                if let Some(saved) = self.visit_document(id, cx) {
+                    self.documents[&id].input.update(cx, |editor, cx| {
+                        saved.restore(editor, cx);
+                        editor.focus(window, cx);
+                    });
+                } else if let Some(position) = position {
                     self.reveal_source_position(id, position, window, cx);
                 } else if let Some(d) = self.documents.get(&id) {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
@@ -4866,6 +4890,9 @@ impl DotDir {
             self.end_shift_selection();
         }
         match id {
+            "navigate-back" | "navigate-forward" => {
+                self.navigate_history(id == "navigate-back", window, cx)
+            }
             selection_inspector::INSPECT => self.open_selection_inspector(window, cx),
             selection_inspector::SUMMARY => self.status = self.selection_snapshot().summary(),
             "left-panel-menu" => self.open_panel_menu(0, window, cx),
@@ -5076,6 +5103,15 @@ impl DotDir {
                         self.focus_modal(window, cx);
                         cx.notify();
                     }
+                }
+            }
+            "toggle-inlay-hints" => {
+                if let Some(doc) = self
+                    .active_document()
+                    .and_then(|id| self.documents.get_mut(&id))
+                {
+                    doc.show_inlays = !doc.show_inlays;
+                    self.update_inlay_hints(window, cx);
                 }
             }
             "signature-help" => {
@@ -5683,6 +5719,7 @@ Selected entries will be permanently removed from the archive."
         self.documents.retain(|id, document| {
             let retained = used.contains(id);
             if !retained {
+                self.navigation.remember_cursor(document, cx);
                 self.workspace.remember_cursor(
                     SavedLocation::from(&document.path),
                     CursorPosition::capture(document.input.read(cx)),

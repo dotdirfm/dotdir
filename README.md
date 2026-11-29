@@ -94,7 +94,8 @@ attaches the packages to that release and preserves its title and notes.
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
 | F3 / F4 | View / edit file |
-| ⌘F3 / ⌘F4 | Live preview / edit in opposite pane |
+| ⌘F3 / ⌘F4 (also Alt+F3 / Alt+F4 on Windows) | Live preview / edit in opposite pane |
+| ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Navigate back / forward between text files, restoring the pane and cursor |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
 | F5 / F6 / F7 / F8 | Copy / move / mkdir / Trash |
 | ⌘⇧C | Copy the selected paths or current file path |
@@ -299,6 +300,12 @@ the corresponding provider for the current document.
 footer, with the active parameter highlighted. Typing a trigger character
 registered by the extension (usually `(` or `,`) also opens signature help.
 Press **Esc** to dismiss it.
+
+Inlay hints appear beside arguments and inferred types in the editor. Choose
+**F1 → Language: Toggle Inlay Hints** to show or hide them for the current file.
+DotDir enables TypeScript parameter hints for literal arguments by default.
+For TypeScript variable types, set `js/ts.inlayHints.variableTypes.enabled` to
+`true` in `vscode.configuration`. Rust uses rust-analyzer’s inlay hint settings.
 
 Use **Language: Go to Symbol in File** (**⌘⇧O** on macOS) to filter the current
 file's outline, or **Language: Go to Symbol in Workspace** (**⌘⌥O** on macOS)

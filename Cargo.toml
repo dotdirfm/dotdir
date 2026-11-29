@@ -10,6 +10,7 @@ members = [
     "extensions/zip",
     "xtask",
 ]
+exclude = ["vendor/gpui-base"]
 default-members = ["crates/dotdir"]
 resolver = "2"
 
@@ -24,8 +25,8 @@ serde_json = "1"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [patch.crates-io]
-# Bound accessibility text generation until GPUI Kit releases the large-document fix.
-gpui-base = { git = "https://github.com/longbridge/gpui-kit", rev = "c77088781e9197e23392f66c0f1a9674868ec5b6" }
+# Based on longbridge/gpui-kit c770887, with display-only inlay text.
+gpui-base = { path = "vendor/gpui-base" }
 
 [profile.dev]
 debug = 1
