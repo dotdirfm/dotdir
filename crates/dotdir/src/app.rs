@@ -724,6 +724,10 @@ impl DotDir {
             remote_create_file: matches!(&location, Location::Provider(path)
                 if self.filesystems.can_create_remote_file(path)),
             entry: entry.is_some(),
+            previous_column: self.settings.presentation(self.active) == Presentation::Columns
+                && self
+                    .browser(self.active)
+                    .is_some_and(|browser| browser.active > 0),
             real_entry: entry.is_some_and(|entry| !entry.parent),
             file: entry.is_some_and(|entry| !entry.directory && !entry.parent),
             byte_viewer: self.panels_visible

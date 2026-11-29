@@ -23,6 +23,7 @@ pub struct CommandState {
     pub remote_editable: bool,
     pub remote_create_file: bool,
     pub entry: bool,
+    pub previous_column: bool,
     pub real_entry: bool,
     pub file: bool,
     pub byte_viewer: bool,
@@ -69,6 +70,7 @@ pub enum Availability {
     NewFile,
     LocalLocation,
     Entry,
+    PreviousColumn,
     RealEntry,
     File,
     ViewBytes,
@@ -122,6 +124,7 @@ impl Availability {
             }
             Self::LocalLocation => local,
             Self::Entry => state.directory && state.entry,
+            Self::PreviousColumn => state.directory && (state.entry || state.previous_column),
             Self::RealEntry => state.directory && state.real_entry,
             Self::File => state.directory && state.file,
             Self::ViewBytes => Self::File.matches(state) || state.byte_viewer,
@@ -508,7 +511,7 @@ pub const COMMANDS: &[Command] = &[
         title: "Previous Column",
         key: "left",
         context: "FilePane",
-        availability: Availability::Entry,
+        availability: Availability::PreviousColumn,
     },
     Command {
         id: "right",
@@ -1461,6 +1464,20 @@ mod tests {
         state.file = false;
         assert!(available("copy", &state));
         assert!(!available("rename", &state));
+    }
+
+    #[test]
+    fn left_can_leave_an_empty_child_column_without_a_focused_entry() {
+        let mut state = CommandState {
+            panels_visible: true,
+            directory: true,
+            ..Default::default()
+        };
+        assert!(!available("left", &state));
+        state.previous_column = true;
+        assert!(available("left", &state));
+        assert!(!available("right", &state));
+        assert!(!available("open", &state));
     }
 
     #[test]
