@@ -1,7 +1,7 @@
 # Source reference
 
-The native port uses the working tree at `/Users/mike/github/dotdirfm/dotdir`,
-including uncommitted changes as of 24 November 2026. The original is left intact.
+The native port began from the original DotDir working tree, including
+uncommitted changes present on 24 November 2026.
 
 `crates/dotdir-core` is copied from that working tree, including the atomic
 no-replace rename implementation and its regression tests. Changes to this copy

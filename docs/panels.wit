@@ -1,21 +1,28 @@
 package dotdir:panels@0.1.0;
 
-// Draft WASM transport for the same semantic panel tree used by QuickJS.
-// There is deliberately no dependency on GPUI's Rust types or memory layout.
+// Draft component interface for a future WebAssembly panel loader.
+// The implemented QuickJS panel API is defined in crates/dotdir-extension-host.
 interface host {
     api-version: func() -> u32;
-    record size { width: u32, height: u32, scale: f32 }
-    record context { json: string }
 }
 
 interface panel {
-    use host.{size, context};
-    record action { id: string, data-json: string }
-    variant event { activate, resize(size), action(action), close }
-    // Returned JSON follows dotdir-extension-host::PanelNode.
-    // The host validates size, depth and resource budgets before rendering.
-    open: func(context: context) -> result<string, string>;
-    handle-event: func(context: context, event: event) -> result<string, string>;
+    /// Each entry corresponds to a registerPanel(id, title, callback) registration.
+    record descriptor {
+        id: string,
+        title: string,
+    }
+    panels: func() -> list<descriptor>;
+
+    /// Invoke the panel identified by panel-id with the current selection context.
+    /// context-json carries the same object as the first QuickJS callback argument.
+    /// On open, button-id is absent (QuickJS event: null). Clicking a button
+    /// supplies its PanelNode ID (QuickJS event: {"id": "..."}).
+    ///
+    /// Success carries an ExtensionReply JSON object with optional message and
+    /// panel fields. The panel field contains a PanelNode tree, which the host
+    /// validates before rendering. An error carries a diagnostic message.
+    invoke: func(panel-id: string, context-json: string, button-id: option<string>) -> result<string, string>;
 }
 
 world panel-extension {
