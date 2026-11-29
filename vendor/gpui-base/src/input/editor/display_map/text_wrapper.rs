@@ -810,10 +810,10 @@ impl TextWrapper {
         let font_size = self.font_size;
         let wrapping_indent = self.wrapping_indent;
         let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
-        let layout = |text: &str| {
+        let layout_at_size = |text: &str, size| {
             text_system.layout_line(
                 text,
-                font_size,
+                size,
                 &[gpui::TextRun {
                     len: text.len(),
                     font: font.clone(),
@@ -825,6 +825,7 @@ impl TextWrapper {
                 None,
             )
         };
+        let layout = |text: &str| layout_at_size(text, font_size);
         let shaped = |text: &str| expanded_width(&layout(text), text, tab_stop);
         let cached = |text: &str| measurements.borrow_mut().measure(text, || shaped(text));
         let glyph_starts = |text: &str| {
@@ -854,7 +855,9 @@ impl TextWrapper {
         #[cfg(test)]
         let fast_non_ascii = self.fast_non_ascii;
         let mut wrap_line = |line_str: &str, wrap_width: Pixels, line_start: usize| {
-            if let Some(p) = super::Projection::new(line_str, line_start, true, &inlays) {
+            use super::inlays;
+            let hints = inlays::within(&inlays, line_start..line_start + line_str.len(), true);
+            if !hints.is_empty() {
                 return measured_wrap_ranges(
                     line_str,
                     wrap_width,
@@ -864,9 +867,33 @@ impl TextWrapper {
                         if r.is_empty() {
                             return px(0.);
                         }
-                        let start = p.display_offset(r.start, false);
-                        let end = p.display_offset(r.end, r.end == line_str.len());
-                        cached(&p.text[start..end])
+                        let start = line_start + r.start;
+                        let labels = inlays::within(
+                            hints,
+                            start..line_start + r.end,
+                            r.end == line_str.len(),
+                        );
+                        let source = &line_str[r];
+                        let mut width = px(0.);
+                        inlays::visit(source, start, labels, |range, hint| {
+                            width += if let Some(label) = hint {
+                                layout_at_size(label, inlays::font_size(font_size)).width
+                                    + inlays::padding(font_size) * 2.
+                            } else {
+                                let part = &source[range];
+                                if part.contains('\t') {
+                                    crate::input::tab_stops::expanded_width_from(
+                                        &layout(part),
+                                        part,
+                                        tab_stop,
+                                        width,
+                                    )
+                                } else {
+                                    cached(part)
+                                }
+                            };
+                        });
+                        width
                     },
                 );
             }

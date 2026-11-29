@@ -1,125 +1,97 @@
-//! Map a visual row containing display-only labels to the original UTF-8 byte offsets.
-use gpui::{SharedString, TextRun};
-use std::ops::Range;
+//! Display-only labels anchored to source UTF-8 byte offsets.
+use gpui::{Pixels, SharedString};
+use std::{ops::Range, rc::Rc};
 
 pub(crate) type Inlays = [(usize, SharedString)];
 
-pub(crate) struct Projection {
-    pub text: SharedString,
-    // (source byte offset, range occupied by the label in the displayed string)
-    spans: Vec<(usize, Range<usize>)>,
+pub(crate) fn font_size(code_size: Pixels) -> Pixels {
+    code_size * 0.8
 }
 
-impl Projection {
-    pub(crate) fn new(
-        source: &str,
-        start: usize,
-        include_end: bool,
-        hints: &Inlays,
-    ) -> Option<Self> {
-        let end = start + source.len();
-        let first = hints.partition_point(|(offset, _)| *offset < start);
-        let mut spans = Vec::new();
-        let mut text = String::new();
-        let mut at = 0;
-        for (offset, label) in &hints[first..] {
-            if *offset > end || *offset == end && !include_end {
-                break;
-            }
-            let offset = *offset - start;
-            if !source.is_char_boundary(offset) {
-                continue;
-            }
-            text.push_str(&source[at..offset]);
-            let before = text.len();
-            text.push_str(label);
-            spans.push((offset, before..text.len()));
-            at = offset;
-        }
-        if spans.is_empty() {
-            return None;
-        }
-        text.push_str(&source[at..]);
-        Some(Self {
-            text: text.into(),
-            spans,
-        })
-    }
+pub(crate) fn padding(code_size: Pixels) -> Pixels {
+    code_size * 0.12
+}
 
-    pub(crate) fn display_offset(&self, source: usize, after_labels: bool) -> usize {
-        let i = self
-            .spans
-            .partition_point(|(at, _)| *at < source || after_labels && *at == source);
-        i.checked_sub(1).map_or(source, |i| {
-            let (at, span) = &self.spans[i];
-            span.end + (source - at)
-        })
+pub(super) fn adjust_for_edit(hints: &mut Rc<Inlays>, range: &Range<usize>, inserted_len: usize) {
+    if hints.last().is_none_or(|(at, _)| *at < range.start) {
+        return;
     }
-
-    pub(crate) fn source_offset(&self, display: usize) -> usize {
-        let i = self
-            .spans
-            .partition_point(|(_, span)| span.start <= display);
-        i.checked_sub(1).map_or(display, |i| {
-            let (at, span) = &self.spans[i];
-            at + display.saturating_sub(span.end)
+    *hints = hints
+        .iter()
+        .filter_map(|(at, label)| {
+            if range.contains(at) {
+                return None;
+            }
+            let shifted = if *at >= range.end {
+                *at - range.len() + inserted_len
+            } else {
+                *at
+            };
+            Some((shifted, label.clone()))
         })
-    }
+        .collect();
+}
 
-    pub(crate) fn runs(&self, original: &[TextRun], hint: TextRun) -> Vec<TextRun> {
-        let mut runs = Vec::with_capacity(original.len() + self.spans.len() * 2);
-        let mut spans = self.spans.iter().peekable();
-        let mut at = 0;
-        for run in original {
-            let end = at + run.len;
-            while let Some((offset, span)) = spans.next_if(|(offset, _)| *offset <= end) {
-                if *offset > at {
-                    runs.push(TextRun {
-                        len: offset - at,
-                        ..run.clone()
-                    });
-                }
-                runs.push(TextRun {
-                    len: span.len(),
-                    ..hint.clone()
-                });
-                at = *offset;
-            }
-            if end > at {
-                runs.push(TextRun {
-                    len: end - at,
-                    ..run.clone()
-                });
-            }
-            at = end;
+/// A wrap boundary belongs to the following row. The last row also owns labels at EOF.
+pub(crate) fn within(hints: &Inlays, range: Range<usize>, include_end: bool) -> &Inlays {
+    let start = hints.partition_point(|(at, _)| *at < range.start);
+    let end = hints.partition_point(|(at, _)| *at < range.end || include_end && *at == range.end);
+    &hints[start..end]
+}
+
+/// Emit source fragments and zero-width anchors in display order, shared by paint and wrap.
+pub(crate) fn visit(
+    source: &str,
+    start: usize,
+    hints: &Inlays,
+    mut emit: impl FnMut(Range<usize>, Option<&SharedString>),
+) {
+    let mut from = 0;
+    for (at, label) in hints {
+        let at = *at - start;
+        if !source.is_char_boundary(at) {
+            continue;
         }
-        // Empty source rows have no syntax runs.
-        runs.extend(spans.map(|(_, span)| TextRun {
-            len: span.len(),
-            ..hint.clone()
-        }));
-        runs
+        if from < at {
+            emit(from..at, None);
+        }
+        emit(at..at, Some(label));
+        from = at;
+    }
+    if from < source.len() {
+        emit(from..source.len(), None);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn labels_share_a_source_position_and_never_consume_a_source_byte() {
-        let hints = [(4, "a".into()), (4, "中".into()), (5, " end".into())];
-        let p = Projection::new("🦀x", 0, true, &hints).unwrap();
-        assert_eq!(p.text.as_ref(), "🦀a中x end");
-        for i in 4..=8 {
-            assert_eq!(p.source_offset(i), 4);
-        }
-        for i in [0, 4, 5] {
-            assert_eq!(p.source_offset(p.display_offset(i, true)), i);
-        }
-        assert!(Projection::new("🦀", 0, false, &hints).is_none());
+    fn anchors_follow_edits_and_drop_only_replaced_source() {
+        let mut hints: Rc<Inlays> = vec![(0, "a".into()), (4, "b".into()), (7, "c".into())].into();
+        adjust_for_edit(&mut hints, &(4..4), "🦀".len());
+        assert_eq!(hints.iter().map(|h| h.0).collect::<Vec<_>>(), [0, 8, 11]);
+        adjust_for_edit(&mut hints, &(7..11), 1);
+        assert_eq!(hints.as_ref(), &[(0, "a".into()), (8, "c".into())]);
+    }
+
+    #[test]
+    fn shared_anchors_and_line_end_are_laid_out_once_across_wraps() {
+        let hints = [(4, "a".into()), (4, "中".into()), (5, "end".into())];
+        assert!(within(&hints, 0..4, false).is_empty());
+        let mut parts = Vec::new();
+        visit("x", 4, within(&hints, 4..5, true), |r, label| {
+            parts.push((r, label.map(ToString::to_string)));
+        });
         assert_eq!(
-            Projection::new("x", 4, true, &hints).unwrap().text.as_ref(),
-            "a中x end"
+            parts,
+            [
+                (0..0, Some("a".into())),
+                (0..0, Some("中".into())),
+                (0..1, None),
+                (1..1, Some("end".into()))
+            ]
         );
     }
 }

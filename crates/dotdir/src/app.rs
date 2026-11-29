@@ -2292,7 +2292,6 @@ impl DotDir {
                                         readonly,
                                         line_wrap: Some(false),
                                         line_numbers: false,
-                                        show_inlays: self.settings.vscode.show_inlay_hints(),
                                         saving: false,
                                         edited: false,
                                         last_disk_revision: disk_revision,
@@ -2672,7 +2671,6 @@ pub(crate) struct Document {
     pub readonly: bool,
     line_wrap: Option<bool>,
     line_numbers: bool,
-    show_inlays: bool,
     pub saving: bool,
     edited: bool,
     last_disk_revision: Option<DiskRevision>,
@@ -3830,7 +3828,10 @@ impl DotDir {
         self.shared_revision = shared.revision;
         let profiles_changed =
             self.settings.remote_connections != shared.settings.remote_connections;
-        let vscode_changed = self.settings.vscode != shared.settings.vscode;
+        let vscode_changed = self
+            .settings
+            .vscode
+            .requires_host_reload(&shared.settings.vscode);
         let cache_changed = self.settings.archive_password_cache_minutes
             != shared.settings.archive_password_cache_minutes;
         self.settings.theme = shared.settings.theme;
@@ -5500,13 +5501,14 @@ impl DotDir {
                 }
             }
             "toggle-inlay-hints" => {
-                if let Some(doc) = self
-                    .active_document()
-                    .and_then(|id| self.documents.get_mut(&id))
-                {
-                    doc.show_inlays = !doc.show_inlays;
-                    self.update_inlay_hints(window, cx);
+                let enabled = !self.settings.vscode.show_inlay_hints();
+                if let Err(error) = self.update_shared_settings(
+                    |settings| settings.vscode.set_show_inlay_hints(enabled),
+                    cx,
+                ) {
+                    self.report_error("Could Not Save Inlay Hint Preference", &error, cx);
                 }
+                self.update_inlay_hints(window, cx);
             }
             "signature-help" => {
                 self.update_signature(true, window, cx);

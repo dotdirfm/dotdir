@@ -314,7 +314,7 @@ registered by the extension (usually `(` or `,`) also opens signature help.
 Press **Esc** to dismiss it.
 
 Inlay hints appear beside arguments and inferred types in the editor. Choose
-**F1 → Language: Toggle Inlay Hints** to show or hide them for the current file.
+**F1 → Language: Toggle Inlay Hints** to show or hide them across editors. DotDir remembers this setting when you reopen files or windows.
 DotDir enables TypeScript parameter hints for literal arguments by default.
 For TypeScript variable types, set `js/ts.inlayHints.variableTypes.enabled` to
 `true` in `vscode.configuration`. Rust uses rust-analyzer’s inlay hint settings.

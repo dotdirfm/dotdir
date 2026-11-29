@@ -22,7 +22,6 @@ pub(crate) struct InputLine {
 // pay the allocation.
 enum Content {
     Text(Box<ShapedLine>),
-    Projected(Box<ShapedLine>, super::Projection),
     Inline(Vec<InlineFragment>),
 }
 impl From<ShapedLine> for InputLine {
@@ -36,19 +35,6 @@ impl From<ShapedLine> for InputLine {
     }
 }
 impl InputLine {
-    pub(crate) fn projected(
-        source: SharedString,
-        line: ShapedLine,
-        projection: super::Projection,
-    ) -> Self {
-        Self {
-            len: source.len(),
-            width: line.width,
-            text: source,
-            content: Content::Projected(Box::new(line), projection),
-        }
-    }
-
     pub(crate) fn inline(text: SharedString, fragments: Vec<InlineFragment>) -> Self {
         let width = fragments.last().map_or(px(0.), |f| f.x + f.width);
         Self {
@@ -73,9 +59,6 @@ impl InputLine {
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {
         match &self.content {
             Content::Text(line) => line.x_for_index(ix),
-            Content::Projected(line, projection) => {
-                line.x_for_index(projection.display_offset(ix, true))
-            }
             Content::Inline(fragments) => {
                 for f in fragments {
                     if ix < f.range.end {
@@ -93,12 +76,12 @@ impl InputLine {
     pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
         match &self.content {
             Content::Text(line) => line.closest_index_for_x(x),
-            Content::Projected(line, projection) => {
-                projection.source_offset(line.closest_index_for_x(x))
-            }
             Content::Inline(fragments) => {
                 for f in fragments {
                     if x <= f.x + f.width {
+                        if f.range.is_empty() {
+                            return f.range.start;
+                        }
                         return f.text.as_ref().map_or(
                             if x - f.x < f.width / 2. {
                                 f.range.start
@@ -116,9 +99,6 @@ impl InputLine {
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         match &self.content {
             Content::Text(line) => line.index_for_x(x),
-            Content::Projected(line, projection) => {
-                line.index_for_x(x).map(|ix| projection.source_offset(ix))
-            }
             Content::Inline(_) => {
                 (x >= px(0.) && x <= self.width).then(|| self.closest_index_for_x(x))
             }
@@ -167,9 +147,7 @@ impl InputLine {
             }
         };
         match &self.content {
-            Content::Text(line) | Content::Projected(line, _) => {
-                paint(line, pos, align, width, window, cx)
-            }
+            Content::Text(line) => paint(line, pos, align, width, window, cx),
             Content::Inline(fragments) => {
                 let remaining = (width.unwrap_or(self.width) - self.width).max(px(0.));
                 let offset = match align {

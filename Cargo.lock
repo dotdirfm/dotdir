@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1802,7 +1802,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-archive-api"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "zeroize",
@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-host"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "globset",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "dotdir-core",
@@ -1868,7 +1868,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sevenz"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tar"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-zip"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -11098,7 +11098,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "serde_json",

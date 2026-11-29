@@ -2932,7 +2932,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             return vec![line_layout];
         }
 
-        use crate::input::display_map::InputLine;
+        use crate::input::display_map::{InlineFragment, InputLine, inlays};
 
         let mut lines = Vec::with_capacity(last_layout.visible_buffer_lines.len());
         // run_offset tracks position in the runs vec coordinate space (only visible line bytes).
@@ -2983,26 +2983,53 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let line_runs =
                     align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
                 let offset = last_layout.visible_line_byte_offsets[vi] + range.start;
-                if let Some(projection) = crate::input::display_map::Projection::new(
-                    &sub_line,
-                    offset,
-                    range.end == line_text.len(),
+                let hints = inlays::within(
                     state.display_map.inlays(),
-                ) {
+                    offset..offset + sub_line.len(),
+                    range.end == line_text.len(),
+                );
+                if !hints.is_empty() {
                     let mut hint_style = window.text_style().to_run(0);
                     if let Some(color) = state.inlay_color {
                         hint_style.color = color;
                     }
-                    let projected_runs = projection.runs(&line_runs, hint_style);
-                    let mut shaped = window.text_system().shape_line(
-                        projection.text.clone(),
-                        font_size,
-                        &projected_runs,
-                        None,
-                    );
-                    expand_tabs(&mut shaped, tab_stop);
-                    line_has_background |= has_background(&projected_runs);
-                    wrapped_lines.push(InputLine::projected(sub_line, shaped, projection));
+                    let mut fragments = Vec::with_capacity(2 * hints.len() + 1);
+                    let mut x = px(0.);
+                    let index = RunIndex::new(&line_runs);
+                    line_has_background |= has_background(&line_runs);
+                    inlays::visit(&sub_line, offset, hints, |range, hint| {
+                        let (line, pad) = if let Some(label) = hint {
+                            hint_style.len = label.len();
+                            (
+                                window.text_system().shape_line(
+                                    label.clone(),
+                                    inlays::font_size(font_size),
+                                    std::slice::from_ref(&hint_style),
+                                    None,
+                                ),
+                                inlays::padding(font_size),
+                            )
+                        } else {
+                            let mut line = window.text_system().shape_line(
+                                sub_line[range.clone()].to_owned().into(),
+                                font_size,
+                                &index.runs_for_range(0, &range),
+                                None,
+                            );
+                            crate::input::tab_stops::expand_tabs_from(&mut line, tab_stop, x);
+                            (line, px(0.))
+                        };
+                        x += pad;
+                        let width = line.width + pad;
+                        fragments.push(InlineFragment {
+                            range,
+                            x,
+                            width,
+                            text: Some(line),
+                        });
+                        x += width;
+                    });
+                    wrapped_lines.push(InputLine::inline(sub_line, fragments));
                     continue;
                 }
                 let mut shaped_line = window

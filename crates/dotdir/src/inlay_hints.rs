@@ -62,7 +62,7 @@ impl DotDir {
         let mut visible = Vec::new();
         let color = self.palette.muted;
         for pane in 0..self.panes.len() {
-            if !self.panels_visible {
+            if !self.panels_visible || !self.settings.vscode.show_inlay_hints() {
                 break;
             }
             let panel = &self.panes[pane];
@@ -70,9 +70,6 @@ impl DotDir {
                 continue;
             };
             let doc = &self.documents[&id];
-            if !doc.show_inlays {
-                continue;
-            }
             let Some(buffer) = doc.lsp.clone() else {
                 continue;
             };
@@ -153,22 +150,19 @@ impl DotDir {
                     }
                     match result {
                         Ok(hints) => {
-                            let empty = hints.is_empty();
+                            if hints.is_empty() && attempt < 2 {
+                                continue;
+                            }
                             let labels = hints
                                 .into_iter()
                                 .filter_map(|hint| hint.into_label(&text))
                                 .collect();
                             let _ = target
                                 .update(cx, |state, cx| state.set_inlay_hints(labels, color, cx));
-                            if !empty {
-                                return;
-                            }
+                            return;
                         }
                         Err(error) if attempt == 2 => {
                             log.error(&format!("{error:#}"));
-                            let _ = target.update(cx, |state, cx| {
-                                state.set_inlay_hints(Vec::new(), color, cx)
-                            });
                         }
                         Err(_) => {}
                     }

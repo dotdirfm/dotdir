@@ -247,9 +247,7 @@ impl DisplayMap {
         new_text: &Rope,
         cx: &mut App,
     ) {
-        if !self.inlays().is_empty() {
-            self.wrap_map.wrapper.set_inlays(Default::default(), cx);
-        }
+        super::inlays::adjust_for_edit(&mut self.wrap_map.wrapper.inlays, range, new_text.len());
         self.wrap_map
             .on_text_changed(changed_text, range, new_text, cx);
         self.rebuild_fold_projection();

@@ -103,13 +103,41 @@ pub(crate) struct Settings {
     pub configuration: Map<String, Value>,
 }
 
+const SHOW_INLAYS: &str = "editor.inlayHints.enabled";
+
 impl Settings {
     pub fn show_inlay_hints(&self) -> bool {
-        match self.configuration.get("editor.inlayHints.enabled") {
+        match self.configuration.get(SHOW_INLAYS) {
             Some(Value::Bool(enabled)) => *enabled,
             Some(Value::String(mode)) => mode != "off",
             _ => true,
         }
+    }
+
+    pub fn set_show_inlay_hints(&mut self, enabled: bool) {
+        self.configuration.insert(
+            SHOW_INLAYS.into(),
+            Value::from(if enabled { "on" } else { "off" }),
+        );
+    }
+
+    pub fn requires_host_reload(&self, next: &Self) -> bool {
+        if self == next {
+            return false;
+        }
+        // Showing or hiding labels only changes the editor presentation.
+        let mut previous = self.clone();
+        match next.configuration.get(SHOW_INLAYS) {
+            Some(value) => {
+                previous
+                    .configuration
+                    .insert(SHOW_INLAYS.into(), value.clone());
+            }
+            None => {
+                previous.configuration.remove(SHOW_INLAYS);
+            }
+        }
+        previous != *next
     }
 
     pub fn enabled(&self, id: &str) -> bool {
@@ -1123,6 +1151,22 @@ mod tests {
     use gpui_kit::component::input::Rope;
     use lsp_types::Position;
     use std::{env, path::PathBuf, sync::mpsc, time::Duration};
+
+    #[test]
+    fn inlay_preference_persists_without_restarting_the_extension_host() {
+        let default = Settings::default();
+        let mut settings = default.clone();
+        settings.set_show_inlay_hints(false);
+        let restored: Settings =
+            serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert!(!restored.show_inlay_hints());
+        assert!(!default.requires_host_reload(&restored));
+        settings.set_show_inlay_hints(true);
+        assert!(settings.show_inlay_hints());
+        assert!(!restored.requires_host_reload(&settings));
+        settings.enabled.push("example.language".into());
+        assert!(restored.requires_host_reload(&settings));
+    }
 
     #[test]
     fn localizes_extension_names_and_commands_with_locale_fallbacks() {

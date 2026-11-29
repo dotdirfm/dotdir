@@ -26,19 +26,32 @@ pub(crate) fn tab_stop_width(
 /// Stops are counted from the start of `line`, so a soft-wrapped row starts
 /// its own stops, the same way the wrapper measures it.
 pub(crate) fn expand_tabs(line: &mut ShapedLine, stop: Pixels) {
-    if let Some(layout) = expanded_layout(line, &line.text, stop) {
+    expand_tabs_from(line, stop, px(0.));
+}
+
+pub(crate) fn expand_tabs_from(line: &mut ShapedLine, stop: Pixels, origin: Pixels) {
+    if let Some(layout) = expanded_layout_from(line, &line.text, stop, origin) {
         **line = Arc::new(layout);
     }
 }
 
 /// The width of `layout` (shaped from `text`) once its tabs are expanded.
 pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> Pixels {
+    expanded_width_from(layout, text, stop, px(0.))
+}
+
+pub(crate) fn expanded_width_from(
+    layout: &LineLayout,
+    text: &str,
+    stop: Pixels,
+    origin: Pixels,
+) -> Pixels {
     if stop <= px(0.) {
         return layout.width;
     }
 
     layout.width
-        + tab_shifts(layout, text, stop)
+        + tab_shifts(layout, text, stop, origin)
             .last()
             .map_or(px(0.), |(_, shift)| shift)
 }
@@ -48,6 +61,7 @@ fn tab_shifts<'a>(
     layout: &'a LineLayout,
     text: &'a str,
     stop: Pixels,
+    origin: Pixels,
 ) -> impl Iterator<Item = (usize, Pixels)> + 'a {
     let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs).peekable();
     // Tab boundaries increase monotonically. Keep the cursor between lookups
@@ -66,7 +80,8 @@ fn tab_shifts<'a>(
     text.match_indices('\t').scan(0_f64, move |shift, (ix, _)| {
         let start = f64::from(f32::from(x_for_index(ix))) + *shift;
         let end = f64::from(f32::from(x_for_index(ix + 1)));
-        let next_stop = next_tab_stop(start, stop);
+        let origin = f64::from(f32::from(origin));
+        let next_stop = next_tab_stop(origin + start, stop) - origin;
         *shift = next_stop - end;
         Some((ix, px(*shift as f32)))
     })
@@ -92,12 +107,22 @@ const TAB_STOP_SNAP_MIN: f64 = 0.01;
 const TAB_STOP_SNAP_MAX: f64 = 0.5;
 
 /// `layout` with its tabs widened, or `None` when it has none to widen.
+#[cfg(test)]
 fn expanded_layout(layout: &LineLayout, text: &str, stop: Pixels) -> Option<LineLayout> {
+    expanded_layout_from(layout, text, stop, px(0.))
+}
+
+fn expanded_layout_from(
+    layout: &LineLayout,
+    text: &str,
+    stop: Pixels,
+    origin: Pixels,
+) -> Option<LineLayout> {
     if stop <= px(0.) || !text.contains('\t') {
         return None;
     }
 
-    let shifts: Vec<_> = tab_shifts(layout, text, stop).collect();
+    let shifts: Vec<_> = tab_shifts(layout, text, stop, origin).collect();
     let shift = shifts.last().map_or(px(0.), |(_, shift)| *shift);
 
     let shift_after = |index: usize| {

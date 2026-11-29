@@ -13929,7 +13929,7 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
-    /// Attach display-only labels at UTF-8 source offsets. Editing clears the snapshot.
+    /// Attach display-only labels at UTF-8 source offsets. Unaffected anchors follow subsequent edits.
     pub fn set_inlay_hints(
         &mut self,
         mut hints: Vec<(usize, SharedString)>,
