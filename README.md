@@ -268,6 +268,39 @@ Change the duration under **F9 → Archive password cache**, or set
 `archive_password_cache_minutes` in `settings.json`. Set it to 0 to keep a
 password only for the operation in progress. Passwords are never stored on disk.
 
+## Opening files safely
+
+**Enter** opens a file with the system's default application. When the file is
+a program, script, installer or link file (for example `.exe`, `.bat`, `.msi`,
+`.lnk`, `.command`, `.pkg`, `.sh`, `.desktop`, or any file with an execute
+bit), DotDir asks first and shows the real file type. Tick **Don't ask again**
+in that dialog, or switch **F9 → Ask before running programs and scripts** off,
+to skip the question. The setting is `confirm_run_programs` in `settings.json`.
+
+File names that contain characters able to disguise them (direction overrides
+such as U+202E, invisible characters, control codes, Latin mixed with
+look-alike Cyrillic or Greek letters, or bytes that are not valid Unicode) are
+shown with those characters escaped, for example `⟨U+202E⟩`, and a red ⚠.
+Opening such a file always asks first, whatever the setting.
+
+Copies keep the macOS quarantine flag and the Windows Mark of the Web even when
+extended attributes are not copied. Files extracted from an archive inherit the
+archive's marker, and files downloaded from remote connections are marked as
+downloaded.
+
+Copies keep symbolic links as links by default. **Smart** and **Always copy
+target** in the copy dialog copy what links point to, which can include files
+outside the selection.
+
+Language servers and VS Code extensions that a folder's contents activate can
+run that folder's code, such as Cargo build scripts. DotDir starts them only in
+trusted folders. Opening a file for editing in an untrusted project asks once
+per session; **Trust Folder** adds it to `trusted_folders` in `settings.json`,
+and its subfolders are trusted too. Remove an entry there to revoke trust.
+
+Remote connections over plain `ftp://` or `http://` show a warning, and saving a
+password for one requires confirming that it may be sent unencrypted.
+
 ## Extensions
 
 Open **F11 → Browse Open VSX…** to browse or search the registry by name,

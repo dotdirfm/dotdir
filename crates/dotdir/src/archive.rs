@@ -241,6 +241,8 @@ impl Location {
         }
     }
 
+    /// The local file whose download marker applies to data read from this
+    /// location, or `None` when the data comes from a remote filesystem.
     pub fn host_path(&self) -> Option<&Path> {
         match self {
             Self::Local(path) => Some(path),
@@ -986,6 +988,8 @@ impl Archive {
                     if moving {
                         file.as_file().sync_all()?;
                     }
+                    // Extracted files inherit the archive's quarantine / Mark of the Web.
+                    apply_origin(&self.source, file.path());
                     let written = if matches!(mode, WriteMode::New) {
                         file.persist_noclobber(&target)?
                     } else {
@@ -1127,6 +1131,17 @@ fn build_index(reader: &dyn ArchiveReader) -> Result<Index> {
         Ok(())
     })?;
     Ok(entries)
+}
+
+/// Gives a file written from `source` the same download marker as its origin:
+/// the local archive's quarantine / Mark of the Web, or a fresh marker when the
+/// data came from a remote filesystem. Failures are ignored because marking is
+/// best effort on filesystems without extended attributes or streams.
+pub(crate) fn apply_origin(source: &Location, target: &Path) {
+    let _ = match source.host_path() {
+        Some(host) => dotdir_core::provenance::inherit(host, target),
+        None => dotdir_core::provenance::mark_downloaded(target, Some(&source.display())),
+    };
 }
 
 pub(crate) fn valid_component(name: &str) -> bool {

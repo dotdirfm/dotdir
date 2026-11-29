@@ -47,8 +47,10 @@ pub enum SymlinkMode {
 }
 
 impl Default for SymlinkMode {
+    /// Copying links as links never pulls in data from outside the selection,
+    /// such as a link to `~/.ssh` inside a downloaded folder.
     fn default() -> Self {
-        Self::Smart
+        Self::AlwaysLink
     }
 }
 
@@ -305,7 +307,10 @@ fn copy_single_file_platform(
             if !options.copy_xattrs {
                 let strip = || -> io::Result<()> {
                     for key in xattr::list(dest)? {
-                        xattr::remove(dest, key)?;
+                        // Keep download markers so Gatekeeper still vets the copy.
+                        if !crate::provenance::is_provenance_xattr(&key) {
+                            xattr::remove(dest, key)?;
+                        }
                     }
                     Ok(())
                 };
@@ -625,7 +630,10 @@ pub(crate) fn copy_xattrs(src: &Path, dest: &Path) -> Result<(), FsError> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn copy_xattrs(_src: &Path, _dest: &Path) -> Result<(), FsError> {
+pub(crate) fn copy_xattrs(src: &Path, dest: &Path) -> Result<(), FsError> {
+    // Windows keeps Mark of the Web in an alternate data stream. CopyFileExW
+    // copies it, but the chunked fallback does not.
+    let _ = crate::provenance::inherit(src, dest);
     Ok(())
 }
 
@@ -650,6 +658,9 @@ pub(crate) fn copy_single_file(
     }
     if options.copy_xattrs {
         let _ = copy_xattrs(src, dest);
+    } else {
+        // Without full xattr copying, still carry quarantine / Mark of the Web.
+        let _ = crate::provenance::inherit(src, dest);
     }
 
     Ok(())

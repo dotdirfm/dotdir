@@ -334,6 +334,8 @@ fn write_local(
         progress(job.size - remaining);
     }
     ensure!(!ctx.cancel.is_cancelled(), "Remote operation cancelled");
+    // Downloads get Mark of the Web / quarantine before they become visible.
+    crate::archive::apply_origin(&job.source, output.path());
     ensure_directory(base, relative)?;
     if let Some(previous) = previous {
         ensure!(

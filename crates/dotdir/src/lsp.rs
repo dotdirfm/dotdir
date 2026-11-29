@@ -392,6 +392,17 @@ impl LanguageServers {
         Buffer::open(id, file, text, language, connection)
     }
 
+    /// The folder a language server for `path` would run in.
+    pub fn project_root(
+        &self,
+        path: &Path,
+        extension: &vscode::Extension,
+        language: &str,
+    ) -> Option<PathBuf> {
+        Project::for_extension(path, extension, self.workspace_markers.files(language))
+            .map(|project| project.root)
+    }
+
     pub fn attach_extension(
         &mut self,
         id: u64,
