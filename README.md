@@ -98,7 +98,7 @@ Alt+D opens Go to Directory on those platforms. Ctrl+L focuses the command line.
 | Space / Insert / Shift+arrows / ⌘A | Mark entries |
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
-| F3 / F4 | View / edit file |
+| F3 / F4 | View / edit a file in the current pane’s preview tab |
 | ⌘F3 / ⌘F4 (also Alt+F3 / Alt+F4 on Windows) | Live preview / edit in opposite pane |
 | ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Navigate back / forward between text files, restoring the pane and cursor |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
@@ -148,9 +148,11 @@ works while the source list has focus. Once kept, navigation leaves the tab
 unchanged, and ⌘F3 opens a new preview beside it. Directory selections show an
 empty preview until another file is selected.
 Tab moves into the preview, and Tab from a preview returns to its source tab.
-⌘F4 replaces temporary previews in the destination pane with a firm editor;
-existing firm tabs remain open. Tab in a firm editor keeps its normal editing
-behavior.
+F3 and F4 focus a reusable, italic preview in the current pane for viewing and
+editing respectively. A same-pane preview appears immediately after the tab you
+opened it from and replaces any previous preview in that pane. ⌘F4 opens an editable preview in the opposite pane. Back and Forward
+also use a preview when reopening a file. The first edit pins the tab, even if
+you later undo that edit. Returning to an already pinned file focuses its tab.
 
 Drag tab headers to reorder them or move them to the other pane. Hold
 **Option** while dropping into the other pane to duplicate a tab. Two tabs for
@@ -294,7 +296,11 @@ that matches Node.js's architecture, or point `js/ts.tsdk.path` to the directory
 containing the SDK's `tsc` executable. On Apple Silicon this setting can point
 to an Intel SDK that runs under Rosetta. Edit supports diagnostics for unsaved
 changes, hovers, completions (**Ctrl+Space**), and Go to Definition
-(**⌘⌥↓**, **⌘-click**, or **F1**). Highlight a completion to see its detail and
+(**⌘⌥↓**, **⌘-click**, or **F1**). To follow a definition in a preview tab,
+**Cmd-click** on macOS or **Ctrl-click** on Windows and Linux. Hold **Shift**
+as well to pin the source tab first. Hold **Option** (macOS) or **Alt**
+(Windows/Linux) to open the definition in the opposite panel. You can combine
+both modifiers. Highlight a completion to see its detail and
 documentation excerpt in the editor status line. Accepting an auto-import
 applies the import and the completion together so one Undo removes both.
 
@@ -333,7 +339,9 @@ Native VFS reads through this API are limited to 16 MiB per file.
 
 Extensions can call `window.showInformationMessage`, `window.showWarningMessage`,
 and `window.showErrorMessage` to display a toast in the bottom-right of the
-window. Clicking a button returns its original string or `MessageItem` object.
+window. The message and detail render as Markdown. Web and email links open
+in the default browser or mail app and leave the action buttons available.
+Clicking a button returns its original string or `MessageItem` object.
 Closing the toast returns `undefined`. Messages with actions stay open until
 answered or dismissed. Messages without actions close automatically.
 
@@ -510,8 +518,11 @@ files show an external-open action. See the
 [media viewer notes](extensions/image-viewer/README.md).
 
 Open **F1 → Preferences: Color Theme…** or **Preferences: File Icon Theme…**
-to switch between built-in and installed themes. Each picker marks the current
-choice. The selection applies to all windows and survives a restart.
+to switch between built-in and installed themes. Use the arrow keys to preview
+the highlighted theme in open windows. **Enter** saves the choice and **Escape**
+restores the saved theme. In the command palette and theme pickers, **Home**
+and **End** jump to the first and last matches, and **Page Up** and **Page Down**
+move by one page.
 
 To load a color theme by path, open **F9 → Load VS Code Color Theme…** and enter a JSON,
 JSONC, or TextMate theme file, or an unpacked VS Code extension directory.

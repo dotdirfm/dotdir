@@ -1,6 +1,7 @@
 use anyhow::Result;
 use gpui::{
-    App, Context, HighlightStyle, Hitbox, MouseDownEvent, Task, UnderlineStyle, Window, px,
+    App, Context, HighlightStyle, Hitbox, Modifiers, MouseButton, MouseDownEvent, Task,
+    UnderlineStyle, Window, px,
 };
 use ropey::Rope;
 use std::{ops::Range, rc::Rc};
@@ -107,8 +108,16 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.request_definition(Modifiers::default(), window, cx);
+    }
+
+    fn request_definition(
+        &mut self,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let offset = self.cursor();
-        // A keyboard action must also work before the symbol has been hovered.
         let Some(provider) = self.extras.lsp.definition_provider.clone() else {
             return;
         };
@@ -128,7 +137,7 @@ impl InputBaseState<EditorMode> {
                     return;
                 }
                 if let Some(location) = locations.first() {
-                    editor.go_to_definition(location, window, cx);
+                    editor.go_to_definition(location, modifiers, window, cx);
                 }
             })?;
             Ok(())
@@ -143,29 +152,27 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) -> bool {
-        if !event.modifiers.secondary(cx) || event.modifiers.alt {
+        if event.button != MouseButton::Left
+            || !event.modifiers.secondary(cx)
+            || self.extras.lsp.definition_provider.is_none()
+        {
             return false;
         }
-
-        if self.extras.hover_definition.is_empty() {
-            return false;
-        };
-        if !self.extras.hover_definition.is_same(offset) {
-            return false;
+        if self.extras.hover_definition.is_same(offset)
+            && let Some(location) = self.extras.hover_definition.locations.first().cloned()
+        {
+            self.go_to_definition(&location, event.modifiers, window, cx);
+        } else {
+            self.move_to(offset, None, cx);
+            self.request_definition(event.modifiers, window, cx);
         }
-
-        let Some(location) = self.extras.hover_definition.locations.first().cloned() else {
-            return false;
-        };
-
-        self.go_to_definition(&location, window, cx);
-
         true
     }
 
     pub(crate) fn go_to_definition(
         &mut self,
         location: &lsp_types::LocationLink,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -177,14 +184,26 @@ impl InputBaseState<EditorMode> {
 
         // Give the host a chance to show the document first (window/showDocument),
         // e.g. to open virtual/external documents (stdlib docs) in an app window.
-        if let Some(handler) = self.extras.lsp.show_document.clone() {
+        if self.extras.lsp.show_definition.is_some() || self.extras.lsp.show_document.is_some() {
             let params = lsp_types::ShowDocumentParams {
                 uri: location.target_uri.clone(),
                 external: Some(external),
                 take_focus: Some(true),
                 selection: Some(location.target_selection_range),
             };
-            if handler(&params, window, cx) {
+            if self
+                .extras
+                .lsp
+                .show_definition
+                .as_ref()
+                .is_some_and(|f| f(&params, modifiers, window, cx))
+                || self
+                    .extras
+                    .lsp
+                    .show_document
+                    .as_ref()
+                    .is_some_and(|f| f(&params, window, cx))
+            {
                 return;
             }
         }

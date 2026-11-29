@@ -149,8 +149,14 @@ impl DotDir {
                     .iter()
                     .position(|tab| matches!(tab.content, TabContent::Document(id) if id == doc.id))
             });
+            let after = self.preview_origin(pane);
             let request = self.open_request[pane] + 1;
-            if let Some(index) = existing {
+            if let Some(mut index) = existing {
+                if after.is_some() && self.panes[pane].tabs[index].preview {
+                    self.panes[pane].activate_preview(index, after);
+                    index = self.panes[pane].active;
+                    self.release_unused_documents(cx);
+                }
                 self.navigation.pending = Some((target, request));
                 self.set_tab(pane, index, window, cx);
                 return;
@@ -160,7 +166,14 @@ impl DotDir {
                 .or_else(|| stop.path.clone().restore_file(&ARCHIVE_FORMATS));
             if let Some(path) = path {
                 self.navigation.pending = Some((target, request));
-                self.open_document_into(pane, path, readonly, None, window, cx);
+                self.open_document_into(
+                    pane,
+                    path,
+                    readonly,
+                    FileTab::Preview { after },
+                    window,
+                    cx,
+                );
                 return;
             }
             self.navigation.forget(target);

@@ -19,6 +19,7 @@ mod hover;
 mod icon_theme;
 mod keystrokes;
 mod lsp;
+mod markdown_view;
 mod marketplace;
 mod media;
 #[cfg(any(target_os = "windows", target_os = "linux"))]

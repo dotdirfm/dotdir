@@ -251,10 +251,24 @@ pub(crate) struct SharedState {
 #[derive(Clone)]
 pub(crate) struct Workspace(Rc<RefCell<State>>);
 
+pub(crate) enum ThemePreview {
+    Builtin(Palette),
+    Color(Box<ImportedTheme>),
+    Icons(Option<Arc<IconTheme>>),
+}
+
+impl ThemePreview {
+    fn is_color(&self) -> bool {
+        !matches!(self, Self::Icons(_))
+    }
+}
+
 struct State {
     settings_path: PathBuf,
     cursor_history: CursorHistory,
     shared: SharedState,
+    committed_color: Option<ImportedTheme>,
+    preview: Option<(u64, ThemePreview)>,
     logs: ExtensionLogs,
     sessions: BTreeMap<u64, WindowSession>,
     live: BTreeMap<u64, WeakEntity<DotDir>>,
@@ -268,20 +282,20 @@ impl Workspace {
         let settings = Settings::load(&settings_path);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
         let mut palette = Palette::named(&settings.theme);
-        let mut color_theme_name = None;
+        let mut committed_color = None;
         if let Some(source) = settings.color_theme.clone() {
             match ImportedTheme::load(source) {
                 Ok(theme) => {
                     theme.apply(cx);
                     palette = theme.palette;
-                    color_theme_name = Some(theme.name);
+                    committed_color = Some(theme);
                 }
                 Err(error) => logs
                     .source("dotdir", "DotDir")
                     .error(&format!("Color theme: {error:#}")),
             }
         }
-        if color_theme_name.is_none() {
+        if committed_color.is_none() {
             palette.apply(cx);
         }
         let icon_theme = settings.icon_theme.as_ref().and_then(|path| {
@@ -314,12 +328,14 @@ impl Workspace {
             shared: SharedState {
                 settings,
                 palette,
-                color_theme_name,
+                color_theme_name: committed_color.as_ref().map(|theme| theme.name.clone()),
                 icon_theme,
                 revision: 0,
                 appearance_revision: 0,
                 extensions_revision: 0,
             },
+            committed_color,
+            preview: None,
             logs,
             sessions,
             live: BTreeMap::new(),
@@ -358,12 +374,54 @@ impl Workspace {
     }
 
     pub fn snapshot(&self) -> SharedState {
-        self.0.borrow().shared.clone()
+        let state = self.0.borrow();
+        let mut shared = state.shared.clone();
+        match state.preview.as_ref().map(|(_, preview)| preview) {
+            Some(ThemePreview::Builtin(palette)) => {
+                shared.palette = *palette;
+                shared.color_theme_name = None;
+            }
+            Some(ThemePreview::Color(theme)) => {
+                shared.palette = theme.palette;
+                shared.color_theme_name = Some(theme.name.clone());
+            }
+            Some(ThemePreview::Icons(icons)) => shared.icon_theme = icons.clone(),
+            None => {}
+        }
+        shared
     }
 
     pub fn changes_since(&self, revision: u64) -> Option<SharedState> {
         let state = self.0.borrow();
-        (state.shared.revision != revision).then(|| state.shared.clone())
+        (state.shared.revision != revision).then(|| self.snapshot())
+    }
+
+    pub fn preview_theme(&self, owner: u64, preview: ThemePreview, cx: &mut App) {
+        let mut state = self.0.borrow_mut();
+        let had_color = state.preview.as_ref().is_some_and(|(_, p)| p.is_color());
+        match &preview {
+            ThemePreview::Builtin(palette) => palette.apply(cx),
+            ThemePreview::Color(theme) => theme.apply(cx),
+            ThemePreview::Icons(_) if had_color => state.restore_color(cx),
+            ThemePreview::Icons(_) => {}
+        }
+        if had_color || preview.is_color() {
+            state.shared.appearance_revision += 1;
+        }
+        state.preview = Some((owner, preview));
+        state.shared.revision += 1;
+    }
+
+    pub fn end_theme_preview(&self, owner: u64, cx: &mut App) {
+        let mut state = self.0.borrow_mut();
+        if !state.preview.as_ref().is_some_and(|(id, _)| *id == owner) {
+            return;
+        }
+        if state.preview.take().is_some_and(|(_, p)| p.is_color()) {
+            state.restore_color(cx);
+            state.shared.appearance_revision += 1;
+        }
+        state.shared.revision += 1;
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> anyhow::Result<()> {
@@ -401,7 +459,11 @@ impl Workspace {
             settings.icon_theme = theme.as_ref().map(|theme| theme.root.clone());
             settings.icon_theme_id = theme.as_ref().map(|theme| theme.id.clone());
         })?;
-        self.0.borrow_mut().shared.icon_theme = theme.map(Arc::new);
+        let mut state = self.0.borrow_mut();
+        if matches!(state.preview, Some((_, ThemePreview::Icons(_)))) {
+            state.preview = None;
+        }
+        state.shared.icon_theme = theme.map(Arc::new);
         Ok(())
     }
 
@@ -413,6 +475,8 @@ impl Workspace {
         let palette = Palette::named(id);
         {
             let mut state = self.0.borrow_mut();
+            state.committed_color = None;
+            state.clear_color_preview();
             state.shared.palette = palette;
             state.shared.color_theme_name = None;
             state.shared.appearance_revision += 1;
@@ -426,7 +490,9 @@ impl Workspace {
         theme.apply(cx);
         let mut state = self.0.borrow_mut();
         state.shared.palette = theme.palette;
-        state.shared.color_theme_name = Some(theme.name);
+        state.shared.color_theme_name = Some(theme.name.clone());
+        state.committed_color = Some(theme);
+        state.clear_color_preview();
         state.shared.appearance_revision += 1;
         Ok(())
     }
@@ -470,6 +536,20 @@ impl Workspace {
 }
 
 impl State {
+    fn clear_color_preview(&mut self) {
+        if self.preview.as_ref().is_some_and(|(_, p)| p.is_color()) {
+            self.preview = None;
+        }
+    }
+
+    fn restore_color(&self, cx: &mut App) {
+        if let Some(theme) = &self.committed_color {
+            theme.apply(cx);
+        } else {
+            self.shared.palette.apply(cx);
+        }
+    }
+
     fn save_sessions(&self) -> anyhow::Result<()> {
         let sessions = self.sessions.values().collect::<Vec<_>>();
         save_json(

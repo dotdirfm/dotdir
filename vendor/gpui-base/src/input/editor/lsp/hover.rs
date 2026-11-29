@@ -92,7 +92,7 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.modifiers.alt {
+        if event.modifiers.alt && !event.modifiers.secondary(cx) {
             self.clear_hover_state(cx);
             return;
         }

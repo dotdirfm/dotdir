@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub(crate) enum ThemeChoice {
     Builtin(&'static str, &'static str),
     DefaultIcons,
@@ -142,7 +143,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let items = choices
+        let items: Vec<_> = choices
             .iter()
             .map(|choice| {
                 let active = match choice {
@@ -169,6 +170,10 @@ impl DotDir {
                 }
             })
             .collect();
+        let current = items
+            .iter()
+            .position(|item| item.description.is_some())
+            .unwrap_or(0);
         self.show_modal(
             Modal::QuickPick {
                 request: vscode::QuickPick {
@@ -183,6 +188,76 @@ impl DotDir {
             window,
             cx,
         );
+        self.palette_cursor = current;
+    }
+
+    pub(super) fn preview_highlighted_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(Modal::QuickPick {
+            request,
+            action: action @ QuickPickAction::Appearance(choices),
+        }) = &self.modal
+        else {
+            return;
+        };
+        let choice = action
+            .matches(request, &self.dialog_input.read(cx).value())
+            .get(self.palette_cursor)
+            .map(|&index| choices[index].clone());
+        self.theme_preview_task = None;
+        let Some(choice) =
+            choice.filter(|c| !matches!(c, ThemeChoice::LoadColor | ThemeChoice::LoadIcons))
+        else {
+            self.workspace.end_theme_preview(self.window_id, cx);
+            self.sync_workspace(cx);
+            return;
+        };
+        self.theme_preview_task = Some(cx.spawn(async move |this, cx| {
+            use crate::workspace::ThemePreview;
+            let executor = cx.background_executor().clone();
+            executor.timer(Duration::from_millis(65)).await;
+            let preview = executor
+                .spawn(async move {
+                    Ok::<_, anyhow::Error>(match choice {
+                        ThemeChoice::Builtin(id, _) => ThemePreview::Builtin(Palette::named(id)),
+                        ThemeChoice::DefaultIcons => ThemePreview::Icons(None),
+                        ThemeChoice::Color(source) => {
+                            ThemePreview::Color(Box::new(ImportedTheme::load(source)?))
+                        }
+                        ThemeChoice::Icons { root, id, .. } => {
+                            ThemePreview::Icons(Some(Arc::new(IconTheme::load(&root, Some(&id))?)))
+                        }
+                        ThemeChoice::LoadColor | ThemeChoice::LoadIcons => unreachable!(),
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !matches!(
+                    this.modal,
+                    Some(Modal::QuickPick {
+                        action: QuickPickAction::Appearance(_),
+                        ..
+                    })
+                ) {
+                    return;
+                }
+                match preview {
+                    Ok(preview) => this.workspace.preview_theme(this.window_id, preview, cx),
+                    Err(error) => {
+                        this.workspace.end_theme_preview(this.window_id, cx);
+                        this.status = format!("Cannot preview theme: {error:#}");
+                    }
+                }
+                this.sync_workspace(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn end_picker_preview(&mut self, cx: &mut Context<Self>) {
+        if self.theme_preview_task.take().is_some() {
+            self.workspace.end_theme_preview(self.window_id, cx);
+            self.sync_workspace(cx);
+        }
     }
 
     pub(super) fn apply_theme_choice(

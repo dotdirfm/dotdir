@@ -336,8 +336,16 @@ impl DotDir {
             let key = event.keystroke.key.as_str();
             let modifiers = event.keystroke.modifiers;
             if window.window_handle() != handle
-                || !matches!(key, "space" | "up" | "down" | "pageup" | "pagedown")
-                || modifiers.modified() && !(key == "space" && modifiers == Modifiers::control())
+                || !matches!(
+                    key,
+                    "space" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+                )
+                || (Modifiers {
+                    function: false,
+                    ..modifiers
+                })
+                .modified()
+                    && !(key == "space" && modifiers == Modifiers::control())
             {
                 return;
             }
@@ -345,6 +353,34 @@ impl DotDir {
                 .update(cx, |this, cx| {
                     if this.overlay_visible() {
                         return false;
+                    }
+                    if key != "space"
+                        && matches!(this.modal, Some(Modal::Palette | Modal::QuickPick { .. }))
+                    {
+                        let (count, page) = match &this.modal {
+                            Some(Modal::QuickPick { request, action }) => (
+                                action
+                                    .matches(request, &this.dialog_input.read(cx).value())
+                                    .len(),
+                                PICKER_ROWS,
+                            ),
+                            _ => (this.filtered_commands(window, cx).len(), COMMAND_ROWS),
+                        };
+                        let last = count.saturating_sub(1);
+                        let next = match key {
+                            "home" => 0,
+                            "end" => last,
+                            "pageup" => this.palette_cursor.saturating_sub(page),
+                            "pagedown" => this.palette_cursor.saturating_add(page).min(last),
+                            "up" => this.palette_cursor.saturating_sub(1),
+                            _ => (this.palette_cursor + 1).min(last),
+                        };
+                        if this.palette_cursor != next {
+                            this.palette_cursor = next;
+                            this.preview_highlighted_theme(cx);
+                            cx.notify();
+                        }
+                        return true;
                     }
                     this.prompt_key(key, modifiers.control, cx)
                 })

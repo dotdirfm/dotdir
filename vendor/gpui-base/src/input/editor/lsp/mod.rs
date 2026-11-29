@@ -33,6 +33,10 @@ pub use semantic_tokens::*;
 pub type ShowDocumentHandler =
     Rc<dyn Fn(&lsp_types::ShowDocumentParams, &mut Window, &mut App) -> bool>;
 
+/// Host hook for definition navigation with the modifiers from the originating click.
+pub type ShowDefinitionHandler =
+    Rc<dyn Fn(&lsp_types::ShowDocumentParams, gpui::Modifiers, &mut Window, &mut App) -> bool>;
+
 /// LSP ServerCapabilities
 ///
 /// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#serverCapabilities
@@ -54,6 +58,8 @@ pub struct Lsp {
     ///
     /// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showDocument
     pub show_document: Option<ShowDocumentHandler>,
+
+    pub show_definition: Option<ShowDefinitionHandler>,
 
     /// Display options for the completion popover.
     pub completion_menu: CompletionMenuOptions,
@@ -87,6 +93,7 @@ impl Default for Lsp {
             completion_highlighter: Rc::new(highlight_prefix),
             semantic_tokens_provider: None,
             show_document: None,
+            show_definition: None,
             document_colors: vec![],
             semantic_tokens: vec![],
             _hover_task: Task::ready(Ok(())),

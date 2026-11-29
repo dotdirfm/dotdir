@@ -1,11 +1,13 @@
 //! VS Code message requests and their in-window toast presentation.
+use crate::markdown_view::markdown_view;
 use async_channel::{Receiver, Sender, TryRecvError};
 use gpui_kit::{
     component::{
         Sizable,
         button::Button,
-        notification::{Notification, NotificationDelivery, NotificationList},
+        notification::{Notification, NotificationDelivery, NotificationList, NotificationType},
     },
+    prelude::FluentBuilder as _,
     *,
 };
 use serde::Deserialize;
@@ -105,41 +107,57 @@ impl Toast {
             Some(detail) => format!("{}\n\n{detail}", request.message),
             None => request.message,
         };
-        let note = match request.severity {
-            Severity::Info => Notification::info(message),
-            Severity::Warning => Notification::warning(message),
-            Severity::Error => Notification::error(message),
+        let severity = match request.severity {
+            Severity::Info => NotificationType::Info,
+            Severity::Warning => NotificationType::Warning,
+            Severity::Error => NotificationType::Error,
         };
+        let message = SharedString::from(message);
         let dismissed = choice.clone();
-        let mut note = note
+        let selected = choice.clone();
+        let note = Notification::new()
+            .with_type(severity)
             .title(request.extension)
             .placement(Anchor::BottomRight)
             .delivery(NotificationDelivery::InApp)
+            .autohide(request.actions.is_empty())
             .on_close(move |_, _| {
                 let _ = dismissed.try_send(None);
-            });
-        if !request.actions.is_empty() {
-            let selected = choice.clone();
-            note = note.autohide(false).content(move |_, _, cx| {
+            })
+            .content(move |_, window, cx| {
+                let body = markdown_view("notification-message", message.clone())
+                    .markdown_extensions(
+                        gpui_kit::base::text::MarkdownExtensions::default().raw_html(false),
+                    )
+                    .image_source(|_| ImageSource::from(|_: &mut Window, _: &mut App| None))
+                    .link(|link, _| notification_url(&link.url).map(|url| link.clone().url(url)));
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .mt_2()
-                    .children(request.actions.iter().enumerate().map(|(index, label)| {
-                        let selected = selected.clone();
-                        Button::new(("notification-action", index))
-                            .small()
-                            .label(label.clone())
-                            .on_click(cx.listener(move |note, _, window, cx| {
-                                cx.stop_propagation();
-                                let _ = selected.try_send(Some(index));
-                                note.dismiss(window, cx);
-                            }))
-                    }))
+                    .min_w_0()
+                    .text_sm()
+                    .child(
+                        div()
+                            .id("notification-body")
+                            .max_h(window.viewport_size().height * 0.45)
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
+                    .when(!request.actions.is_empty(), |panel| {
+                        panel.child(div().flex().flex_wrap().gap_1().mt_2().children(
+                            request.actions.iter().enumerate().map(|(index, label)| {
+                                let selected = selected.clone();
+                                Button::new(("notification-action", index))
+                                    .small()
+                                    .label(label.clone())
+                                    .on_click(cx.listener(move |note, _, window, cx| {
+                                        cx.stop_propagation();
+                                        let _ = selected.try_send(Some(index));
+                                        note.dismiss(window, cx);
+                                    }))
+                            }),
+                        ))
+                    })
                     .into_any_element()
             });
-        }
         list.update(cx, |list, cx| {
             list.push(note, window, cx);
             if let Some(note) = list.notifications().last() {
@@ -152,6 +170,11 @@ impl Toast {
             }
         });
     }
+}
+
+fn notification_url(href: &str) -> Option<String> {
+    let url = url::Url::parse(href).ok()?;
+    matches!(url.scheme(), "http" | "https" | "mailto").then(|| url.into())
 }
 
 #[cfg(test)]
@@ -169,6 +192,29 @@ mod tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn notification_links_keep_the_full_destination() {
+        for url in [
+            "https://developers.redhat.com/articles/tool-data-collection?from=redhat.vscode-yaml",
+            "https://github.com/redhat-developer/vscode-redhat-telemetry#how-to-disable-telemetry-reporting?from=redhat.vscode-yaml",
+            "http://example.org",
+            "mailto:support@example.org",
+        ] {
+            assert_eq!(
+                super::notification_url(url),
+                Some(url::Url::parse(url).unwrap().into())
+            );
+        }
+        for url in [
+            "command:workbench.action.quit",
+            "file:///private/example",
+            "relative.md",
+            "javascript:void(0)",
+        ] {
+            assert_eq!(super::notification_url(url), None);
+        }
+    }
 
     struct Answers {
         pending: Option<Toast>,

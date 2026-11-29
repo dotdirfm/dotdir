@@ -2000,13 +2000,19 @@ impl DotDir {
                     .child(Input::new(&self.dialog_input));
                 let commands = self.filtered_commands(window, cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
-                let start = self.palette_cursor.saturating_sub(10);
+                let start = self
+                    .palette_cursor
+                    .saturating_sub(COMMAND_ROWS - 2)
+                    .min(commands.len().saturating_sub(COMMAND_ROWS));
                 let mut list = div().flex().flex_col().gap(px(2.));
                 if commands.is_empty() {
                     list = list.child(text("No available commands").text_color(p.muted));
                 }
-                for (index, (id, title, source)) in
-                    commands.into_iter().enumerate().skip(start).take(12)
+                for (index, (id, title, source)) in commands
+                    .into_iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(COMMAND_ROWS)
                 {
                     let selected = index == self.palette_cursor;
                     list = list.child(
@@ -2061,12 +2067,15 @@ impl DotDir {
                     .child(Input::new(&self.dialog_input));
                 let indices = action.matches(request, &self.dialog_input.read(cx).value());
                 self.palette_cursor = self.palette_cursor.min(indices.len().saturating_sub(1));
-                let start = self.palette_cursor.saturating_sub(7);
+                let start = self
+                    .palette_cursor
+                    .saturating_sub(PICKER_ROWS - 2)
+                    .min(indices.len().saturating_sub(PICKER_ROWS));
                 let mut list = div().flex().flex_col().gap(px(2.));
                 if indices.is_empty() {
                     list = list.child(text(action.empty_message()).text_color(p.muted));
                 }
-                for (cursor, &index) in indices.iter().enumerate().skip(start).take(9) {
+                for (cursor, &index) in indices.iter().enumerate().skip(start).take(PICKER_ROWS) {
                     let group_start = cursor.checked_sub(1).map_or(0, |prev| indices[prev] + 1);
                     if let Some(separator) = request.items[group_start..index]
                         .iter()
@@ -2906,23 +2915,6 @@ impl Render for DotDir {
                             };
                         cx.notify();
                         window.refresh();
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    } else if matches!(this.modal, Some(Modal::Palette | Modal::QuickPick { .. }))
-                        && matches!(key, "up" | "down")
-                    {
-                        let len = match &this.modal {
-                            Some(Modal::QuickPick { request, action }) => action
-                                .matches(request, &this.dialog_input.read(cx).value())
-                                .len(),
-                            _ => this.filtered_commands(window, cx).len(),
-                        };
-                        this.palette_cursor = if key == "up" {
-                            this.palette_cursor.saturating_sub(1)
-                        } else {
-                            (this.palette_cursor + 1).min(len.saturating_sub(1))
-                        };
-                        cx.notify();
                         cx.stop_propagation();
                         window.prevent_default();
                     } else if matches!(this.modal, Some(Modal::OpenVsx))

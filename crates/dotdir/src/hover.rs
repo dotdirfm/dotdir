@@ -1,13 +1,14 @@
 use crate::{
     app::{DotDir, TabContent},
     diagnostics,
+    markdown_view::markdown_view,
 };
 use gpui_kit::{
     base::input::{DiagnosticSet, DiagnosticSeverity},
     component::{
         ThemeStyled,
         input::{EditorState, RopeExt},
-        text::{TextView, TextViewStyle},
+        text::TextViewStyle,
     },
     prelude::FluentBuilder as _,
     *,
@@ -385,7 +386,7 @@ impl DotDir {
                 } else {
                     code_style.px_1()
                 };
-                TextView::markdown("lsp-hover-markdown", documentation.contents.clone())
+                markdown_view("lsp-hover-markdown", documentation.contents.clone())
                     .style(
                         TextViewStyle::default()
                             .paragraph_gap(rems(0.5))
@@ -396,8 +397,6 @@ impl DotDir {
                             })
                             .code_block(code_style),
                     )
-                    .code_block_actions(|_, _, _| div().size_0())
-                    .selectable(true)
                     .on_link_click(move |href, _, window, cx| {
                         let Some(link) = source
                             .as_deref()

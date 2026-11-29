@@ -1,6 +1,7 @@
 use crate::{
     app::{DotDir, Message, Modal},
     archive::VirtualFile,
+    markdown_view::markdown_view,
     media_native::NativeMedia,
     open_vsx::{self, Detail, Entry, Event, InstallSource, Installed},
     open_vsx_features::Support,
@@ -577,12 +578,10 @@ impl DotDir {
         let registry = Url::parse(&release.page_url()).ok();
         let view = cx.weak_entity();
         let palette = self.palette;
-        TextView::markdown(
+        markdown_view(
             SharedString::from(format!("open-vsx-readme-{id}-{}", release.version)),
             readme.body.clone(),
         )
-        .selectable(true)
-        .code_block_actions(|_, _, _| div().size_0())
         .image_source({
             let readme = readme.clone();
             move |source| readme.image(source.as_ref())

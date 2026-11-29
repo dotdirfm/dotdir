@@ -72,6 +72,8 @@ mod symbol_commands;
 
 const VSCODE_RUNNING: &str = "Running VS Code extension…";
 const OPERATION_CANCELLED: &str = "Operation cancelled. Completed changes are retained.";
+pub(crate) const COMMAND_ROWS: usize = 12;
+pub(crate) const PICKER_ROWS: usize = 9;
 const PREVIEW_GRACE: Duration = Duration::from_millis(100);
 
 fn operation_was_cancelled(error: &anyhow::Error, cancelled: bool) -> bool {
@@ -95,6 +97,22 @@ fn extension_cache_directory() -> PathBuf {
         .join("dev.dotdir.native")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileTab {
+    Permanent,
+    Preview { after: Option<u64> },
+    Existing(u64),
+}
+
+impl FileTab {
+    fn existing(self) -> Option<u64> {
+        match self {
+            Self::Existing(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) enum Message {
     Market(open_vsx::Event),
     IconTheme(u64, anyhow::Result<Box<IconTheme>>),
@@ -116,7 +134,7 @@ pub(crate) enum Message {
         pane: usize,
         path: Location,
         readonly: bool,
-        tab: Option<u64>,
+        target: FileTab,
         byte_mode: ByteViewMode,
         result: anyhow::Result<OpenedFile>,
     },
@@ -1811,6 +1829,17 @@ impl DotDir {
         if matches!(&self.modal,Some(Modal::ExtensionPrompt(form)) if form.route.closed()) {
             self.close_modal(window, cx);
         }
+        if self.theme_preview_task.is_some()
+            && !matches!(
+                self.modal,
+                Some(Modal::QuickPick {
+                    action: QuickPickAction::Appearance(_),
+                    ..
+                })
+            )
+        {
+            self.end_picker_preview(cx);
+        }
         self.language_servers.expire_idle(Instant::now());
         let mut changed = self.sync_workspace(cx);
         // Editor selection and native focus can change without a pane redraw.
@@ -2217,10 +2246,11 @@ impl DotDir {
                     pane,
                     path,
                     readonly,
-                    tab,
+                    target,
                     byte_mode,
                     result,
                 } => {
+                    let tab = target.existing();
                     let pane = match tab {
                         Some(id) => {
                             let Some((pane, index)) = self.tab_position(id) else {
@@ -2271,7 +2301,7 @@ impl DotDir {
                                     path,
                                     image: Some(Arc::new(Image::from_bytes(format, bytes))),
                                 },
-                                tab,
+                                target,
                                 window,
                                 cx,
                             );
@@ -2296,7 +2326,7 @@ impl DotDir {
                             let id = tab.unwrap_or_else(|| self.id());
                             let content =
                                 self.hex_content(id, path, buffer, readonly, byte_mode, window, cx);
-                            self.install_content(pane, content, tab, window, cx);
+                            self.install_content(pane, content, target, window, cx);
                             if tab.is_none() {
                                 self.status.clear();
                             }
@@ -2365,9 +2395,14 @@ impl DotDir {
                                             // The editor redraws itself. Rebuild the surrounding
                                             // panes only when their modified indicator changes.
                                             if !was_dirty && doc.dirty() {
+                                                let mut pinned = false;
                                                 for tab in this.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-                                                    if matches!(tab.content, TabContent::Document(doc) if doc == id) { tab.make_permanent(); }
+                                                    if tab.preview && matches!(tab.content, TabContent::Document(doc) if doc == id) {
+                                                        tab.make_permanent();
+                                                        pinned = true;
+                                                    }
                                                 }
+                                                if pinned { this.persist(cx); }
                                                 cx.notify();
                                             }
                                         }
@@ -2399,7 +2434,13 @@ impl DotDir {
                                 id
                             };
                             self.enable_language_server(id, cx);
-                            self.install_content(pane, TabContent::Document(id), tab, window, cx);
+                            self.install_content(
+                                pane,
+                                TabContent::Document(id),
+                                target,
+                                window,
+                                cx,
+                            );
                             if let Some(position) = source_position {
                                 self.reveal_source_position(id, position, window, cx);
                             }
@@ -2610,7 +2651,7 @@ impl DotDir {
                     path,
                 } => {
                     if self.pane_location(pane) == directory {
-                        self.open_document_into(pane, path, false, None, window, cx);
+                        self.open_document_into(pane, path, false, FileTab::Permanent, window, cx);
                     }
                 }
             }
@@ -2881,7 +2922,7 @@ impl Document {
             lsp.hover_provider = None;
             lsp.definition_provider = None;
             lsp.code_action_providers.clear();
-            lsp.show_document = None;
+            lsp.show_definition = None;
             cx.notify();
         });
         self.clear_diagnostic_decorations(cx);
@@ -3225,18 +3266,53 @@ impl Pane {
             .and_then(|source| opposite.tabs.iter().position(|tab| tab.id() == source))
             .unwrap_or(opposite.active)
     }
-    fn remove_previews(&mut self) {
-        let preceding = self
-            .tabs
-            .iter()
-            .take(self.active)
-            .filter(|tab| !tab.preview)
-            .count();
-        let closing_active = self.tabs.get(self.active).is_some_and(|tab| tab.preview);
-        self.tabs.retain(|tab| !tab.preview);
-        self.active = preceding
-            .saturating_sub(usize::from(closing_active))
-            .min(self.tabs.len().saturating_sub(1));
+    fn show_file_preview(
+        &mut self,
+        mut tab: Tab,
+        existing: Option<usize>,
+        dirty: bool,
+        after: Option<u64>,
+    ) {
+        let index = if let Some(index) = existing {
+            self.tabs[index].preview_source = None;
+            if dirty {
+                self.tabs[index].make_permanent();
+            }
+            index
+        } else {
+            // A fresh identity also invalidates outstanding reads for the old preview.
+            tab.preview = !dirty;
+            if after.is_none()
+                && let Some(index) = self.tabs.iter().position(|t| t.preview)
+            {
+                self.tabs[index] = tab;
+                index
+            } else {
+                self.insert_after_active(tab);
+                self.active
+            }
+        };
+        self.activate_preview(index, after);
+    }
+
+    fn activate_preview(&mut self, index: usize, after: Option<u64>) {
+        self.active = index;
+        if self.tabs[index].preview
+            && let Some(source) = after
+        {
+            self.tabs[index].preview_source = None;
+            if let Some(origin) = self.tabs.iter().position(|t| t.id() == source)
+                && index != origin
+                && index != origin + 1
+            {
+                self.active = self.reorder_tab(index, origin + 1);
+            }
+        }
+        for i in (0..self.tabs.len()).rev() {
+            if i != self.active && self.tabs[i].preview {
+                self.remove_tab(i);
+            }
+        }
     }
 }
 #[derive(Clone)]
@@ -3477,6 +3553,7 @@ pub(crate) struct DotDir {
     pub error_messages: VecDeque<ErrorMessage>,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
+    theme_preview_task: Option<Task<()>>,
     pub mounted_roots: Vec<PathBuf>,
     pub panel_menu_scroll: ScrollHandle,
     pub operation: Option<Operation>,
@@ -3595,6 +3672,7 @@ impl DotDir {
                     InputEvent::PressEnter { .. } => {}
                     InputEvent::Change => {
                         this.palette_cursor = 0;
+                        this.preview_highlighted_theme(cx);
                         this.update_symbol_search(window, cx);
                         if matches!(this.modal, Some(Modal::OpenVsx)) {
                             this.schedule_market_search(cx);
@@ -3631,7 +3709,8 @@ impl DotDir {
                 this.placement = WindowPlacement::capture(window);
                 this.session_changed_at = Some(Instant::now());
             }),
-            cx.on_release(|this, _| {
+            cx.on_release(|this, cx| {
+                this.workspace.end_theme_preview(this.window_id, cx);
                 if let Some(s) = &this.search {
                     s.token.cancel();
                 }
@@ -3707,6 +3786,7 @@ impl DotDir {
             notifications: cx
                 .new(|cx| gpui_kit::component::notification::NotificationList::new(window, cx)),
             palette_cursor: 0,
+            theme_preview_task: None,
             mounted_roots: vec![],
             panel_menu_scroll: ScrollHandle::new(),
             operation: None,
@@ -3804,7 +3884,15 @@ impl DotDir {
             })
             .collect();
         for (pane, id, path, readonly, byte_mode) in files {
-            this.open_file_into(pane, path, readonly, Some(id), byte_mode, window, cx);
+            this.open_file_into(
+                pane,
+                path,
+                readonly,
+                FileTab::Existing(id),
+                byte_mode,
+                window,
+                cx,
+            );
         }
         if let Some(content) = extra {
             let id = this.id();
@@ -4523,7 +4611,14 @@ impl DotDir {
         }
         self.reveal_column(destination, false);
         if let Some(path) = load {
-            self.open_document_into(destination, path, true, Some(tab_id), window, cx);
+            self.open_document_into(
+                destination,
+                path,
+                true,
+                FileTab::Existing(tab_id),
+                window,
+                cx,
+            );
         }
     }
 
@@ -5270,6 +5365,7 @@ impl DotDir {
                 .vscode_document()
                 .is_some_and(|doc| doc.input.read(cx).focus_handle(cx).is_focused(window));
         }
+        self.end_picker_preview(cx);
         self.modal = Some(modal);
         self.palette_cursor = 0;
         self.dialog_input.update(cx, |s, cx| {
@@ -5333,6 +5429,7 @@ impl DotDir {
         ) {
             return;
         }
+        self.end_picker_preview(cx);
         match self.modal.take() {
             Some(Modal::Conflict { reply, .. }) => {
                 let _ = reply.send(ConflictResolution::Cancel);
@@ -5711,7 +5808,7 @@ impl DotDir {
                         self.active,
                         path,
                         id != "edit-hex",
-                        None,
+                        FileTab::Permanent,
                         Some(mode),
                         window,
                         cx,
@@ -5746,23 +5843,19 @@ impl DotDir {
                         self.start_preview(self.active, window, cx);
                         return;
                     }
-                    if id == "quick-edit" {
-                        let cwd = self.cwd(pane);
-                        self.panes[pane].remove_previews();
-                        self.release_unused_documents(cx);
-                        if self.panes[pane].tabs.is_empty() {
-                            let id = self.id();
-                            self.panes[pane].tabs.push(Tab::new(TabContent::Directory(
-                                DirectoryBrowser::new(id, cwd.into()),
-                            )));
-                            self.panes[pane].active = 0;
-                            self.reload(id);
-                        }
-                    }
                     if id == "view" && ARCHIVE_FORMATS.for_path(e.path.name_path()).is_some() {
                         self.open_entry(pane, e, false, window, cx);
                     } else {
-                        self.open_document_into(pane, e.path, id == "view", None, window, cx);
+                        self.open_document_into(
+                            pane,
+                            e.path,
+                            id == "view",
+                            FileTab::Preview {
+                                after: self.preview_origin(pane),
+                            },
+                            window,
+                            cx,
+                        );
                     }
                 }
             }
@@ -6051,6 +6144,10 @@ Selected entries will be permanently removed from the archive."
             .position(|target| target.preview && target.preview_source == Some(tab.id()))
             .map(|index| (1 - self.active, index))
     }
+    fn preview_origin(&self, pane: usize) -> Option<u64> {
+        (pane == self.active).then(|| self.panes[pane].tabs[self.panes[pane].active].id())
+    }
+
     fn start_preview(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
         let source_id = self.panes[source].tabs[self.panes[source].active].id();
         let pane = 1 - source;
@@ -6058,6 +6155,12 @@ Selected entries will be permanently removed from the archive."
             .tabs
             .iter()
             .position(|tab| tab.preview && tab.preview_source.is_some())
+            .or_else(|| {
+                self.panes[pane]
+                    .tabs
+                    .iter()
+                    .position(Tab::is_definition_preview)
+            })
         {
             self.panes[pane].tabs[index].preview_source = Some(source_id);
             self.panes[pane].active = index;
@@ -6115,7 +6218,7 @@ Selected entries will be permanently removed from the archive."
                 }
                 self.release_unused_documents(cx);
                 if let Some(path) = path.clone() {
-                    self.open_document_into(pane, path, true, Some(id), window, cx);
+                    self.open_document_into(pane, path, true, FileTab::Existing(id), window, cx);
                 }
                 cx.notify();
             }
@@ -6298,11 +6401,11 @@ Selected entries will be permanently removed from the archive."
         &mut self,
         pane: usize,
         content: TabContent,
-        target: Option<u64>,
+        target: FileTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = target {
+        if let FileTab::Existing(id) = target {
             let refocus = self.has_tab_focus(pane, id, window, cx);
             if let Some(tab) = self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id) {
                 if !matches!(content, TabContent::Media { .. }) {
@@ -6324,6 +6427,12 @@ Selected entries will be permanently removed from the archive."
                 .iter()
                 .position(|tab| match (&tab.content, &content) {
                     (TabContent::Document(existing), TabContent::Document(id)) => existing == id,
+                    (TabContent::Image { path: existing, .. }, TabContent::Image { path, .. })
+                    | (TabContent::Media { path: existing, .. }, TabContent::Media { path, .. })
+                        if matches!(target, FileTab::Preview { .. }) =>
+                    {
+                        existing == path
+                    }
                     (
                         TabContent::Hex {
                             path: existing_path,
@@ -6337,15 +6446,21 @@ Selected entries will be permanently removed from the archive."
                     }
                     _ => false,
                 });
-        if let Some(index) = existing {
+        let tab = if matches!(content, TabContent::Document(_)) {
+            Tab::with_id(self.id(), content)
+        } else {
+            Tab::new(content)
+        };
+        if let FileTab::Preview { after } = target {
+            let dirty = self
+                .file_changes(&tab.content, cx)
+                .is_some_and(|(_, _, dirty)| dirty);
+            self.panes[pane].show_file_preview(tab, existing, dirty, after);
+            self.release_unused_documents(cx);
+        } else if let Some(index) = existing {
             self.panes[pane].tabs[index].make_permanent();
             self.panes[pane].active = index;
         } else {
-            let tab = if matches!(content, TabContent::Document(_)) {
-                Tab::with_id(self.id(), content)
-            } else {
-                Tab::new(content)
-            };
             self.panes[pane].insert_after_active(tab);
         }
         self.focus_pane(pane, window, cx);
@@ -6369,8 +6484,10 @@ Selected entries will be permanently removed from the archive."
             if !readonly
                 && buffer.read(cx).dirty()
                 && let Some((pane, index)) = this.tab_position(id)
+                && this.panes[pane].tabs[index].preview
             {
                 this.panes[pane].tabs[index].make_permanent();
+                this.persist(cx);
             }
             cx.notify();
         });
@@ -6389,7 +6506,7 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_document_into(pane, path.into(), readonly, None, window, cx);
+        self.open_document_into(pane, path.into(), readonly, FileTab::Permanent, window, cx);
     }
     fn open_entry(
         &mut self,
@@ -6414,7 +6531,7 @@ Selected entries will be permanently removed from the archive."
         } else {
             let readonly = entry.path.archive_member().is_some()
                 || matches!(entry.path, Location::Provider(_));
-            self.open_document_into(pane, entry.path, readonly, None, window, cx);
+            self.open_document_into(pane, entry.path, readonly, FileTab::Permanent, window, cx);
         }
     }
     fn open_document_into(
@@ -6422,11 +6539,11 @@ Selected entries will be permanently removed from the archive."
         pane: usize,
         path: Location,
         readonly: bool,
-        tab: Option<u64>,
+        target: FileTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_file_into(pane, path, readonly, tab, None, window, cx);
+        self.open_file_into(pane, path, readonly, target, None, window, cx);
     }
 
     fn can_edit_remote_document(&self, path: &Location) -> bool {
@@ -6438,11 +6555,12 @@ Selected entries will be permanently removed from the archive."
         pane: usize,
         path: Location,
         readonly: bool,
-        tab: Option<u64>,
+        target: FileTab,
         byte_mode: Option<ByteViewMode>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let tab = target.existing();
         let path = match path {
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             archive => archive,
@@ -6601,7 +6719,7 @@ Selected entries will be permanently removed from the archive."
                         view,
                         _subscription: subscription,
                     },
-                    tab,
+                    target,
                     window,
                     cx,
                 );
@@ -6624,7 +6742,7 @@ Selected entries will be permanently removed from the archive."
                     path,
                     image: None,
                 },
-                tab,
+                target,
                 window,
                 cx,
             );
@@ -6642,7 +6760,7 @@ Selected entries will be permanently removed from the archive."
             if tab.is_none() {
                 self.open_request[pane] += 1;
             }
-            self.install_content(pane, TabContent::Document(id), tab, window, cx);
+            self.install_content(pane, TabContent::Document(id), target, window, cx);
             return;
         }
         if tab.is_none() {
@@ -6673,7 +6791,7 @@ Selected entries will be permanently removed from the archive."
                 pane,
                 path,
                 readonly,
-                tab,
+                target,
                 byte_mode: byte_mode.unwrap_or_default(),
                 result,
             });
@@ -6744,14 +6862,14 @@ Selected entries will be permanently removed from the archive."
                 lsp.code_action_providers.push(provider.clone());
             }
             lsp.definition_provider = Some(provider);
-            lsp.show_document = Some(Rc::new(move |params, window, cx| {
+            lsp.show_definition = Some(Rc::new(move |params, modifiers, window, cx| {
                 let Some(destination) = buffer
                     .upgrade()
                     .and_then(|buffer| buffer.source_location(&params.uri))
                 else {
                     return false;
                 };
-                if path == destination {
+                if path == destination && !modifiers.shift && !modifiers.alt {
                     return false;
                 }
                 let target = params.selection.map(|range| range.start);
@@ -6762,7 +6880,12 @@ Selected entries will be permanently removed from the archive."
                         if this.active_document() != Some(id) {
                             return;
                         }
-                        this.open_definition_preview(pane, destination, target, window, cx);
+                        if modifiers.shift {
+                            let source = &mut this.panes[pane];
+                            source.tabs[source.active].make_permanent();
+                        }
+                        let target_pane = if modifiers.alt { 1 - pane } else { pane };
+                        this.open_definition_preview(target_pane, destination, target, window, cx);
                     });
                 });
                 true
@@ -6884,6 +7007,10 @@ Selected entries will be permanently removed from the archive."
         } else {
             self.panes[pane].insert_after_active(tab);
         }
+        if doc.preview && pane == source_pane {
+            let selected = self.panes[pane].active;
+            self.panes[pane].activate_preview(selected, Some(source_tab));
+        }
         self.release_unused_documents(cx);
         if !doc.preserve_focus || pane == source_pane {
             self.focus_pane(pane, window, cx);
@@ -6907,16 +7034,13 @@ Selected entries will be permanently removed from the archive."
         let existing = self.panes[pane].tabs.iter().position(|tab| {
             matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path)
         });
-        if let Some(index) = existing {
-            self.panes[pane].tabs[index].source_position = position;
-            self.set_tab(pane, index, window, cx);
-            return;
-        }
-        let index = if let Some(index) = self.panes[pane]
-            .tabs
-            .iter()
-            .position(Tab::is_definition_preview)
-        {
+        let after = self.preview_origin(pane);
+        let index = if let Some(index) = existing.or_else(|| {
+            self.panes[pane]
+                .tabs
+                .iter()
+                .position(Tab::is_definition_preview)
+        }) {
             index
         } else {
             let id = self.id();
@@ -6929,13 +7053,25 @@ Selected entries will be permanently removed from the archive."
             self.panes[pane].insert_after_active(tab);
             self.panes[pane].active
         };
+        let index = if after.is_some() {
+            self.panes[pane].activate_preview(index, after);
+            self.panes[pane].active
+        } else {
+            index
+        };
+        if existing.is_some() {
+            self.panes[pane].tabs[index].source_position = position;
+            self.release_unused_documents(cx);
+            self.set_tab(pane, index, window, cx);
+            return;
+        }
         let tab = &mut self.panes[pane].tabs[index];
         tab.begin_preview_load(Some(path.clone()), 0, Instant::now());
         tab.source_position = position;
         let id = tab.id();
         self.release_unused_documents(cx);
         self.set_tab(pane, index, window, cx);
-        self.open_document_into(pane, path, false, Some(id), window, cx);
+        self.open_document_into(pane, path, false, FileTab::Existing(id), window, cx);
     }
 
     fn open_source_at(
@@ -6950,7 +7086,7 @@ Selected entries will be permanently removed from the archive."
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
         };
-        self.open_document_into(pane, path.clone(), false, None, window, cx);
+        self.open_document_into(pane, path.clone(), false, FileTab::Permanent, window, cx);
         if let Some(position) = position {
             let selected = &self.panes[pane].tabs[self.panes[pane].active];
             if let TabContent::Document(id) = selected.content
@@ -7687,43 +7823,65 @@ mod tab_tests {
     }
 
     #[test]
-    fn quick_edit_removes_temporary_previews_and_preserves_firm_tabs() {
-        let mut firm = preview();
-        firm.id = 11;
-        firm.make_permanent();
+    fn editable_previews_reuse_the_slot_until_pinned() {
+        let file = |id| Tab::new(TabContent::Document(id));
         let mut pane = Pane {
-            tabs: vec![preview(), firm, Tab::new(TabContent::Document(12))],
-            active: 1,
-        };
-        pane.remove_previews();
-        assert_eq!(
-            pane.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
-            vec![11, 12]
-        );
-        assert_eq!(pane.active, 0);
-        assert!(!pane.tabs.iter().any(|tab| tab.preview));
-        let mut only_preview = Pane {
-            tabs: vec![preview()],
+            tabs: vec![file(1), preview(), file(3)],
             active: 0,
         };
-        only_preview.remove_previews();
-        assert!(only_preview.tabs.is_empty());
-        assert_eq!(only_preview.active, 0);
-
-        let mut between_tabs = Pane {
-            tabs: vec![
-                Tab::new(TabContent::Document(11)),
-                preview(),
-                Tab::new(TabContent::Document(12)),
-            ],
-            active: 1,
-        };
-        between_tabs.remove_previews();
-        between_tabs.insert_after_active(Tab::new(TabContent::Document(13)));
+        pane.show_file_preview(file(4), None, false, Some(1));
+        assert_eq!(pane.tabs.iter().map(Tab::id).collect::<Vec<_>>(), [1, 4, 3]);
+        assert!(pane.tabs[pane.active].is_definition_preview());
+        pane.show_file_preview(file(5), None, false, Some(4));
+        pane.tabs[pane.active].make_permanent();
+        pane.show_file_preview(file(6), None, false, Some(5));
         assert_eq!(
-            between_tabs.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
-            [11, 13, 12]
+            pane.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
+            [1, 5, 6, 3]
         );
+        pane.show_file_preview(file(1), Some(0), false, Some(6));
+        assert!(!pane.tabs[pane.active].preview);
+        assert_eq!(pane.tabs.len(), 3);
+        pane.show_file_preview(file(7), None, true, Some(1));
+        assert!(!pane.tabs[pane.active].preview);
+    }
+
+    #[test]
+    fn same_panel_preview_follows_its_origin_from_either_side() {
+        let file = |id| Tab::new(TabContent::Document(id));
+        for slot in [0, 3] {
+            for reuse in [true, false] {
+                let mut pane = Pane {
+                    tabs: vec![file(1), file(2), file(3)],
+                    active: 0,
+                };
+                let old = preview();
+                let old_id = old.id();
+                pane.tabs.insert(slot, old);
+                pane.active = pane.tabs.iter().position(|t| t.id() == 2).unwrap();
+                pane.show_file_preview(file(4), reuse.then_some(slot), false, Some(2));
+                assert_eq!(
+                    pane.tabs.iter().map(Tab::id).collect::<Vec<_>>(),
+                    [1, 2, if reuse { old_id } else { 4 }, 3]
+                );
+                assert_eq!(pane.active, 2);
+                assert!(pane.tabs[2].is_definition_preview());
+                pane.remove_tab(2);
+                assert_eq!(pane.tabs[pane.active].id(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn opening_an_opposite_panel_preview_reuses_its_existing_slot() {
+        let file = |id| Tab::new(TabContent::Document(id));
+        let mut pane = Pane {
+            tabs: vec![preview(), file(1), file(2)],
+            active: 2,
+        };
+        pane.show_file_preview(file(3), None, false, None);
+        assert_eq!(pane.tabs.iter().map(Tab::id).collect::<Vec<_>>(), [3, 1, 2]);
+        assert_eq!(pane.active, 0);
     }
 
     #[test]
