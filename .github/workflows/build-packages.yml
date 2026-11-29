@@ -15,6 +15,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-macos-15-arm64
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Build application
         run: cargo dist
 
@@ -50,6 +57,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-windows-2025-x64
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build application
         run: cargo dist
@@ -103,6 +117,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang cmake pkg-config \
             libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
             libssl-dev libzstd-dev libvulkan1 desktop-file-utils
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-ubuntu-24.04-x64
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build application
         run: cargo dist
