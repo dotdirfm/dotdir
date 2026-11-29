@@ -98,6 +98,51 @@ function enumValues(names, first = 0) {
 }
 
 const emptyEvent = () => new Disposable(() => {});
+
+// Keep extension-owned test items and profiles in memory even without a test explorer UI.
+function testItems(parent) {
+  const items = new Map();
+  return {
+    get size() { return items.size; },
+    get: id => items.get(id),
+    forEach(callback, thisArg) { items.forEach(item => callback.call(thisArg, item, this)); },
+    [Symbol.iterator]: () => items.entries(),
+    add(item) {
+      this.delete(item.id);
+      item.parent = parent;
+      items.set(item.id, item);
+    },
+    delete(id) {
+      const item = items.get(id);
+      if (item) item.parent = undefined;
+      items.delete(id);
+    },
+    replace(next) {
+      for (const id of items.keys()) this.delete(id);
+      for (const item of next) this.add(item);
+    }
+  };
+}
+
+function createTestController(id, label) {
+  const items = testItems();
+  const profiles = new Set();
+  return {
+    id, label, items,
+    createTestItem(id, label, uri) {
+      const item = { id, label, uri, tags: [], canResolveChildren: false, busy: false };
+      item.children = testItems(item);
+      return item;
+    },
+    createRunProfile(label, kind, runHandler, isDefault = false, tag, supportsContinuousRun = false) {
+      const profile = { label, kind, runHandler, isDefault, tag, supportsContinuousRun,
+        dispose: () => profiles.delete(profile) };
+      profiles.add(profile);
+      return profile;
+    },
+    dispose() { items.replace([]); profiles.clear(); }
+  };
+}
 const providerKinds = new Map([
   ['textDocument/hover', ['Hover', 'provideHover']],
   ['textDocument/completion', ['CompletionItem', 'provideCompletionItems']],
@@ -278,6 +323,7 @@ class LanguageSession {
       onDidChangeTextEditorSelection: emptyEvent,
       tabGroups: { all: [group], activeTabGroup: group, onDidChangeTabs: this.tabsChanged.event, onDidChangeTabGroups: emptyEvent },
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+      registerTreeDataProvider: emptyEvent,
       createTreeView: () => ({
         visible: false, selection: [],
         onDidChangeVisibility: emptyEvent, onDidChangeSelection: emptyEvent,
@@ -370,6 +416,16 @@ class LanguageSession {
       textDocuments: { get: () => [...session.documents.values()] }
     });
     api.tasks = { registerTaskProvider: () => new Disposable(() => {}) };
+    api.tests = { createTestController };
+    api.TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
+    // Language extensions may register debug adapters alongside their editor providers.
+    api.debug = {
+      registerDebugConfigurationProvider: emptyEvent,
+      registerDebugAdapterDescriptorFactory: emptyEvent,
+      registerDebugAdapterTrackerFactory: emptyEvent,
+      onDidStartDebugSession: emptyEvent,
+      onDidTerminateDebugSession: emptyEvent
+    };
     Object.assign(api.env, {
       appName: 'DotDir', appHost: 'desktop', uriScheme: 'dotdir', uiKind: 1,
       isTelemetryEnabled: false, onDidChangeTelemetryEnabled: emptyEvent,

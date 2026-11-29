@@ -3548,6 +3548,85 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the installed Go extension, Go toolchain, gopls and Node.js"]
+    fn installed_go_serves_a_module_and_tracks_unsaved_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("sample.go");
+        let helper = root.join("helper.go");
+        let source = "package sample\nfunc Value() int { return Answer() }\nvar _ = missingValue\n";
+        fs::write(
+            root.join("go.mod"),
+            "module example.test/sample\n\ngo 1.21\n",
+        )
+        .unwrap();
+        fs::write(&path, source).unwrap();
+        fs::write(&helper, "package sample\nfunc Answer() int { return 42 }\n").unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["golang.go".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) = vscode::language_extension(&extensions, &settings, &path)
+            .expect("the installed golang.go extension should handle .go files");
+        let (events, notices) = mpsc::channel();
+        let logs = ExtensionLogs::default();
+        let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |notice| {
+            let _ = events.send(notice);
+        });
+        let buffer = servers
+            .attach_extension(1, &path, Rope::from(source), language, extension, &settings)
+            .unwrap();
+        let expect_diagnostics = |revision, has_error| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                match notices.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Notice::Diagnostics {
+                        document: 1,
+                        revision: actual,
+                        items,
+                        ..
+                    }) if actual == revision
+                        && if has_error {
+                            items
+                                .iter()
+                                .any(|item| item.message.contains("undefined: missingValue"))
+                        } else {
+                            items.is_empty()
+                        } =>
+                    {
+                        break;
+                    }
+                    Ok(Notice::Failed { error, .. }) => panic!("{error}\n{}", logs.snapshot()),
+                    Ok(_) => {}
+                    Err(error) => panic!("Go diagnostics: {error}\n{}", logs.snapshot()),
+                }
+            }
+        };
+        expect_diagnostics(1, true);
+        let position = source.lines().nth(1).unwrap().find("Answer").unwrap() as u32 + 2;
+        let definition = query(&buffer, "textDocument/definition", 1, position);
+        assert!(
+            definition.to_string().contains(&file_uri(&helper).unwrap()),
+            "{definition}"
+        );
+        let hover = query(&buffer, "textDocument/hover", 1, position);
+        assert!(hover.to_string().contains("Answer() int"), "{hover}");
+        let completion = query(&buffer, "textDocument/completion", 1, position);
+        let items = completion["items"]
+            .as_array()
+            .or_else(|| completion.as_array())
+            .unwrap();
+        assert!(
+            items.iter().any(|item| item["label"] == "Answer"),
+            "{completion}"
+        );
+        buffer.change(Rope::from(source.replace("missingValue", "42")));
+        expect_diagnostics(2, false);
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
+    }
+
+    #[test]
     #[ignore = "requires the installed Svelte for VS Code extension and Node.js"]
     fn installed_svelte_navigates_to_an_imported_component() {
         let temp = tempfile::tempdir().unwrap();

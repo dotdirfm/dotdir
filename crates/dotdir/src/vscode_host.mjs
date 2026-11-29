@@ -35,6 +35,8 @@ if (process.env.DOTDIR_VSCODE_LANGUAGE !== '1') {
   };
 }
 process.stdout.write = process.stderr.write.bind(process.stderr);
+// Extensions sometimes start optional UI commands without awaiting their promises.
+process.on('unhandledRejection', reason => console.error('Unhandled extension rejection:', reason));
 
 class Uri {
   constructor(url) { this.url = url; }
@@ -126,6 +128,9 @@ class Range {
     if (typeof start === 'number') {
       start = new Position(start, end);
       end = new Position(endLine, endCharacter);
+    } else {
+      if (!(start instanceof Position)) start = new Position(start.line, start.character);
+      if (!(end instanceof Position)) end = new Position(end.line, end.character);
     }
     [this.start, this.end] = start.isBefore(end) ? [start, end] : [end, start];
   }

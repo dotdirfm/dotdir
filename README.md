@@ -274,6 +274,10 @@ Use **F11 → Install from VSIX…** to install a local VSIX from a publisher or
 private registry. Choose the package for your platform, then enable the
 extension through **F11** if it provides commands or a language server.
 
+For **Go**, enable `golang.go` in **F11 → Installed**. With Go and `gopls`
+installed, the extension provides diagnostics for unsaved edits, hover,
+completion, and Go to Definition across files.
+
 **TypeScript 7** runs the JavaScript client from an unpacked
 `TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
 `js/ts.experimental.useTsgo` to `true` in `vscode.configuration`. Use a VSIX
