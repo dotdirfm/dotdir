@@ -2,7 +2,9 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    fmt::Write as _,
     path::{Path, PathBuf},
 };
 
@@ -407,6 +409,36 @@ mod tests {
     }
 
     #[test]
+    fn renders_display_p3_paints_with_color_and_alpha() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+          <title>color(display-p3 0 1 0)</title>
+          <rect width="8" height="8" fill="color(display-p3 .28 .46 .82 / 50%)"/>
+          </svg>"#;
+        let converted = svg_icon_paints(svg);
+        assert!(
+            std::str::from_utf8(&converted)
+                .unwrap()
+                .contains("<title>color(display-p3 0 1 0)</title>")
+        );
+        let renderer = gpui_kit::SvgRenderer::new(std::sync::Arc::new(()));
+        let tree = renderer.parse_svg(&converted).unwrap();
+        let image = renderer
+            .render_parsed(
+                &tree,
+                gpui_kit::SvgSize::Size(gpui_kit::size(
+                    gpui_kit::DevicePixels(8),
+                    gpui_kit::DevicePixels(8),
+                )),
+            )
+            .unwrap();
+        let pixel = &image.as_bytes(0).unwrap()[..4]; // BGRA
+        assert!(pixel[0] > pixel[1] && pixel[1] > pixel[2]);
+        assert_eq!(pixel[3], 128);
+        let untouched = br##"<path fill="#80cbc4"/>"##;
+        assert!(matches!(svg_icon_paints(untouched), Cow::Borrowed(_)));
+    }
+
+    #[test]
     fn rejects_assets_outside_the_package() {
         let dir = fixture();
         let outside = tempfile::NamedTempFile::new().unwrap();
@@ -426,6 +458,47 @@ mod tests {
     }
 }
 
+/// usvg accepts sRGB hex paint but not CSS Display P3 paint. Convert only
+/// presentation attributes so text, identifiers and asset references stay intact.
+fn svg_icon_paints(bytes: &[u8]) -> Cow<'_, [u8]> {
+    let Ok(svg) = std::str::from_utf8(bytes) else {
+        return Cow::Borrowed(bytes);
+    };
+    if !svg.contains("display-p3") {
+        return Cow::Borrowed(bytes);
+    }
+    let Ok(document) = roxmltree::Document::parse(svg) else {
+        return Cow::Borrowed(bytes);
+    };
+    let mut output = String::new();
+    let mut cursor = 0;
+    for attr in document.descendants().flat_map(|node| node.attributes()) {
+        if !matches!(
+            attr.name(),
+            "fill" | "stroke" | "stop-color" | "color" | "flood-color" | "lighting-color"
+        ) || !attr.value().contains("display-p3")
+        {
+            continue;
+        }
+        let Ok(color) = color::parse_color(attr.value().trim()) else {
+            continue;
+        };
+        let range = attr.range_value();
+        output.push_str(&svg[cursor..range.start]);
+        let [r, g, b, a] = color
+            .to_alpha_color::<color::Srgb>()
+            .to_rgba8()
+            .to_u8_array();
+        write!(output, "#{r:02x}{g:02x}{b:02x}{a:02x}").unwrap();
+        cursor = range.end;
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(bytes);
+    }
+    output.push_str(&svg[cursor..]);
+    Cow::Owned(output.into_bytes())
+}
+
 /// Color SVG icons must be rasterized at their displayed size, rather than
 /// enlarging the 16px intrinsic image. GPUI caches this by path and device size.
 #[derive(Clone)]
@@ -441,7 +514,7 @@ impl gpui_kit::Asset for SizedThemeSvg {
         let renderer = cx.svg_renderer();
         async move {
             let bytes = std::fs::read(source.0)?;
-            let svg = renderer.parse_svg(&bytes)?;
+            let svg = renderer.parse_svg(&svg_icon_paints(&bytes))?;
             renderer
                 .render_parsed(
                     &svg,

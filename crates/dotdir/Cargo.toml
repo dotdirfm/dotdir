@@ -70,6 +70,7 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 smallvec = "1"
 irosashi = "0.3.2"
+color = "0.3.3"
 
 [build-dependencies]
 cc = "1"
