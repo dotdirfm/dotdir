@@ -1,0 +1,87 @@
+function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}, language, update) {
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const merge = (prior, next) => {
+    if (!isRecord(prior) || !isRecord(next)) return structuredClone(next);
+    const merged = { ...prior };
+    for (const [key, value] of Object.entries(next)) {
+      Object.defineProperty(merged, key, {
+        value: merge(Object.hasOwn(merged, key) ? merged[key] : undefined, value),
+        enumerable: true, configurable: true, writable: true
+      });
+    }
+    return merged;
+  };
+  const languageValues = layer => {
+    if (!language) return {};
+    const single = '[' + language + ']';
+    let result = {};
+    for (const [key, block] of Object.entries(layer)) {
+      if (key !== single && key.startsWith('[') && key.endsWith(']') &&
+          key.slice(1, -1).split('][').includes(language) && isRecord(block)) {
+        result = merge(result, block);
+      }
+    }
+    return isRecord(layer[single]) ? merge(result, layer[single]) : result;
+  };
+
+  const values = Object.create(null);
+  const layers = [defaults, overrides, workspace];
+  const scoped = layers.map(languageValues);
+  for (const layer of [...layers, ...scoped]) {
+    for (const [key, value] of Object.entries(layer)) {
+      if (section && key !== section && !key.startsWith(section + '.') && !section.startsWith(key + '.')) continue;
+      values[key] = merge(values[key], value);
+    }
+  }
+
+  function valueFor(key) {
+    if (Object.hasOwn(values, key)) return values[key];
+    // A dotted query can name a member of an object-valued setting.
+    for (let dot = key.lastIndexOf('.'); dot > 0; dot = key.lastIndexOf('.', dot - 1)) {
+      const ancestor = key.slice(0, dot);
+      if (!Object.hasOwn(values, ancestor)) continue;
+      let value = values[ancestor];
+      for (const part of key.slice(dot + 1).split('.')) {
+        if (!isRecord(value) || !Object.hasOwn(value, part)) return undefined;
+        value = value[part];
+      }
+      return value;
+    }
+    const prefix = key ? key + '.' : '';
+    const result = {};
+    for (const [name, value] of Object.entries(values)) {
+      if (!name.startsWith(prefix)) continue;
+      const parts = name.slice(prefix.length).split('.');
+      if (parts.some(part => ['__proto__', 'constructor', 'prototype'].includes(part))) continue;
+      const last = parts.pop();
+      let object = result;
+      for (const part of parts) {
+        if (!Object.hasOwn(object, part) || !isRecord(object[part])) object[part] = {};
+        object = object[part];
+      }
+      object[last] = structuredClone(value);
+    }
+    return Object.keys(result).length ? result : undefined;
+  }
+
+  const keyFor = key => [section, key].filter(Boolean).join('.');
+  const result = Object.assign(Object.create(null), valueFor(section ?? ''));
+  Object.defineProperties(result, {
+    get: { value: (key, fallback) => {
+      const value = valueFor(keyFor(key));
+      return value === undefined ? fallback : value;
+    } },
+    has: { value: key => valueFor(keyFor(key)) !== undefined },
+    inspect: { value: key => {
+      const name = keyFor(key);
+      if (!Object.hasOwn(values, name)) return undefined;
+      const [defaultValue, globalValue, workspaceValue, defaultLanguageValue,
+        globalLanguageValue, workspaceLanguageValue] = [...layers, ...scoped].map(layer =>
+          Object.hasOwn(layer, name) ? structuredClone(layer[name]) : undefined);
+      return { key: name, defaultValue, globalValue, workspaceValue,
+        defaultLanguageValue, globalLanguageValue, workspaceLanguageValue };
+    } },
+    update: { value: (key, value, target) => update(keyFor(key), value, target) }
+  });
+  return result;
+}

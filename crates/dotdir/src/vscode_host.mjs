@@ -596,13 +596,13 @@ const api = {
       job.transactions.push(transaction);
       return transaction;
     },
-    getConfiguration(section) {
-      const values = commandConfiguration;
-      const key = (name) => section ? section + '.' + name : name;
-      return {
-        get(name, defaultValue) { return Object.hasOwn(values, key(name)) ? values[key(name)] : defaultValue; },
-        has(name) { return Object.hasOwn(values, key(name)); }
-      };
+    getConfiguration(section, scope) {
+      const document = current?.editor?.document;
+      const uri = scope?.uri ?? scope;
+      const language = scope?.languageId ?? (uri && uri.toString() === document?.uri?.toString() ? document.languageId : undefined);
+      return getConfiguration(section, commandConfiguration.configuration, commandConfiguration.overrides,
+        commandConfiguration.workspaces?.[workspaceDirectory] ?? {}, language,
+        async () => { throw new Error('This host does not support writing configuration'); });
     }
   },
   commands: {
@@ -810,7 +810,7 @@ if (languageSession) {
     const message = JSON.parse(line);
     if (message.type === 'initialize') {
       installPackages(message.packages);
-      commandConfiguration = message.configuration;
+      commandConfiguration = message;
     } else if (message.type === 'workspace') {
       workspaceDirectory = message.directory;
     } else if (message.type === 'activate') {

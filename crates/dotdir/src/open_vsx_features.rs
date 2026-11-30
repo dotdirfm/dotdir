@@ -15,6 +15,8 @@ pub(crate) struct Feature {
     pub label: String,
     pub detail: String,
     pub support: Support,
+    pub setting_id: Option<String>,
+    pub markdown: bool,
 }
 
 pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
@@ -51,7 +53,8 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "semanticTokenTypes"
+        "configurationDefaults"
+        | "semanticTokenTypes"
         | "semanticTokenModifiers"
         | "semanticTokenScopes"
         | "themes"
@@ -113,12 +116,40 @@ pub(crate) fn features(manifest: &Value) -> Features {
             "main" | "browser" => ("Extension Host".into(), words(key)),
             _ => (words(key), String::new()),
         };
+        if key == "configuration" {
+            for section in items(value) {
+                let title = field(section, "title").unwrap_or_default();
+                let namespace = crate::configuration::setting_namespace(
+                    field(manifest, "name").unwrap_or_default(),
+                    field(manifest, "displayName").unwrap_or_default(),
+                    value,
+                    section,
+                );
+                for (id, schema) in section["properties"].as_object().into_iter().flatten() {
+                    let markdown = field(schema, "markdownDescription");
+                    groups.entry(group.clone()).or_default().push(Feature {
+                        section: title.into(),
+                        setting_id: Some(id.clone()),
+                        label: crate::configuration::setting_label(id, schema, namespace),
+                        detail: markdown
+                            .or_else(|| field(schema, "description"))
+                            .unwrap_or_default()
+                            .into(),
+                        markdown: markdown.is_some(),
+                        support: support(key, ""),
+                    });
+                }
+            }
+            return;
+        }
         let mut add = |section: &str, label: String, detail: String, status: Support| {
             groups.entry(group.clone()).or_default().push(Feature {
                 section: section.into(),
                 label,
                 detail,
                 support: status,
+                setting_id: None,
+                markdown: false,
             });
         };
         for item in items(value) {
@@ -138,19 +169,11 @@ pub(crate) fn features(manifest: &Value) -> Features {
                         Support::Supported,
                     );
                 }
-            } else if key == "configuration"
-                && let Some(props) = item["properties"].as_object()
+            } else if key == "configurationDefaults"
+                && let Some(defaults) = item.as_object()
             {
-                for (name, spec) in props {
-                    let desc = field(spec, "markdownDescription")
-                        .or_else(|| field(spec, "description"))
-                        .unwrap_or("");
-                    add(
-                        field(item, "title").unwrap_or_default(),
-                        name.clone(),
-                        desc.into(),
-                        support(key, ""),
-                    );
+                for (name, value) in defaults {
+                    add("", name.to_owned(), value.to_string(), support(key, ""));
                 }
             } else if let Some(map) = item.as_object().filter(|_| {
                 matches!(
@@ -214,11 +237,14 @@ mod tests {
         let catalog = features(&serde_json::json!({"contributes":{
             "themes":[{"label":"Ayu Light","path":"./light.json"}],"iconThemes":[{"label":"Ayu","id":"ayu"}],
             "menus":{"commandPalette":[{"command":"a"}],"editor/context":[{"command":"b"}]},
-            "configuration":[{"properties":{"a.b":{"default":3}}}],"futurePoint":[{"name":"Example"}]
+            "configuration":[{"properties":{"a.b":{"default":3,"markdownDescription":"Try `3`.","description":"Plain"}}}],"futurePoint":[{"name":"Example"}]
         },"activationEvents":["onLanguage:svelte","onDebug"],"browser":"./web.js"}));
         assert_eq!(catalog["Themes"].len(), 2);
         assert_eq!(catalog["Themes"][0].section, "Color Themes");
-        assert_eq!(catalog["Settings"][0].label, "a.b");
+        assert_eq!(catalog["Settings"][0].setting_id.as_deref(), Some("a.b"));
+        assert_eq!(catalog["Settings"][0].label, "A: B");
+        assert!(catalog["Settings"][0].markdown);
+        assert_eq!(catalog["Settings"][0].detail, "Try `3`.");
         assert_eq!(catalog["Future Point"][0].support, Support::Unsupported);
         assert_eq!(catalog["Menus"][0].support, Support::Partial);
         assert_eq!(catalog["Menus"][1].support, Support::Unsupported);

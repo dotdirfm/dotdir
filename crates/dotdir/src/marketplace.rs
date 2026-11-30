@@ -1299,6 +1299,11 @@ impl DotDir {
             );
         let mut previous = "";
         for row in rows {
+            let key = row
+                .setting_id
+                .as_ref()
+                .or_else(|| (name == "Configuration Defaults").then_some(&row.label));
+            let id = key.unwrap_or(&row.label);
             if previous != row.section {
                 previous = &row.section;
                 body = body.child(
@@ -1310,6 +1315,21 @@ impl DotDir {
             }
             body = body.child(
                 div()
+                    .id(SharedString::from(format!(
+                        "feature-{name}-{}-{}",
+                        row.section, id
+                    )))
+                    .when_some(
+                        key.filter(|k| self.config_catalog.properties.contains_key(*k)),
+                        |s, key| {
+                            let key = key.clone();
+                            s.cursor_pointer()
+                                .hover(|s| s.bg(p.selected))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_settings(Some(key.clone()), window, cx)
+                                }))
+                        },
+                    )
                     .py(px(5.))
                     .border_b_1()
                     .border_color(p.border)
@@ -1338,12 +1358,19 @@ impl DotDir {
                             }),
                     )
                     .when(!row.detail.is_empty(), |s| {
-                        s.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(p.muted)
-                                .child(row.detail.clone()),
-                        )
+                        if row.markdown {
+                            s.child(crate::markdown_view::extension_markdown(
+                                SharedString::from(format!("feature-setting-description-{id}")),
+                                row.detail.clone(),
+                            ))
+                        } else {
+                            s.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(row.detail.clone()),
+                            )
+                        }
                     }),
             );
         }

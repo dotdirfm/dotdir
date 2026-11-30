@@ -1,5 +1,5 @@
 //! VS Code message requests and their in-window toast presentation.
-use crate::markdown_view::markdown_view;
+use crate::markdown_view::extension_markdown;
 use async_channel::{Receiver, Sender, TryRecvError};
 use gpui_kit::{
     component::{
@@ -125,12 +125,7 @@ impl Toast {
                 let _ = dismissed.try_send(None);
             })
             .content(move |_, window, cx| {
-                let body = markdown_view("notification-message", message.clone())
-                    .markdown_extensions(
-                        gpui_kit::base::text::MarkdownExtensions::default().raw_html(false),
-                    )
-                    .image_source(|_| ImageSource::from(|_: &mut Window, _: &mut App| None))
-                    .link(|link, _| notification_url(&link.url).map(|url| link.clone().url(url)));
+                let body = extension_markdown("notification-message", message.clone());
                 div()
                     .min_w_0()
                     .text_sm()
@@ -172,11 +167,6 @@ impl Toast {
     }
 }
 
-fn notification_url(href: &str) -> Option<String> {
-    let url = url::Url::parse(href).ok()?;
-    matches!(url.scheme(), "http" | "https" | "mailto").then(|| url.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Severity, Toast};
@@ -202,7 +192,7 @@ mod tests {
             "mailto:support@example.org",
         ] {
             assert_eq!(
-                super::notification_url(url),
+                crate::markdown_view::external_url(url),
                 Some(url::Url::parse(url).unwrap().into())
             );
         }
@@ -212,7 +202,7 @@ mod tests {
             "relative.md",
             "javascript:void(0)",
         ] {
-            assert_eq!(super::notification_url(url), None);
+            assert_eq!(crate::markdown_view::external_url(url), None);
         }
     }
 

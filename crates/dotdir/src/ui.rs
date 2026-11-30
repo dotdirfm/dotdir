@@ -247,6 +247,145 @@ pub(crate) fn text(value: impl Into<SharedString>) -> Div {
         .child(value)
 }
 impl DotDir {
+    pub(crate) fn native_settings(&self, query: &str, cx: &Context<Self>) -> Option<Div> {
+        let mut found = false;
+        let mut matches = |label: &str| {
+            let yes = query.split_whitespace().all(|term| label.contains(term));
+            found |= yes;
+            yes
+        };
+        let mut content = div().flex().flex_col().gap(px(10.));
+        if matches("icons file icon theme appearance") {
+            content = content.child(self.icon_theme_controls("settings-icons", cx));
+        }
+        if matches("appearance color theme") {
+            content = content.child(text("Appearance").font_weight(FontWeight::SEMIBOLD));
+            let mut themes = div().flex().gap(px(8.));
+            for (id, label) in crate::theme::BUILTIN_THEMES {
+                themes = themes.child(self.button(
+                    SharedString::from(id),
+                    format!(
+                        "{}{}",
+                        if self.settings.theme == id && self.color_theme_name.is_none() {
+                            "✓ "
+                        } else {
+                            ""
+                        },
+                        label
+                    ),
+                    move |this, _, cx| this.use_builtin_theme(id, cx),
+                    cx,
+                ));
+            }
+            content = content.child(themes);
+            if let Some(name) = &self.color_theme_name {
+                content = content.child(text(name.clone()));
+            }
+            content = content.child(self.button(
+                "load-vscode-color-theme",
+                "Load VS Code Color Theme…",
+                |this, window, cx| this.prompt_color_theme(window, cx),
+                cx,
+            ));
+        }
+        if matches("files show hidden files") {
+            content = content.child(self.dialog_checkbox(
+                "hidden",
+                "Show hidden files",
+                self.settings.show_hidden,
+                |this, checked, _, cx| {
+                    this.settings.show_hidden = checked;
+                    this.refresh_all();
+                    this.persist(cx);
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if matches("security ask before running programs and scripts") {
+            content = content.child(self.dialog_checkbox(
+                "confirm-run-programs",
+                "Ask before running programs and scripts",
+                self.settings.confirm_run_programs,
+                |this, checked, _, cx| {
+                    if let Err(error) =
+                        this.update_shared_settings(|s| s.confirm_run_programs = checked, cx)
+                    {
+                        this.error(error, cx);
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        if matches("files active pane presentation") {
+            content = content
+                .child(text("Active pane presentation"))
+                .child(self.panel_view_selector(self.active, cx));
+        }
+        if matches("appearance font size") {
+            content = content.child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(text(format!("Font size: {} px", self.settings.font_size)).flex_1())
+                    .child(self.button(
+                        "font-minus",
+                        "−",
+                        |this, _, cx| {
+                            this.settings.font_size = (this.settings.font_size - 1.).max(10.);
+                            this.persist(cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.button(
+                        "font-plus",
+                        "+",
+                        |this, _, cx| {
+                            this.settings.font_size = (this.settings.font_size + 1.).min(24.);
+                            this.persist(cx);
+                            cx.notify();
+                        },
+                        cx,
+                    )),
+            );
+        }
+        if matches("archive password cache") {
+            let minutes = self.settings.archive_password_cache_minutes;
+            let label = if minutes == 0 {
+                "Archive password cache · Off".into()
+            } else {
+                format!("Archive password cache · {minutes} min")
+            };
+            content = content.child(self.button("archive-cache", label, |this, window, cx| {
+                    this.prompt(
+                        PromptKind::ArchiveCache,
+                        "Archive Password Cache",
+                        "Enter how many minutes to remember a password, or 0 to ask on the next operation.".into(),
+                        this.settings.archive_password_cache_minutes.to_string(),
+                        window, cx,
+                    );
+                }, cx));
+        }
+        if matches("keyboard edit keybindings.json") {
+            content = content.child(self.button(
+                "keybindings", "Edit keybindings.json",
+                |this, window, cx| {
+                    let path = this.settings_path.with_file_name("keybindings.json");
+                    if !path.exists() {
+                        let example = "[\n  {\"key\": \"secondary-shift-c\", \"command\": \"copy-path\", \"context\": \"DotDir\"}\n]\n";
+                        if let Err(error) = std::fs::write(&path, example) {
+                            this.error(error, cx);
+                            return;
+                        }
+                    }
+                    this.open_document(this.active, path, false, window, cx);
+                }, cx,
+            ));
+        }
+        found.then_some(content)
+    }
     fn icon_theme_controls(&self, prefix: &'static str, cx: &Context<Self>) -> Div {
         div()
             .flex()
@@ -506,6 +645,7 @@ impl DotDir {
                 rail.blend(p.bg.opacity(0.6))
             };
             let (label, tab_icon) = match &tab.content {
+                TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::Directory(browser) => {
                     let path = &browser.current().path;
                     let archive_root = matches!(path, Location::Archive { member, .. } if member.as_os_str().is_empty());
@@ -903,6 +1043,7 @@ impl DotDir {
                     )
                     .into_any_element()
             }
+            TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual { uri, input, .. } => div()
                 .flex()
                 .flex_col()
@@ -1788,7 +1929,6 @@ impl DotDir {
                 request.place_holder.clone().unwrap_or_default(),
             ),
             Modal::PanelMenu(_) => unreachable!(),
-            Modal::Settings => ("Settings".into(), String::new()),
             Modal::RemoteConnections { form, .. } => (
                 match form {
                     Some(form) => form.title(),
@@ -2228,122 +2368,6 @@ impl DotDir {
                             .text_color(p.accent_fg),
                         ),
                 );
-            }
-            Modal::Settings => {
-                content = content.child(self.icon_theme_controls("settings-icons", cx));
-                content = content.child(text("Appearance").font_weight(FontWeight::SEMIBOLD));
-                let mut themes = div().flex().gap(px(8.));
-                for (id, label) in crate::theme::BUILTIN_THEMES {
-                    themes = themes.child(self.button(
-                        SharedString::from(id),
-                        format!(
-                            "{}{}",
-                            if self.settings.theme == id && self.color_theme_name.is_none() {
-                                "✓ "
-                            } else {
-                                ""
-                            },
-                            label
-                        ),
-                        move |this, _, cx| this.use_builtin_theme(id, cx),
-                        cx,
-                    ));
-                }
-                content = content.child(themes);
-                if let Some(name) = &self.color_theme_name {
-                    content = content.child(text(name.clone()));
-                }
-                content = content.child(self.button(
-                    "load-vscode-color-theme",
-                    "Load VS Code Color Theme…",
-                    |this, window, cx| this.prompt_color_theme(window, cx),
-                    cx,
-                ));
-                content = content.child(self.button(
-                    "hidden",
-                    format!(
-                        "{} Show hidden files",
-                        if self.settings.show_hidden {
-                            "☑"
-                        } else {
-                            "☐"
-                        }
-                    ),
-                    |this, _, cx| {
-                        this.settings.show_hidden = !this.settings.show_hidden;
-                        this.refresh_all();
-                        this.persist(cx);
-                        cx.notify();
-                    },
-                    cx,
-                ));
-                content = content.child(self.button(
-                    "confirm-run-programs",
-                    format!(
-                        "{} Ask before running programs and scripts",
-                        if self.settings.confirm_run_programs {
-                            "☑"
-                        } else {
-                            "☐"
-                        }
-                    ),
-                    |this, _, cx| {
-                        let confirm = !this.settings.confirm_run_programs;
-                        if let Err(error) = this.update_shared_settings(
-                            |settings| settings.confirm_run_programs = confirm,
-                            cx,
-                        ) {
-                            this.error(error, cx);
-                        }
-                        cx.notify();
-                    },
-                    cx,
-                ));
-                content = content
-                    .child(text("Active pane presentation"))
-                    .child(self.panel_view_selector(self.active, cx));
-                content = content.child(
-                    div()
-                        .flex()
-                        .gap(px(8.))
-                        .child(text(format!("Font size: {} px", self.settings.font_size)).flex_1())
-                        .child(self.button(
-                            "font-minus",
-                            "−",
-                            |this, _, cx| {
-                                this.settings.font_size = (this.settings.font_size - 1.).max(10.);
-                                this.persist(cx);
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                        .child(self.button(
-                            "font-plus",
-                            "+",
-                            |this, _, cx| {
-                                this.settings.font_size = (this.settings.font_size + 1.).min(24.);
-                                this.persist(cx);
-                                cx.notify();
-                            },
-                            cx,
-                        )),
-                );
-                let minutes = self.settings.archive_password_cache_minutes;
-                let label = if minutes == 0 {
-                    "Archive password cache · Off".into()
-                } else {
-                    format!("Archive password cache · {minutes} min")
-                };
-                content = content.child(self.button("archive-cache", label, |this, window, cx| {
-                    this.prompt(
-                        PromptKind::ArchiveCache,
-                        "Archive Password Cache",
-                        "Enter how many minutes to remember a password, or 0 to ask on the next operation.".into(),
-                        this.settings.archive_password_cache_minutes.to_string(),
-                        window, cx,
-                    );
-                }, cx));
-                content=content.child(self.button("keybindings","Edit keybindings.json",|this,window,cx|{let path=this.settings_path.with_file_name("keybindings.json");if !path.exists(){let _=std::fs::write(&path,"[\n  {\"key\": \"secondary-shift-c\", \"command\": \"copy-path\", \"context\": \"DotDir\"}\n]\n");}this.dismiss(window,cx);this.open_document(this.active,path,false,window,cx);},cx));
             }
             Modal::RemoteConnections { form, busy } => {
                 content = content.child(self.render_remote_connections(form.as_deref(), *busy, cx));

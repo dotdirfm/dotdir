@@ -145,53 +145,6 @@ function pathMatches(glob, path) {
   return matchesGlob(path.split(sep).join('/'), glob) || (isAbsolute(path) && matchesGlob(path.slice(1).split(sep).join('/'), glob));
 }
 
-function getConfiguration(section, defaults, overrides, workspace, update) {
-  const values = { ...defaults, ...overrides };
-  for (const key of workspace.keys()) {
-    Object.defineProperty(values, key, { value: workspace.get(key), enumerable: true, configurable: true });
-  }
-  function valueFor(key) {
-    if (Object.hasOwn(values, key)) return values[key];
-    const prefix = key ? key + '.' : '';
-    const result = {};
-    for (const [name, value] of Object.entries(values)) {
-      if (!name.startsWith(prefix)) continue;
-      const parts = name.slice(prefix.length).split('.');
-      const last = parts.pop();
-      let object = result;
-      for (const part of parts) {
-        if (['__proto__', 'constructor', 'prototype'].includes(part)) {
-          object = null;
-          break;
-        }
-        if (!Object.hasOwn(object, part) || typeof object[part] !== 'object' || object[part] === null) {
-          object[part] = {};
-        }
-        object = object[part];
-      }
-      if (object && !['__proto__', 'constructor', 'prototype'].includes(last)) object[last] = structuredClone(value);
-    }
-    return Object.keys(result).length ? result : undefined;
-  }
-  const keyFor = key => [section, key].filter(Boolean).join('.');
-  const result = Object.assign({}, valueFor(section ?? ''));
-  Object.defineProperties(result, {
-    get: { value: (key, fallback) => valueFor(keyFor(key)) ?? fallback },
-    has: { value: key => valueFor(keyFor(key)) !== undefined },
-    inspect: { value: key => {
-      const name = keyFor(key);
-      return {
-        key: name,
-        defaultValue: Object.hasOwn(defaults, name) ? defaults[name] : undefined,
-        globalValue: Object.hasOwn(overrides, name) ? overrides[name] : undefined,
-        workspaceValue: workspace.get(name)
-      };
-    } },
-    update: { value: (key, value, target) => update(keyFor(key), value, target) }
-  });
-  return result;
-}
-
 function memento(directory, filename) {
   const path = resolve(directory, filename);
   const read = () => {
@@ -337,8 +290,10 @@ class LanguageSession {
       onWillDeleteFiles: emptyEvent,
       onWillRenameFiles: emptyEvent,
       onWillSaveTextDocument: emptyEvent,
-      getConfiguration: section => getConfiguration(
-        section, session.configuration, session.configurationOverrides, session.workspaceConfiguration,
+      getConfiguration: (section, scope) => getConfiguration(
+        section, session.configuration, session.configurationOverrides,
+        { ...Object.fromEntries((session.workspaceConfiguration?.keys() ?? []).map(k => [k, session.workspaceConfiguration.get(k)])), ...session.request?.workspaceOverrides },
+        scope?.languageId ?? session.documents.get((scope?.uri ?? scope)?.toString())?.languageId,
         (key, value, target) => session.updateConfiguration(key, value, target)
       ),
       getWorkspaceFolder: uri => session.folders.find(folder => {

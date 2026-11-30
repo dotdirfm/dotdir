@@ -434,6 +434,13 @@ impl Workspace {
         Ok(())
     }
 
+    pub fn reload_settings_file(&self) -> anyhow::Result<()> {
+        let mut state = self.0.borrow_mut();
+        state.shared.settings = serde_json::from_slice(&std::fs::read(&state.settings_path)?)?;
+        state.shared.revision += 1;
+        Ok(())
+    }
+
     pub fn next_color_request(&self) -> u64 {
         let mut state = self.0.borrow_mut();
         state.color_request += 1;

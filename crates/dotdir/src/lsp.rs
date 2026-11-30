@@ -489,7 +489,15 @@ impl LanguageServers {
         if let Some(active) = active {
             active
         } else {
-            let launch = extension.language_launch(settings, &self.config);
+            let mut launch = extension.language_launch(settings, &self.config);
+            launch.options["workspaceOverrides"] = json!(
+                settings.workspaces.get(
+                    &key.1
+                        .root
+                        .canonicalize()
+                        .unwrap_or_else(|_| key.1.root.clone())
+                )
+            );
             self.next_session += 1;
             let connection = Connection::start(
                 self.next_session,
@@ -515,6 +523,7 @@ pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
 }
 
 pub struct Buffer {
+    pub language: String,
     id: u64,
     uri: String,
     connection: Rc<Connection>,
@@ -534,6 +543,9 @@ struct ListedActions {
 }
 
 impl Buffer {
+    pub fn workspace_root(&self) -> &Path {
+        &self.connection.root
+    }
     fn open(
         id: u64,
         uri: String,
@@ -550,6 +562,7 @@ impl Buffer {
         connection.documents.set(connection.documents.get() + 1);
         connection.idle_until.set(None);
         Ok(Rc::new(Self {
+            language: language.into(),
             id,
             uri,
             connection,
@@ -1231,6 +1244,7 @@ struct CommandState {
 }
 
 struct Connection {
+    root: PathBuf,
     documents: Cell<usize>,
     idle_until: Cell<Option<Instant>>,
     id: u64,
@@ -1257,6 +1271,10 @@ impl Connection {
         let commands = Arc::new(RwLock::new(CommandState::default()));
         let log = logs.source(&extension, &format!("{} #{id}", launch.name));
         let connection = Rc::new(Self {
+            root: project
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| project.root.clone()),
             documents: Cell::new(0),
             idle_until: Cell::new(Some(Instant::now() + SESSION_IDLE_TIMEOUT)),
             id,
@@ -3133,6 +3151,7 @@ mod tests {
         let (events, receiver) = mpsc::channel();
         let connection = Rc::new(Connection {
             id: 1,
+            root: PathBuf::new(),
             extension: "fixture".into(),
             name: "fixture".into(),
             events,
@@ -3522,6 +3541,125 @@ mod tests {
                 "Code action did not submit a workspace edit"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::write(root.join("package.json"), "{}")?;
+        let defaults = root.join("defaults");
+        fs::create_dir(&defaults)?;
+        let manifest = match std::env::var_os("DOTDIR_TEST_PYREFLY_MANIFEST") {
+            Some(path) => fs::read(path)?,
+            None => serde_json::to_vec(&json!({
+                "publisher":"meta", "name":"pyrefly", "version":"1",
+                "contributes":{"configurationDefaults":{
+                    "basedpyright.disableLanguageServices":true,
+                    "editor.semanticTokenColorCustomizations":{"rules":{"variable.readonly:python":{"bold":true}}}
+                }}
+            }))?,
+        };
+        fs::write(defaults.join("package.json"), manifest)?;
+        for name in ["command", "language"] {
+            let dir = root.join(name);
+            fs::create_dir(&dir)?;
+            let events = if name == "language" {
+                vec!["onLanguage:typescript"]
+            } else {
+                vec![]
+            };
+            fs::write(dir.join("package.json"), json!({
+                "publisher":"fixture","name":name,"version":"1","main":"main.cjs",
+                "activationEvents":events,"contributes":{"commands":[{"command":"fixture.inspect","title":"Inspect"}]}
+            }).to_string())?;
+            fs::write(
+                dir.join("main.cjs"),
+                r#"
+                const assert = require('node:assert/strict');
+                const v = require('vscode');
+                exports.activate = () => v.commands.registerCommand('fixture.inspect', () => {
+                    const config = v.workspace.getConfiguration('basedpyright');
+                    const info = config.inspect('disableLanguageServices');
+                    assert.equal(info.defaultValue, true);
+                    assert.equal(info.globalValue, false);
+                    assert.equal(info.workspaceValue, true);
+                    assert.equal(config.get('disableLanguageServices'), true);
+                    const editor = v.workspace.getConfiguration('editor', { languageId:'typescript' });
+                    const rules = editor.get('semanticTokenColorCustomizations.rules');
+                    assert.equal(rules['variable.readonly:python'].bold, true);
+                    assert.equal(rules.function, '#123456');
+                    assert.equal(editor.get('inlayHints.enabled'), 'off');
+                });
+            "#,
+            )?;
+        }
+        let mut settings = vscode::Settings {
+            enabled: vec!["fixture.command".into(), "fixture.language".into()],
+            ..Default::default()
+        };
+        let key = "basedpyright.disableLanguageServices";
+        settings.configuration.insert(key.into(), json!(false));
+        settings.configuration.insert(
+            crate::configuration::SEMANTIC.into(),
+            json!({"rules":{"function":"#123456"}}),
+        );
+        let workspace = settings.workspaces.entry(root.clone()).or_default();
+        workspace.insert(key.into(), json!(true));
+        workspace.insert(
+            "[typescript]".into(),
+            json!({"editor.inlayHints.enabled":"off"}),
+        );
+        let packages = vscode::discover(&root, &settings);
+        let path = root.join("file.ts");
+        fs::write(&path, "")?;
+        let text = Rope::from("");
+        let (tx, events) = mpsc::channel();
+        let mut host = vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
+            let _ = tx.send(e);
+        });
+        host.set_workspace(Some(root.clone()))?;
+        let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
+        let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
+        host.run(
+            &settings,
+            &packages,
+            ext.invocation(&ext.commands[0], 1, snapshot),
+            1,
+            text.clone(),
+        )?;
+        loop {
+            if let vscode::Reply::Done { error, .. } =
+                events.recv_timeout(Duration::from_secs(10))?.reply?
+            {
+                if let Some(e) = error {
+                    return Err(e.into());
+                }
+                break;
+            }
+        }
+        let (tx, events) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |e| {
+                let _ = tx.send(e);
+            });
+        let ext = packages
+            .iter()
+            .find(|e| e.id == "fixture.language")
+            .unwrap();
+        let buffer = servers
+            .attach_extension(1, &path, text.clone(), "typescript", ext, &settings)
+            .unwrap();
+        while !buffer.command_available("fixture.inspect") {
+            if let Notice::Failed { error, .. } = events.recv_timeout(Duration::from_secs(10))? {
+                bail!("{error}");
+            }
+        }
+        buffer
+            .execute_command("fixture.inspect", &text, 0, 0)?
+            .recv_blocking()??;
+        Ok(())
     }
 
     #[test]

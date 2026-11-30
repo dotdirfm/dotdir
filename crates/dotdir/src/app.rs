@@ -67,6 +67,8 @@ mod navigation;
 pub(crate) mod prompt_ui;
 #[path = "semantic_highlights.rs"]
 pub(crate) mod semantic_highlights;
+#[path = "settings_page.rs"]
+pub(crate) mod settings_page;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
 
@@ -1004,7 +1006,8 @@ impl DotDir {
             self.report_extension_error(error);
         });
         self.refresh_grammar_highlighters(cx);
-        self.vscode_extensions = vscode::discover(directory, &self.settings.vscode);
+        (self.vscode_extensions, self.config_catalog) =
+            vscode::discover_with_catalog(directory, &self.settings.vscode);
         for extension in &self.vscode_extensions {
             self.extension_logs.register(&extension.id);
         }
@@ -1123,8 +1126,25 @@ impl DotDir {
                 ),
             );
         }
-        for (key, value) in &self.settings.vscode.configuration {
-            values.insert(format!("config.{key}"), value.clone());
+        let root = doc
+            .and_then(|doc| doc.lsp.as_ref())
+            .map(|buffer| buffer.workspace_root())
+            .or_else(|| self.vscode_host.workspace());
+        let language = values
+            .get("resourceLangId")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        for ext in &self.vscode_extensions {
+            for key in &ext.configuration_context_keys {
+                if let Some(value) = self.config_catalog.effective(
+                    key,
+                    &self.settings.vscode,
+                    root,
+                    language.as_deref(),
+                ) {
+                    values.insert(format!("config.{key}"), value);
+                }
+            }
         }
         values
     }
@@ -2567,6 +2587,12 @@ impl DotDir {
                                 window,
                                 cx,
                             );
+                            if tab.is_none()
+                                && let Some((reply, target)) = self.settings_jump[pane].take()
+                                && reply == request
+                            {
+                                self.reveal_json_setting(id, target, window, cx);
+                            }
                             if let Some(position) = source_position {
                                 self.reveal_source_position(id, position, window, cx);
                             }
@@ -2584,6 +2610,7 @@ impl DotDir {
                     result,
                 } => {
                     self.saving_file = None;
+                    let saved_settings = result.is_ok() && self.is_settings_file(&target);
                     let mut retargeted = false;
                     if let Some(d) = self.documents.get_mut(&id) {
                         d.saving = false;
@@ -2643,6 +2670,14 @@ impl DotDir {
                                 );
                             }
                             Err(error) => self.report_error("Could Not Save File", &error, cx),
+                        }
+                    }
+                    if saved_settings {
+                        match self.workspace.reload_settings_file() {
+                            Ok(()) => {
+                                self.sync_workspace(cx);
+                            }
+                            Err(e) => self.report_error("Could Not Reload Settings", &e, cx),
                         }
                     }
                     if retargeted {
@@ -3146,6 +3181,7 @@ impl Document {
     }
 }
 pub(crate) enum TabContent {
+    Settings(Box<settings_page::Page>),
     Pending {
         id: u64,
         path: Option<Location>,
@@ -3192,6 +3228,7 @@ pub(crate) enum TabContent {
 impl TabContent {
     pub fn id(&self) -> u64 {
         match self {
+            Self::Settings(page) => page.id,
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
             Self::Virtual { id, .. }
@@ -3585,7 +3622,6 @@ pub(crate) enum Modal {
         action: QuickPickAction,
     },
     PanelMenu(PanelMenu),
-    Settings,
     RemoteConnections {
         form: Option<Box<ConnectionForm>>,
         busy: bool,
@@ -3797,6 +3833,7 @@ pub(crate) struct DotDir {
     pub extensions: Vec<LoadedExtension>,
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
+    pub config_catalog: Arc<crate::configuration::Catalog>,
     pub vscode_extensions: Vec<vscode::Extension>,
     palette_editor_focus: bool,
     pub(crate) palette_bindings: HashMap<String, KeyBinding>,
@@ -3812,6 +3849,7 @@ pub(crate) struct DotDir {
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
     navigation: navigation::NavigationHistory,
+    settings_jump: [Option<(u64, crate::configuration::Target)>; 2],
     source_jump: [Option<(u64, lsp_types::Position)>; 2],
     pub extension_errors: Vec<String>,
     pub extension_logs: ExtensionLogs,
@@ -4034,6 +4072,7 @@ impl DotDir {
             extensions: vec![],
             extension_host: None,
             grammars: Default::default(),
+            config_catalog: Default::default(),
             vscode_extensions: vec![],
             palette_editor_focus: false,
             palette_bindings: HashMap::new(),
@@ -4049,6 +4088,7 @@ impl DotDir {
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
             navigation: Default::default(),
+            settings_jump: [None, None],
             source_jump: [None, None],
             extension_errors: vec![],
             filesystems: {
@@ -4280,6 +4320,7 @@ impl DotDir {
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
+        let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale;
         self.settings.vscode = shared.settings.vscode;
         self.icon_theme = shared.icon_theme;
         if self.appearance_revision != shared.appearance_revision {
@@ -4307,6 +4348,12 @@ impl DotDir {
                 self.refresh_remote_connections();
             }
             if vscode_changed {
+                if rediscover {
+                    self.load_vscode_extensions(
+                        &self.settings_path.with_file_name("extensions"),
+                        cx,
+                    );
+                }
                 self.reset_vscode_host();
                 self.refresh_vscode_language_servers(true, cx);
             }
@@ -4361,6 +4408,9 @@ impl DotDir {
             .get(self.panes[pane].active)
             .map(|tab| &tab.content)
         {
+            Some(TabContent::Settings(page)) if page.root.is_some() => {
+                page.root.clone().unwrap().into()
+            }
             Some(TabContent::Directory(d)) => d.current().path.clone(),
             Some(TabContent::Document(id)) => self
                 .documents
@@ -4625,6 +4675,7 @@ impl DotDir {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
+            TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
                 input.update(cx, |state, cx| state.focus(window, cx))
             }
@@ -4919,6 +4970,17 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
+            TabContent::Settings(page) => {
+                let mut duplicate = settings_page::Page::new(id, page.root.clone(), window, cx);
+                duplicate.category = page.category.clone();
+                duplicate.expanded = page.expanded.clone();
+                duplicate.workspace = page.workspace;
+                let query = page.search.read(cx).value();
+                duplicate
+                    .search
+                    .update(cx, |s, cx| s.set_value(query, window, cx));
+                (TabContent::Settings(Box::new(duplicate)), None)
+            }
             TabContent::Directory(browser) => {
                 let mut browser = browser.clone();
                 browser.id = id;
@@ -6288,7 +6350,7 @@ Selected entries will be permanently removed from the archive."
             "palette" => self.show_modal(Modal::Palette, window, cx),
             "select-color-theme" => self.pick_appearance(false, window, cx),
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
-            "settings" => self.show_modal(Modal::Settings, window, cx),
+            "settings" => self.open_settings(None, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
             "find" => self.show_modal(Modal::Search, window, cx),
             "terminal" => {
@@ -7496,6 +7558,7 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let settings_file = self.is_settings_file(&path);
         if let Some(d) = self.documents.get_mut(&id) {
             if d.readonly || d.saving {
                 return;
@@ -7503,11 +7566,15 @@ Selected entries will be permanently removed from the archive."
             if !d.path.editable() && (d.remote_edit.is_none() || !d.dirty()) {
                 return;
             }
+            let text = d.input.read(cx).value().to_string();
+            if settings_file && let Err(error) = serde_json::from_str::<Settings>(&text) {
+                self.report_error("Invalid settings.json", &error.into(), cx);
+                return;
+            }
             d.saving = true;
             let version = d.version;
             self.saving_file = Some(path.display());
             let remote_edit = d.remote_edit.clone();
-            let text = d.input.read(cx).value().to_string();
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {

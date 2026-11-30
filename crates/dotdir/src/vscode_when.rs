@@ -28,6 +28,30 @@ impl Rule {
             .unwrap_or(Self::Never)
     }
 
+    pub fn configuration_keys(&self, keys: &mut std::collections::BTreeSet<String>) {
+        let mut collect = |key: &str| {
+            if let Some(setting) = key.strip_prefix("config.") {
+                keys.insert(setting.to_owned());
+            }
+        };
+        match self {
+            Self::Not(inner) => inner.configuration_keys(keys),
+            Self::Any(rules) | Self::All(rules) => {
+                for rule in rules {
+                    rule.configuration_keys(keys);
+                }
+            }
+            Self::Key(key) | Self::Matches(key, _) => collect(key),
+            Self::Compare(key, op, rhs) => {
+                collect(key);
+                if op == "in" || op == "not in" {
+                    collect(rhs);
+                }
+            }
+            Self::Always | Self::Never => {}
+        }
+    }
+
     pub fn test(&self, values: &Map<String, Value>) -> bool {
         let get = |key: &str| values.get(key).unwrap_or(&Value::Null);
         match self {

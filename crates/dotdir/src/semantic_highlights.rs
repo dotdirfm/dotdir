@@ -126,19 +126,8 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let mut visible = Vec::new();
-        let enabled = self
-            .settings
-            .vscode
-            .configuration
-            .get("editor.semanticHighlighting.enabled")
-            .and_then(serde_json::Value::as_bool)
-            .or_else(|| {
-                cx.try_global::<crate::semantic_theme::ThemeRules>()
-                    .and_then(|s| s.enabled)
-            })
-            != Some(false);
         for pane in 0..self.panes.len() {
-            if !self.panels_visible || !enabled {
+            if !self.panels_visible {
                 break;
             }
             let panel = &self.panes[pane];
@@ -148,6 +137,17 @@ impl DotDir {
             let Some(buffer) = self.documents[&id].lsp.clone() else {
                 continue;
             };
+            let root = Some(buffer.workspace_root());
+            let language = Some(buffer.language.as_str());
+            let enabled = self.config_catalog.effective(
+                "editor.semanticHighlighting.enabled",
+                &self.settings.vscode,
+                root,
+                language,
+            );
+            if enabled.as_ref().and_then(serde_json::Value::as_bool) == Some(false) {
+                continue;
+            }
             let providers = buffer.providers.borrow();
             let Some(mode) = providers.semantic_tokens else {
                 continue;
@@ -199,12 +199,35 @@ impl DotDir {
             if !current {
                 editor.update(cx, |s, cx| s.set_semantic_highlights(Vec::new(), cx));
             }
+            let mut rules = cx
+                .try_global::<crate::semantic_theme::ThemeRules>()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(custom) = self.config_catalog.effective(
+                crate::configuration::SEMANTIC,
+                &self.settings.vscode,
+                root,
+                language,
+            ) {
+                rules.customize(
+                    &custom,
+                    self.color_theme_name
+                        .as_deref()
+                        .unwrap_or(&self.settings.theme),
+                );
+            }
+            if enabled
+                .as_ref()
+                .and_then(serde_json::Value::as_bool)
+                .or(rules.enabled)
+                == Some(false)
+            {
+                visible.retain(|id| *id != key);
+                continue;
+            }
             let resolver = crate::semantic_theme::Resolver {
                 contributions: self.grammars.semantics.clone(),
-                rules: cx
-                    .try_global::<crate::semantic_theme::ThemeRules>()
-                    .cloned()
-                    .unwrap_or_default(),
+                rules,
                 textmate: cx
                     .try_global::<crate::textmate::ActiveTheme>()
                     .and_then(|t| t.0.clone()),

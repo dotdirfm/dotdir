@@ -89,6 +89,12 @@ pub(crate) struct ThemeRules {
 }
 
 impl ThemeRules {
+    pub fn customize(&mut self, value: &Value, theme: &str) {
+        self.extend(value["enabled"].as_bool(), &value["rules"]);
+        if let Some(block) = value.get(format!("[{theme}]")) {
+            self.extend(block["enabled"].as_bool(), &block["rules"]);
+        }
+    }
     pub fn extend(&mut self, enabled: Option<bool>, rules: &Value) {
         self.enabled = enabled.or(self.enabled);
         self.colors.extend(
@@ -270,6 +276,34 @@ mod tests {
                     .all(|row| row.support == crate::open_vsx_features::Support::Supported)
             );
         }
+    }
+
+    #[test]
+    fn configured_python_bold_inherits_themes_foreground() {
+        let mut rules = ThemeRules::default();
+        rules.extend(Some(true), &json!({"variable":"#123456"}));
+        rules.customize(
+            &json!({"rules":{"variable.readonly:python":{"bold":true}}}),
+            "Ayu",
+        );
+        let resolver = Resolver {
+            contributions: Default::default(),
+            rules,
+            editor: HighlightTheme::default_dark(),
+            textmate: None,
+        };
+        let python = resolver
+            .resolve("variable", &["readonly"], "python")
+            .unwrap();
+        assert_eq!(python.color, parse_color("#123456"));
+        assert_eq!(python.font_weight, Some(FontWeight::BOLD));
+        assert_ne!(
+            resolver
+                .resolve("variable", &["readonly"], "rust")
+                .unwrap()
+                .font_weight,
+            python.font_weight
+        );
     }
 
     #[test]

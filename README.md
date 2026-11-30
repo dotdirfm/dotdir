@@ -453,10 +453,26 @@ absolute path.
    (ascending, case sensitive)** from **F1**. Use **⌘Z** to undo the edit.
 
 The host supports command activation, the active editor and primary selection,
-document reads, and undoable text edits. It reads settings defaults from the
-extension manifest and accepts overrides in `vscode.configuration` using
-dotted keys such as `sortLines.ignoreUnselectedLastLine`. Enabled extensions
-run with the same OS permissions as DotDir.
+document reads, and undoable text edits. Enabled extensions run with the
+same OS permissions as DotDir.
+
+Open **F9 → Settings** to search DotDir preferences and installed extension
+settings by display name or configuration ID. Hover over a setting title to see its ID.
+Expand **Extensions** in the settings tree to browse by extension and configuration group.
+Descriptions wrap and support Markdown. Highlight an option in a dropdown to read its description.
+Simple lists and fixed-property objects can be edited inline. For nested or open-ended
+settings, **Edit in settings.json** selects the value in the editor. A missing override
+is inserted as an unsaved edit.
+Choose **User** for all projects or **Workspace** for the folder
+shown in the header. **Reset** removes the override at the selected scope.
+Click a registered setting in the Open VSX **Features** tab to jump to it.
+
+DotDir reads both `configuration` and `configurationDefaults` from installed
+extension manifests. Object settings inherit individual properties, including
+semantic token styling rules. Arrays are replaced as a whole. Both Node hosts
+receive the effective settings. DotDir stores user overrides in
+`vscode.configuration` and workspace overrides in `vscode.workspaces` in the
+profile’s `settings.json`.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call

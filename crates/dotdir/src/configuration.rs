@@ -1,0 +1,364 @@
+//! VS Code configuration declarations and contributed defaults, including packages
+//! that have no executable entry point. User values live in the existing profile.
+use crate::vscode::Settings;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(crate) type Values = Map<String, Value>;
+pub(crate) const SEMANTIC: &str = "editor.semanticTokenColorCustomizations";
+
+#[derive(Clone)]
+pub(crate) struct Property {
+    pub category: String,
+    pub extension: Option<String>,
+    pub label: String,
+    pub schema: Value,
+}
+
+/// VS Code uses the extension name (or a non-default configuration group's ID)
+/// to trim the namespace from setting labels. The original key remains the API ID.
+pub(crate) fn setting_label(key: &str, schema: &Value, namespace: &str) -> String {
+    if let Some(title) = schema["title"].as_str().filter(|s| !s.trim().is_empty()) {
+        return title.to_owned();
+    }
+    let key = key
+        .get(..namespace.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(namespace))
+        .and_then(|_| key[namespace.len()..].strip_prefix('.'))
+        .unwrap_or(key);
+    key.split('.')
+        .map(setting_words)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+fn setting_words(part: &str) -> String {
+    let mut output = String::new();
+    let mut chars = part.chars().peekable();
+    let mut previous: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if ch == '_' || ch == '-' || ch.is_whitespace() {
+            previous = None;
+            continue;
+        }
+        let starts_word = previous.is_none()
+            || ch.is_uppercase()
+                && (previous.is_some_and(|c| c.is_lowercase() || c.is_numeric())
+                    || chars.peek().is_some_and(|c| c.is_lowercase())
+                        && previous.is_some_and(char::is_uppercase));
+        if starts_word {
+            if !output.is_empty() {
+                output.push(' ');
+            }
+            output.extend(ch.to_uppercase());
+        } else {
+            output.push(ch);
+        }
+        previous = Some(ch);
+    }
+    output
+}
+
+pub(crate) fn setting_namespace<'a>(
+    name: &'a str,
+    display_name: &str,
+    config: &Value,
+    group: &'a Value,
+) -> &'a str {
+    if config.as_array().is_some_and(|groups| groups.len() > 1)
+        && group["title"].as_str() != Some(display_name)
+    {
+        group["id"].as_str().unwrap_or(name)
+    } else {
+        name
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Catalog {
+    pub properties: BTreeMap<String, Property>,
+    pub defaults: Values,
+    pub sources: BTreeMap<String, String>,
+    language_selectors: std::collections::BTreeSet<String>,
+}
+
+// Object-valued settings inherit individual properties. Arrays are atomic.
+pub(crate) fn merge(base: &mut Value, next: &Value) {
+    if let (Some(a), Some(b)) = (base.as_object_mut(), next.as_object()) {
+        for (k, v) in b {
+            merge(a.entry(k).or_insert(Value::Null), v);
+        }
+    } else {
+        *base = next.clone();
+    }
+}
+
+impl Catalog {
+    pub fn builtin() -> Self {
+        let mut catalog = Self::default();
+        catalog.declare("editor", "Text Editor", &json!({"properties":{
+            SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
+            "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
+            "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
+            "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}
+        }}));
+        for prop in catalog.properties.values_mut() {
+            prop.extension = None;
+        }
+        catalog
+    }
+
+    pub fn declare(&mut self, name: &str, title: &str, config: &Value) {
+        for group in config
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(std::slice::from_ref(config))
+        {
+            let category = match group["title"].as_str() {
+                Some(group_title) if !group_title.is_empty() && group_title != title => {
+                    format!("{title} › {group_title}")
+                }
+                _ => title.to_owned(),
+            };
+            let namespace = setting_namespace(name, title, config, group);
+            for (key, schema) in group["properties"].as_object().into_iter().flatten() {
+                if let Some(default) = schema
+                    .get("default")
+                    .cloned()
+                    .or_else(|| implicit_default(&schema["type"]))
+                {
+                    self.defaults.insert(key.clone(), default);
+                    self.sources.insert(key.clone(), title.into());
+                }
+                self.properties.insert(
+                    key.clone(),
+                    Property {
+                        category: category.clone(),
+                        extension: Some(title.to_owned()),
+                        label: setting_label(key, schema, namespace),
+                        schema: schema.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn contribute(&mut self, title: &str, config: &Value) {
+        for (key, v) in config.as_object().into_iter().flatten() {
+            if self.properties.get(key).is_some_and(|p| {
+                matches!(p.schema["scope"].as_str(), Some("machine" | "application"))
+            }) {
+                continue;
+            }
+            merge(self.defaults.entry(key).or_insert(Value::Null), v);
+            self.sources.insert(key.clone(), title.into());
+            if key.starts_with('[') && key.ends_with(']') {
+                self.language_selectors.insert(key.clone());
+            }
+            self.properties
+                .entry(key.clone())
+                .or_insert_with(|| Property {
+                    category: title.into(),
+                    extension: Some(title.to_owned()),
+                    schema: json!({"type":value_type(v)}),
+                    label: setting_label(key, &Value::Null, ""),
+                });
+        }
+    }
+
+    pub fn effective(
+        &self,
+        key: &str,
+        settings: &Settings,
+        workspace: Option<&Path>,
+        lang: Option<&str>,
+    ) -> Option<Value> {
+        let workspace = workspace.and_then(|p| settings.workspaces.get(p));
+        let layers = [
+            Some(&self.defaults),
+            Some(&settings.configuration),
+            workspace,
+        ];
+        let mut result = None;
+        let mut apply = |v: &Value| merge(result.get_or_insert(Value::Null), v);
+        for layer in layers.into_iter().flatten() {
+            if let Some(v) = layer.get(key) {
+                apply(v);
+            }
+        }
+        if let Some(lang) = lang {
+            let single = format!("[{lang}]");
+            let mut apply_language =
+                |layer: &Values, selectors: &mut dyn Iterator<Item = &String>| {
+                    for selector in selectors {
+                        if selector != &single
+                            && selector.starts_with('[')
+                            && selector.ends_with(']')
+                            && selector[1..selector.len() - 1]
+                                .split("][")
+                                .any(|s| s == lang)
+                            && let Some(v) = layer.get(selector).and_then(|block| block.get(key))
+                        {
+                            apply(v);
+                        }
+                    }
+                    if let Some(v) = layer.get(&single).and_then(|block| block.get(key)) {
+                        apply(v);
+                    }
+                };
+            apply_language(&self.defaults, &mut self.language_selectors.iter());
+            for layer in [Some(&settings.configuration), workspace]
+                .into_iter()
+                .flatten()
+            {
+                apply_language(layer, &mut layer.keys());
+            }
+        }
+        result
+    }
+}
+
+fn value_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+fn implicit_default(ty: &Value) -> Option<Value> {
+    Some(match ty.as_str()? {
+        "boolean" => json!(false),
+        "number" | "integer" => json!(0),
+        "string" => json!(""),
+        "array" => json!([]),
+        "object" => json!({}),
+        "null" => Value::Null,
+        _ => return None,
+    })
+}
+
+pub fn parse_input(schema: &Value, text: &str) -> anyhow::Result<Value> {
+    let v = if schema["type"] == "string" {
+        Value::String(text.into())
+    } else {
+        serde_json::from_str(text)?
+    };
+    let matches = |ty: &str| value_type(&v) == ty || ty == "integer" && (v.is_i64() || v.is_u64());
+    let ok = match &schema["type"] {
+        Value::String(t) => matches(t),
+        Value::Array(ts) => ts.iter().filter_map(Value::as_str).any(matches),
+        _ => true,
+    };
+    anyhow::ensure!(ok, "Expected {}", schema["type"]);
+    if let Some(n) = v.as_f64() {
+        anyhow::ensure!(
+            schema["minimum"].as_f64().is_none_or(|min| n >= min)
+                && schema["maximum"].as_f64().is_none_or(|max| n <= max),
+            "Value is outside the allowed range"
+        );
+    }
+    Ok(v)
+}
+
+#[derive(Clone)]
+pub(crate) struct Target {
+    pub key: String,
+    pub workspace: Option<PathBuf>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_use_contributed_names_and_readable_ids() {
+        let mut catalog = Catalog::default();
+        catalog.declare(
+            "go",
+            "Go",
+            &json!([
+                {"title":"Go","properties":{"go.inlayHints.constantValues":{"type":"boolean"}}},
+                {"id":"tools","title":"Outils","properties":{
+                    "tools.HTTPServerURL":{"type":"string"},
+                    "tools.port":{"type":"number","title":"Port du serveur"}
+                }}
+            ]),
+        );
+        assert_eq!(
+            catalog.properties["go.inlayHints.constantValues"].label,
+            "Inlay Hints: Constant Values"
+        );
+        assert_eq!(
+            catalog.properties["tools.HTTPServerURL"].label,
+            "HTTP Server URL"
+        );
+        assert_eq!(catalog.properties["tools.port"].label, "Port du serveur");
+        assert_eq!(catalog.properties["tools.port"].category, "Go › Outils");
+        assert_eq!(
+            setting_label("gopher.path", &Value::Null, "go"),
+            "Gopher: Path"
+        );
+    }
+
+    #[test]
+    fn defaults_layer_by_property_and_reset_reveals_inherited_values() {
+        let key = "fixture.options";
+        let mut catalog = Catalog::builtin();
+        catalog.declare(
+            "fixture",
+            "Provider",
+            &json!({"properties": {
+                key: {"type":"object","default":{"nested":{"a":1},"list":[1,2]}},
+                "fixture.machine": {"type":"string","scope":"machine","default":"local"}
+            }}),
+        );
+        catalog.contribute(
+            "Defaults pack",
+            &json!({
+                key: {"nested":{"b":2},"list":[3]},
+                "fixture.machine":"ignored",
+                "[python][rust]": {key:{"lang":"both"}},
+                "[python]": {key:{"lang":"python"}}
+            }),
+        );
+        let mut profile = Settings::default();
+        let root = Path::new("/workspace");
+        profile.configuration.insert(key.into(), json!({"list":[]}));
+        profile
+            .workspaces
+            .entry(root.into())
+            .or_default()
+            .insert(key.into(), json!({"nested":{"a":4}}));
+        assert_eq!(
+            catalog.effective(key, &profile, Some(root), Some("python")),
+            Some(json!({
+                "nested":{"a":4,"b":2},"list":[],"lang":"python"
+            }))
+        );
+        profile.workspaces.clear();
+        assert_eq!(
+            catalog.effective(key, &profile, Some(root), Some("rust")),
+            Some(json!({
+                "nested":{"a":1,"b":2},"list":[],"lang":"both"
+            }))
+        );
+        profile.configuration.clear();
+        assert_eq!(
+            catalog.effective(key, &profile, None, None),
+            Some(json!({"nested":{"a":1,"b":2},"list":[3]}))
+        );
+        assert_eq!(catalog.defaults["fixture.machine"], "local");
+        assert_eq!(catalog.sources[key], "Defaults pack");
+        assert!(catalog.properties.contains_key(SEMANTIC));
+        assert!(parse_input(&json!({"type":"integer","minimum":1}), "0").is_err());
+        assert!(parse_input(&json!({"type":"object"}), "[]").is_err());
+        assert_eq!(
+            parse_input(&json!({"type":"string"}), "false").unwrap(),
+            "false"
+        );
+    }
+}

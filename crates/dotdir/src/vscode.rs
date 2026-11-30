@@ -25,6 +25,8 @@ use std::{
 };
 
 const HOST: &str = concat!(
+    include_str!("vscode_configuration.mjs"),
+    "\n",
     include_str!("vscode_fs.mjs"),
     "\n",
     include_str!("vscode_prompts.mjs"),
@@ -32,6 +34,8 @@ const HOST: &str = concat!(
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
+    include_str!("vscode_configuration.mjs"),
+    "\n",
     include_str!("vscode_fs.mjs"),
     "\n",
     include_str!("vscode_prompts.mjs"),
@@ -113,6 +117,8 @@ pub(crate) struct Settings {
     pub locale: Option<String>,
     pub enabled: Vec<String>,
     pub configuration: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspaces: BTreeMap<PathBuf, Map<String, Value>>,
 }
 
 const SHOW_INLAYS: &str = "editor.inlayHints.enabled";
@@ -315,9 +321,10 @@ pub(crate) struct Extension {
     pub title: String,
     pub version: String,
     pub commands: Vec<ExtensionCommand>,
+    pub configuration_context_keys: std::collections::BTreeSet<String>,
     root: PathBuf,
     main: PathBuf,
-    configuration: Map<String, Value>,
+    catalog: Arc<crate::configuration::Catalog>,
     pub markers: crate::activation::Markers,
     activation_events: Vec<String>,
     languages: Vec<ManifestLanguage>,
@@ -341,30 +348,73 @@ impl ExtensionCommand {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn discover(directory: &Path, settings: &Settings) -> Vec<Extension> {
-    let locale = Locale::detect(settings.locale.as_deref());
-    let mut extensions: BTreeMap<String, Extension> = BTreeMap::new();
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let directory = entry.path();
-        let extension = [directory.join("extension"), directory]
-            .iter()
-            .find_map(|path| read_extension(path, &locale));
-        if let Some(extension) = extension
-            && extensions.get(&extension.id).is_none_or(|current| {
-                (version_key(&extension.version), &extension.root)
-                    > (version_key(&current.version), &current.root)
-            })
-        {
-            extensions.insert(extension.id.clone(), extension);
-        }
-    }
-    extensions.into_values().collect()
+    discover_with_catalog(directory, settings).0
 }
 
-fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
-    let root = root.canonicalize().ok()?;
-    let mut package_json: Value =
-        serde_json::from_slice(&fs::read(root.join("package.json")).ok()?).ok()?;
+pub(crate) fn discover_with_catalog(
+    directory: &Path,
+    settings: &Settings,
+) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+    let locale = Locale::detect(settings.locale.as_deref());
+    let mut packages = BTreeMap::new();
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        let Some((root, manifest)) = [dir.join("extension"), dir].into_iter().find_map(|p| {
+            let root = p.canonicalize().ok()?;
+            let manifest: Value =
+                serde_json::from_slice(&fs::read(root.join("package.json")).ok()?).ok()?;
+            Some((root, manifest))
+        }) else {
+            continue;
+        };
+        let (Some(publisher), Some(name), Some(version)) = (
+            manifest["publisher"].as_str(),
+            manifest["name"].as_str(),
+            manifest["version"].as_str(),
+        ) else {
+            continue;
+        };
+        let id = format!("{publisher}.{name}").to_lowercase();
+        let version = version_key(version);
+        if packages
+            .get(&id)
+            .is_none_or(|(v, p, _)| (&version, &root) > (v, p))
+        {
+            packages.insert(id, (version, root, manifest));
+        }
+    }
+    let mut catalog = crate::configuration::Catalog::builtin();
+    let mut overrides = Vec::new();
+    for (id, (_, root, manifest)) in &packages {
+        let messages = locale.manifest(root);
+        let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
+        let mut schema = manifest["contributes"]["configuration"].clone();
+        messages.localize(&mut schema);
+        catalog.declare(manifest["name"].as_str().unwrap_or(id), title, &schema);
+        overrides.push((
+            title.to_string(),
+            &manifest["contributes"]["configurationDefaults"],
+        ));
+    }
+    for (title, values) in overrides {
+        catalog.contribute(&title, values);
+    }
+    let catalog = Arc::new(catalog);
+    let extensions = packages
+        .into_values()
+        .filter_map(|(_, root, manifest)| read_extension(root, manifest, &locale, catalog.clone()))
+        .collect();
+    (extensions, catalog)
+}
+
+fn read_extension(
+    root: PathBuf,
+    mut package_json: Value,
+    locale: &Locale,
+    catalog: Arc<crate::configuration::Catalog>,
+) -> Option<Extension> {
     let manifest = Manifest::deserialize(&package_json).ok()?;
     let main = manifest.main?;
     if main.as_os_str().is_empty()
@@ -432,17 +482,20 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
                 shortcuts,
             }),
     );
+    let mut configuration_context_keys = std::collections::BTreeSet::new();
+    for command in &commands {
+        command
+            .enabled
+            .configuration_keys(&mut configuration_context_keys);
+        for rule in command
+            .palette_rules
+            .iter()
+            .chain(command.shortcuts.iter().map(|s| &s.when))
+        {
+            rule.configuration_keys(&mut configuration_context_keys);
+        }
+    }
     messages.localize(&mut package_json);
-    let configuration = &package_json["contributes"]["configuration"];
-    let configuration = configuration
-        .as_array()
-        .map_or(std::slice::from_ref(configuration), Vec::as_slice);
-    let configuration = configuration
-        .iter()
-        .filter_map(|group| group.get("properties")?.as_object())
-        .flatten()
-        .filter_map(|(key, schema)| Some((key.clone(), schema.get("default")?.clone())))
-        .collect();
     let extension = Extension {
         id,
         title: messages
@@ -450,10 +503,11 @@ fn read_extension(root: &Path, locale: &Locale) -> Option<Extension> {
             .into(),
         version: manifest.version,
         commands,
+        configuration_context_keys,
         localization: locale.extension(&root, manifest.l10n.as_deref(), package_json),
         root,
         main,
-        configuration,
+        catalog,
         markers: crate::activation::Markers::new(
             manifest
                 .activation_events
@@ -548,11 +602,6 @@ impl Extension {
             .unwrap_or_else(env::temp_dir)
             .join("dev.dotdir.native/node");
         let configured_node = settings.node.clone();
-        // This preference normally comes from VS Code's built-in language features.
-        let mut configuration = self.configuration.clone();
-        configuration
-            .entry("js/ts.inlayHints.parameterNames.enabled")
-            .or_insert(json!("literals"));
         crate::lsp::Launch {
             name: self.title.clone(),
             script: LANGUAGE_HOST,
@@ -571,7 +620,7 @@ impl Extension {
                 "root": self.root,
                 "main": self.main,
                 "localization": self.localization,
-                "configuration": configuration,
+                "configuration": self.catalog.defaults,
                 "configurationOverrides": settings.configuration,
                 "storage": config.join("vscode-storage"),
             }),
@@ -841,6 +890,8 @@ enum Request {
     Initialize {
         packages: Vec<CommandPackage>,
         configuration: Map<String, Value>,
+        overrides: Map<String, Value>,
+        workspaces: BTreeMap<PathBuf, Map<String, Value>>,
     },
     Workspace {
         directory: Option<PathBuf>,
@@ -970,30 +1021,36 @@ impl Host {
                 &self.logs,
                 &self.notify,
             )?);
-            let mut configuration = Map::new();
+
             let packages = extensions
                 .iter()
                 .filter(|ext| settings.enabled(&ext.id) && !ext.provides_language())
-                .map(|ext| {
-                    configuration.extend(ext.configuration.clone());
-                    CommandPackage {
-                        extension: ext.id.clone(),
-                        root: ext.root.clone(),
-                        main: ext.main.clone(),
-                        localization: ext.localization.clone(),
-                    }
+                .map(|ext| CommandPackage {
+                    extension: ext.id.clone(),
+                    root: ext.root.clone(),
+                    main: ext.main.clone(),
+                    localization: ext.localization.clone(),
                 })
                 .collect();
-            configuration.extend(settings.configuration.clone());
+
             self.send(Request::Initialize {
                 packages,
-                configuration,
+                configuration: extensions
+                    .first()
+                    .map(|e| e.catalog.defaults.clone())
+                    .unwrap_or_default(),
+                overrides: settings.configuration.clone(),
+                workspaces: settings.workspaces.clone(),
             })?;
             self.send(Request::Workspace {
                 directory: self.directory.clone(),
             })?;
         }
         Ok(())
+    }
+
+    pub fn workspace(&self) -> Option<&Path> {
+        self.directory.as_deref()
     }
 
     pub fn set_workspace(&mut self, directory: Option<PathBuf>) -> Result<()> {

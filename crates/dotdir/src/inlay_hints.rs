@@ -62,7 +62,7 @@ impl DotDir {
         let mut visible = Vec::new();
         let color = self.palette.muted;
         for pane in 0..self.panes.len() {
-            if !self.panels_visible || !self.settings.vscode.show_inlay_hints() {
+            if !self.panels_visible {
                 break;
             }
             let panel = &self.panes[pane];
@@ -73,6 +73,15 @@ impl DotDir {
             let Some(buffer) = doc.lsp.clone() else {
                 continue;
             };
+            let setting = self.config_catalog.effective(
+                "editor.inlayHints.enabled",
+                &self.settings.vscode,
+                Some(buffer.workspace_root()),
+                Some(&buffer.language),
+            );
+            if setting.as_ref().is_some_and(|v| v == false || v == "off") {
+                continue;
+            }
             let providers = buffer.providers.borrow();
             if !providers.inlay_hints {
                 continue;

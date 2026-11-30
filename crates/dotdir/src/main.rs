@@ -9,6 +9,7 @@ mod archive_passwords;
 mod archive_typescript;
 mod column_scroll;
 mod commands;
+mod configuration;
 mod cursor_history;
 mod diagnostics;
 mod display_name;
