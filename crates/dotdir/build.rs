@@ -22,6 +22,15 @@ fn main() {
         println!("cargo:rustc-link-lib={lib}");
     }
 
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let source = "src/file_drag_windows.c";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new().file(source).compile("dotdir_file_drag");
+        for lib in ["shell32", "ole32", "uuid", "user32"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
+
     embed_resource::compile_for("windows.rc", ["dotdir"], embed_resource::NONE)
         .manifest_required()
         .expect("compile the DotDir Windows icon resource");

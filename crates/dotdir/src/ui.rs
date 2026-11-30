@@ -623,6 +623,16 @@ impl DotDir {
             .overflow_hidden()
             .overflow_x_scroll()
             .track_scroll(&scroll)
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<crate::panels::FileDrag>, w, cx| {
+                    this.hover_file_drag_over_tabs(pane, event.event.position, w, cx);
+                },
+            ))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<ExternalPaths>, w, cx| {
+                    this.hover_file_drag_over_tabs(pane, event.event.position, w, cx);
+                }),
+            )
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, _| {
                 let scroll = &mut this.tab_strip_scrolls[pane];
                 let delta = event.delta.pixel_delta(window.line_height());
@@ -711,6 +721,17 @@ impl DotDir {
                     .text_color(tab_fg)
                     .text_size(px(12.))
                     .cursor_pointer()
+                    .when(matches!(tab.content, TabContent::Directory(_)), |header| {
+                        header
+                            .on_drop(cx.listener(
+                                move |this, files: &crate::panels::FileDrag, w, cx| {
+                                    this.drop_files_on_tab(pane, id, files, w, cx);
+                                },
+                            ))
+                            .on_drop(cx.listener(move |this, files: &ExternalPaths, w, cx| {
+                                this.drop_files_on_tab(pane, id, files, w, cx);
+                            }))
+                    })
                     .on_drag(TabDrag { id }, {
                         let label = label.clone();
                         let icon = tab_icon.clone();
@@ -872,7 +893,7 @@ impl DotDir {
                         .flex_1()
                         .h_full()
                         .drag_over::<TabDrag>(move |s, _, _, _| {
-                            s.border_l_2().border_color(p.accent).bg(p.selected)
+                            s.border_l_2().border_color(p.accent)
                         })
                         .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
                             this.drop_tab(drag.id, pane, end, window.modifiers().alt, window, cx);
@@ -2900,6 +2921,23 @@ impl Render for DotDir {
         let p = self.palette;
         let mut root = div()
             .id("dotdir")
+            .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, window, cx| {
+                // GPUI translates native drops to mouse events after it updates input
+                // modality. A window last used by keyboard would ignore all drop hitboxes.
+                if window.last_input_was_keyboard() {
+                    let movement = event.event.clone();
+                    window.defer(cx, move |window, cx| {
+                        if cx.has_active_drag() && window.last_input_was_keyboard() {
+                            window.dispatch_event(PlatformInput::MouseMove(movement), cx);
+                        }
+                    });
+                }
+            })
+            .map(|root| {
+                #[cfg(target_os = "windows")]
+                let root = root.on_drag_move(Self::export_windows_drag);
+                root
+            })
             .key_context(self.extension_key_context(window, cx))
             .relative()
             .size_full()

@@ -2,6 +2,10 @@
 use crate::{app::*, column_scroll::COLUMN_WIDTH, icon_theme::IconKind, model::*, ui::text};
 use gpui_kit::{component::scroll::ScrollableElement, prelude::FluentBuilder, *};
 
+#[path = "file_drag.rs"]
+mod file_drag;
+pub(crate) use file_drag::{FileDrag, FilePress, TabHover};
+
 fn modified(entry: &Entry) -> String {
     if entry.parent || (entry.path.local().is_none() && entry.modified == 0.) {
         return String::new();
@@ -281,6 +285,11 @@ impl DotDir {
         }
         let expected_listing = (directory.id, directory.generation);
         item.when(interactive, |item| {
+            let item = item.when(!entry.parent, |item| {
+                self.file_drag_source(item, expected_listing, index, cx)
+            });
+            let item =
+                self.file_drop_target(item, expected_listing, Some(index), entry.directory, cx);
             item.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -417,17 +426,17 @@ impl DotDir {
             .min_h_0()
             .overflow_hidden()
             .when(interactive, |list| {
-                list.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        if let Some(browser) = this.browser_mut(pane) {
-                            browser.active = column;
-                        }
-                        this.focus_pane(pane, window, cx);
-                    }),
-                )
-                .on_scroll(cx.listener(
-                    move |this, event: &ScrollEvent, window, cx| {
+                self.file_drop_target(list, (id, directory.generation), None, false, cx)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(browser) = this.browser_mut(pane) {
+                                browser.active = column;
+                            }
+                            this.focus_pane(pane, window, cx);
+                        }),
+                    )
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
                         let delta = event.delta.pixel_delta(px(layout.cell_height));
                         let (x, y): (f32, f32) = (delta.x.into(), delta.y.into());
                         if event.modifiers.shift || x.abs() > y.abs() || y == 0. {
@@ -454,8 +463,7 @@ impl DotDir {
                             cx.notify();
                             window.refresh();
                         }
-                    },
-                ))
+                    }))
             })
             .child(content)
             .into_any_element()
@@ -601,9 +609,19 @@ impl DotDir {
                         )),
                 );
             }
-            if trailing_space > 0. {
-                columns = columns.child(div().w(px(trailing_space)).flex_shrink_0());
-            }
+            let blank_space = div()
+                .id(("columns-drop-space", browser.id))
+                .w(px(trailing_space))
+                .flex_grow(1.)
+                .flex_shrink_0()
+                .h_full();
+            columns = columns.child(self.file_drop_target(
+                blank_space,
+                (d.id, d.generation),
+                None,
+                false,
+                cx,
+            ));
             // Keep the overlay outside the scrolling strip: an absolute child
             // of that strip inherits its content extent and scroll offset.
             div()

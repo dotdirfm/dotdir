@@ -154,6 +154,16 @@ opened it from and replaces any previous preview in that pane. ⌘F4 opens an ed
 also use a preview when reopening a file. The first edit pins the tab, even if
 you later undo that edit. Returning to an already pinned file focuses its tab.
 
+Drag a file or folder in any direction to copy it. Hold Shift when dropping to
+move it. Dragging a marked entry includes all marked items. Drop directly on a
+folder tab to activate it and open the transfer dialog for that directory.
+Hover over an inactive tab for one second to switch to it and continue dragging.
+
+Local files and folders can also be dragged between DotDir windows, or between
+DotDir and Finder or File Explorer. Dropping into DotDir opens its transfer
+dialog. Dragging out to the desktop file manager offers a copy. Archive members
+and remote entries use their virtual paths inside the originating DotDir window.
+
 Drag tab headers to reorder them or move them to the other pane. Hold
 **Option** while dropping into the other pane to duplicate a tab. Two tabs for
 the same file share its edits.

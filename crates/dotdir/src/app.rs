@@ -3781,6 +3781,8 @@ pub(crate) struct DotDir {
     pub overlay_focus: FocusHandle,
     pub panes: [Pane; 2],
     pub tab_strip_scrolls: [TabStripScroll; 2],
+    pub(crate) file_press: Option<crate::panels::FilePress>,
+    pub(crate) file_tab_hover: Option<crate::panels::TabHover>,
     pub panel_scrolls: HashMap<u64, ColumnScroll>,
     redraw_deadline: Option<Instant>,
     pub(crate) panel_split_unsaved: bool,
@@ -4025,6 +4027,8 @@ impl DotDir {
             overlay_focus: cx.focus_handle(),
             panes,
             tab_strip_scrolls: Default::default(),
+            file_press: None,
+            file_tab_hover: None,
             panel_scrolls: HashMap::new(),
             redraw_deadline: None,
             panel_split_unsaved: false,
@@ -5290,6 +5294,11 @@ impl DotDir {
         let previous = directory.cursor;
         directory.cursor = index;
         let marking = event.modifiers.platform || event.modifiers.control || event.modifiers.shift;
+        let press = (event.click_count == 1).then(|| crate::panels::FilePress {
+            listing: expected_listing,
+            index,
+            before_modifier_click: marking.then(|| directory.marked.clone()),
+        });
         if event.modifiers.shift {
             for entry in &directory.entries[previous.min(index)..=previous.max(index)] {
                 if !entry.parent {
@@ -5300,6 +5309,7 @@ impl DotDir {
             directory.toggle_mark();
         }
         let entry = directory.focused().cloned();
+        self.file_press = press;
         if !marking {
             self.update_column_preview(pane);
             self.reveal_column(pane, true);
@@ -5314,6 +5324,96 @@ impl DotDir {
         self.persist(cx);
         cx.notify();
     }
+    pub(crate) fn drop_files(
+        &mut self,
+        sources: &[Location],
+        from: &Location,
+        to: Location,
+        moving: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if from == &to {
+            return Ok(());
+        }
+        let remote_source = matches!(from, Location::Provider(_));
+        if remote_source {
+            anyhow::ensure!(
+                sources.iter().all(
+                    |s| matches!(s,Location::Provider(p) if self.filesystems.can_change_remote(p))
+                ),
+                "This provider does not support transferring these entries"
+            );
+        }
+        anyhow::ensure!(
+            !moving || remote_source || from.editable(),
+            "The source directory is read-only"
+        );
+        match &to {
+            Location::Archive { .. } => anyhow::ensure!(
+                to.editable() && !remote_source,
+                "This transfer into an archive is unsupported"
+            ),
+            Location::Provider(p) => anyhow::ensure!(
+                self.filesystems.can_upload_to(p) && !matches!(from, Location::Archive { .. }),
+                "This transfer to a remote folder is unsupported"
+            ),
+            Location::Local(_) => {}
+        }
+        let within_source = sources.iter().any(|source| match (&to, source) {
+            (Location::Provider(dest), Location::Provider(src)) => {
+                self.filesystems.remote_within(dest, src)
+            }
+            _ => to.is_within(source),
+        });
+        anyhow::ensure!(
+            !within_source,
+            "Choose a destination outside the dragged items"
+        );
+        self.prompt_file_transfer(moving, sources.to_vec(), from, Some(to), w, cx);
+        Ok(())
+    }
+    fn prompt_file_transfer(
+        &mut self,
+        moving: bool,
+        sources: Vec<Location>,
+        from: &Location,
+        destination: Option<Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let description = if sources.iter().all(|s| s.parent().as_ref() == Some(from)) {
+            format!("{} item(s) from {}", sources.len(), from.display())
+        } else {
+            format!("{} items from multiple folders", sources.len())
+        };
+        let value = destination
+            .as_ref()
+            .map(Location::display)
+            .unwrap_or_default();
+        let virtual_destination = destination.filter(|path| path.local().is_none());
+        let kind = match sources.first() {
+            _ if moving => OperationKind::Move,
+            Some(Location::Provider(_)) if virtual_destination.is_none() => OperationKind::Download,
+            Some(Location::Archive { .. }) if virtual_destination.is_none() => {
+                OperationKind::Extract
+            }
+            _ => OperationKind::Copy,
+        };
+        self.prompt(
+            PromptKind::Transfer {
+                kind,
+                sources,
+                virtual_destination,
+            },
+            kind.title(),
+            description,
+            value,
+            window,
+            cx,
+        );
+    }
+
     pub fn prompt(
         &mut self,
         kind: PromptKind,
@@ -6208,12 +6308,12 @@ impl DotDir {
                 let from_archive = matches!(directory.path, Location::Archive { .. });
                 let from_remote = matches!(&directory.path, Location::Provider(path)
                     if self.filesystems.is_remote(path));
-                let description = format!(
-                    "{} item(s) from {}",
-                    sources.len(),
-                    directory.path.display()
-                );
                 if matches!(id, "trash" | "delete-permanently") {
+                    let description = format!(
+                        "{} item(s) from {}",
+                        sources.len(),
+                        directory.path.display()
+                    );
                     let (kind, title, description) = if from_archive {
                         (
                             PromptKind::DeleteArchive(sources),
@@ -6274,34 +6374,14 @@ Selected entries will be permanently removed from the archive."
                         }
                         _ => None,
                     };
-                    let virtual_destination = archive_destination.clone().or(upload_destination);
-                    let destination = virtual_destination
-                        .as_ref()
-                        .map(Location::display)
-                        .or_else(|| {
-                            self.pane_location(1 - self.active)
-                                .local()
-                                .map(|path| path.display().to_string())
-                        })
-                        .unwrap_or_default();
-                    let kind = match id {
-                        "move" => OperationKind::Move,
-                        "copy" if from_remote && virtual_destination.is_none() => {
-                            OperationKind::Download
-                        }
-                        _ if from_archive && archive_destination.is_none() => {
-                            OperationKind::Extract
-                        }
-                        _ => OperationKind::Copy,
-                    };
-                    self.prompt(
-                        PromptKind::Transfer {
-                            kind,
-                            sources,
-                            virtual_destination,
-                        },
-                        kind.title(),
-                        description,
+                    let destination = archive_destination
+                        .or(upload_destination)
+                        .or_else(|| opposite.local().map(Location::from));
+                    let from = directory.path.clone();
+                    self.prompt_file_transfer(
+                        id == "move",
+                        sources,
+                        &from,
                         destination,
                         window,
                         cx,
