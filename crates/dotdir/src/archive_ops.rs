@@ -18,6 +18,8 @@ use std::{
 };
 
 pub(crate) struct TransferContext<'a> {
+    pub moved: &'a dyn Fn(Location),
+    pub root_name: Option<&'a str>,
     pub remove_quarantine: bool,
     pub filesystems: &'a Filesystems,
     pub cancel: &'a CancelToken,
@@ -179,7 +181,12 @@ fn collect(selections: &[Location], ctx: &TransferContext<'_>) -> Result<Vec<Sou
                     .context("Select a file or directory")?
                     .canonicalize()?
                     .join(name);
-                let mut pending = vec![(path, PathBuf::from(name))];
+                let mut pending = vec![(
+                    path,
+                    ctx.root_name
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| name.into()),
+                )];
                 while let Some((path, relative)) = pending.pop() {
                     ensure!(!ctx.cancel.is_cancelled(), "Archive operation cancelled");
                     validate_path(&relative)?;
@@ -237,7 +244,11 @@ fn collect(selections: &[Location], ctx: &TransferContext<'_>) -> Result<Vec<Sou
                     );
                     result.push(Source {
                         location: archive.location(path.clone()),
-                        relative: path.strip_prefix(parent)?.into(),
+                        relative: match ctx.root_name {
+                            Some(name) if path == member => PathBuf::from(name),
+                            Some(name) => Path::new(name).join(path.strip_prefix(member)?),
+                            None => path.strip_prefix(parent)?.into(),
+                        },
                         origin: Origin::Archive(snapshot.clone()),
                         directory: entry.directory,
                         size: entry.size,
@@ -379,12 +390,21 @@ pub(crate) fn create_entry(
     let Location::Archive { archive, member } = directory else {
         bail!("Expected an archive directory");
     };
-    let relative = entry_path(name, folder)?;
+    let relative = entry_path(name)?;
     let _guard = ARCHIVE_WRITE_LOCK.lock().unwrap();
     let stamp = archive.stamp()?;
     let index = archive.index(filesystems)?;
     let path = member.join(relative);
-    check_directory(&index, path.parent().unwrap())?;
+    check_directory(&index, member)?;
+    for ancestor in path
+        .ancestors()
+        .skip(1)
+        .take_while(|ancestor| *ancestor != member)
+    {
+        if index.contains_key(ancestor) {
+            check_directory(&index, ancestor)?;
+        }
+    }
     let target = archive.location(path.clone());
     if let Some(entry) = index.get(&path) {
         ensure!(
@@ -415,13 +435,7 @@ pub(crate) fn create_entry(
     Ok(target)
 }
 
-pub(crate) fn entry_path(name: &str, folder: bool) -> Result<&Path> {
-    if folder {
-        ensure!(
-            valid_component(name) && !name.contains('/'),
-            "Enter one valid directory name"
-        );
-    }
+pub(crate) fn entry_path(name: &str) -> Result<&Path> {
     let path = Path::new(name);
     validate_path(path)?;
     Ok(path)
@@ -470,7 +484,14 @@ pub(crate) fn transfer_into(
     ensure!(archive.writable(), "Destination archive is read-only");
     let stamp = archive.stamp()?;
     let index = archive.index(ctx.filesystems)?;
-    check_directory(&index, member)?;
+    // Readers synthesize missing parent directories from the new entries.
+    // Every existing component must still be a real directory.
+    if !member.as_os_str().is_empty() {
+        validate_path(member)?;
+    }
+    for ancestor in member.ancestors().filter(|p| index.contains_key(*p)) {
+        check_directory(&index, ancestor)?;
+    }
     let archive_source = selections.first().and_then(|source| match source {
         Location::Archive { archive, .. } => Some(archive),
         _ => None,
@@ -667,7 +688,7 @@ pub(crate) fn transfer_into(
                 )?;
             }
         } else {
-            for root in moved {
+            for root in &moved {
                 if ctx.cancel.is_cancelled() {
                     break;
                 }
@@ -683,6 +704,14 @@ pub(crate) fn transfer_into(
                 trash::delete(root.location.local().unwrap())?;
             }
         }
+    }
+    if moving && let Some(root) = moved.first() {
+        let target = planned
+            .iter()
+            .find(|p| p.source.location == root.location)
+            .map(|p| p.target.clone())
+            .unwrap_or_else(|| member.join(&root.relative));
+        (ctx.moved)(archive.location(target));
     }
     Ok(())
 }
@@ -756,6 +785,8 @@ mod tests {
 
     fn context<'a>(filesystems: &'a Filesystems, cancel: &'a CancelToken) -> TransferContext<'a> {
         TransferContext {
+            moved: &|_| {},
+            root_name: None,
             remove_quarantine: false,
             filesystems,
             cancel,
@@ -779,6 +810,60 @@ mod tests {
 
     fn entry(root: &Location, member: &str) -> Location {
         root.resolve_archive_member(member).unwrap()
+    }
+
+    #[test]
+    fn named_move_preserves_descendants_and_extracts_under_a_new_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = temp.path().join("archive.zip");
+        fs::write(
+            &host,
+            zip_bytes(&[("original/child.txt", b"data"), ("keep", b"keep")]),
+        )
+        .unwrap();
+        let root = mount(host);
+        let filesystems = Filesystems::new(Default::default());
+        let cancel = CancelToken::new();
+        let mut ctx = context(&filesystems, &cancel);
+        ctx.root_name = Some("renamed");
+        transfer_into(
+            &[entry(&root, "original")],
+            &root,
+            true,
+            ConflictPolicy::Ask,
+            &ctx,
+        )
+        .unwrap();
+        assert!(
+            entry(&root, "original")
+                .archive_metadata(&filesystems)
+                .unwrap()
+                .is_none()
+        );
+        let Location::Archive { archive, .. } = &root else {
+            unreachable!()
+        };
+        ctx.root_name = Some("out.txt");
+        extract(
+            archive,
+            vec!["renamed/child.txt".into()],
+            temp.path(),
+            true,
+            ConflictPolicy::Ask,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(fs::read(temp.path().join("out.txt")).unwrap(), b"data");
+        assert!(
+            entry(&root, "renamed/child.txt")
+                .archive_metadata(&filesystems)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            entry(&root, "keep").read_preview(&filesystems).unwrap(),
+            b"keep"
+        );
     }
 
     #[test]
@@ -829,6 +914,18 @@ mod tests {
                 .directory
         );
 
+        let deep = create_entry(&inner, "a/b/c", true, &fs, &cancel).unwrap();
+        assert!(deep.archive_metadata(&fs).unwrap().unwrap().directory);
+        assert!(
+            entry(&inner, "a/b")
+                .archive_metadata(&fs)
+                .unwrap()
+                .unwrap()
+                .directory
+        );
+        let nested = create_entry(&deep, "d/file.txt", false, &fs, &cancel).unwrap();
+        assert_eq!(nested.read_preview(&fs).unwrap(), b"");
+        assert!(create_entry(&deep, "d/file.txt/invalid", true, &fs, &cancel).is_err());
         let new_dir = create_entry(&inner, "notes", true, &fs, &cancel).unwrap();
         let new_file = create_entry(&new_dir, "draft.txt", false, &fs, &cancel).unwrap();
         new_file

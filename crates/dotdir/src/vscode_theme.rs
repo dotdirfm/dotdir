@@ -188,6 +188,15 @@ impl ImportedTheme {
                 .filter_map(|key| color(&theme.colors, &[key]))
                 .chain([palette.muted, palette.fg.opacity(0.65), palette.fg]),
         );
+        palette.dropdown_bg = imported(
+            &[
+                "dropdown.listBackground",
+                "dropdown.background",
+                "editorSuggestWidget.background",
+                "menu.background",
+            ],
+            palette.dropdown_bg,
+        );
         palette.command_bg = palette.input;
         palette.folder = imported(
             &["symbolIcon.folderForeground", "icon.foreground"],

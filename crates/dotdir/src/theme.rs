@@ -17,6 +17,7 @@ pub struct Palette {
     pub marked: Hsla,
     pub input: Hsla,
     pub command_bg: Hsla,
+    pub dropdown_bg: Hsla,
     pub folder: Hsla,
     pub error: Hsla,
 }
@@ -93,6 +94,11 @@ impl Palette {
             selected_fg: None,
             marked,
             input,
+            dropdown_bg: match name {
+                "light" => secondary,
+                "mocha" => selected,
+                _ => input,
+            },
             command_bg: if name == "light" {
                 input
             } else {

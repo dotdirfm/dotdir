@@ -847,15 +847,66 @@ pub fn copy_to_directories(
     on_progress: &dyn Fn(CopyEvent),
     on_conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
 ) -> Result<CopyResult, FsError> {
+    copy_to(
+        sources,
+        destinations,
+        None,
+        options,
+        token,
+        on_progress,
+        on_conflict,
+    )
+}
+
+/// Resolve the existing prefix before planning a transfer. Missing directories
+/// are created only after the plan has passed the source-overlap check.
+pub(crate) fn destination_path(path: &Path) -> Result<PathBuf, FsError> {
+    let path = std::path::absolute(path).map_err(FsError::from_io)?;
+    let mut missing = Vec::new();
+    let mut candidate = path.as_path();
+    loop {
+        match candidate.canonicalize() {
+            Ok(mut parent) => {
+                if !parent.is_dir() {
+                    return Err(invalid(format!(
+                        "Expected a directory: {}",
+                        candidate.display()
+                    )));
+                }
+                for part in missing.into_iter().rev() {
+                    parent.push(part);
+                }
+                return Ok(parent);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(candidate.file_name().ok_or(FsError::InvalidInput)?);
+                candidate = candidate.parent().ok_or(FsError::InvalidInput)?;
+            }
+            Err(error) => return Err(FsError::from_io(error)),
+        }
+    }
+}
+
+pub fn copy_to(
+    sources: &[PathBuf],
+    destinations: &[PathBuf],
+    target_name: Option<&std::ffi::OsStr>,
+    options: &CopyOptions,
+    token: &CancelToken,
+    on_progress: &dyn Fn(CopyEvent),
+    on_conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
+) -> Result<CopyResult, FsError> {
+    if target_name
+        .is_some_and(|name| sources.len() != 1 || Path::new(name).file_name() != Some(name))
+    {
+        return Err(FsError::InvalidInput);
+    }
     let mut destinations = destinations
         .iter()
-        .map(|path| path.canonicalize().map_err(FsError::from_io))
+        .map(|path| destination_path(path))
         .collect::<Result<Vec<_>, _>>()?;
     let mut seen = HashSet::new();
     destinations.retain(|path| seen.insert(path.clone()));
-    if destinations.iter().any(|path| !path.is_dir()) {
-        return Err(invalid("Copy destinations must be directories"));
-    }
     let mut plan = CopyPlan {
         selected: sources
             .iter()
@@ -898,8 +949,10 @@ pub fn copy_to_directories(
         total_files: plan.files.saturating_mul(destinations.len() as u32),
     };
     for directory in &destinations {
+        check_cancelled(token)?;
+        fs::create_dir_all(directory).map_err(FsError::from_io)?;
         for entry in &entries {
-            job.copy(entry, &directory.join(&entry.name))?;
+            job.copy(entry, &directory.join(target_name.unwrap_or(&entry.name)))?;
         }
     }
     on_progress(CopyEvent::Done {

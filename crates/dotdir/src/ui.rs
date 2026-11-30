@@ -1690,27 +1690,109 @@ impl DotDir {
             })
     }
 
+    fn render_path_input(&self, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        let mut field = div().relative().flex().flex_col().min_w_0().child(
+            div()
+                .id("destination-completion-input")
+                .child(Input::new(&self.dialog_input).aria_label("Destination"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.path_input.as_ref().is_some_and(|input| !input.open) {
+                        this.refresh_path_suggestions(true, false, window, cx);
+                    }
+                })),
+        );
+        if let Some(input) = &self.path_input
+            && input.visible()
+        {
+            let header = |title| {
+                text(title)
+                    .px(px(6.))
+                    .py(px(3.))
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+            };
+            let mut list = div()
+                .id("path-suggestions")
+                .absolute()
+                .top(relative(1.))
+                .left_0()
+                .right_0()
+                .shadow_lg()
+                .occlude()
+                .role(Role::ListBox)
+                .max_h(px(164.))
+                .overflow_y_scroll()
+                .track_scroll(&input.scroll)
+                .border_1()
+                .border_color(p.border)
+                .rounded(px(4.))
+                .bg(p.dropdown_bg);
+            for (i, label) in input
+                .history
+                .iter()
+                .chain(input.paths.iter().map(|(label, _)| label))
+                .enumerate()
+            {
+                if i == 0 && !input.history.is_empty() {
+                    list = list.child(header("History"));
+                }
+                if i == input.history.len() {
+                    list = list.child(header(
+                        if input.mode == crate::path_input::PathMode::Directory {
+                            "Directories"
+                        } else {
+                            "Files and directories"
+                        },
+                    ));
+                }
+                list =
+                    list.child(
+                        div()
+                            .id(("destination-suggestion", i))
+                            .role(Role::ListBoxOption)
+                            .aria_label(label.clone())
+                            .aria_selected(input.cursor == Some(i))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .border_l_2()
+                            .border_color(gpui_kit::transparent_black())
+                            .when(input.cursor == Some(i), |s| {
+                                s.bg(p.selected).border_color(p.accent)
+                            })
+                            .hover(move |s| s.bg(p.selected))
+                            .cursor_pointer()
+                            .text_ellipsis()
+                            .child(crate::display_name::display_name(label).into_owned())
+                            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.accept_path_suggestion(i, w, cx)
+                            })),
+                    );
+            }
+            field = field.child(deferred(list).with_priority(base::POPUP_PRIORITY));
+        }
+        field
+    }
+
     fn render_transfer_options(
         &self,
         kind: OperationKind,
         sources: &[Location],
-        virtual_destination: Option<&Location>,
         cx: &Context<Self>,
     ) -> Div {
         let p = self.palette;
         let value = self.dialog_input.read(cx).value();
-        let provider = (!self.copy_multiple)
-            .then(|| {
-                crate::filesystems::ProviderPath::parse(value.trim())
-                    .ok()
-                    .flatten()
-            })
-            .flatten()
-            .map(Location::Provider);
-        let virtual_target = virtual_destination
-            .filter(|path| !self.copy_multiple && path.display() == value.trim())
-            .or(provider.as_ref());
-        let local_copy = matches!(kind, OperationKind::Copy)
+        let target = self.path_input.as_ref().and_then(|input| {
+            input
+                .resolve(&crate::path_input::expand_variables(value.trim()))
+                .ok()
+        });
+        let virtual_target = target
+            .as_ref()
+            .filter(|d| !self.copy_multiple && d.local().is_none());
+        let moving = matches!(kind, OperationKind::Move);
+        let local = matches!(kind, OperationKind::Copy | OperationKind::Move)
             && virtual_target.is_none()
             && sources.iter().all(|source| source.local().is_some());
         for label in [
@@ -1727,7 +1809,11 @@ impl DotDir {
         ] {
             self.mnemonics.reserve(label);
         }
-        let options = &self.copy_options;
+        let options = if moving {
+            &self.move_options
+        } else {
+            &self.copy_options
+        };
         let choices = [
             ("Ask", ConflictPolicy::Ask),
             ("Overwrite", ConflictPolicy::Overwrite),
@@ -1743,61 +1829,44 @@ impl DotDir {
         let mut form = div().flex().flex_col().gap(px(10.))
             .child(div().flex().flex_col().gap(px(4.))
                 .child(self.input_label("Destination", &self.dialog_input, cx).text_color(p.muted))
-                .child(div().flex().items_center().gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.dialog_input).aria_label("Destination")
-                    ))
-                    .child(self.button("transfer-browse", "Browse… (F10)", |this, window, cx| {
-                        this.choose_transfer_destination(window, cx);
-                    }, cx))
-                )
-                .when(self.copy_multiple, |s| s.child(text("Separate paths with semicolons. Quote a path that contains a semicolon.")
+                .child(self.render_path_input(cx))
+                .when(self.copy_multiple, |s| s.child(text("Separate paths with commas or semicolons. Quote names containing either separator.")
                     .text_color(p.muted).text_size(px(12.))))
             )
             .child(self.transfer_dropdown("transfer-policy", "Existing files", options.conflict_policy, choices,
-                |this, policy| this.copy_options.conflict_policy = policy, cx));
-        #[cfg(target_os = "macos")]
-        {
-            self.mnemonics.reserve("Remove quarantine from copies");
-            if virtual_target.is_none()
-                && matches!(
-                    kind,
-                    OperationKind::Copy | OperationKind::Extract | OperationKind::Download
-                )
-            {
-                form = form.child(self.dialog_checkbox(
-                    "copy-remove-quarantine",
-                    "Remove quarantine from copies",
-                    options.remove_quarantine,
-                    |this, checked, _, cx| {
-                        this.copy_options.remove_quarantine = checked;
-                        cx.notify();
-                    },
-                    cx,
-                ));
-            }
-        }
-        if !local_copy {
+                |this, policy| this.dialog_transfer_options_mut().conflict_policy = policy, cx));
+        let quarantine = cfg!(target_os = "macos") && virtual_target.is_none() && !moving;
+        self.mnemonics.reserve("Remove quarantine from copies");
+        if !local && !quarantine {
             return form;
         }
-        form = form.child(self.transfer_dropdown(
-            "copy-symlinks",
-            "Symbolic links",
-            options.symlink_mode,
-            vec![
-                ("Always copy link", SymlinkMode::AlwaysLink),
-                ("Smart", SymlinkMode::Smart),
-                ("Always copy target", SymlinkMode::AlwaysTarget),
-            ],
-            |this, mode| this.copy_options.symlink_mode = mode,
-            cx,
-        ));
-        if options.symlink_mode == SymlinkMode::Smart {
+        if moving && local {
             form = form.child(
+                text("Copy options apply when moving between volumes.")
+                    .text_color(p.muted)
+                    .text_size(px(12.)),
+            );
+        }
+        if local && !moving {
+            form = form.child(self.transfer_dropdown(
+                "copy-symlinks",
+                "Symbolic links",
+                options.symlink_mode,
+                vec![
+                    ("Always copy link", SymlinkMode::AlwaysLink),
+                    ("Smart", SymlinkMode::Smart),
+                    ("Always copy target", SymlinkMode::AlwaysTarget),
+                ],
+                |this, mode| this.dialog_transfer_options_mut().symlink_mode = mode,
+                cx,
+            ));
+            if options.symlink_mode == SymlinkMode::Smart {
+                form = form.child(
                 text("Keep links within the selection and copy the contents of external targets. Check that no link points at private files.")
                     .text_color(p.muted)
                     .text_size(px(12.)),
             );
+            }
         }
         form.child(
             div()
@@ -1812,44 +1881,48 @@ impl DotDir {
                         .flex_col()
                         .flex_1()
                         .gap(px(7.))
-                        .child(self.dialog_checkbox(
-                            "copy-multiple",
-                            "Multiple destinations",
-                            self.copy_multiple,
-                            |this, checked, window, cx| {
-                                this.set_copy_multiple(checked, window, cx);
-                            },
-                            cx,
-                        ))
-                        .child(self.dialog_checkbox(
-                            "copy-read-only",
-                            "Also ask about read-only files",
-                            options.ask_read_only,
-                            |this, checked, _, cx| {
-                                this.copy_options.ask_read_only = checked;
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                        .when(cfg!(unix), |s| {
+                        .when(local && !moving, |s| {
                             s.child(self.dialog_checkbox(
-                                "copy-permissions",
-                                "Copy permissions",
-                                options.copy_permissions,
+                                "copy-multiple",
+                                "Multiple destinations",
+                                self.copy_multiple,
+                                |this, checked, window, cx| {
+                                    this.set_copy_multiple(checked, window, cx);
+                                },
+                                cx,
+                            ))
+                        })
+                        .when(local, |s| {
+                            s.child(self.dialog_checkbox(
+                                "copy-read-only",
+                                "Also ask about read-only files",
+                                options.ask_read_only,
                                 |this, checked, _, cx| {
-                                    this.copy_options.copy_permissions = checked;
+                                    this.dialog_transfer_options_mut().ask_read_only = checked;
                                     cx.notify();
                                 },
                                 cx,
                             ))
                         })
-                        .when(cfg!(unix), |s| {
+                        .when(local && cfg!(unix), |s| {
+                            s.child(self.dialog_checkbox(
+                                "copy-permissions",
+                                "Copy permissions",
+                                options.copy_permissions,
+                                |this, checked, _, cx| {
+                                    this.dialog_transfer_options_mut().copy_permissions = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                        })
+                        .when(local && cfg!(unix), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-xattrs",
                                 "Copy extended attributes",
                                 options.copy_xattrs,
                                 |this, checked, _, cx| {
-                                    this.copy_options.copy_xattrs = checked;
+                                    this.dialog_transfer_options_mut().copy_xattrs = checked;
                                     cx.notify();
                                 },
                                 cx,
@@ -1862,55 +1935,73 @@ impl DotDir {
                         .flex_col()
                         .flex_1()
                         .gap(px(7.))
-                        .when(cfg!(target_os = "macos"), |s| {
+                        .when(local && cfg!(target_os = "macos"), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-write-cache",
                                 "Disable write cache",
                                 options.disable_write_cache,
                                 |this, checked, _, cx| {
-                                    this.copy_options.disable_write_cache = checked;
+                                    this.dialog_transfer_options_mut().disable_write_cache =
+                                        checked;
                                     cx.notify();
                                 },
                                 cx,
                             ))
                         })
-                        .when(cfg!(unix), |s| {
+                        .when(local && cfg!(unix), |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-sparse",
                                 "Produce sparse files",
                                 options.sparse_files,
                                 |this, checked, _, cx| {
-                                    this.copy_options.sparse_files = checked;
+                                    this.dialog_transfer_options_mut().sparse_files = checked;
                                     cx.notify();
                                 },
                                 cx,
                             ))
                         })
-                        .when(cfg!(any(target_os = "macos", target_os = "linux")), |s| {
-                            s.child(self.dialog_checkbox(
-                                "copy-cow",
-                                "Use copy-on-write if possible",
-                                options.use_cow,
-                                |this, checked, _, cx| {
-                                    this.copy_options.use_cow = checked;
-                                    cx.notify();
-                                },
-                                cx,
-                            ))
-                        })
-                        .child(self.dialog_checkbox(
-                            "copy-filter-enabled",
-                            "Use file filter",
-                            self.copy_use_filter,
-                            |this, checked, _, cx| {
-                                this.copy_use_filter = checked;
-                                cx.notify();
+                        .when(
+                            local && cfg!(any(target_os = "macos", target_os = "linux")),
+                            |s| {
+                                s.child(self.dialog_checkbox(
+                                    "copy-cow",
+                                    "Use copy-on-write if possible",
+                                    options.use_cow,
+                                    |this, checked, _, cx| {
+                                        this.dialog_transfer_options_mut().use_cow = checked;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                ))
                             },
-                            cx,
-                        )),
+                        )
+                        .when(local && !moving, |s| {
+                            s.child(self.dialog_checkbox(
+                                "copy-filter-enabled",
+                                "Use file filter",
+                                self.copy_use_filter,
+                                |this, checked, _, cx| {
+                                    this.copy_use_filter = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                        })
+                        .when(quarantine, |s| {
+                            s.child(self.dialog_checkbox(
+                                "copy-remove-quarantine",
+                                "Remove quarantine from copies",
+                                options.remove_quarantine,
+                                |this, checked, _, cx| {
+                                    this.dialog_transfer_options_mut().remove_quarantine = checked;
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                        }),
                 ),
         )
-        .when(self.copy_use_filter, |s| {
+        .when(local && !moving && self.copy_use_filter, |s| {
             s.child(self.input_label("File filter", &self.copy_filter, cx))
                 .child(Input::new(&self.copy_filter).aria_label("File filter"))
         })
@@ -2310,18 +2401,8 @@ impl DotDir {
                 content = content.child(list);
             }
             Modal::Prompt { kind, .. } => {
-                if let PromptKind::Transfer {
-                    kind,
-                    sources,
-                    virtual_destination,
-                } = kind
-                {
-                    content = content.child(self.render_transfer_options(
-                        *kind,
-                        sources,
-                        virtual_destination.as_ref(),
-                        cx,
-                    ));
+                if let PromptKind::Transfer { kind, sources } = kind {
+                    content = content.child(self.render_transfer_options(*kind, sources, cx));
                 } else {
                     let label = match kind {
                         PromptKind::SaveAs(_) | PromptKind::NewFile(_) => Some("Filename"),
@@ -2337,6 +2418,12 @@ impl DotDir {
                             .child(self.input_label(label, &self.dialog_input, cx))
                             .child(Input::new(&self.dialog_input).aria_label(label));
                     }
+                }
+                if matches!(kind, PromptKind::Mkdir(_)) {
+                    content = content.child(self.dialog_checkbox("mkdir-multiple","Process multiple names",self.mkdir_multiple,|this,checked,_,cx|{
+                        this.mkdir_multiple = checked;
+                        cx.notify();
+                    },cx)).when(self.mkdir_multiple, |s|s.child(text("Separate names with commas or semicolons. Quote names containing either separator.").text_color(p.muted).text_size(px(12.))));
                 }
                 if let PromptKind::OpenExternal { can_skip: true, .. } = kind {
                     content = content.child(self.dialog_checkbox(
@@ -2364,6 +2451,14 @@ impl DotDir {
                     PromptKind::Quit | PromptKind::QuitApplication => "Close Without Saving",
                     PromptKind::OpenExternal { .. } => "Open Anyway",
                     PromptKind::TrustFolder(_) => "Trust Folder",
+                    PromptKind::Transfer { .. }
+                        if self
+                            .path_input
+                            .as_ref()
+                            .is_some_and(|i| i.mode == crate::path_input::PathMode::File) =>
+                    {
+                        "Rename/Move"
+                    }
                     PromptKind::Transfer { kind, .. } => kind.title(),
                     _ => "OK",
                 };
@@ -3004,15 +3099,15 @@ impl Render for DotDir {
                             ..
                         })
                     );
-                    if transfer && this.transfer_dropdown_open.is_some() {
+                    if transfer
+                        && (this.transfer_dropdown_open.is_some() || window.default_prevented())
+                    {
                         return;
                     }
-                    if transfer && key == "f10" && !event.keystroke.modifiers.modified() {
-                        this.choose_transfer_destination(window, cx);
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    } else if key == "escape" {
-                        this.dismiss(window, cx);
+                    if key == "escape" {
+                        if !this.close_path_suggestions(cx) {
+                            this.dismiss(window, cx);
+                        }
                         cx.stop_propagation();
                         window.prevent_default();
                     } else if matches!(

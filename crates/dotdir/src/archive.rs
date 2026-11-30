@@ -880,7 +880,11 @@ impl Archive {
                 .range(member.clone()..)
                 .take_while(|(path, _)| path.starts_with(member))
             {
-                let relative = path.strip_prefix(parent)?;
+                let relative = match ctx.root_name {
+                    Some(name) if path == member => PathBuf::from(name),
+                    Some(name) => Path::new(name).join(path.strip_prefix(member)?),
+                    None => path.strip_prefix(parent)?.to_owned(),
+                };
                 ensure!(
                     !entry.symlink,
                     "Archive contains a symbolic link: {}",
@@ -905,14 +909,18 @@ impl Archive {
         };
         let mut last_progress = Instant::now();
         let mut buffer = vec![0; 128 * 1024];
+        let mut moved_targets = BTreeMap::new();
         for (relative, (path, entry)) in jobs {
             if cancel.is_cancelled() {
                 break;
             }
             progress.current_file = path.display().to_string();
-            let target = base.join(relative);
+            let target = base.join(&relative);
             if entry.directory {
-                ensure_directory(&base, relative)?;
+                ensure_directory(&base, &relative)?;
+                if moving && completed.contains(path) {
+                    moved_targets.insert(path.clone(), destination.join(&relative));
+                }
             } else {
                 let parent = relative.parent().context("Invalid extraction path")?;
                 ensure_directory(&base, parent)?;
@@ -1000,6 +1008,12 @@ impl Archive {
                         file.persist(&target)?
                     };
                     if moving {
+                        if completed.contains(path) {
+                            moved_targets.insert(
+                                path.clone(),
+                                destination.join(target.strip_prefix(&base)?),
+                            );
+                        }
                         published.push((target, ArchiveRevision::from(written.metadata()?)));
                     }
                 } else {
@@ -1025,6 +1039,9 @@ impl Archive {
         Ok(if cancel.is_cancelled() {
             Vec::new()
         } else {
+            if let Some(target) = completed.iter().find_map(|root| moved_targets.remove(root)) {
+                (ctx.moved)(target.into());
+            }
             completed.into_iter().collect()
         })
     }
@@ -1698,6 +1715,7 @@ mod tests {
                     ..Default::default()
                 },
                 Filesystems::new(Default::default()),
+                false,
             );
             loop {
                 if let OperationEvent::Settled(result) = op
@@ -1734,6 +1752,8 @@ mod tests {
                     false,
                     policy,
                     &crate::archive_ops::TransferContext {
+                        moved: &|_| {},
+                        root_name: None,
                         filesystems: &Filesystems::new(Default::default()),
                         cancel: &CancelToken::new(),
                         emit: &|_| {},
@@ -1781,6 +1801,8 @@ mod tests {
                     false,
                     ConflictPolicy::Overwrite,
                     &crate::archive_ops::TransferContext {
+                        moved: &|_| {},
+                        root_name: None,
                         filesystems: &Filesystems::new(Default::default()),
                         cancel: &CancelToken::new(),
                         emit: &|_| {},
@@ -1890,6 +1912,8 @@ mod mixed_format_tests {
                 false,
                 ConflictPolicy::Ask,
                 &crate::archive_ops::TransferContext {
+                    moved: &|_| {},
+                    root_name: None,
                     filesystems: &filesystems,
                     cancel: &CancelToken::new(),
                     emit: &|_| {},

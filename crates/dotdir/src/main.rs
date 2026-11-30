@@ -37,6 +37,7 @@ mod open_vsx_media;
 mod operations;
 mod panel_menu;
 mod panels;
+mod path_input;
 mod prompts;
 mod quick_actions;
 mod remote_connections;

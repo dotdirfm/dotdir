@@ -79,6 +79,8 @@ pub enum Availability {
     Items,
     Copy,
     CopyPath,
+    CopyCursor,
+    MoveCursor,
     #[cfg(target_os = "macos")]
     RemoveQuarantine,
     RemoteConnections,
@@ -117,7 +119,10 @@ impl Availability {
             Self::Panels => state.panels_visible,
             Self::Directory => state.directory,
             Self::WritableDirectory => {
-                state.directory && (local || state.archive_writable && state.operation_idle)
+                state.directory
+                    && (local
+                        || state.operation_idle
+                            && (state.archive_writable || state.remote_create_file))
             }
             Self::NewFile => {
                 state.operation_idle
@@ -157,6 +162,8 @@ impl Availability {
                     && state.selection
                     && state.operation_idle
             }
+            Self::CopyCursor => state.real_entry && Self::Copy.matches(state),
+            Self::MoveCursor => state.real_entry && Self::MutateSelection.matches(state),
             Self::CopyPath => {
                 state.panels_visible && (state.directory && state.selection || state.file_tab)
             }
@@ -245,7 +252,7 @@ impl Command {
             "edit" => "Edit",
             "copy" if state.archive && !state.opposite_archive_writable => "Extract",
             "trash" if state.remote_download => "Delete",
-            "copy" => "Copy",
+            "copy" | "copy-cursor" => "Copy",
             "move" => "Move",
             "mkdir" => "Mkdir",
             "trash" if state.archive => "Delete",
@@ -456,6 +463,20 @@ pub const COMMANDS: &[Command] = &[
         key: "",
         context: "DotDir",
         availability: Availability::RemoteConnections,
+    },
+    Command {
+        id: "copy-cursor",
+        title: "Copy Item Under Cursor",
+        key: "shift-f5",
+        context: "FilePane",
+        availability: Availability::CopyCursor,
+    },
+    Command {
+        id: "rename-move",
+        title: "Rename/Move",
+        key: "shift-f6",
+        context: "FilePane",
+        availability: Availability::MoveCursor,
     },
     Command {
         id: "move",

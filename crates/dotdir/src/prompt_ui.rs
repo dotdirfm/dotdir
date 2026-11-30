@@ -335,17 +335,39 @@ impl DotDir {
         cx.intercept_keystrokes(move |event, window, cx| {
             let key = event.keystroke.key.as_str();
             let modifiers = event.keystroke.modifiers;
-            if window.window_handle() != handle
-                || !matches!(
-                    key,
-                    "space" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-                )
-                || (Modifiers {
-                    function: false,
-                    ..modifiers
+            if window.window_handle() != handle {
+                return;
+            }
+            if matches!(
+                key,
+                "up" | "down" | "delete" | "backspace" | "enter" | "tab" | "escape"
+            ) && view
+                .update(cx, |this, cx| {
+                    matches!(
+                        this.modal,
+                        Some(Modal::Prompt {
+                            kind: PromptKind::Transfer { .. },
+                            ..
+                        })
+                    ) && !this.overlay_visible()
+                        && this.transfer_dropdown_open.is_none()
+                        && this.handle_path_input_key(&event.keystroke, window, cx)
                 })
-                .modified()
-                    && !(key == "space" && modifiers == Modifiers::control())
+                .unwrap_or(false)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if !matches!(
+                key,
+                "space" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+            ) || (Modifiers {
+                function: false,
+                ..modifiers
+            })
+            .modified()
+                && !(key == "space" && modifiers == Modifiers::control())
             {
                 return;
             }

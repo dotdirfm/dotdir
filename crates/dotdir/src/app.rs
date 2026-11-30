@@ -21,6 +21,7 @@ use crate::{
     open_vsx,
     operations::*,
     panel_menu::{JumpStep, PanelMenu},
+    path_input::{PathInput, PathMode},
     quick_actions::QuickActions,
     remote_connections::ConnectionForm,
     selection_inspector::{self, SelectionSnapshot},
@@ -63,6 +64,8 @@ mod editor_assistance;
 mod inlay_hints;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "path_completion.rs"]
+mod path_completion;
 #[path = "prompt_ui.rs"]
 pub(crate) mod prompt_ui;
 #[path = "semantic_highlights.rs"]
@@ -149,11 +152,6 @@ pub(crate) enum Message {
         result: anyhow::Result<Option<RemoteDocument>>,
     },
     HexSaved(anyhow::Result<()>),
-    FileCreated {
-        pane: usize,
-        directory: Location,
-        path: Location,
-    },
     Search(u64, FileSearchEvent),
     Extension(anyhow::Result<LoadedExtension>),
     VsCode(vscode::Event),
@@ -202,7 +200,7 @@ fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
             }
             path
         } else {
-            let end = rest.find(';').unwrap_or(rest.len());
+            let end = rest.find([',', ';']).unwrap_or(rest.len());
             let (path, tail) = rest.split_at(end);
             rest = tail;
             path.trim().to_owned()
@@ -213,8 +211,8 @@ fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
             return Ok(paths);
         }
         rest = rest
-            .strip_prefix(';')
-            .context("Separate destination directories with semicolons")?
+            .strip_prefix([',', ';'])
+            .context("Separate paths with commas or semicolons")?
             .trim_start();
     }
 }
@@ -376,41 +374,49 @@ impl DotDir {
                     let location = self.resolve_directory(&value, true)?;
                     self.navigate(self.active, location, window, cx);
                 }
-                PromptKind::Mkdir(directory) | PromptKind::NewFile(directory)
-                    if matches!(directory, Location::Archive { .. }) =>
-                {
+                PromptKind::Mkdir(directory) | PromptKind::NewFile(directory) => {
                     let name = value.trim();
+                    anyhow::ensure!(!name.is_empty(), "Enter a file or directory path");
                     let folder = matches!(kind, PromptKind::Mkdir(_));
-                    crate::archive_ops::entry_path(name, folder)?;
-                    anyhow::ensure!(
-                        self.operation.is_none(),
-                        "Wait for the current operation to finish"
-                    );
-                    let tx = self.tx.clone();
-                    let pane = self.active;
-                    let owner = directory.clone();
+                    let names = if folder && self.mkdir_multiple {
+                        parse_copy_destinations(name)?
+                    } else {
+                        vec![name.to_owned()]
+                    };
+                    let mut targets = Vec::new();
+                    for name in &names {
+                        let expanded = crate::path_input::expand_variables(name);
+                        let name = expanded.as_ref();
+                        anyhow::ensure!(!name.is_empty(), "Enter a file or directory path");
+                        let target = match &directory {
+                            Location::Archive { archive, member } => {
+                                archive.location(member.join(crate::archive_ops::entry_path(name)?))
+                            }
+                            Location::Provider(base) => {
+                                let mut path = base.clone();
+                                for part in std::path::Path::new(name).components() {
+                                    let std::path::Component::Normal(part) = part else {
+                                        anyhow::bail!("Enter a relative path inside this directory")
+                                    };
+                                    path = path.checked_child(
+                                        part.to_str().context("Invalid path component")?,
+                                    )?;
+                                }
+                                Location::Provider(path)
+                            }
+                            Location::Local(_) => self.resolve_path(name).into(),
+                        };
+                        if !targets.contains(&target) {
+                            targets.push(target);
+                        }
+                    }
                     self.operation = Some(Operation::create_entry(
                         self.id(),
                         directory,
-                        name.into(),
+                        targets,
                         folder,
                         self.filesystems.clone(),
-                        move |path| {
-                            let _ = tx.send(Message::FileCreated {
-                                pane,
-                                directory: owner,
-                                path,
-                            });
-                        },
                     ));
-                }
-                PromptKind::Mkdir(directory) => {
-                    if !valid_name(value.trim()) {
-                        anyhow::bail!("Enter one valid directory name");
-                    }
-                    let path = directory.local().context("Expected a local directory")?;
-                    self.operation =
-                        Some(Operation::create_folder(self.id(), path.join(value.trim())));
                 }
                 PromptKind::Rename(source) => {
                     if !valid_name(&value) {
@@ -418,52 +424,57 @@ impl DotDir {
                     }
                     self.operation = Some(Operation::rename(self.id(), source, value.clone()));
                 }
-                PromptKind::NewFile(directory) => {
-                    if value.trim().is_empty() {
-                        anyhow::bail!("Enter a file path");
-                    }
-                    let path = match &directory {
-                        Location::Provider(path) => {
-                            Location::Provider(path.checked_child(value.trim())?)
-                        }
-                        _ => self.resolve_path(&value).into(),
-                    };
-                    let tx = self.tx.clone();
-                    let pane = self.active;
-                    let opened = move |path| {
-                        let _ = tx.send(Message::FileCreated {
-                            pane,
-                            directory,
-                            path,
-                        });
-                    };
-                    self.operation = Some(Operation::create_file(
-                        self.id(),
-                        path,
-                        self.filesystems.clone(),
-                        opened,
-                    ));
-                }
-                PromptKind::Transfer {
-                    kind,
-                    sources,
-                    virtual_destination,
-                } => {
+                PromptKind::Transfer { kind, sources, .. } => {
                     anyhow::ensure!(
                         self.operation.is_none(),
                         "Wait for the current operation to finish"
                     );
                     if value.trim().is_empty() {
-                        anyhow::bail!("Enter a destination directory");
+                        anyhow::bail!("Enter a destination path");
                     }
                     let local_copy = matches!(kind, OperationKind::Copy)
                         && sources.iter().all(|source| source.local().is_some());
-                    let mut virtual_destination =
-                        virtual_destination.filter(|path| value.trim() == path.display());
-                    if !self.copy_multiple && virtual_destination.is_none() {
-                        virtual_destination =
-                            ProviderPath::parse(value.trim())?.map(Location::Provider);
+                    let input = self
+                        .path_input
+                        .as_ref()
+                        .context("Missing destination input")?;
+                    if input.mode == PathMode::File
+                        && sources.first().is_some_and(|s| s.label() == value)
+                    {
+                        self.path_input = None;
+                        return Ok(());
                     }
+                    let key = input.history_key;
+                    let values = if self.copy_multiple {
+                        parse_copy_destinations(&value)?
+                    } else if input.mode == PathMode::File {
+                        vec![value.clone()]
+                    } else {
+                        vec![value.trim().to_owned()]
+                    };
+                    let values: Vec<_> = values
+                        .iter()
+                        .map(|v| crate::path_input::expand_variables(v))
+                        .collect();
+                    anyhow::ensure!(
+                        values.iter().all(|v| !v.is_empty()),
+                        "Enter a destination path"
+                    );
+                    let filename = sources.len() == 1
+                        && !self.copy_multiple
+                        && !values[0].ends_with(std::path::is_separator);
+                    let destinations = values
+                        .iter()
+                        .map(|v| input.resolve(v))
+                        .collect::<anyhow::Result<Vec<_>>>()?;
+                    let virtual_destination = destinations
+                        .first()
+                        .filter(|path| path.local().is_none())
+                        .cloned();
+                    anyhow::ensure!(
+                        !self.copy_multiple || destinations.iter().all(|d| d.local().is_some()),
+                        "Multiple destinations require local folders"
+                    );
                     if let Some(Location::Provider(path)) = &virtual_destination {
                         anyhow::ensure!(sources.iter().all(|source| source.local().is_some() || matches!(source, Location::Provider(path) if self.filesystems.can_change_remote(path))), "Choose local files or entries inside a remote connection");
                         anyhow::ensure!(
@@ -471,26 +482,13 @@ impl DotDir {
                             "Choose a remote connection or folder"
                         );
                     }
-                    let mut options = self.copy_options.clone();
+                    let mut options = if matches!(kind, OperationKind::Move) {
+                        self.move_options.clone()
+                    } else {
+                        self.copy_options.clone()
+                    };
                     let id = self.id();
-                    self.operation = if local_copy && virtual_destination.is_none() {
-                        let values = if self.copy_multiple {
-                            parse_copy_destinations(&value)?
-                        } else {
-                            vec![value.trim().to_owned()]
-                        };
-                        let destinations = values
-                            .iter()
-                            .map(|value| self.resolve_path(value))
-                            .map(|path| {
-                                anyhow::ensure!(
-                                    path.is_dir(),
-                                    "Destination directory does not exist: {}",
-                                    path.display()
-                                );
-                                Ok(path)
-                            })
-                            .collect::<anyhow::Result<Vec<_>>>()?;
+                    if local_copy && virtual_destination.is_none() {
                         if self.copy_use_filter {
                             let pattern = self.copy_filter.read(cx).value();
                             anyhow::ensure!(
@@ -500,19 +498,20 @@ impl DotDir {
                             copy::validate_copy_filter(pattern.trim())?;
                             options.filter = Some(pattern.trim().to_owned());
                         }
+                    }
+                    self.operation = if self.copy_multiple {
+                        anyhow::ensure!(local_copy, "Multiple destinations require a local copy");
+                        let local_destinations = destinations
+                            .iter()
+                            .map(|d| d.local().unwrap().to_owned())
+                            .collect();
                         let sources = sources
                             .into_iter()
-                            .map(|source| source.local().unwrap().to_path_buf())
+                            .map(|s| s.local().unwrap().to_owned())
                             .collect();
-                        Some(Operation::copy(id, sources, destinations, options))
+                        Some(Operation::copy(id, sources, local_destinations, options))
                     } else {
-                        let destination = if let Some(path) = virtual_destination {
-                            path
-                        } else {
-                            let path = self.resolve_path(value.trim());
-                            anyhow::ensure!(path.is_dir(), "Destination directory does not exist");
-                            path.into()
-                        };
+                        let destination = destinations[0].clone();
                         if !self.transfer_supports_policy(
                             kind,
                             &sources,
@@ -528,8 +527,15 @@ impl DotDir {
                             destination,
                             options,
                             self.filesystems.clone(),
+                            filename,
                         ))
                     };
+                    self.workspace.update_path_history(|history| {
+                        for path in &destinations {
+                            history.record(key, path);
+                        }
+                    });
+                    self.path_input = None;
                 }
                 PromptKind::DeleteArchive(sources) => {
                     anyhow::ensure!(
@@ -2322,8 +2328,16 @@ impl DotDir {
                         .err()
                         .filter(|error| interactive && active && !error.is::<UnlockCancelled>())
                         .map(|error| ErrorMessage::from_error("Could Not List Directory", error));
+                    let reveal =
+                        directory.restore_name.is_some() && directory.restore_top.is_none();
                     directory.apply(generation, result);
                     let local = directory.path.local().map(PathBuf::from);
+                    if reveal && let Some(pane) = self.panes.iter().position(|pane| pane.tabs.iter().any(|tab|
+                        matches!(&tab.content,TabContent::Directory(browser) if browser.columns.iter().any(|d| d.id == id))
+                    )) {
+                        let layout = self.layout_for(pane,window);
+                        if let Some(d) = self.directory_by_id(id) {layout.ensure_visible(d);}
+                    }
                     if let Some(w) = &self.watcher {
                         w.remove(&id.to_string());
                         if let Some(path) = local {
@@ -2881,15 +2895,6 @@ impl DotDir {
                         }
                     }
                 }
-                Message::FileCreated {
-                    pane,
-                    directory,
-                    path,
-                } => {
-                    if self.pane_location(pane) == directory {
-                        self.open_document_into(pane, path, false, FileTab::Permanent, window, cx);
-                    }
-                }
             }
         }
         let ready = self
@@ -2955,8 +2960,13 @@ impl DotDir {
         {
             let cancelled = operation.token.is_cancelled();
             match result {
-                Ok(()) if cancelled => self.status = OPERATION_CANCELLED.into(),
-                Ok(()) => self.status = "Operation completed".into(),
+                Ok(_) if cancelled => self.status = OPERATION_CANCELLED.into(),
+                Ok(target) => {
+                    self.status = "Operation completed".into();
+                    if let Some(target) = target {
+                        self.follow_operation(operation.kind, target, window, cx);
+                    }
+                }
                 Err(error) if operation_was_cancelled(&error, cancelled) => {
                     self.status = OPERATION_CANCELLED.into();
                 }
@@ -3572,7 +3582,6 @@ pub(crate) enum PromptKind {
     Transfer {
         kind: OperationKind,
         sources: Vec<Location>,
-        virtual_destination: Option<Location>,
     },
     RemoveLocal {
         paths: Vec<PathBuf>,
@@ -3817,7 +3826,9 @@ pub(crate) struct DotDir {
     pub operation: Option<Operation>,
     pub saving_file: Option<String>,
     pub copy_options: CopyOptions,
+    pub move_options: CopyOptions,
     pub copy_multiple: bool,
+    pub mkdir_multiple: bool,
     /// "Don't ask again" state of the run-program confirmation.
     pub skip_run_confirmation: bool,
     /// Folders the user chose not to trust in this session; not asked again.
@@ -3827,7 +3838,7 @@ pub(crate) struct DotDir {
     pub copy_use_filter: bool,
     pub copy_filter: Entity<InputState>,
     pub transfer_dropdown_open: Option<&'static str>,
-    transfer_prompt_id: u64,
+    pub(crate) path_input: Option<PathInput>,
     pub terminals: Vec<Terminal>,
     pub terminal_active: usize,
     pub terminal_visible: bool,
@@ -3937,7 +3948,13 @@ impl DotDir {
                 window,
                 |this, _, event, window, cx| match event {
                     InputEvent::PressEnter { .. } => {}
+                    InputEvent::Blur => {
+                        if let Some(input) = &mut this.path_input { input.close(); cx.notify(); }
+                    }
                     InputEvent::Change => {
+                        if matches!(this.modal, Some(Modal::Prompt { kind: PromptKind::Transfer { .. }, .. })) {
+                            this.refresh_path_suggestions(false, false, window, cx);
+                        }
                         this.palette_cursor = 0;
                         this.preview_highlighted_theme(cx);
                         this.update_symbol_search(window, cx);
@@ -4061,14 +4078,19 @@ impl DotDir {
             operation: None,
             saving_file: None,
             copy_options: CopyOptions::default(),
+            move_options: CopyOptions {
+                copy_xattrs: true,
+                ..Default::default()
+            },
             copy_multiple: false,
+            mkdir_multiple: false,
             skip_run_confirmation: false,
             declined_trust: std::collections::HashSet::new(),
             trust_prompt: None,
             copy_use_filter: false,
             copy_filter,
             transfer_dropdown_open: None,
-            transfer_prompt_id: 0,
+            path_input: None,
             terminals: vec![],
             terminal_active: 0,
             terminal_visible: session.terminal_visible,
@@ -4573,6 +4595,86 @@ impl DotDir {
             self.reload_directory(id, false);
         }
     }
+    fn enter_created_path(
+        &mut self,
+        pane: usize,
+        path: Location,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.presentation(pane) == Presentation::Columns
+            && let Some(browser) = self.browser(pane)
+        {
+            // Find the deepest existing ancestor of a path that may not be listed yet.
+            let mut missing = Vec::new();
+            let mut ancestor = Some(path.clone());
+            while let Some(location) = ancestor {
+                if let Some(depth) = browser.columns.iter().position(|dir| dir.path == location) {
+                    if !missing.is_empty() {
+                        let children: Vec<_> = missing
+                            .into_iter()
+                            .rev()
+                            .map(|child| Directory::new(self.id(), child))
+                            .collect();
+                        let browser = self.browser_mut(pane).unwrap();
+                        let removed = browser.columns.drain(depth + 1..).map(|d| d.id).collect();
+                        for mut child in children {
+                            let parent = browser.columns.last_mut().unwrap();
+                            parent.restore_name = Some(child.path.label());
+                            child.sort = parent.sort;
+                            child.show_parent = false;
+                            browser.columns.push(child);
+                        }
+                        browser.active = browser.columns.len() - 1;
+                        self.unwatch_removed_columns(removed);
+                    }
+                    break;
+                }
+                ancestor = location.parent();
+                missing.push(location);
+            }
+        }
+        self.navigate(pane, path, window, cx);
+    }
+
+    fn follow_operation(
+        &mut self,
+        kind: OperationKind,
+        target: Location,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = matches!(kind, OperationKind::CreateFolder);
+        let location = if folder {
+            target.clone()
+        } else if let Some(parent) = target.parent() {
+            parent
+        } else {
+            return;
+        };
+        let source = self.active;
+        let pane = if matches!(kind, OperationKind::Move)
+            && !self.directory(source).is_some_and(|d| d.path == location)
+            && self
+                .directory(1 - source)
+                .is_some_and(|d| d.path == location)
+        {
+            1 - source
+        } else {
+            source
+        };
+        if !self.directory(pane).is_some_and(|d| d.path == location) {
+            self.enter_created_path(pane, location, window, cx);
+        }
+        if !folder && let Some(directory) = self.directory_mut(pane) {
+            directory.restore_name = Some(target.label());
+            directory.restore_top = None;
+        }
+        if matches!(kind, OperationKind::CreateFile) {
+            self.open_document_into(pane, target, false, FileTab::Permanent, window, cx);
+        }
+    }
+
     pub fn navigate(
         &mut self,
         pane: usize,
@@ -5370,7 +5472,7 @@ impl DotDir {
             !within_source,
             "Choose a destination outside the dragged items"
         );
-        self.prompt_file_transfer(moving, sources.to_vec(), from, Some(to), w, cx);
+        self.prompt_file_transfer(moving, sources.to_vec(), from, Some(to), false, w, cx);
         Ok(())
     }
     fn prompt_file_transfer(
@@ -5379,18 +5481,47 @@ impl DotDir {
         sources: Vec<Location>,
         from: &Location,
         destination: Option<Location>,
+        rename: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let description = if sources.iter().all(|s| s.parent().as_ref() == Some(from)) {
-            format!("{} item(s) from {}", sources.len(), from.display())
+        let verb = if rename {
+            "Rename or move"
+        } else if moving {
+            "Move"
         } else {
-            format!("{} items from multiple folders", sources.len())
+            "Copy"
         };
-        let value = destination
-            .as_ref()
-            .map(Location::display)
-            .unwrap_or_default();
+        let description = if sources.len() == 1 {
+            format!("{verb} {}", sources[0].label())
+        } else {
+            format!("{verb} {} items", sources.len())
+        };
+        let mode = if rename {
+            PathMode::File
+        } else {
+            PathMode::Directory
+        };
+        let key = if rename {
+            "transfer/rename"
+        } else {
+            "transfer"
+        };
+        self.path_input = Some(PathInput::new(
+            mode,
+            key,
+            from.clone(),
+            destination.as_ref(),
+            &self.workspace.path_history(key),
+        ));
+        let value = if rename {
+            sources[0].label()
+        } else {
+            destination
+                .as_ref()
+                .map(Location::display)
+                .unwrap_or_default()
+        };
         let virtual_destination = destination.filter(|path| path.local().is_none());
         let kind = match sources.first() {
             _ if moving => OperationKind::Move,
@@ -5401,17 +5532,17 @@ impl DotDir {
             _ => OperationKind::Copy,
         };
         self.prompt(
-            PromptKind::Transfer {
-                kind,
-                sources,
-                virtual_destination,
-            },
-            kind.title(),
+            PromptKind::Transfer { kind, sources },
+            if rename { "Rename/Move" } else { kind.title() },
             description,
             value,
             window,
             cx,
         );
+        if rename {
+            self.dialog_input
+                .update(cx, |input, cx| input.select_all(window, cx));
+        }
     }
 
     pub fn prompt(
@@ -5423,13 +5554,16 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(&kind, PromptKind::Mkdir(_)) {
+            self.mkdir_multiple = false;
+        }
         if matches!(&kind, PromptKind::Transfer { .. }) {
-            self.transfer_prompt_id += 1;
             self.transfer_dropdown_open = None;
             self.copy_multiple = false;
             self.copy_options.remove_quarantine = false;
             self.copy_use_filter = false;
             self.copy_options.conflict_policy = ConflictPolicy::Ask;
+            self.move_options.conflict_policy = ConflictPolicy::Ask;
             self.copy_filter
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -5454,6 +5588,7 @@ impl DotDir {
             s.set_placeholder("", window, cx);
             s.set_value(value, window, cx);
             if has_input {
+                s.set_scroll_offset(point(px(f32::MIN), px(0.)), cx);
                 s.focus(window, cx);
             }
         });
@@ -5461,6 +5596,23 @@ impl DotDir {
             self.focus_modal(window, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn dialog_transfer_options_mut(&mut self) -> &mut CopyOptions {
+        if matches!(
+            self.modal,
+            Some(Modal::Prompt {
+                kind: PromptKind::Transfer {
+                    kind: OperationKind::Move,
+                    ..
+                },
+                ..
+            })
+        ) {
+            &mut self.move_options
+        } else {
+            &mut self.copy_options
+        }
     }
 
     pub(crate) fn transfer_supports_policy(
@@ -5496,7 +5648,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let value = self.dialog_input.read(cx).value();
-        let value = if multiple && (value.contains(';') || value.contains('"')) {
+        let value = if multiple && value.contains([',', ';', '"']) {
             quote_copy_destination(&value)
         } else if !multiple {
             parse_copy_destinations(&value)
@@ -5506,64 +5658,13 @@ impl DotDir {
         } else {
             value.to_string()
         };
+        if let Some(input) = &mut self.path_input {
+            input.close();
+        }
         self.copy_multiple = multiple;
         self.dialog_input
             .update(cx, |input, cx| input.set_value(value, window, cx));
         cx.notify();
-    }
-
-    pub(crate) fn choose_transfer_destination(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = self.transfer_prompt_id;
-        let multiple = self.copy_multiple;
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple,
-            prompt: Some("Choose Destination".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = dialog.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.transfer_prompt_id != id
-                    || !matches!(
-                        this.modal,
-                        Some(Modal::Prompt {
-                            kind: PromptKind::Transfer { .. },
-                            ..
-                        })
-                    )
-                {
-                    return;
-                }
-                match result {
-                    Ok(Some(paths)) if !paths.is_empty() => {
-                        let value = if multiple {
-                            paths
-                                .iter()
-                                .map(|path| quote_copy_destination(&path.to_string_lossy()))
-                                .collect::<Vec<_>>()
-                                .join("; ")
-                        } else {
-                            paths[0].to_string_lossy().into_owned()
-                        };
-                        this.dialog_input.update(cx, |input, cx| {
-                            input.set_value(value, window, cx);
-                            input.focus(window, cx);
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(error) => this.error(error, cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn prompt_create_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5830,6 +5931,7 @@ impl DotDir {
             return;
         }
         self.end_picker_preview(cx);
+        self.path_input = None;
         match self.modal.take() {
             Some(Modal::Conflict { reply, .. }) => {
                 let _ = reply.send(ConflictResolution::Cancel);
@@ -6080,7 +6182,7 @@ impl DotDir {
             "mkdir" => self.prompt(
                 PromptKind::Mkdir(self.pane_location(self.active)),
                 "Make directory",
-                self.pane_location(self.active).display(),
+                String::new(),
                 String::new(),
                 window,
                 cx,
@@ -6293,15 +6395,20 @@ impl DotDir {
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
             }
-            "copy" | "move" | "trash" | "delete-permanently" => {
+            "copy" | "copy-cursor" | "move" | "rename-move" | "trash" | "delete-permanently" => {
                 let Some(directory) = self.directory(self.active) else {
                     return;
                 };
-                let sources: Vec<_> = directory
-                    .selected()
-                    .into_iter()
-                    .map(|entry| entry.path)
-                    .collect();
+                let sources: Vec<_> = if matches!(id, "copy-cursor" | "rename-move") {
+                    directory
+                        .focused()
+                        .filter(|e| !e.parent)
+                        .map(|e| e.path.clone())
+                        .into_iter()
+                        .collect()
+                } else {
+                    directory.selected().into_iter().map(|e| e.path).collect()
+                };
                 if sources.is_empty() {
                     return;
                 }
@@ -6379,10 +6486,15 @@ Selected entries will be permanently removed from the archive."
                         .or_else(|| opposite.local().map(Location::from));
                     let from = directory.path.clone();
                     self.prompt_file_transfer(
-                        id == "move",
+                        matches!(id, "move" | "rename-move"),
                         sources,
                         &from,
-                        destination,
+                        if id == "rename-move" {
+                            Some(from.clone())
+                        } else {
+                            destination
+                        },
+                        id == "rename-move",
                         window,
                         cx,
                     );
@@ -6456,6 +6568,9 @@ Selected entries will be permanently removed from the archive."
             }
             "command-line" => self.command_line.update(cx, |s, cx| s.focus(window, cx)),
             "escape" => {
+                if self.close_path_suggestions(cx) {
+                    return;
+                }
                 if !self.has_dialog() && self.signature.dismiss() {
                     cx.notify();
                     return;
@@ -8149,6 +8264,10 @@ mod tab_tests {
         assert_eq!(
             parse_copy_destinations(&value).unwrap(),
             ["folder one", path]
+        );
+        assert_eq!(
+            parse_copy_destinations(r#"/Foo1;"/foo,2;";/foo3,hello"#).unwrap(),
+            ["/Foo1", "/foo,2;", "/foo3", "hello"]
         );
         assert!(parse_copy_destinations("one; ;three").is_err());
         assert!(parse_copy_destinations("\"one;two").is_err());

@@ -497,6 +497,14 @@ impl Filesystems {
     }
 
     pub fn create_remote_dir(&self, path: &ProviderPath, cancel: &CancelToken) -> Result<()> {
+        if let Some(provider) = self.vscode_provider(&path.scheme) {
+            ensure!(provider.writable, "Destination filesystem is read-only");
+            provider.call(
+                json!({"method":"createDirectory","uri":vscode_fs::panel_uri(path)}),
+                cancel,
+            )?;
+            return Ok(());
+        }
         let (connection, parts) = self.upload_target(path, cancel)?;
         connection.create_dir(parts, cancel)
     }

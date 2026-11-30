@@ -5,7 +5,6 @@
 /// for progress reporting and platform fast paths.
 use crate::copy::{
     self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions, CopyProgress,
-    SymlinkMode,
 };
 use crate::error::FsError;
 use log::debug;
@@ -34,6 +33,7 @@ impl Default for MoveOptions {
 
 #[derive(Debug, Clone)]
 pub struct MoveResult {
+    pub first_destination: Option<PathBuf>,
     pub files_moved: u32,
     pub bytes_moved: u64,
 }
@@ -79,8 +79,38 @@ pub fn move_tree(
     on_progress: &dyn Fn(CopyEvent),
     on_conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
 ) -> Result<MoveResult, FsError> {
+    move_to(
+        sources,
+        dest_dir,
+        None,
+        &CopyOptions {
+            conflict_policy: options.conflict_policy,
+            copy_xattrs: true,
+            ask_read_only: false,
+            ..Default::default()
+        },
+        token,
+        on_progress,
+        on_conflict,
+    )
+}
+
+pub fn move_to(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    target_name: Option<&std::ffi::OsStr>,
+    options: &CopyOptions,
+    token: &CancelToken,
+    on_progress: &dyn Fn(CopyEvent),
+    on_conflict: &dyn Fn(&Path, &Path) -> ConflictResolution,
+) -> Result<MoveResult, FsError> {
     // Self-move detection
-    let canonical_dest = dest_dir.canonicalize().unwrap_or_else(|_| dest_dir.clone());
+    if target_name
+        .is_some_and(|name| sources.len() != 1 || Path::new(name).file_name() != Some(name))
+    {
+        return Err(FsError::InvalidInput);
+    }
+    let canonical_dest = copy::destination_path(dest_dir)?;
     for source in sources {
         let canonical_src = source.canonicalize().unwrap_or_else(|_| source.clone());
         if canonical_src.is_dir() && canonical_dest.starts_with(&canonical_src) {
@@ -95,6 +125,12 @@ pub fn move_tree(
         }
     }
 
+    if token.is_cancelled() {
+        return Err(FsError::Io(std::io::Error::from(
+            std::io::ErrorKind::Interrupted,
+        )));
+    }
+    fs::create_dir_all(dest_dir).map_err(FsError::from_io)?;
     let pre = copy::pre_walk(sources);
     debug!(
         "[move] starting: {} files, {} bytes",
@@ -105,20 +141,9 @@ pub fn move_tree(
     let files_done = Cell::new(0u32);
     let mut override_all: Option<ConflictResolution> = None;
 
-    // Build CopyOptions for cross-device fallback (preserve everything)
-    let copy_options = CopyOptions {
-        conflict_policy: ConflictPolicy::Overwrite, // conflicts already handled by move_tree
-        copy_permissions: true,
-        copy_xattrs: true,
-        remove_quarantine: false,
-        sparse_files: false,
-        use_cow: false,
-        symlink_mode: SymlinkMode::AlwaysLink,
-        disable_write_cache: false,
-        ask_read_only: false,
-        filter: None,
-    };
+    let mut read_only_override = None;
 
+    let mut first_destination = None;
     for source in sources {
         if token.is_cancelled() {
             break;
@@ -129,18 +154,42 @@ pub fn move_tree(
             .unwrap_or_default();
 
         let meta = fs::symlink_metadata(source).map_err(FsError::from_io)?;
-        let dest_path = dest_dir.join(source.file_name().ok_or(FsError::InvalidInput)?);
+        let dest_path = dest_dir.join(
+            target_name
+                .or(source.file_name())
+                .ok_or(FsError::InvalidInput)?,
+        );
+
+        if same_file::is_same_file(source, &dest_path).unwrap_or(false) || source == &dest_path {
+            return Err(FsError::InvalidInput);
+        }
 
         // Handle conflict
+        let read_only = options.ask_read_only
+            && matches!(
+                options.conflict_policy,
+                ConflictPolicy::Ask | ConflictPolicy::Overwrite | ConflictPolicy::OnlyNewer
+            )
+            && fs::symlink_metadata(&dest_path).is_ok_and(|dest| {
+                !dest.is_symlink()
+                    && dest.permissions().readonly()
+                    && (options.conflict_policy != ConflictPolicy::OnlyNewer
+                        || copy::mtime_ms(&meta) > copy::mtime_ms(&dest))
+            });
+        let ask = CopyOptions {
+            conflict_policy: ConflictPolicy::Ask,
+            ..options.clone()
+        };
         let actual_dest = copy::handle_conflict(
             source,
             &dest_path,
-            &CopyOptions {
-                conflict_policy: options.conflict_policy.clone(),
-                ..copy_options.clone()
-            },
+            if read_only { &ask } else { options },
             on_conflict,
-            &mut override_all,
+            if read_only {
+                &mut read_only_override
+            } else {
+                &mut override_all
+            },
             token,
         )?;
         let actual_dest = match actual_dest {
@@ -160,6 +209,15 @@ pub fn move_tree(
         if actual_dest.exists() {
             let dest_meta = fs::symlink_metadata(&actual_dest).map_err(FsError::from_io)?;
             if dest_meta.is_dir() {
+                let source_parent = source
+                    .parent()
+                    .ok_or(FsError::InvalidInput)?
+                    .canonicalize()
+                    .map_err(FsError::from_io)?;
+                if source_parent.starts_with(actual_dest.canonicalize().map_err(FsError::from_io)?)
+                {
+                    return Err(FsError::InvalidInput);
+                }
                 fs::remove_dir_all(&actual_dest).map_err(FsError::from_io)?;
             } else {
                 fs::remove_file(&actual_dest).map_err(FsError::from_io)?;
@@ -181,6 +239,7 @@ pub fn move_tree(
                     bytes_moved.set(bytes_moved.get() + meta.len());
                     files_done.set(files_done.get() + 1);
                 }
+                first_destination.get_or_insert(actual_dest);
                 continue;
             }
             Err(e) if is_cross_device_error(&e) => {
@@ -193,6 +252,9 @@ pub fn move_tree(
         if meta.file_type().is_symlink() {
             copy::copy_symlink(source, &actual_dest)?;
             let _ = crate::provenance::inherit(source, &actual_dest);
+            if token.is_cancelled() {
+                break;
+            }
             fs::remove_file(source).map_err(FsError::from_io)?;
             files_done.set(files_done.get() + 1);
         } else if meta.is_dir() {
@@ -203,7 +265,7 @@ pub fn move_tree(
             copy_dir_for_move(
                 source,
                 &actual_dest,
-                &copy_options,
+                options,
                 token,
                 &bytes_moved,
                 &files_done,
@@ -217,7 +279,7 @@ pub fn move_tree(
                 fs::remove_dir_all(source).map_err(FsError::from_io)?;
             }
         } else {
-            copy::copy_single_file(source, &actual_dest, &copy_options, token, &|delta| {
+            copy::copy_single_file(source, &actual_dest, options, token, &|delta| {
                 bytes_moved.set(bytes_moved.get() + delta);
                 on_progress(CopyEvent::Progress(CopyProgress {
                     bytes_copied: bytes_moved.get(),
@@ -227,12 +289,19 @@ pub fn move_tree(
                     current_file: source_name.clone(),
                 }));
             })?;
+            if token.is_cancelled() {
+                break;
+            }
             fs::remove_file(source).map_err(FsError::from_io)?;
             files_done.set(files_done.get() + 1);
+        }
+        if !token.is_cancelled() {
+            first_destination.get_or_insert(actual_dest);
         }
     }
 
     let result = MoveResult {
+        first_destination,
         files_moved: files_done.get(),
         bytes_moved: bytes_moved.get(),
     };
@@ -266,7 +335,6 @@ fn copy_dir_for_move(
 
     fs::create_dir_all(dest_dir).map_err(FsError::from_io)?;
     let _ = crate::provenance::inherit(src_dir, dest_dir);
-    let _ = copy::copy_permissions(src_dir, dest_dir);
 
     let entries = fs::read_dir(src_dir).map_err(FsError::from_io)?;
     for entry in entries {
@@ -278,29 +346,16 @@ fn copy_dir_for_move(
         let dest_path = dest_dir.join(entry.file_name());
         let entry_name = entry.file_name().to_string_lossy().into_owned();
 
-        let meta = match fs::symlink_metadata(&src_path) {
-            Ok(m) => m,
-            Err(e) => {
-                debug!("[move] skipping {:?}: {}", src_path, e);
-                continue;
-            }
-        };
+        let meta = fs::symlink_metadata(&src_path).map_err(FsError::from_io)?;
 
         if meta.file_type().is_symlink() {
             copy::copy_symlink(&src_path, &dest_path)?;
             let _ = crate::provenance::inherit(&src_path, &dest_path);
             files_done.set(files_done.get() + 1);
         } else if meta.is_dir() {
-            let canonical = match src_path.canonicalize() {
-                Ok(c) => c,
-                Err(e) => {
-                    debug!("[move] skipping {:?}: cannot canonicalize: {}", src_path, e);
-                    continue;
-                }
-            };
+            let canonical = src_path.canonicalize().map_err(FsError::from_io)?;
             if !visited_dirs.insert(canonical) {
-                debug!("[move] skipping {:?}: symlink loop detected", src_path);
-                continue;
+                return Err(FsError::InvalidInput);
             }
             copy_dir_for_move(
                 &src_path,
@@ -334,6 +389,12 @@ fn copy_dir_for_move(
             })?;
             files_done.set(files_done.get() + 1);
         }
+    }
+    if options.copy_xattrs {
+        copy::copy_xattrs(src_dir, dest_dir)?;
+    }
+    if options.copy_permissions {
+        copy::copy_permissions(src_dir, dest_dir)?;
     }
     Ok(())
 }

@@ -266,6 +266,7 @@ impl ThemePreview {
 struct State {
     settings_path: PathBuf,
     cursor_history: CursorHistory,
+    path_history: crate::path_input::PathHistory,
     shared: SharedState,
     committed_color: Option<ImportedTheme>,
     preview: Option<(u64, ThemePreview)>,
@@ -322,7 +323,12 @@ impl Workspace {
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         let cursor_history = CursorHistory::load(&settings_path.with_file_name("cursors.json"));
+        let path_history = std::fs::read(settings_path.with_file_name("path-history.json"))
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
         Self(Rc::new(RefCell::new(State {
+            path_history,
             settings_path,
             cursor_history,
             shared: SharedState {
@@ -351,6 +357,24 @@ impl Workspace {
 
     pub fn logs(&self) -> ExtensionLogs {
         self.0.borrow().logs.clone()
+    }
+
+    pub fn path_history(&self, key: &str) -> Vec<crate::path_input::HistoryEntry> {
+        self.0.borrow().path_history.entries(key)
+    }
+
+    pub fn update_path_history(&self, change: impl FnOnce(&mut crate::path_input::PathHistory)) {
+        let mut state = self.0.borrow_mut();
+        change(&mut state.path_history);
+        if let Err(error) = save_json(
+            &state.settings_path.with_file_name("path-history.json"),
+            &state.path_history,
+        ) {
+            state
+                .logs
+                .source("dotdir", "DotDir")
+                .error(&format!("Saving destination history: {error:#}"));
+        }
     }
 
     pub fn restore_cursor(&self, path: &SavedLocation) -> Option<CursorPosition> {

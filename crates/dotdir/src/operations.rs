@@ -9,7 +9,7 @@ use anyhow::{Context, bail};
 use dotdir_archive_api::{ArchiveFormat, CreationOptions};
 use dotdir_core::{
     copy::{self, CancelToken, ConflictResolution, CopyEvent, CopyOptions},
-    move_op::{self, MoveOptions},
+    move_op,
 };
 use std::{
     fs::OpenOptions,
@@ -35,7 +35,6 @@ pub enum OperationKind {
     Rename,
     CreateFolder,
     CreateFile,
-    CreateEntry,
     CreateArchive,
 }
 impl OperationKind {
@@ -55,7 +54,6 @@ impl OperationKind {
             Self::Rename => "Rename",
             Self::CreateFolder => "Create Folder",
             Self::CreateFile => "Create File",
-            Self::CreateEntry => "Create Archive Entry",
             Self::CreateArchive => "Create Archive",
         }
     }
@@ -67,7 +65,7 @@ pub enum OperationEvent {
         destination: PathBuf,
         reply: mpsc::Sender<ConflictResolution>,
     },
-    Settled(anyhow::Result<()>),
+    Settled(anyhow::Result<Option<Location>>),
 }
 pub struct Operation {
     pub id: u64,
@@ -104,55 +102,90 @@ impl Operation {
     }
 
     pub fn rename(id: u64, source: PathBuf, name: String) -> Self {
-        Self::spawn(id, OperationKind::Rename, move |cancel, _, _| {
-            if !cancel.is_cancelled() {
-                move_op::rename_item(&source, &name)?;
+        Self::spawn_located(id, OperationKind::Rename, move |cancel, _, _| {
+            if cancel.is_cancelled() {
+                return Ok(None);
             }
-            Ok(())
+            Ok(Some(move_op::rename_item(&source, &name)?.into()))
         })
     }
 
-    pub fn create_folder(id: u64, path: PathBuf) -> Self {
-        Self::spawn(id, OperationKind::CreateFolder, move |cancel, _, _| {
-            if !cancel.is_cancelled() {
-                std::fs::create_dir(&path)
-                    .with_context(|| format!("Creating {}", path.display()))?;
-            }
-            Ok(())
-        })
-    }
-
-    pub fn create_file(
+    pub fn create_entry(
         id: u64,
-        path: Location,
+        directory: Location,
+        paths: Vec<Location>,
+        folder: bool,
         filesystems: Filesystems,
-        opened: impl FnOnce(Location) + Send + 'static,
     ) -> Self {
-        Self::spawn(id, OperationKind::CreateFile, move |cancel, _, _| {
-            if !cancel.is_cancelled() {
-                match &path {
-                    Location::Local(local) => match std::fs::OpenOptions::new()
-                        .create_new(true)
-                        .write(true)
-                        .open(local)
-                    {
-                        Ok(_) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                        Err(error) => {
-                            return Err(error)
-                                .with_context(|| format!("Creating {}", local.display()));
-                        }
-                    },
-                    Location::Provider(remote) => {
-                        filesystems.open_or_create_remote_file(remote, cancel)?
-                    }
-                    Location::Archive { .. } => bail!("Use archive entry creation for this path"),
+        let kind = if folder {
+            OperationKind::CreateFolder
+        } else {
+            OperationKind::CreateFile
+        };
+        Self::spawn_located(id, kind, move |cancel, _, _| {
+            for path in &paths {
+                if cancel.is_cancelled() {
+                    return Ok(None);
                 }
-                if !cancel.is_cancelled() {
-                    opened(path);
+                match (&directory, path) {
+                    (_, Location::Local(local)) => {
+                        let parent = local
+                            .parent()
+                            .context("Enter a path with a file or directory name")?;
+                        std::fs::create_dir_all(parent)?;
+                        if folder {
+                            (if paths.len() > 1 {
+                                std::fs::create_dir_all(local)
+                            } else {
+                                std::fs::create_dir(local)
+                            })
+                            .with_context(|| format!("Creating {}", local.display()))?;
+                        } else {
+                            match OpenOptions::new().create_new(true).write(true).open(local) {
+                                Ok(_) => {}
+                                Err(error)
+                                    if error.kind() == std::io::ErrorKind::AlreadyExists
+                                        && local.is_file() => {}
+                                Err(error) => {
+                                    return Err(error)
+                                        .with_context(|| format!("Creating {}", local.display()));
+                                }
+                            }
+                        }
+                    }
+                    (Location::Provider(base), Location::Provider(remote)) => {
+                        let mut parents = Vec::new();
+                        let mut parent = remote.parent().context("Enter a remote filename")?;
+                        while &parent != base {
+                            parents.push(parent.clone());
+                            parent = parent.parent().context("Invalid remote path")?;
+                        }
+                        for parent in parents.iter().rev() {
+                            filesystems.create_remote_dir(parent, cancel)?;
+                        }
+                        if folder {
+                            filesystems.create_remote_dir(remote, cancel)?;
+                        } else {
+                            filesystems.open_or_create_remote_file(remote, cancel)?;
+                        }
+                    }
+                    (Location::Archive { member: base, .. }, Location::Archive { member, .. }) => {
+                        let name = member
+                            .strip_prefix(base)?
+                            .to_str()
+                            .context("Invalid archive entry name")?;
+                        archive_ops::create_entry(
+                            &directory,
+                            name,
+                            folder,
+                            &filesystems.archive_operation(),
+                            cancel,
+                        )?;
+                    }
+                    _ => bail!("Invalid creation path"),
                 }
             }
-            Ok(())
+            Ok(paths.into_iter().next())
         })
     }
 
@@ -196,30 +229,30 @@ impl Operation {
         destination: PathBuf,
         options: CopyOptions,
     ) -> Self {
-        Self::spawn(id, kind, move |cancel, emit, conflict| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict| {
             for p in &sources {
                 if p.parent().is_none() || p.file_name().is_none() {
                     anyhow::bail!("Filesystem roots cannot be transferred or removed");
                 }
             }
             if sources.is_empty() {
-                return Ok(());
+                return Ok(None);
             }
             match kind {
                 OperationKind::Copy => {
                     copy::copy_tree(&sources, &destination, &options, cancel, emit, conflict)?;
                 }
                 OperationKind::Move => {
-                    move_op::move_tree(
+                    let result = move_op::move_to(
                         &sources,
                         &destination,
-                        &MoveOptions {
-                            conflict_policy: options.conflict_policy,
-                        },
+                        None,
+                        &options,
                         cancel,
                         emit,
                         conflict,
                     )?;
+                    return Ok(result.first_destination.map(Location::from));
                 }
                 OperationKind::Trash | OperationKind::DeletePermanently => {
                     for (i, path) in sources.iter().enumerate() {
@@ -243,7 +276,7 @@ impl Operation {
                 }
                 _ => bail!("This operation needs an archive"),
             }
-            Ok(())
+            Ok(None)
         })
     }
 
@@ -254,58 +287,119 @@ impl Operation {
         destination: Location,
         options: CopyOptions,
         filesystems: Filesystems,
+        allow_filename: bool,
     ) -> Self {
+        let moving = matches!(kind, OperationKind::Move);
         let remote_source = sources
             .iter()
             .any(|source| matches!(source, Location::Provider(_)));
-        if remote_source || matches!(destination, Location::Provider(_)) {
-            let moving = matches!(kind, OperationKind::Move);
-            let label = match (&destination, moving, remote_source) {
-                (_, true, _) => OperationKind::Move,
-                (Location::Local(_), false, true) => OperationKind::Download,
-                (Location::Provider(_), false, false) => OperationKind::Upload,
-                _ => OperationKind::Copy,
-            };
-            return Self::spawn(id, label, move |cancel, emit, conflict| {
-                remote_transfer::transfer(
-                    sources,
-                    &destination,
-                    moving,
-                    options.conflict_policy,
-                    &TransferContext {
-                        remove_quarantine: !moving && options.remove_quarantine,
-                        filesystems: &filesystems,
+        let remote = remote_source || matches!(destination, Location::Provider(_));
+        let label = match (&destination, moving, remote_source) {
+            (_, true, _) => OperationKind::Move,
+            (Location::Local(_), false, true) => OperationKind::Download,
+            (Location::Provider(_), false, false) => OperationKind::Upload,
+            (Location::Local(_), false, _)
+                if sources.iter().any(|s| s.archive_member().is_some()) =>
+            {
+                OperationKind::Extract
+            }
+            _ => kind,
+        };
+        Self::spawn_located(id, label, move |cancel, emit, conflict| {
+            let filesystems = filesystems.archive_operation();
+            let mut directory = destination;
+            let mut root_name = None;
+            if allow_filename {
+                anyhow::ensure!(
+                    sources.len() == 1,
+                    "Choose one entry for a named destination"
+                );
+                if moving && directory == sources[0] {
+                    return Ok(None);
+                }
+                let is_dir = match &directory {
+                    Location::Local(path) => path.is_dir(),
+                    Location::Archive { member, .. } => {
+                        member.as_os_str().is_empty()
+                            || directory
+                                .archive_metadata(&filesystems)?
+                                .is_some_and(|entry| entry.directory)
+                    }
+                    Location::Provider(path) if filesystems.can_change_remote(path) => {
+                        let version = filesystems.upload_version(path, cancel)?;
+                        if let Some(version) = version {
+                            version.directory
+                        } else if path.scheme() == "s3" {
+                            // Object storage can list a directory without a directory marker.
+                            let parent = path.parent().context("Missing destination parent")?;
+                            filesystems
+                                .read_directory_cancellable(&parent, cancel)?
+                                .iter()
+                                .any(|e| e.directory && Some(e.name.as_str()) == path.name())
+                        } else {
+                            false
+                        }
+                    }
+                    Location::Provider(_) => true,
+                };
+                if !is_dir {
+                    let name = directory.label();
+                    anyhow::ensure!(crate::model::valid_name(&name), "Enter a valid filename");
+                    root_name = Some(name);
+                    directory = directory
+                        .parent()
+                        .context("Choose a destination with a parent folder")?;
+                }
+            }
+            if let Location::Local(path) = &directory {
+                if !remote && sources.iter().all(|s| s.local().is_some()) {
+                    let paths = sources
+                        .iter()
+                        .map(|s| s.local().unwrap().to_owned())
+                        .collect::<Vec<_>>();
+                    let name = root_name.as_deref().map(std::ffi::OsStr::new);
+                    if moving {
+                        let result =
+                            move_op::move_to(&paths, path, name, &options, cancel, emit, conflict)?;
+                        return Ok(result.first_destination.map(Location::from));
+                    }
+                    copy::copy_to(
+                        &paths,
+                        std::slice::from_ref(path),
+                        name,
+                        &options,
                         cancel,
                         emit,
                         conflict,
-                    },
-                )
-            });
-        }
-        if let Location::Local(directory) = &destination
-            && sources.iter().all(|source| source.local().is_some())
-        {
-            let paths = sources
-                .into_iter()
-                .map(|source| source.local().unwrap().to_path_buf())
-                .collect();
-            return Self::start(id, kind, paths, directory.clone(), options);
-        }
-        let moving = matches!(kind, OperationKind::Move);
-        let kind = if !moving && destination.local().is_some() {
-            OperationKind::Extract
-        } else {
-            kind
-        };
-        Self::spawn(id, kind, move |cancel, emit, conflict| {
-            let filesystems = filesystems.archive_operation();
+                    )?;
+                    return Ok(None);
+                }
+                std::fs::create_dir_all(path)
+                    .with_context(|| format!("Creating {}", path.display()))?;
+            }
+            let moved = std::cell::OnceCell::new();
             let ctx = TransferContext {
+                moved: &|path| {
+                    let _ = moved.set(path);
+                },
+                root_name: root_name.as_deref(),
                 remove_quarantine: !moving && options.remove_quarantine,
                 filesystems: &filesystems,
                 cancel,
                 emit,
                 conflict,
             };
+            if remote {
+                remote_transfer::transfer(
+                    sources,
+                    &directory,
+                    moving,
+                    options.conflict_policy,
+                    &ctx,
+                )?;
+                return Ok(moved.into_inner());
+            }
+            let destination = directory;
             match destination {
                 Location::Archive { .. } => archive_ops::transfer_into(
                     &sources,
@@ -337,7 +431,8 @@ impl Operation {
                     )
                 }
                 Location::Provider(_) => bail!("Destination filesystem is read-only"),
-            }
+            }?;
+            Ok(moved.into_inner())
         })
     }
 
@@ -349,6 +444,8 @@ impl Operation {
                 remote_transfer::delete(
                     sources,
                     &TransferContext {
+                        moved: &|_| {},
+                        root_name: None,
                         remove_quarantine: false,
                         filesystems: &filesystems,
                         cancel,
@@ -379,29 +476,6 @@ impl Operation {
         })
     }
 
-    pub fn create_entry(
-        id: u64,
-        directory: Location,
-        name: String,
-        folder: bool,
-        filesystems: Filesystems,
-        opened: impl FnOnce(Location) + Send + 'static,
-    ) -> Self {
-        Self::spawn(id, OperationKind::CreateEntry, move |cancel, _, _| {
-            let path = archive_ops::create_entry(
-                &directory,
-                &name,
-                folder,
-                &filesystems.archive_operation(),
-                cancel,
-            )?;
-            if !folder && !cancel.is_cancelled() {
-                opened(path);
-            }
-            Ok(())
-        })
-    }
-
     pub fn create_archive(
         id: u64,
         sources: Vec<Location>,
@@ -416,6 +490,8 @@ impl Operation {
             move |cancel, emit, conflict| {
                 let filesystems = filesystems.archive_operation();
                 let ctx = TransferContext {
+                    moved: &|_| {},
+                    root_name: None,
                     remove_quarantine: false,
                     filesystems: &filesystems,
                     cancel,
@@ -435,6 +511,22 @@ impl Operation {
             &dyn Fn(CopyEvent),
             &dyn Fn(&Path, &Path) -> ConflictResolution,
         ) -> anyhow::Result<()>
+        + Send
+        + 'static,
+    ) -> Self {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict| {
+            work(cancel, emit, conflict).map(|()| None)
+        })
+    }
+
+    fn spawn_located(
+        id: u64,
+        kind: OperationKind,
+        work: impl FnOnce(
+            &CancelToken,
+            &dyn Fn(CopyEvent),
+            &dyn Fn(&Path, &Path) -> ConflictResolution,
+        ) -> anyhow::Result<Option<Location>>
         + Send
         + 'static,
     ) -> Self {
@@ -556,6 +648,57 @@ pub fn save_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_creates_parent_directories_and_honors_filename_intent() {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original.txt");
+        std::fs::write(&original, b"sample").unwrap();
+        let filesystems = Filesystems::new(Default::default());
+        let transfer = |kind, source: &Path, dest: &Path, named| {
+            let operation = Operation::transfer(
+                1,
+                kind,
+                vec![source.into()],
+                dest.into(),
+                Default::default(),
+                filesystems.clone(),
+                named,
+            );
+            loop {
+                match operation
+                    .events
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                {
+                    OperationEvent::Settled(result) => break result,
+                    OperationEvent::Conflict { .. } => panic!("unexpected conflict"),
+                    _ => {}
+                }
+            }
+        };
+        let folder = temp.path().join("missing/dir");
+        transfer(OperationKind::Copy, &original, &folder, false).unwrap();
+        let copied = folder.join("original.txt");
+        assert_eq!(std::fs::read(&copied).unwrap(), b"sample");
+        let named = temp.path().join("new/parent/renamed.txt");
+        transfer(OperationKind::Copy, &original, &named, true).unwrap();
+        assert_eq!(std::fs::read(&named).unwrap(), b"sample");
+        let next = temp.path().join("moved/new");
+        assert_eq!(
+            transfer(OperationKind::Move, &named, &next, false).unwrap(),
+            Some(next.join("renamed.txt").into())
+        );
+        let target = temp.path().join("another/new/moved.txt");
+        assert_eq!(
+            transfer(OperationKind::Move, &copied, &target, true).unwrap(),
+            Some(target.clone().into())
+        );
+        assert!(target.is_file() && !copied.exists());
+        let inside = folder.join("should/not/exist");
+        assert!(transfer(OperationKind::Copy, &folder, &inside, false).is_err());
+        assert!(!folder.join("should").exists());
+    }
 
     #[test]
     fn two_windows_cannot_both_save_against_the_same_local_file_version() {

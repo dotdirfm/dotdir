@@ -13,7 +13,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -41,7 +41,11 @@ fn plan(sources: Vec<Location>, ctx: &TransferContext<'_>) -> Result<Vec<Job>> {
                 .and_then(|name| name.to_str())
                 .context("Remote operations require a named entry with a UTF-8 filename")?
                 .to_owned();
-            pending.push((source, vec![name], None));
+            pending.push((
+                source,
+                vec![ctx.root_name.map(str::to_owned).unwrap_or(name)],
+                None,
+            ));
         }
     }
     let mut jobs = Vec::new();
@@ -297,7 +301,7 @@ fn write_local(
     policy: &mut ConflictPolicy,
     ctx: &TransferContext<'_>,
     progress: &mut dyn FnMut(u64),
-) -> Result<bool> {
+) -> Result<Option<PathBuf>> {
     let parent = path.parent().context("Invalid destination path")?;
     let relative = parent.strip_prefix(base)?;
     ensure_directory(base, relative)?;
@@ -310,7 +314,7 @@ fn write_local(
         ctx.conflict,
     )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let previous = match mode {
         WriteMode::New => None,
@@ -348,13 +352,13 @@ fn write_local(
     } else {
         output.persist_noclobber(&target)?;
     }
-    Ok(true)
+    Ok(Some(target))
 }
 
 enum FileTransfer {
     Skipped,
-    Copied,
-    Moved,
+    Copied(Location),
+    Moved(Location),
 }
 
 fn transfer_file(
@@ -385,14 +389,14 @@ fn transfer_file(
                         .native_transfer(source, &target, native(true), ctx.cancel)?
                 {
                     progress(job.size);
-                    return Ok(FileTransfer::Moved);
+                    return Ok(FileTransfer::Moved(Location::Provider(target)));
                 }
                 if ctx
                     .filesystems
                     .native_transfer(source, &target, native(false), ctx.cancel)?
                 {
                     progress(job.size);
-                    return Ok(FileTransfer::Copied);
+                    return Ok(FileTransfer::Copied(Location::Provider(target)));
                 }
             }
             let mut reader = open_source(job, ctx)?;
@@ -406,9 +410,10 @@ fn transfer_file(
                 },
                 ctx.cancel,
             )?;
+            Ok(FileTransfer::Copied(Location::Provider(target)))
         }
-        Location::Local(path) => {
-            if !write_local(
+        Location::Local(path) => Ok(
+            match write_local(
                 job,
                 path,
                 base.local().context("Expected a local destination")?,
@@ -416,12 +421,12 @@ fn transfer_file(
                 ctx,
                 progress,
             )? {
-                return Ok(FileTransfer::Skipped);
-            }
-        }
+                Some(path) => FileTransfer::Copied(path.into()),
+                None => FileTransfer::Skipped,
+            },
+        ),
         _ => bail!("Choose a local or remote destination"),
     }
-    Ok(FileTransfer::Copied)
 }
 
 pub(crate) fn transfer(
@@ -435,6 +440,7 @@ pub(crate) fn transfer(
         !matches!(policy, ConflictPolicy::Append | ConflictPolicy::Resume),
         "Append and Resume are unavailable for remote transfers"
     );
+    let requested = destination;
     let destination = match destination {
         Location::Local(path) => {
             let path = path.canonicalize()?;
@@ -449,6 +455,17 @@ pub(crate) fn transfer(
             destination.clone()
         }
         _ => bail!("Choose a local or remote destination"),
+    };
+    let moved = |target: Location| {
+        let target = match (requested.local(), destination.local(), target.local()) {
+            (Some(original), Some(base), Some(path))
+                if let Ok(relative) = path.strip_prefix(base) =>
+            {
+                original.join(relative).into()
+            }
+            _ => target,
+        };
+        (ctx.moved)(target);
     };
     let jobs = match plan(sources, ctx) {
         Err(_) if ctx.cancel.is_cancelled() => return Ok(()),
@@ -530,6 +547,9 @@ pub(crate) fn transfer(
                     ctx.cancel,
                 )?
             {
+                if job.relative.len() == 1 {
+                    moved(target);
+                }
                 moved_collection = Some(job.relative);
                 progress.files_done = progress.files_done.saturating_add(1);
                 (ctx.emit)(CopyEvent::Progress(progress.clone()));
@@ -544,7 +564,7 @@ pub(crate) fn transfer(
                 _ => unreachable!(),
             }
             if moving {
-                directories.push(job);
+                directories.push((job, target));
             }
         } else {
             let before = progress.bytes_copied;
@@ -569,14 +589,18 @@ pub(crate) fn transfer(
                 return Ok(());
             }
             match copied? {
-                FileTransfer::Copied if moving => {
+                FileTransfer::Copied(target) if moving => {
                     remove(&job, ctx).with_context(|| {
                         format!(
                             "Copied {}, but the original could not be removed",
                             job.source.display()
                         )
                     })?;
+                    if job.relative.len() == 1 {
+                        moved(target);
+                    }
                 }
+                FileTransfer::Moved(target) if job.relative.len() == 1 => moved(target),
                 FileTransfer::Skipped => {
                     progress.bytes_total = progress.bytes_total.saturating_sub(job.size)
                 }
@@ -586,7 +610,7 @@ pub(crate) fn transfer(
         progress.files_done = progress.files_done.saturating_add(1);
         (ctx.emit)(CopyEvent::Progress(progress.clone()));
     }
-    for job in directories.into_iter().rev() {
+    for (job, target) in directories.into_iter().rev() {
         if ctx.cancel.is_cancelled() {
             break;
         }
@@ -600,6 +624,9 @@ pub(crate) fn transfer(
         };
         if empty {
             remove(&job, ctx)?;
+            if job.relative.len() == 1 {
+                moved(target);
+            }
         }
     }
     Ok(())
@@ -674,7 +701,7 @@ mod tests {
                 .recv_timeout(Duration::from_secs(40))
                 .unwrap()
             {
-                OperationEvent::Settled(result) => break result,
+                OperationEvent::Settled(result) => break result.map(|_| ()),
                 OperationEvent::Conflict { .. } => panic!("Unexpected conflict prompt"),
                 _ => {}
             }
@@ -690,6 +717,7 @@ mod tests {
                     ..Default::default()
                 },
                 filesystems.clone(),
+                false,
             ))
         };
         let cancel = CancelToken::new();
@@ -877,6 +905,7 @@ mod tests {
                     ..Default::default()
                 },
                 filesystems.clone(),
+                false,
             );
             loop {
                 match operation
@@ -945,6 +974,8 @@ mod download_tests {
         let file = Location::Provider(folder.child("sample.bin".into()));
         let cancel = CancelToken::new();
         let ctx = TransferContext {
+            moved: &|_| {},
+            root_name: None,
             remove_quarantine: false,
             filesystems: &filesystems,
             cancel: &cancel,

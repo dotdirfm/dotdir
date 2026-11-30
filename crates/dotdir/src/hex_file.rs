@@ -361,20 +361,23 @@ mod tests {
         ));
         let created_path = Location::Provider(created.clone());
         let create = || {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let operation =
-                Operation::create_file(1, created_path.clone(), filesystems.clone(), move |path| {
-                    tx.send(path).unwrap();
-                });
+            let operation = Operation::create_entry(
+                1,
+                Location::Provider(root.clone()),
+                vec![created_path.clone()],
+                false,
+                filesystems.clone(),
+            );
             match operation
                 .events
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .unwrap()
             {
-                OperationEvent::Settled(result) => result.unwrap(),
+                OperationEvent::Settled(result) => {
+                    assert_eq!(result.unwrap(), Some(created_path.clone()))
+                }
                 _ => panic!("Expected file creation to settle"),
             }
-            assert_eq!(rx.try_recv().unwrap(), created_path);
         };
         create();
         let OpenedFile::Text {
