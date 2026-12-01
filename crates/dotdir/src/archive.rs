@@ -175,7 +175,10 @@ pub(crate) fn display_local_path(path: &Path) -> String {
 #[cfg(any(windows, test))]
 pub(crate) fn windows_display_path(value: &str) -> String {
     let path = value.replace('/', r"\");
-    let (prefix, rest) = if let Some(tail) = path.strip_prefix(r"\\?\") {
+    let unc_tail = path
+        .strip_prefix(r"\\")
+        .map(|tail| tail.trim_start_matches('\\'));
+    let (prefix, rest) = if let Some(tail) = unc_tail.and_then(|tail| tail.strip_prefix(r"?\")) {
         let drive = tail.as_bytes();
         let unc = tail
             .get(..4)
@@ -192,9 +195,10 @@ pub(crate) fn windows_display_path(value: &str) -> String {
             return value.to_owned();
         }
         if unc { (r"\\", parts) } else { ("", tail) }
-    } else if path.starts_with(r"\\.\") {
-        return value.to_owned();
-    } else if let Some(tail) = path.strip_prefix(r"\\") {
+    } else if let Some(tail) = unc_tail {
+        if tail.starts_with(r".\") {
+            return value.to_owned();
+        }
         (r"\\", tail)
     } else {
         ("", path.as_str())

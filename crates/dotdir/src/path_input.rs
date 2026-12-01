@@ -354,6 +354,12 @@ mod tests {
     fn windows_paths_in_editable_fields() {
         use crate::archive::windows_display_path;
         for (input, expected) in [
+            (r"\\?\C:\Users\mike\Downloads", r"C:\Users\mike\Downloads"),
+            (r"\\\\?\C:\Users\mike\Downloads", r"C:\Users\mike\Downloads"),
+            (
+                r"\\\\?\UNC\server\share\Downloads",
+                r"\\server\share\Downloads",
+            ),
             (
                 r"\\?\C:\Progs\Far\Addons/\Colors",
                 r"C:\Progs\Far\Addons\Colors",
