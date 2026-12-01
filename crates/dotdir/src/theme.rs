@@ -118,6 +118,7 @@ impl Palette {
         }));
         Theme::change(self.mode, None, cx);
         Theme::update(cx, |t| {
+            t.window_radius = gpui_kit::px(10.);
             t.font_family = ".AppleSystemUIFont".into();
             t.colors.background = self.bg;
             t.colors.foreground = self.fg;

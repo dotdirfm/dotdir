@@ -5247,12 +5247,12 @@ impl DotDir {
     }
     pub(crate) fn pane_widths(&self, window: &Window) -> [f32; 2] {
         panel_widths(
-            window.viewport_size().width.into(),
+            workspace::content_bounds(window).size.width.into(),
             self.settings.panel_split,
         )
     }
     pub fn layout_for(&self, pane: usize, window: &Window) -> PanelLayout {
-        let height: f32 = window.viewport_size().height.into();
+        let height: f32 = workspace::content_bounds(window).size.height.into();
         PanelLayout::new(
             self.settings.presentation(pane),
             self.pane_widths(window)[pane] - 8.,

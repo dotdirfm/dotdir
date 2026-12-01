@@ -590,6 +590,45 @@ impl State {
     }
 }
 
+pub(crate) const WINDOW_TITLE: &str = "DotDir";
+
+pub(crate) fn show_title_bar(window: &Window) -> bool {
+    !window.is_fullscreen()
+        && (!cfg!(target_os = "linux")
+            || matches!(window.window_decorations(), Decorations::Client { .. }))
+}
+
+/// File panels and the terminal lay out in the space inside the frame and title bar.
+pub(crate) fn content_bounds(window: &Window) -> Bounds<Pixels> {
+    let mut inset = component::window_paddings(window);
+    if let Decorations::Client { tiling } = window.window_decorations() {
+        // WindowBorder adds a one-pixel border at each untiled edge inside the shadow.
+        if !tiling.left {
+            inset.left += px(1.);
+        }
+        if !tiling.right {
+            inset.right += px(1.);
+        }
+        if !tiling.top {
+            inset.top += px(1.);
+        }
+        if !tiling.bottom {
+            inset.bottom += px(1.);
+        }
+    }
+    if show_title_bar(window) {
+        inset.top += component::TITLE_BAR_HEIGHT;
+    }
+    let viewport = window.viewport_size();
+    Bounds::new(
+        point(inset.left, inset.top),
+        size(
+            (viewport.width - inset.left - inset.right).max(px(0.)),
+            (viewport.height - inset.top - inset.bottom).max(px(0.)),
+        ),
+    )
+}
+
 pub(crate) fn open_window(
     workspace: Workspace,
     session: WindowSession,
@@ -641,10 +680,14 @@ pub(crate) fn open_window(
             window_min_size: Some(min.min(&bounds.size)),
             display_id: display.map(|display| display.id()),
             titlebar: Some(TitlebarOptions {
-                title: Some("DotDir".into()),
-                ..Default::default()
+                title: Some(WINDOW_TITLE.into()),
+                ..component::TitleBar::title_bar_options()
             }),
-            ..Default::default()
+            #[cfg(target_os = "linux")]
+            window_decorations: Some(WindowDecorations::Client),
+            #[cfg(target_os = "linux")]
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..component::TitleBar::window_options()
         },
         cx,
         {

@@ -8,6 +8,7 @@ use crate::{
     operations::OperationKind,
     quick_actions, selection_inspector, terminal,
     theme::Palette,
+    workspace,
 };
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
 use dotdir_extension_host::PanelNode;
@@ -1370,9 +1371,10 @@ impl DotDir {
                                 {
                                     return;
                                 }
-                                let width = window.viewport_size().width.into();
+                                let bounds = workspace::content_bounds(window);
+                                let x = event.event.position.x - bounds.left();
                                 if let Some(split) =
-                                    panel_split_at(width, event.event.position.x.into())
+                                    panel_split_at(bounds.size.width.into(), x.into())
                                     && split != this.settings.panel_split
                                 {
                                     this.settings.panel_split = split;
@@ -1468,11 +1470,12 @@ impl DotDir {
 
     fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let width: f32 = window.viewport_size().width.into();
+        let area = workspace::content_bounds(window).size;
+        let width: f32 = area.width.into();
         let height = if self.panels_visible {
             self.settings.terminal_height
         } else {
-            f32::from(window.viewport_size().height) - 104.
+            f32::from(area.height) - 104.
         };
         let mut body = div()
             .id("terminal")
@@ -2917,7 +2920,7 @@ impl DotDir {
                 content = content.child(buttons);
             }
         }
-        dialog_backdrop(content)
+        dialog_backdrop(content, window, cx)
             .when(
                 matches!(modal,Modal::ExtensionPrompt(form) if !form.state.ignore_focus_out),
                 |backdrop| {
@@ -2938,7 +2941,7 @@ impl DotDir {
             .into_any_element()
     }
 
-    fn render_overlay(&self, cx: &Context<Self>) -> AnyElement {
+    fn render_overlay(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let bar = |id: ElementId, title: &'static str, fraction: Option<f32>| {
             Progress::new(id)
@@ -3038,11 +3041,14 @@ impl DotDir {
             .when_some(button, |content, button| {
                 content.child(div().flex().justify_end().child(button))
             });
-        dialog_backdrop(content).items_center().into_any_element()
+        dialog_backdrop(content, window, cx)
+            .items_center()
+            .into_any_element()
     }
 }
 
-fn dialog_backdrop(content: impl IntoElement) -> Stateful<Div> {
+fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stateful<Div> {
+    let radii = component::window_corner_radii(window, cx);
     div()
         .id("modal-backdrop")
         .absolute()
@@ -3050,6 +3056,8 @@ fn dialog_backdrop(content: impl IntoElement) -> Stateful<Div> {
         .occlude()
         .flex()
         .justify_center()
+        .rounded_bl(radii.bottom_left)
+        .rounded_br(radii.bottom_right)
         .bg(gpui_kit::rgba(0x00000070))
         .child(content)
 }
@@ -3058,6 +3066,7 @@ impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_preview_display(window, cx);
         let p = self.palette;
+        let radii = component::window_corner_radii(window, cx);
         let mut root = div()
             .id("dotdir")
             .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, window, cx| {
@@ -3079,7 +3088,11 @@ impl Render for DotDir {
             })
             .key_context(self.extension_key_context(window, cx))
             .relative()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -3497,13 +3510,37 @@ impl Render for DotDir {
         // Toasts float above editor hints and below modal backdrops.
         root = root.child(div().absolute().inset_0().child(self.notifications.clone()));
         if self.overlay_visible() {
-            root = root.child(self.render_overlay(cx));
+            root = root.child(self.render_overlay(window, cx));
         } else if self.modal.is_some() {
             root = root.child(self.render_modal(window, cx));
         }
         self.mnemonics.finish();
         root = root.children(self.render_presentation_keystroke(window));
-        root
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(workspace::show_title_bar(window), |frame| {
+                frame.child(
+                    component::TitleBar::new()
+                        .bg(p.secondary)
+                        .border_color(p.border)
+                        .text_color(if window.is_window_active() {
+                            p.fg
+                        } else {
+                            p.muted
+                        })
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(workspace::WINDOW_TITLE)
+                        .on_close_window(
+                            cx.listener(|this, _, window, cx| {
+                                this.request_close_window(window, cx)
+                            }),
+                        ),
+                )
+            })
+            .child(root)
     }
 }
 
