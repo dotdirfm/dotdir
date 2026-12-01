@@ -55,7 +55,7 @@ fn plan(sources: Vec<Location>, ctx: &TransferContext<'_>) -> Result<Vec<Job>> {
         }
         ensure!(
             relative.len() <= 256,
-            "Remote directory nesting exceeds the transfer limit"
+            "Remote folder nesting exceeds the transfer limit"
         );
         let (version, size, modified_ms, directory) = match &source {
             Location::Local(path) => {
@@ -187,7 +187,7 @@ fn remote_target(
     let Some(previous) = stat(target)? else {
         return Ok(Some((target.clone(), None)));
     };
-    ensure!(!previous.directory, "Destination is a directory: {target}");
+    ensure!(!previous.directory, "Destination is a folder: {target}");
     let resolution = match policy {
         ConflictPolicy::Ask => (ctx.conflict)(
             Path::new(&job.source.display()),
@@ -444,7 +444,7 @@ pub(crate) fn transfer(
     let destination = match destination {
         Location::Local(path) => {
             let path = path.canonicalize()?;
-            ensure!(path.is_dir(), "Choose a destination directory");
+            ensure!(path.is_dir(), "Choose a destination folder");
             path.into()
         }
         Location::Provider(path) => {

@@ -1155,7 +1155,7 @@ impl DotDir {
                             .map(|entry| {
                                 vec![
                                     entry.name.clone(),
-                                    if entry.directory { "Directory" } else { "File" }.into(),
+                                    if entry.directory { "Folder" } else { "File" }.into(),
                                     entry.size.to_string(),
                                 ]
                             })
@@ -1728,21 +1728,27 @@ impl DotDir {
                 .border_color(p.border)
                 .rounded(px(4.))
                 .bg(p.dropdown_bg);
-            for (i, label) in input
-                .history
-                .iter()
-                .chain(input.paths.iter().map(|(label, _)| label))
-                .enumerate()
-            {
+            let history = input.history.iter().map(|entry| {
+                let name = input
+                    .resolve(&entry.value)
+                    .map(|p| p.label())
+                    .unwrap_or_default();
+                (entry.value.clone(), name, entry.folder())
+            });
+            let suggestions = input.paths.iter().map(|entry| {
+                let name = entry.label.trim_end_matches(std::path::is_separator);
+                (entry.label.clone(), name.to_owned(), entry.folder)
+            });
+            for (i, (label, name, folder)) in history.chain(suggestions).enumerate() {
                 if i == 0 && !input.history.is_empty() {
                     list = list.child(header("History"));
                 }
                 if i == input.history.len() {
                     list = list.child(header(
                         if input.mode == crate::path_input::PathMode::Directory {
-                            "Directories"
+                            "Folders"
                         } else {
-                            "Files and directories"
+                            "Files and folders"
                         },
                     ));
                 }
@@ -1762,8 +1768,24 @@ impl DotDir {
                             })
                             .hover(move |s| s.bg(p.selected))
                             .cursor_pointer()
-                            .text_ellipsis()
-                            .child(crate::display_name::display_name(label).into_owned())
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .child(self.entry_icon(
+                                &name,
+                                if folder {
+                                    IconKind::Folder
+                                } else {
+                                    IconKind::File
+                                },
+                                16.,
+                            ))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .child(crate::display_name::display_name(&label).into_owned()),
+                            )
                             .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.accept_path_suggestion(i, w, cx)
@@ -2414,9 +2436,31 @@ impl DotDir {
                         _ => None,
                     };
                     if let Some(label) = label {
+                        let mut field = Input::new(&self.dialog_input).aria_label(label);
+                        if matches!(kind, PromptKind::Mkdir(_) | PromptKind::NewFile(_)) {
+                            let folder = matches!(kind, PromptKind::Mkdir(_));
+                            let value = self.dialog_input.read(cx).value();
+                            let (_, name) = crate::path_input::last_destination(
+                                &value,
+                                folder && self.mkdir_multiple,
+                            );
+                            let name = std::path::Path::new(&name)
+                                .file_name()
+                                .and_then(OsStr::to_str)
+                                .unwrap_or_default();
+                            field = field.prefix(self.entry_icon(
+                                name,
+                                if folder {
+                                    IconKind::Folder
+                                } else {
+                                    IconKind::File
+                                },
+                                16.,
+                            ));
+                        }
                         content = content
                             .child(self.input_label(label, &self.dialog_input, cx))
-                            .child(Input::new(&self.dialog_input).aria_label(label));
+                            .child(field);
                     }
                 }
                 if matches!(kind, PromptKind::Mkdir(_)) {

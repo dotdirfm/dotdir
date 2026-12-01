@@ -64,7 +64,7 @@ fn parent_entry(path: &Location) -> Option<Entry> {
 pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Result<Vec<Entry>> {
     let items = dotdir_core::ops::entries(
         path.to_str()
-            .ok_or_else(|| anyhow::anyhow!("Directory is not valid UTF-8"))?,
+            .ok_or_else(|| anyhow::anyhow!("Folder is not valid UTF-8"))?,
     )?
     .into_iter()
     .filter(|e| hidden || !e.hidden)

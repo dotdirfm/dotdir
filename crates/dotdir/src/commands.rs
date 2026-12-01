@@ -254,7 +254,7 @@ impl Command {
             "trash" if state.remote_download => "Delete",
             "copy" | "copy-cursor" => "Copy",
             "move" => "Move",
-            "mkdir" => "Mkdir",
+            "mkdir" => "New Folder",
             "trash" if state.archive => "Delete",
             "trash" => "Trash",
             "delete-permanently" => "Delete",
@@ -487,7 +487,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "mkdir",
-        title: "Make Directory",
+        title: "New Folder",
         key: "f7",
         context: "FilePane",
         availability: Availability::WritableDirectory,
@@ -648,21 +648,21 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "parent",
-        title: "Go to Parent Directory",
+        title: "Go to Parent Folder",
         key: "backspace",
         context: "FilePane",
         availability: Availability::Parent,
     },
     Command {
         id: "home",
-        title: "Go to Home Directory",
+        title: "Go to Home Folder",
         key: primary!("home"),
         context: "FilePane",
         availability: Availability::Directory,
     },
     Command {
         id: "refresh",
-        title: "Refresh Directory",
+        title: "Refresh Folder",
         key: primary!("r"),
         context: "FilePane",
         availability: Availability::Directory,
@@ -676,7 +676,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "new-tab",
-        title: "New Directory Tab",
+        title: "New Folder Tab",
         key: primary!("t"),
         context: "DotDir",
         availability: Availability::Always,
@@ -774,7 +774,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "location",
-        title: "Go to Directory",
+        title: "Go to Folder",
         key: if cfg!(target_os = "macos") {
             "cmd-l"
         } else {
@@ -968,7 +968,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "sync",
-        title: "Open Current Directory in Opposite Panel",
+        title: "Open Current Folder in Opposite Panel",
         key: primary!("equal"),
         context: "FilePane",
         availability: Availability::Directory,

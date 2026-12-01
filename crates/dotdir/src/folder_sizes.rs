@@ -201,7 +201,7 @@ fn measure(
             ensure!(
                 member.as_os_str().is_empty()
                     || entries.get(member).is_some_and(|entry| entry.directory),
-                "Archive directory is missing"
+                "Archive folder is missing"
             );
             for (_, entry) in entries
                 .range(member.clone()..)

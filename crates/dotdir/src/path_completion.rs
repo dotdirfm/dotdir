@@ -38,8 +38,7 @@ impl DotDir {
             .workspace
             .path_history(input.history_key)
             .into_iter()
-            .map(|e| e.value)
-            .filter(|v| browse || v.to_lowercase().contains(&filter))
+            .filter(|v| browse || v.value.to_lowercase().contains(&filter))
             .collect();
         if select_first && !input.history.is_empty() {
             input.cursor = Some(0);
@@ -166,7 +165,7 @@ impl DotDir {
             if let Some(i) = input.cursor.filter(|&i| i < input.history.len()) {
                 let value = input.history.remove(i);
                 self.workspace
-                    .update_path_history(|h| h.remove(input.history_key, &value));
+                    .update_path_history(|h| h.remove(input.history_key, &value.value));
                 input.cursor = (input.history.len() + input.paths.len())
                     .checked_sub(1)
                     .map(|last| i.min(last));

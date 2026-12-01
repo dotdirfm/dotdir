@@ -88,7 +88,7 @@ attaches the packages to that release and preserves its title and notes.
 F1 displays shortcuts as individual keycaps for the current platform and focus,
 including custom bindings. On Windows and Linux, common application shortcuts
 use Ctrl (for example, Ctrl+Shift+C for Copy Path and Ctrl+N for New Window).
-Alt+D opens Go to Directory on those platforms. Ctrl+L focuses the command line.
+Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 
 | Key | Action |
 | --- | --- |
@@ -102,7 +102,7 @@ Alt+D opens Go to Directory on those platforms. Ctrl+L focuses the command line.
 | ⌘F3 / ⌘F4 (also Alt+F3 / Alt+F4 on Windows) | Live preview / edit in opposite pane |
 | ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Navigate back / forward between text files, restoring the pane and cursor |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
-| F5 / F6 / F7 / F8 | Copy / move / mkdir / Trash |
+| F5 / F6 / F7 / F8 | Copy / move / New Folder / Trash |
 | ⌘⇧C | Copy the selected paths or current file path |
 | F9 / F10 / F11 / F12 | Settings / close / extensions / terminal |
 | ⌘L / ⌘T / ⌘W / Ctrl+Tab | Go to path / new tab / close tab / next tab |

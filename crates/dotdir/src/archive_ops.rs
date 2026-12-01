@@ -173,12 +173,12 @@ fn collect(selections: &[Location], ctx: &TransferContext<'_>) -> Result<Vec<Sou
         let name = selection
             .name_path()
             .file_name()
-            .context("Select a file or directory")?;
+            .context("Select a file or folder")?;
         match selection {
             Location::Local(path) => {
                 let path = path
                     .parent()
-                    .context("Select a file or directory")?
+                    .context("Select a file or folder")?
                     .canonicalize()?
                     .join(name);
                 let mut pending = vec![(
@@ -231,7 +231,7 @@ fn collect(selections: &[Location], ctx: &TransferContext<'_>) -> Result<Vec<Sou
                 );
                 let parent = member
                     .parent()
-                    .context("Select an archive file or directory")?;
+                    .context("Select an archive file or folder")?;
                 for (path, entry) in entries
                     .range(member.clone()..)
                     .take_while(|(path, _)| path.starts_with(member))
@@ -388,7 +388,7 @@ pub(crate) fn create_entry(
     cancel: &CancelToken,
 ) -> Result<Location> {
     let Location::Archive { archive, member } = directory else {
-        bail!("Expected an archive directory");
+        bail!("Expected an archive folder");
     };
     let relative = entry_path(name)?;
     let _guard = ARCHIVE_WRITE_LOCK.lock().unwrap();
@@ -756,7 +756,7 @@ fn check_directory(index: &crate::archive::Index, path: &Path) -> Result<()> {
             || index
                 .get(path)
                 .is_some_and(|entry| entry.directory && !entry.symlink),
-        "Archive destination directory does not exist"
+        "Archive destination folder does not exist"
     );
     Ok(())
 }

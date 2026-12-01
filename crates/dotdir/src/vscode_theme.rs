@@ -30,7 +30,7 @@ impl ThemeSource {
         if path.is_file() && path.file_name().is_some_and(|name| name != "package.json") {
             let root = path
                 .parent()
-                .context("Theme file has no parent directory")?
+                .context("Theme file has no parent folder")?
                 .into();
             return Ok(vec![Self {
                 path,
@@ -48,7 +48,7 @@ impl ThemeSource {
         };
         let root = manifest
             .parent()
-            .context("Extension manifest has no parent directory")?;
+            .context("Extension manifest has no parent folder")?;
         let value: serde_json::Value = read_json(&manifest)?;
         let themes = value["contributes"]["themes"]
             .as_array()
@@ -406,9 +406,7 @@ impl ThemeData {
     }
 
     fn read_file(&mut self, root: &Path, path: &Path, includes: &mut Vec<PathBuf>) -> Result<()> {
-        let directory = path
-            .parent()
-            .context("Theme file has no parent directory")?;
+        let directory = path.parent().context("Theme file has no parent folder")?;
         let extension = path
             .extension()
             .and_then(|ext| ext.to_str())

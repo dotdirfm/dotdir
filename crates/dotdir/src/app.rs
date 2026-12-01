@@ -205,7 +205,7 @@ fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
             rest = tail;
             path.trim().to_owned()
         };
-        anyhow::ensure!(!path.is_empty(), "Enter a directory for each destination");
+        anyhow::ensure!(!path.is_empty(), "Enter a folder for each destination");
         paths.push(path);
         if rest.is_empty() {
             return Ok(paths);
@@ -336,7 +336,7 @@ impl DotDir {
                         path.canonicalize()?
                     } else {
                         path.parent()
-                            .context("Missing destination directory")?
+                            .context("Missing destination folder")?
                             .canonicalize()?
                             .join(path.file_name().context("Enter a filename")?)
                     };
@@ -356,7 +356,7 @@ impl DotDir {
                 PromptKind::ColorTheme => {
                     anyhow::ensure!(
                         !value.trim().is_empty(),
-                        "Enter a theme file or extension directory"
+                        "Enter a theme file or extension folder"
                     );
                     self.choose_color_theme(self.resolve_path(value.trim()), window, cx)?;
                 }
@@ -376,7 +376,7 @@ impl DotDir {
                 }
                 PromptKind::Mkdir(directory) | PromptKind::NewFile(directory) => {
                     let name = value.trim();
-                    anyhow::ensure!(!name.is_empty(), "Enter a file or directory path");
+                    anyhow::ensure!(!name.is_empty(), "Enter a file or folder path");
                     let folder = matches!(kind, PromptKind::Mkdir(_));
                     let names = if folder && self.mkdir_multiple {
                         parse_copy_destinations(name)?
@@ -387,7 +387,7 @@ impl DotDir {
                     for name in &names {
                         let expanded = crate::path_input::expand_variables(name);
                         let name = expanded.as_ref();
-                        anyhow::ensure!(!name.is_empty(), "Enter a file or directory path");
+                        anyhow::ensure!(!name.is_empty(), "Enter a file or folder path");
                         let target = match &directory {
                             Location::Archive { archive, member } => {
                                 archive.location(member.join(crate::archive_ops::entry_path(name)?))
@@ -396,7 +396,7 @@ impl DotDir {
                                 let mut path = base.clone();
                                 for part in std::path::Path::new(name).components() {
                                     let std::path::Component::Normal(part) = part else {
-                                        anyhow::bail!("Enter a relative path inside this directory")
+                                        anyhow::bail!("Enter a relative path inside this folder")
                                     };
                                     path = path.checked_child(
                                         part.to_str().context("Invalid path component")?,
@@ -487,7 +487,6 @@ impl DotDir {
                     } else {
                         self.copy_options.clone()
                     };
-                    let id = self.id();
                     if local_copy && virtual_destination.is_none() {
                         if self.copy_use_filter {
                             let pattern = self.copy_filter.read(cx).value();
@@ -499,6 +498,23 @@ impl DotDir {
                             options.filter = Some(pattern.trim().to_owned());
                         }
                     }
+                    let target_folder = !filename
+                        || destinations.first().is_some_and(|target| {
+                            input.listing.as_ref().is_some_and(|(_, _, entries)| {
+                                let path = target.input_path();
+                                entries
+                                    .iter()
+                                    .any(|entry| entry.folder && entry.value == path)
+                            }) || (0..2).filter_map(|pane| self.directory(pane)).any(|dir| {
+                                dir.path.input_path() == target.input_path()
+                                    || dir.entries.iter().any(|entry| {
+                                        entry.directory
+                                            && (entry.path == *target
+                                                || sources.first() == Some(&entry.path))
+                                    })
+                            })
+                        });
+                    let id = self.id();
                     self.operation = if self.copy_multiple {
                         anyhow::ensure!(local_copy, "Multiple destinations require a local copy");
                         let local_destinations = destinations
@@ -532,7 +548,7 @@ impl DotDir {
                     };
                     self.workspace.update_path_history(|history| {
                         for path in &destinations {
-                            history.record(key, path);
+                            history.record(key, path, target_folder);
                         }
                     });
                     self.path_input = None;
@@ -683,9 +699,9 @@ impl DotDir {
             Archive::mount_location(path.into(), format)
         } else {
             anyhow::bail!(if allow_archive {
-                "Directory or supported archive does not exist"
+                "Folder or supported archive does not exist"
             } else {
-                "Directory does not exist"
+                "Folder does not exist"
             });
         }
     }
@@ -1869,7 +1885,7 @@ impl DotDir {
             }
         } else {
             if matches!(self.pane_location(self.active), Location::Provider(_)) {
-                self.error("Shell commands require a local directory", cx);
+                self.error("Shell commands require a local folder", cx);
                 return;
             }
             self.ensure_terminal(cx);
@@ -2327,7 +2343,7 @@ impl DotDir {
                         .as_ref()
                         .err()
                         .filter(|error| interactive && active && !error.is::<UnlockCancelled>())
-                        .map(|error| ErrorMessage::from_error("Could Not List Directory", error));
+                        .map(|error| ErrorMessage::from_error("Could Not List Folder", error));
                     let reveal =
                         directory.restore_name.is_some() && directory.restore_top.is_none();
                     directory.apply(generation, result);
@@ -4224,7 +4240,7 @@ impl DotDir {
         self.prompt(
             PromptKind::IconTheme,
             "Load file icon theme",
-            "Enter the extension directory containing package.json and its icon assets.".into(),
+            "Enter the extension folder containing package.json and its icon assets.".into(),
             value,
             window,
             cx,
@@ -4251,7 +4267,7 @@ impl DotDir {
         self.prompt(
             PromptKind::ColorTheme,
             "Load VS Code Color Theme",
-            "Enter a theme file or an unpacked VS Code extension directory.".into(),
+            "Enter a theme file or an unpacked VS Code extension folder.".into(),
             value,
             window,
             cx,
@@ -5449,7 +5465,7 @@ impl DotDir {
         }
         anyhow::ensure!(
             !moving || remote_source || from.editable(),
-            "The source directory is read-only"
+            "The source folder is read-only"
         );
         match &to {
             Location::Archive { .. } => anyhow::ensure!(
@@ -5519,7 +5535,7 @@ impl DotDir {
         } else {
             destination
                 .as_ref()
-                .map(Location::display)
+                .map(Location::input_path)
                 .unwrap_or_default()
         };
         let virtual_destination = destination.filter(|path| path.local().is_none());
@@ -5800,7 +5816,7 @@ impl DotDir {
             }
             anyhow::ensure!(
                 path.parent().is_some_and(Path::is_dir),
-                "Destination directory does not exist"
+                "Destination folder does not exist"
             );
             match path.symlink_metadata() {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -6172,8 +6188,8 @@ impl DotDir {
                 };
                 self.prompt(
                     PromptKind::Location,
-                    "Go to directory",
-                    "Enter a directory, archive, or filesystem URI.".into(),
+                    "Go to Folder",
+                    "Enter a folder, archive, or filesystem URI.".into(),
                     path,
                     window,
                     cx,
@@ -6181,7 +6197,7 @@ impl DotDir {
             }
             "mkdir" => self.prompt(
                 PromptKind::Mkdir(self.pane_location(self.active)),
-                "Make directory",
+                "New Folder",
                 String::new(),
                 String::new(),
                 window,
@@ -6190,7 +6206,7 @@ impl DotDir {
             "new-file" => self.prompt(
                 PromptKind::NewFile(self.pane_location(self.active)),
                 "Open / Create File",
-                self.pane_location(self.active).display(),
+                self.pane_location(self.active).input_path(),
                 String::new(),
                 window,
                 cx,

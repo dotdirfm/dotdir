@@ -123,7 +123,7 @@ impl vscode::ResourceEdit {
                 guard_path(&path, None)?;
                 let data = base64::engine::general_purpose::STANDARD
                     .decode(contents.unwrap_or_default())?;
-                let parent = path.parent().context("Missing parent directory")?;
+                let parent = path.parent().context("Missing parent folder")?;
                 fs::create_dir_all(parent)?;
                 let mut staged = tempfile::NamedTempFile::new_in(parent)?;
                 staged.write_all(&data)?;

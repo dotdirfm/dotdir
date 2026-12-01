@@ -164,17 +164,48 @@ impl From<&Path> for Location {
 }
 
 pub(crate) fn display_local_path(path: &Path) -> String {
-    let display = path.display().to_string();
     #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.components().next() {
-        use std::path::Prefix;
-        match prefix.kind() {
-            Prefix::VerbatimDisk(_) => return display[4..].to_owned(),
-            Prefix::VerbatimUNC(_, _) => return format!(r"\\{}", &display[8..]),
-            _ => {}
+    return windows_display_path(&path.to_string_lossy());
+    #[cfg(not(windows))]
+    path.display().to_string()
+}
+
+// Keep the two leading separators of a share, and one separator between its parts.
+// Device paths and names which require verbatim Win32 semantics must stay verbatim.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_display_path(value: &str) -> String {
+    let path = value.replace('/', r"\");
+    let (prefix, rest) = if let Some(tail) = path.strip_prefix(r"\\?\") {
+        let drive = tail.as_bytes();
+        let unc = tail
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case(r"UNC\"));
+        if !unc && !(drive.len() >= 3 && drive[0].is_ascii_alphabetic() && &drive[1..3] == br":\") {
+            return value.to_owned();
+        }
+        let parts = if unc { &tail[4..] } else { &tail[3..] };
+        if parts
+            .split('\\')
+            .filter(|part| !part.is_empty())
+            .any(|part| !valid_windows_component(part))
+        {
+            return value.to_owned();
+        }
+        if unc { (r"\\", parts) } else { ("", tail) }
+    } else if path.starts_with(r"\\.\") {
+        return value.to_owned();
+    } else if let Some(tail) = path.strip_prefix(r"\\") {
+        (r"\\", tail)
+    } else {
+        ("", path.as_str())
+    };
+    let mut result = String::from(prefix);
+    for c in rest.chars() {
+        if c != '\\' || !result.ends_with('\\') {
+            result.push(c);
         }
     }
-    display
+    result
 }
 
 impl Location {
@@ -303,6 +334,16 @@ impl Location {
             Self::Archive { archive, .. } => archive.source.parent(),
             Self::Provider(path) => Some(Self::Provider(path.parent()?)),
             Self::Local(path) => Some(path.parent()?.into()),
+        }
+    }
+
+    pub(crate) fn input_path(&self) -> String {
+        match self {
+            Self::Local(path) => display_local_path(path),
+            Self::Archive { archive, member } => {
+                format!("{}!/{}", archive.source.input_path(), member.display())
+            }
+            Self::Provider(path) => path.to_string(),
         }
     }
 
@@ -752,7 +793,7 @@ impl Archive {
         };
         match &self.source {
             Location::Local(_) => {
-                let parent = outer.parent().context("Missing archive directory")?;
+                let parent = outer.parent().context("Missing archive folder")?;
                 let mut output = tempfile::NamedTempFile::new_in(parent)?;
                 rewrite(output.as_file_mut())?;
                 output.as_file().set_permissions(permissions)?;
@@ -791,7 +832,7 @@ impl Archive {
         if !dir.as_os_str().is_empty() {
             ensure!(
                 entries.get(dir).is_some_and(|entry| entry.directory),
-                "Archive directory is missing"
+                "Archive folder is missing"
             );
         }
         Ok(entries
@@ -1170,32 +1211,34 @@ pub(crate) fn valid_component(name: &str) -> bool {
         return false;
     }
     #[cfg(windows)]
-    {
-        let stem = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        if name.ends_with([' ', '.'])
-            || name.contains(['<', '>', '"', '|', '?', '*'])
-            || name.chars().any(char::is_control)
-            || matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            )
-            || ["COM", "LPT"].iter().any(|prefix| {
-                stem.strip_prefix(prefix).is_some_and(|n| {
-                    matches!(
-                        n,
-                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                    )
-                })
-            })
-        {
-            return false;
-        }
-    }
+    return valid_windows_component(name);
+    #[cfg(not(windows))]
     true
+}
+
+#[cfg(any(windows, test))]
+fn valid_windows_component(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !(name.ends_with([' ', '.'])
+        || name.contains(['<', '>', '"', '|', '?', '*', ':'])
+        || name.chars().any(char::is_control)
+        || matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|n| {
+                matches!(
+                    n,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        }))
 }
 
 pub(crate) fn ensure_directory(base: &Path, relative: &Path) -> Result<()> {
@@ -1207,7 +1250,7 @@ pub(crate) fn ensure_directory(base: &Path, relative: &Path) -> Result<()> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 ensure!(
                     path.symlink_metadata()?.file_type().is_dir(),
-                    "Extraction destination is not a regular directory: {}",
+                    "Extraction destination is not a regular folder: {}",
                     path.display()
                 );
             }

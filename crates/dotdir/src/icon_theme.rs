@@ -149,13 +149,13 @@ impl IconTheme {
 
     fn package(extension: &Path) -> Result<Package> {
         serde_json::from_slice(&std::fs::read(extension.join("package.json"))?)
-            .context("The directory must contain a VS Code icon-theme package.json")
+            .context("The folder must contain a VS Code icon-theme package.json")
     }
 
     pub fn load(extension: &Path, id: Option<&str>) -> Result<Self> {
         let root = extension
             .canonicalize()
-            .context("Cannot open icon extension directory")?;
+            .context("Cannot open icon extension folder")?;
         let package = Self::package(&root)?;
         let contribution = package
             .contributes

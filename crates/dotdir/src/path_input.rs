@@ -19,14 +19,38 @@ pub(crate) enum PathMode {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct HistoryEntry {
     key: String,
+    #[cfg_attr(windows, serde(deserialize_with = "read_history_path"))]
     pub value: String,
     archive_root: Option<SavedLocation>,
+    #[serde(default)]
+    folder: Option<bool>,
+}
+
+// Older profiles stored the raw canonical path. Normalize the local part on
+// load so filtering, deduplication and Shift+Delete use the same spelling.
+#[cfg(windows)]
+fn read_history_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if value.contains("://") {
+        return Ok(value);
+    }
+    let (outer, suffix) = value.split_at(value.find("!/").unwrap_or(value.len()));
+    Ok(format!(
+        "{}{suffix}",
+        crate::archive::windows_display_path(outer)
+    ))
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct PathHistory(Vec<HistoryEntry>);
 
 impl HistoryEntry {
+    pub fn folder(&self) -> bool {
+        self.folder.unwrap_or(self.key != "transfer/rename")
+    }
+
     fn visible_in(&self, key: &str) -> bool {
         self.key == key
             || key
@@ -45,15 +69,8 @@ impl PathHistory {
             .collect()
     }
 
-    pub fn record(&mut self, key: &str, path: &Location) {
-        let value = match path {
-            Location::Local(local) => local
-                .components()
-                .collect::<std::path::PathBuf>()
-                .display()
-                .to_string(),
-            _ => path.display(),
-        };
+    pub fn record(&mut self, key: &str, path: &Location, folder: bool) {
+        let value = path.input_path();
         let mut kept = 0;
         self.0.retain(|e| {
             if e.key != key {
@@ -70,6 +87,7 @@ impl PathHistory {
             HistoryEntry {
                 key: key.into(),
                 value,
+                folder: Some(folder),
                 archive_root: path.archive_root().as_ref().map(Into::into),
             },
         );
@@ -80,15 +98,22 @@ impl PathHistory {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PathSuggestion {
+    pub label: String,
+    pub value: String,
+    pub folder: bool,
+}
+
 pub(crate) struct PathInput {
     pub mode: PathMode,
     pub history_key: &'static str,
     base: Location,
     archives: Vec<Location>,
     pub open: bool,
-    pub history: Vec<String>,
-    pub paths: Vec<(String, String)>,
-    pub listing: Option<(Location, bool, Vec<(String, String)>)>,
+    pub history: Vec<HistoryEntry>,
+    pub paths: Vec<PathSuggestion>,
+    pub listing: Option<(Location, bool, Vec<PathSuggestion>)>,
     pub cursor: Option<usize>,
     pub scroll: ScrollHandle,
     pub lookup: Option<Task<()>>,
@@ -116,7 +141,7 @@ impl PathInput {
                 archives.push(root);
             }
         }
-        archives.sort_by_key(|r| std::cmp::Reverse(r.display().len()));
+        archives.sort_by_key(|r| std::cmp::Reverse(r.input_path().len()));
         Self {
             mode,
             history_key,
@@ -147,19 +172,24 @@ impl PathInput {
 
     pub fn resolve(&self, input: &str) -> Result<Location> {
         for archive in &self.archives {
-            if let Some(member) = input.strip_prefix(&archive.display()) {
+            if let Some(member) = input.strip_prefix(&archive.input_path()) {
                 return resolve_relative(archive, member);
             }
+        }
+        if Path::new(input).is_absolute() {
+            #[cfg(windows)]
+            return Ok(Location::Local(
+                crate::archive::windows_display_path(input).into(),
+            ));
+            #[cfg(not(windows))]
+            return Ok(Path::new(input).into());
         }
         if let Some(path) = ProviderPath::parse(input)? {
             return Ok(Location::Provider(path));
         }
         if input == "~" || input.starts_with("~/") {
-            let home = dirs::home_dir().context("Home directory unavailable")?;
+            let home = dirs::home_dir().context("Home folder unavailable")?;
             return Ok(home.join(input.strip_prefix("~/").unwrap_or("")).into());
-        }
-        if Path::new(input).is_absolute() {
-            return Ok(Path::new(input).into());
         }
         resolve_relative(&self.base, input)
     }
@@ -185,11 +215,11 @@ impl PathInput {
 
     pub fn value(&self, index: usize) -> Option<&str> {
         if index < self.history.len() {
-            return Some(&self.history[index]);
+            return Some(&self.history[index].value);
         }
         self.paths
             .get(index - self.history.len())
-            .map(|(_, value)| value.as_str())
+            .map(|entry| entry.value.as_str())
     }
 }
 
@@ -198,7 +228,11 @@ fn resolve_relative(base: &Location, input: &str) -> Result<Location> {
         return Ok(base.clone());
     }
     match base {
-        Location::Local(p) => Ok(p.join(input).into()),
+        Location::Local(p) => {
+            #[cfg(windows)]
+            let input = crate::archive::windows_display_path(input);
+            Ok(p.join(input).into())
+        }
         Location::Provider(p) => Ok(Location::Provider(p.resolve(input)?)),
         Location::Archive { archive, member } => {
             let mut member = member.clone();
@@ -226,7 +260,7 @@ pub(crate) fn list_paths(
     mode: PathMode,
     fs: &Filesystems,
     hidden: bool,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<PathSuggestion>> {
     Ok(read_location(directory, fs, hidden, SortOrder::Name)?
         .into_iter()
         .filter(|e| !e.parent && (mode == PathMode::File || e.directory))
@@ -236,26 +270,28 @@ pub(crate) fn list_paths(
                 .is_some_and(|name| name.to_str().is_some())
         })
         .map(|e| {
-            let value = e.path.display();
             let mut label = e.name;
             if e.directory {
-                let separator = if e.path.local().is_some() {
+                label.push(if e.path.local().is_some() {
                     std::path::MAIN_SEPARATOR
                 } else {
                     '/'
-                };
-                label.push(separator);
+                });
             }
-            (label, value)
+            PathSuggestion {
+                value: e.path.input_path(),
+                label,
+                folder: e.directory,
+            }
         })
         .collect())
 }
 
-fn matching_paths(entries: &[(String, String)], prefix: &str) -> Vec<(String, String)> {
+fn matching_paths(entries: &[PathSuggestion], prefix: &str) -> Vec<PathSuggestion> {
     let lower = prefix.to_lowercase();
     entries
         .iter()
-        .filter(|(label, _)| label.to_lowercase().starts_with(&lower))
+        .filter(|entry| entry.label.to_lowercase().starts_with(&lower))
         .take(200)
         .cloned()
         .collect()
@@ -315,6 +351,56 @@ mod tests {
     };
     use crate::{archive::Location, filesystems::Filesystems};
     #[test]
+    fn windows_paths_in_editable_fields() {
+        use crate::archive::windows_display_path;
+        for (input, expected) in [
+            (
+                r"\\?\C:\Progs\Far\Addons/\Colors",
+                r"C:\Progs\Far\Addons\Colors",
+            ),
+            (
+                r"\\?\UNC\server\share\Addons/\Colors",
+                r"\\server\share\Addons\Colors",
+            ),
+            (r"//server/share//Colors/", r"\\server\share\Colors\"),
+            (r"\\?\C:\", r"C:\"),
+            (r"C:relative/child", r"C:relative\child"),
+            (r"\\?\Volume{abc}\", r"\\?\Volume{abc}\"),
+            (r"\\?\C:\trailing.", r"\\?\C:\trailing."),
+        ] {
+            assert_eq!(windows_display_path(input), expected);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drilling_into_a_completed_windows_folder_and_loading_legacy_history() {
+        use super::PathInput;
+        use std::path::Path;
+        for (canonical, visible) in [
+            (r"\\?\C:\Progs\Far\Addons", r"C:\Progs\Far\Addons"),
+            (r"\\?\UNC\server\share\Addons", r"\\server\share\Addons"),
+        ] {
+            let base = Location::from(Path::new(canonical));
+            let field = PathInput::new(PathMode::Directory, "transfer", base.clone(), None, &[]);
+            let (folder, prefix) = field
+                .query(&format!("{}/Co", base.input_path()), false)
+                .unwrap();
+            assert_eq!(prefix, "Co");
+            assert_eq!(
+                resolve_relative(&folder, "Colors").unwrap().input_path(),
+                format!(r"{visible}\Colors")
+            );
+            let json =
+                serde_json::json!([{"key":"transfer","value":canonical,"archive_root":null}]);
+            let mut history: PathHistory = serde_json::from_value(json).unwrap();
+            assert_eq!(history.entries("transfer")[0].value, visible);
+            history.remove("transfer", visible);
+            assert!(history.entries("transfer").is_empty());
+        }
+    }
+
+    #[test]
     fn history_merges_ancestors_in_recency_order_and_removes_visible_duplicates() {
         let mut h = PathHistory::default();
         for (key, value) in [
@@ -324,7 +410,7 @@ mod tests {
             ("transfer/x", "other"),
             ("trans", "unrelated"),
         ] {
-            h.record(key, &Location::from(std::path::Path::new(value)));
+            h.record(key, &Location::from(std::path::Path::new(value)), true);
         }
         let values = |h: &PathHistory, key| {
             h.entries(key)
@@ -354,12 +440,13 @@ mod tests {
             "de",
         );
         assert_eq!(dirs.len(), 1);
-        assert!(dirs[0].0.starts_with("Demo"));
+        assert!(dirs[0].label == format!("Demo{}", std::path::MAIN_SEPARATOR) && dirs[0].folder);
         let both = matching_paths(
             &list_paths(&base, PathMode::File, &fs, false).unwrap(),
             "de",
         );
         assert_eq!(both.len(), 2);
+        assert!(!both[1].folder);
         let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         if let Ok(value) = std::env::var(variable) {
             assert_eq!(
@@ -373,8 +460,8 @@ mod tests {
         }
 
         assert_eq!(
-            both[1].1,
-            resolve_relative(&base, "debug.txt").unwrap().display()
+            both[1].value,
+            resolve_relative(&base, "debug.txt").unwrap().input_path()
         );
         assert_eq!(
             last_destination(r#""a;""b"; "c;d"#, true),

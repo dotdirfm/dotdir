@@ -131,7 +131,7 @@ impl Operation {
                     (_, Location::Local(local)) => {
                         let parent = local
                             .parent()
-                            .context("Enter a path with a file or directory name")?;
+                            .context("Enter a path with a file or folder name")?;
                         std::fs::create_dir_all(parent)?;
                         if folder {
                             (if paths.len() > 1 {
@@ -622,7 +622,7 @@ pub fn save_document(
                 return Err(ExternalChange(None).into());
             }
             let mut staged = tempfile::NamedTempFile::new_in(
-                path.parent().context("Missing destination directory")?,
+                path.parent().context("Missing destination folder")?,
             )?;
             staged.write_all(text.as_bytes())?;
             staged.persist_noclobber(path)?;

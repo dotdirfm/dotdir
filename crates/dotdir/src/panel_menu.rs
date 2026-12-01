@@ -125,7 +125,7 @@ impl DotDir {
                 Some(Action::Location(opposite)),
             ),
             Item::new(
-                "Home Directory",
+                "Home Folder",
                 dirs::home_dir().map(|path| Action::Location(path.into())),
             ),
             Item::new("Enter Path…", Some(Action::EnterPath)),
