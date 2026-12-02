@@ -15,10 +15,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::viewer_presentation::Presentation;
+
 pub const PAGE_BYTES: u64 = 64 * 1024;
 
 pub enum OpenedFile {
     Text {
+        forced_text: bool,
         text: String,
         hash: ContentHash,
         disk_revision: Option<DiskRevision>,
@@ -74,10 +77,13 @@ fn is_binary(bytes: &[u8], complete: bool) -> bool {
 pub fn open(
     path: &Location,
     readonly: bool,
-    force_bytes: bool,
+    mode: Presentation,
     filesystems: &Filesystems,
 ) -> Result<OpenedFile> {
+    let force_bytes = mode.bytes().is_some();
+    let force_text = readonly && mode == Presentation::Text;
     if !force_bytes
+        && !force_text
         && readonly
         && path.local().is_none()
         && let Some(format) = image_format(path)
@@ -120,6 +126,16 @@ pub fn open(
     let len = file.source.len();
     if force_bytes {
         return Ok(OpenedFile::Hex(file));
+    }
+    if force_text && len <= PREVIEW_LIMIT {
+        let bytes = file.source.read(0, len)?;
+        return Ok(OpenedFile::Text {
+            forced_text: true,
+            hash: ContentHash::new(&bytes),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+            disk_revision,
+            remote_edit,
+        });
     }
     let sample = file.source.read(0, PAGE_BYTES)?;
     let known_binary = path
@@ -167,6 +183,7 @@ pub fn open(
             "The S3 server did not provide a usable ETag for editing. Use F3 to preview the object."
         );
         Ok(OpenedFile::Text {
+            forced_text: false,
             hash: ContentHash::new(&bytes),
             text: String::from_utf8(bytes)?,
             disk_revision,
@@ -292,6 +309,36 @@ mod tests {
     use super::*;
     use std::io::SeekFrom;
 
+    #[test]
+    fn presentation_overrides_preserve_raw_bytes_and_editor_detection() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("Sample.PNG");
+        let raw = [0x89, b'P', b'N', b'G', 0];
+        std::fs::write(&file, raw).unwrap();
+        assert_eq!(Presentation::file_type(&file), ".png");
+        let path = Location::Local(file);
+        let fs = Filesystems::new(Default::default());
+        let OpenedFile::Text {
+            forced_text: true,
+            text,
+            ..
+        } = open(&path, true, Presentation::Text, &fs).unwrap()
+        else {
+            panic!("expected read-only text")
+        };
+        assert_eq!(text, String::from_utf8_lossy(&raw));
+        for mode in [Presentation::Hex, Presentation::Dump] {
+            let OpenedFile::Hex(hex) = open(&path, true, mode, &fs).unwrap() else {
+                panic!("expected bytes")
+            };
+            assert_eq!(hex.source.read(0, 5).unwrap(), raw);
+        }
+        assert!(matches!(
+            open(&path, false, Presentation::Auto, &fs).unwrap(),
+            OpenedFile::Hex(_)
+        ));
+    }
+
     #[cfg(feature = "s3-extension")]
     #[test]
     #[ignore = "requires the local S3 fixture in DOTDIR_TEST_S3_ENDPOINT"]
@@ -326,14 +373,15 @@ mod tests {
             .checked_child(&name)
             .unwrap();
         let path = Location::Provider(address.clone());
-        let open_text = |readonly| match open(&path, readonly, false, &filesystems).unwrap() {
-            OpenedFile::Text {
-                text,
-                remote_edit: Some(edit),
-                ..
-            } => (text, edit),
-            _ => panic!("Expected S3 text with an ETag"),
-        };
+        let open_text =
+            |readonly| match open(&path, readonly, Presentation::Auto, &filesystems).unwrap() {
+                OpenedFile::Text {
+                    text,
+                    remote_edit: Some(edit),
+                    ..
+                } => (text, edit),
+                _ => panic!("Expected S3 text with an ETag"),
+            };
         let (preview, stale) = open_text(true);
         let (original, edit) = open_text(false);
         assert_eq!(original, "original\n");
@@ -384,7 +432,7 @@ mod tests {
             text,
             remote_edit: Some(edit),
             ..
-        } = open(&created_path, false, false, &filesystems).unwrap()
+        } = open(&created_path, false, Presentation::Auto, &filesystems).unwrap()
         else {
             panic!("Expected the new file to open with an ETag");
         };
@@ -462,7 +510,7 @@ mod tests {
         let OpenedFile::Hex(hex) = open(
             &Location::from(path.clone()),
             false,
-            false,
+            Presentation::Auto,
             &Filesystems::new(Default::default()),
         )
         .unwrap() else {

@@ -29,6 +29,7 @@ use crate::{
     terminal::Terminal,
     text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     theme::Palette,
+    viewer_presentation::{Presentation as ViewerPresentation, ViewerMenu},
     vscode,
     vscode_theme::{ImportedTheme, ThemeSource},
     workspace::{self, SavedPane, SavedTab, WindowPlacement, WindowSession, Workspace},
@@ -2622,6 +2623,8 @@ impl DotDir {
                                     *error = Some(e.to_string());
                                     tab.previous_preview = None;
                                     self.release_unused_documents(cx);
+                                } else if !e.is::<UnlockCancelled>() {
+                                    self.report_error("Could Not Open File", &e, cx);
                                 }
                             } else if e.is::<UnlockCancelled>() {
                                 self.status = e.to_string();
@@ -2669,15 +2672,18 @@ impl DotDir {
                             }
                         }
                         Ok(OpenedFile::Text {
+                            forced_text,
                             text,
                             hash,
                             disk_revision,
                             remote_edit,
                         }) => {
                             // A second pane may have completed the same canonical path first.
-                            let id = if let Some(document) =
-                                self.documents.values_mut().find(|d| d.path == path)
-                            {
+                            let id = if let Some(document) = self.documents.values_mut().find(|d| {
+                                d.path == path
+                                    && d.forced_text == forced_text
+                                    && d.readonly == readonly
+                            }) {
                                 if !readonly && let Err(error) = document.enable_editing() {
                                     self.error(error, cx);
                                     continue;
@@ -2760,6 +2766,7 @@ impl DotDir {
                                                         == Some(Err(std::io::ErrorKind::NotFound))
                                             })
                                             .and_then(|(_, target)| target.workspace.clone()),
+                                        forced_text,
                                         saved: hash,
                                         remote_edit,
                                         version: 1,
@@ -3255,6 +3262,7 @@ pub(crate) struct Document {
     version: u64,
     saved_version: u64,
     pub readonly: bool,
+    forced_text: bool,
     line_wrap: Option<bool>,
     line_numbers: bool,
     pub saving: bool,
@@ -4543,6 +4551,7 @@ impl DotDir {
             .requires_host_reload(&shared.settings.vscode);
         let cache_changed = self.settings.archive_password_cache_minutes
             != shared.settings.archive_password_cache_minutes;
+        self.settings.viewer_presentations = shared.settings.viewer_presentations;
         self.settings.theme = shared.settings.theme;
         self.settings.color_theme = shared.settings.color_theme;
         self.settings.icon_theme = shared.settings.icon_theme;
@@ -7035,6 +7044,7 @@ Selected entries will be permanently removed from the archive."
                                 doc.last_disk_revision,
                                 doc.saved,
                                 doc.readonly,
+                                doc.forced_text,
                             )
                         })
                         .collect();
@@ -7049,13 +7059,14 @@ Selected entries will be permanently removed from the archive."
                 // the writer closes the file. Check metadata so open logs follow too.
                 cx.background_executor()
                     .spawn(async move {
-                        for (id, path, last_revision, previous, readonly) in files {
+                        for (id, path, last_revision, previous, readonly, forced_text) in files {
                             if let Some((revision, result)) = text_file::check_for_update(
                                 &path,
                                 last_revision,
                                 previous,
                                 &filesystems,
                                 readonly,
+                                forced_text,
                             ) {
                                 let _ = tx.send(Message::Reloaded {
                                     id,
@@ -7317,6 +7328,111 @@ Selected entries will be permanently removed from the archive."
         matches!(path, Location::Provider(path) if self.filesystems.can_edit_remote(path))
     }
 
+    fn viewer_filter(&self, path: &Location) -> Option<MediaFilter> {
+        let bundled = MediaFilter::bundled();
+        let builtin = bundled
+            .matches(path.name_path())
+            .then(|| (VIEWER_PRIORITY, bundled.clone()));
+        let extensions = self
+            .extensions
+            .iter()
+            .flat_map(|e| &e.contributions)
+            .filter_map(|c| c.viewer.as_ref())
+            .filter_map(|v| {
+                MediaFilter::new(&v.patterns)
+                    .ok()
+                    .filter(|f| f.matches(path.name_path()))
+                    .map(|f| (v.priority, f))
+            });
+        builtin
+            .into_iter()
+            .chain(extensions)
+            .max_by_key(|(priority, _)| *priority)
+            .map(|(_, filter)| filter)
+    }
+
+    pub(crate) fn has_media_viewer(&self, path: &Location) -> bool {
+        image_format(path).is_some() || self.viewer_filter(path).is_some()
+    }
+
+    fn preferred_viewer(&self, path: &Location) -> ViewerPresentation {
+        self.settings
+            .viewer_presentations
+            .get(&ViewerPresentation::file_type(path.name_path()))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn viewer_menu(
+        &self,
+        tab: u64,
+        path: &Location,
+        current: ViewerPresentation,
+        cx: &Context<Self>,
+    ) -> ViewerMenu {
+        ViewerMenu {
+            owner: cx.weak_entity(),
+            tab,
+            path: path.clone(),
+            current,
+            preference: self.preferred_viewer(path),
+            palette: self.palette,
+        }
+    }
+
+    pub(crate) fn select_viewer_presentation(
+        &mut self,
+        tab: u64,
+        path: &Location,
+        mode: ViewerPresentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pane, index)) = self.tab_position(tab) else {
+            return;
+        };
+        if self.panes[pane].active != index {
+            return;
+        }
+        let current = match &self.panes[pane].tabs[index].content {
+            TabContent::Document(id) => self
+                .documents
+                .get(id)
+                .filter(|d| d.readonly)
+                .map(|d| &d.path),
+            TabContent::Hex { path, view, .. } if view.read(cx).readonly => Some(path),
+            TabContent::Image { path, .. } | TabContent::Media { path, .. } => Some(path),
+            _ => None,
+        };
+        if current != Some(path) {
+            return;
+        }
+        let key = ViewerPresentation::file_type(path.name_path());
+        if let Err(error) = self.update_shared_settings(
+            |settings| {
+                if mode == ViewerPresentation::Auto {
+                    settings.viewer_presentations.remove(&key);
+                } else {
+                    settings.viewer_presentations.insert(key, mode);
+                }
+            },
+            cx,
+        ) {
+            self.error(error, cx);
+            return;
+        }
+        self.focus_pane(pane, window, cx);
+        self.open_file_into(
+            pane,
+            path.clone(),
+            true,
+            FileTab::Existing(tab),
+            None,
+            window,
+            cx,
+        );
+    }
+
     fn open_file_into(
         &mut self,
         pane: usize,
@@ -7332,6 +7448,40 @@ Selected entries will be permanently removed from the archive."
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             archive => archive,
         };
+        let mode = byte_mode.map(ViewerPresentation::from).unwrap_or_else(|| {
+            if readonly {
+                self.preferred_viewer(&path)
+            } else {
+                ViewerPresentation::Auto
+            }
+        });
+        let force_text = mode == ViewerPresentation::Text;
+        let byte_mode = mode.bytes();
+        // A synchronous media or byte-mode switch must supersede outstanding reads too.
+        let existing_request = tab.map(|id| {
+            let generation = self.id();
+            if let Some(t) = self.panes[pane].tabs.iter_mut().find(|t| t.id() == id) {
+                t.load_request = generation;
+            }
+            generation
+        });
+        if let (Some(id), Some(mode)) = (tab, byte_mode)
+            && let Some(TabContent::Hex {
+                path: existing,
+                view,
+                ..
+            }) = self.panes[pane]
+                .tabs
+                .iter()
+                .find(|t| t.id() == id)
+                .map(|t| &t.content)
+            && *existing == path
+            && view.read(cx).readonly == readonly
+        {
+            view.update(cx, |view, cx| view.set_mode(mode, window, cx));
+            cx.notify();
+            return;
+        }
         let readonly = readonly || (!path.editable() && !self.can_edit_remote_document(&path));
         if let Some(mode) = byte_mode
             && tab.is_none()
@@ -7357,27 +7507,8 @@ Selected entries will be permanently removed from the archive."
             self.set_tab(pane, index, window, cx);
             return;
         }
-        if readonly && byte_mode.is_none() {
-            let bundled = MediaFilter::bundled();
-            let builtin = bundled
-                .matches(path.name_path())
-                .then(|| (VIEWER_PRIORITY, bundled.clone()));
-            let extensions = self
-                .extensions
-                .iter()
-                .flat_map(|e| &e.contributions)
-                .filter_map(|c| c.viewer.as_ref())
-                .filter_map(|v| {
-                    MediaFilter::new(&v.patterns)
-                        .ok()
-                        .filter(|f| f.matches(path.name_path()))
-                        .map(|f| (v.priority, f))
-                });
-            let viewer = builtin
-                .into_iter()
-                .chain(extensions)
-                .max_by_key(|(priority, _)| *priority);
-            if let Some((_, filter)) = viewer {
+        if readonly && byte_mode.is_none() && !force_text {
+            if let Some(filter) = self.viewer_filter(&path) {
                 if tab.is_none() {
                     self.open_request[pane] += 1;
                 }
@@ -7495,6 +7626,7 @@ Selected entries will be permanently removed from the archive."
         }
         if readonly
             && byte_mode.is_none()
+            && !force_text
             && path.local().is_some()
             && image_format(&path).is_some()
         {
@@ -7516,7 +7648,10 @@ Selected entries will be permanently removed from the archive."
             return;
         }
         if byte_mode.is_none()
-            && let Some(doc) = self.documents.values_mut().find(|d| d.path == path)
+            && let Some(doc) = self
+                .documents
+                .values_mut()
+                .find(|d| d.path == path && d.forced_text == force_text && d.readonly == readonly)
         {
             let id = doc.id;
             if !readonly && let Err(error) = doc.enable_editing() {
@@ -7533,26 +7668,14 @@ Selected entries will be permanently removed from the archive."
         if tab.is_none() {
             self.open_request[pane] += 1;
         }
-        let request = if let Some(id) = tab {
-            let request = self.id();
-            if let Some(target) = self.panes[pane]
-                .tabs
-                .iter_mut()
-                .find(|target| target.id() == id)
-            {
-                target.load_request = request;
-            }
-            request
-        } else {
-            self.open_request[pane]
-        };
+        let request = existing_request.unwrap_or(self.open_request[pane]);
         let tx = self.tx.clone();
         let filesystems = self.filesystems.clone();
         if tab.is_none() {
             self.status = format!("Opening {}…", path.display());
         }
         std::thread::spawn(move || {
-            let result = hex_file::open(&path, readonly, byte_mode.is_some(), &filesystems);
+            let result = hex_file::open(&path, readonly, mode, &filesystems);
             let _ = tx.send(Message::Opened {
                 request,
                 pane,
@@ -8539,19 +8662,18 @@ Selected entries will be permanently removed from the archive."
 
     pub fn persist(&self, cx: &App) {
         let active = self.active_document();
-        for doc in self
+        let cursors = self
             .documents
             .values()
             .filter(|doc| Some(doc.id) != active)
             .chain(active.and_then(|id| self.documents.get(&id)))
-        {
-            self.workspace.remember_cursor(
-                SavedLocation::from(&doc.path),
-                CursorPosition::capture(doc.input.read(cx)),
-            );
-        }
-        self.workspace.save_cursors();
-        if let Err(error) = self.workspace.save_window(self.window_session(cx)) {
+            .map(|doc| {
+                (
+                    SavedLocation::from(&doc.path),
+                    CursorPosition::capture(doc.input.read(cx)),
+                )
+            });
+        if let Err(error) = self.workspace.save_window(self.window_session(cx), cursors) {
             eprintln!("Cannot save window session: {error:#}");
         }
     }

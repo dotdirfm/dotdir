@@ -158,6 +158,7 @@ impl DotDir {
                 target: FileTab::Permanent,
                 byte_mode: Default::default(),
                 result: Ok(OpenedFile::Text {
+                    forced_text: false,
                     hash: ContentHash::new(text.as_bytes()),
                     text,
                     disk_revision: Some(Err(std::io::ErrorKind::NotFound)),

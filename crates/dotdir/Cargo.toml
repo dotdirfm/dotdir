@@ -75,6 +75,7 @@ irosashi = "0.3.2"
 color = "0.3.3"
 fontsan = { version = "0.7", default-features = false, features = ["libz-rs", "woff2"] }
 ttf-parser = "0.25"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
 
 [build-dependencies]
 cc = "1"

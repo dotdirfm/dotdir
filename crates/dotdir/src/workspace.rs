@@ -2,12 +2,13 @@ use crate::{
     app::{DotDir, TabContent},
     archive::{Archive, SavedLocation},
     archive_extensions::BUNDLED as ARCHIVE_FORMATS,
-    cursor_history::{CursorHistory, CursorPosition},
+    cursor_history::CursorPosition,
     extension_logs::{ERROR_LOG_NAME, ExtensionLogs},
     filesystems::ProviderPath,
     hex_view::ByteViewMode,
     icon_theme::IconTheme,
-    model::{Directory, DirectoryBrowser, Presentation, Settings, SortOrder, save_json},
+    model::{Directory, DirectoryBrowser, Presentation, Settings, SortOrder},
+    state_db::StateDb,
     theme::Palette,
     vscode_theme::ImportedTheme,
 };
@@ -175,7 +176,7 @@ pub(crate) struct WindowSession {
 }
 
 impl WindowSession {
-    fn migrate(settings: &Settings) -> Self {
+    fn from_settings(settings: &Settings) -> Self {
         let pane = |paths: &[SavedLocation], active| SavedPane {
             tabs: paths.iter().cloned().map(SavedTab::directory).collect(),
             active,
@@ -265,8 +266,7 @@ impl ThemePreview {
 
 struct State {
     settings_path: PathBuf,
-    cursor_history: CursorHistory,
-    path_history: crate::path_input::PathHistory,
+    db: StateDb,
     shared: SharedState,
     committed_color: Option<ImportedTheme>,
     preview: Option<(u64, ThemePreview)>,
@@ -309,28 +309,27 @@ impl Workspace {
                 }
             }
         });
-        let sessions: BTreeMap<_, _> = std::fs::read(settings_path.with_file_name("windows.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<WindowSession>>(&bytes).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|session| (session.id, session))
-            .collect();
+        let (sessions, db) =
+            StateDb::open(&settings_path.with_file_name(crate::state_db::FILENAME))
+                .and_then(|db| Ok((db.windows()?, db)))
+                .unwrap_or_else(|error| {
+                    logs.source("dotdir", "DotDir").error(&format!(
+                        "Opening profile state: {error:#}. This session will use memory."
+                    ));
+                    (
+                        BTreeMap::new(),
+                        StateDb::temporary().expect("create in-memory state database"),
+                    )
+                });
         let sessions = if sessions.is_empty() {
-            BTreeMap::from([(1, WindowSession::migrate(&settings))])
+            BTreeMap::from([(1, WindowSession::from_settings(&settings))])
         } else {
             sessions
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
-        let cursor_history = CursorHistory::load(&settings_path.with_file_name("cursors.json"));
-        let path_history = std::fs::read(settings_path.with_file_name("path-history.json"))
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default();
         Self(Rc::new(RefCell::new(State {
-            path_history,
+            db,
             settings_path,
-            cursor_history,
             shared: SharedState {
                 settings,
                 palette,
@@ -360,16 +359,22 @@ impl Workspace {
     }
 
     pub fn path_history(&self, key: &str) -> Vec<crate::path_input::HistoryEntry> {
-        self.0.borrow().path_history.entries(key)
+        let state = self.0.borrow();
+        match state.db.path_history() {
+            Ok(history) => history.entries(key),
+            Err(error) => {
+                state
+                    .logs
+                    .source("dotdir", "DotDir")
+                    .error(&format!("Loading destination history: {error:#}"));
+                Vec::new()
+            }
+        }
     }
 
     pub fn update_path_history(&self, change: impl FnOnce(&mut crate::path_input::PathHistory)) {
         let mut state = self.0.borrow_mut();
-        change(&mut state.path_history);
-        if let Err(error) = save_json(
-            &state.settings_path.with_file_name("path-history.json"),
-            &state.path_history,
-        ) {
+        if let Err(error) = state.db.update_path_history(change) {
             state
                 .logs
                 .source("dotdir", "DotDir")
@@ -378,18 +383,23 @@ impl Workspace {
     }
 
     pub fn restore_cursor(&self, path: &SavedLocation) -> Option<CursorPosition> {
-        self.0.borrow_mut().cursor_history.get(path)
+        let state = self.0.borrow();
+        state.db.restore_cursor(path).unwrap_or_else(|error| {
+            state
+                .logs
+                .source("dotdir", "DotDir")
+                .error(&format!("Restoring cursor: {error:#}"));
+            None
+        })
     }
 
     pub fn remember_cursor(&self, path: SavedLocation, position: CursorPosition) {
-        self.0.borrow_mut().cursor_history.record(path, position);
-    }
-
-    pub fn save_cursors(&self) {
         let mut state = self.0.borrow_mut();
-        let path = state.settings_path.with_file_name("cursors.json");
-        if let Err(error) = state.cursor_history.save(&path) {
-            eprintln!("Cannot save cursor history: {error:#}");
+        if let Err(error) = state.db.remember_cursor(path, position) {
+            state
+                .logs
+                .source("dotdir", "DotDir")
+                .error(&format!("Saving cursor: {error:#}"));
         }
     }
 
@@ -550,19 +560,25 @@ impl Workspace {
             .collect()
     }
 
-    pub fn save_window(&self, session: WindowSession) -> anyhow::Result<()> {
+    pub fn save_window(
+        &self,
+        session: WindowSession,
+        cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+    ) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        state.db.save_window(&session, cursors)?;
         state.sessions.insert(session.id, session);
-        state.save_sessions()
+        Ok(())
     }
 
     pub fn close_window(&self, id: u64) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
         state.live.remove(&id);
         if !state.live.is_empty() {
+            state.db.remove_window(id)?;
             state.sessions.remove(&id);
         }
-        state.save_sessions()
+        Ok(())
     }
 }
 
@@ -579,14 +595,6 @@ impl State {
         } else {
             self.shared.palette.apply(cx);
         }
-    }
-
-    fn save_sessions(&self) -> anyhow::Result<()> {
-        let sessions = self.sessions.values().collect::<Vec<_>>();
-        save_json(
-            &self.settings_path.with_file_name("windows.json"),
-            &sessions,
-        )
     }
 }
 
@@ -711,6 +719,39 @@ mod directory_tests {
             column.generation,
             read_directory(column.path.local().unwrap(), true, column.sort),
         );
+    }
+
+    #[test]
+    fn windows_and_shared_path_history_persist_independently() -> anyhow::Result<()> {
+        use super::{Settings, StateDb, WindowSession};
+
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join(crate::state_db::FILENAME);
+        let mut first = StateDb::open(&path)?;
+        let mut second = StateDb::open(&path)?;
+        let mut session = WindowSession::from_settings(&Settings::default());
+        first.save_window(&session, std::iter::empty())?;
+        session.id = 2;
+        session.split = 0.6;
+        second.save_window(&session, std::iter::empty())?;
+        first.remove_window(1)?;
+
+        let folder = temp.path().into();
+        let file = temp.path().join("notes").into();
+        first.update_path_history(|h| h.record("transfer", &folder, true))?;
+        second.update_path_history(|h| h.record("transfer/rename", &file, false))?;
+        assert_eq!(first.path_history()?.entries("transfer/rename").len(), 2);
+        first.update_path_history(|h| h.remove("transfer/rename", &folder.input_path()))?;
+        drop((first, second));
+
+        let restored = StateDb::open(&path)?;
+        let windows = restored.windows()?;
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[&2].split, 0.6);
+        let history = restored.path_history()?.entries("transfer/rename");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].value, file.input_path());
+        Ok(())
     }
 
     #[test]

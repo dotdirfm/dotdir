@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { matchesGlob } from 'node:path';
-import { randomUUID } from 'node:crypto';
 
 class MarkdownString {
   constructor(value = '') { this.value = value; }
@@ -144,33 +143,6 @@ function pathMatches(glob, path) {
   return matchesGlob(path.split(sep).join('/'), glob) || (isAbsolute(path) && matchesGlob(path.slice(1).split(sep).join('/'), glob));
 }
 
-function memento(directory, filename) {
-  const path = resolve(directory, filename);
-  const read = () => {
-    try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return {}; }
-  };
-  let data = read();
-  return {
-    get: (key, fallback) => Object.hasOwn(data, key) ? data[key] : fallback,
-    keys: () => Object.keys(data),
-    async update(key, value) {
-      const updated = read();
-      if (value === undefined) delete updated[key];
-      else Object.defineProperty(updated, key, { value, enumerable: true, configurable: true, writable: true });
-      mkdirSync(directory, { recursive: true });
-      const temporary = resolve(directory, filename + '.' + randomUUID());
-      try {
-        writeFileSync(temporary, JSON.stringify(updated), { mode: 0o600 });
-        renameSync(temporary, path);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
-      data = updated;
-    },
-    setKeysForSync() {}
-  };
-}
-
 class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
@@ -291,7 +263,7 @@ class LanguageSession {
       onWillDeleteFiles: emptyEvent,
       getConfiguration: (section, scope) => getConfiguration(
         section, session.configuration, session.configurationOverrides,
-        { ...Object.fromEntries((session.workspaceConfiguration?.keys() ?? []).map(k => [k, session.workspaceConfiguration.get(k)])), ...session.request?.workspaceOverrides },
+        session.request?.workspaceOverrides ?? {},
         scope?.languageId ?? session.documents.get((scope?.uri ?? scope)?.toString())?.languageId,
         (key, value, target, language) => session.updateConfiguration(key, value, target, language),
         session.request?.excludedWorkspaceKeys ?? (session.request?.isTrusted ? [] : session.request?.restrictedConfigurations)
@@ -462,13 +434,11 @@ class LanguageSession {
     const storage = resolve(request.storage, hash(request.extension));
     const root = this.folders[0]?.uri.fsPath;
     const workspace = resolve(storage, 'workspace', hash(root ?? ''));
-    const configuration = resolve(storage, 'workspace', hash(root ?? process.cwd()));
-    this.workspaceConfiguration = memento(configuration, 'configuration.json');
     return {
       extensionMode: 1,
       globalStorageUri: Uri.file(storage), storageUri: Uri.file(workspace),
       logUri: Uri.file(resolve(storage, 'logs')),
-      globalState: memento(storage, 'state.json'), workspaceState: memento(workspace, 'state.json'),
+      ...extensionMementos(request.stateDatabase, request.extension, root ?? ''),
       environmentVariableCollection: { replace() {}, append() {}, prepend() {}, delete() {}, clear() {} }
     };
   }

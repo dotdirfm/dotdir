@@ -153,6 +153,7 @@ enum MediaData {
 }
 
 pub struct MediaViewer {
+    pub(crate) viewer_menu: Option<crate::viewer_presentation::ViewerMenu>,
     pub path: Location,
     filesystems: Filesystems,
     filter: MediaFilter,
@@ -214,6 +215,7 @@ impl MediaViewer {
             watcher.add("media", &parent.to_string_lossy());
         }
         let mut this = Self {
+            viewer_menu: None,
             path,
             filesystems,
             filter,
@@ -640,7 +642,8 @@ impl Render for MediaViewer {
                                     });
                                 })),
                         )
-                    }),
+                    })
+                    .children(self.viewer_menu.clone()),
             )
     }
 }

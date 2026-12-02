@@ -50,15 +50,6 @@ pub enum ByteViewMode {
     Dump,
 }
 
-impl ByteViewMode {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Hex => "Hex",
-            Self::Dump => "Dump",
-        }
-    }
-}
-
 fn ascii_byte(byte: u8) -> char {
     if (b' '..=b'~').contains(&byte) {
         char::from(byte)
@@ -197,6 +188,7 @@ impl Page {
 }
 
 pub struct HexView {
+    pub(crate) viewer_menu: Option<crate::viewer_presentation::ViewerMenu>,
     pub buffer: Entity<HexBuffer>,
     pub readonly: bool,
     pub palette: Palette,
@@ -284,6 +276,7 @@ impl HexView {
             }),
         ];
         let mut view = Self {
+            viewer_menu: None,
             buffer,
             readonly,
             palette,
@@ -828,31 +821,7 @@ impl Render for HexView {
                     } else {
                         "Hex editor"
                     }))
-                    .child(div().w(px(166.)).child(Input::new(&self.offset)))
-                    .when(self.readonly, |bar| {
-                        bar.children([ByteViewMode::Hex, ByteViewMode::Dump].map(|mode| {
-                            let selected = mode == self.mode;
-                            div()
-                                .id(("byte-view-mode", mode as usize))
-                                .role(Role::Button)
-                                .aria_label(mode.label())
-                                .aria_selected(selected)
-                                .text_size(px(12.))
-                                .px(px(6.))
-                                .py(px(3.))
-                                .rounded(px(3.))
-                                .cursor_pointer()
-                                .when(selected, |s| {
-                                    s.bg(p.selected)
-                                        .text_color(p.selected_fg.unwrap_or(p.accent))
-                                })
-                                .hover(move |s| s.bg(p.selected))
-                                .child(mode.label())
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.set_mode(mode, window, cx)
-                                }))
-                        }))
-                    }),
+                    .child(div().w(px(166.)).child(Input::new(&self.offset))),
             )
             .child(
                 div()
@@ -924,16 +893,28 @@ impl Render for HexView {
                     .border_color(p.border)
                     .text_size(px(12.))
                     .text_color(p.muted)
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
-                            .text_ellipsis()
-                            .when(error.is_some(), |status| status.text_color(p.error))
-                            .child(error.map(str::to_owned).unwrap_or(info)),
+                            .child(
+                                div()
+                                    .text_ellipsis()
+                                    .when(error.is_some(), |status| status.text_color(p.error))
+                                    .child(error.map(str::to_owned).unwrap_or(info)),
+                            )
+                            .when(self.len > 0, |status| {
+                                status.child(self.render_byte_inspector(
+                                    current_page,
+                                    &buffer.edits,
+                                    cx,
+                                ))
+                            }),
                     )
-                    .when(self.len > 0, |status| {
-                        status.child(self.render_byte_inspector(current_page, &buffer.edits, cx))
-                    }),
+                    .children(self.viewer_menu.clone()),
             )
     }
 }

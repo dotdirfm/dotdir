@@ -29,6 +29,10 @@ pub(crate) fn panel_split_at(viewport_width: f32, pointer_x: f32) -> Option<f32>
     if width <= 2. * MIN_PANEL_WIDTH {
         return None;
     }
+    const CENTER_SNAP_DISTANCE: f32 = 8.;
+    if (pointer_x - viewport_width / 2.).abs() <= CENTER_SNAP_DISTANCE {
+        return Some(0.5);
+    }
     let left = pointer_x - PANEL_MARGIN - PANEL_SPLITTER_WIDTH / 2.;
     let min = MIN_PANEL_WIDTH / width;
     Some((left / width).clamp(min, 1. - min))
@@ -733,6 +737,9 @@ pub struct Settings {
     pub show_hidden: bool,
     pub brief: bool,
     pub presentations: Option<[Presentation; 2]>,
+    /// Preferred read-only viewer for each file extension or extensionless filename.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub viewer_presentations: BTreeMap<String, crate::viewer_presentation::Presentation>,
     pub font_size: f32,
     pub left: Vec<SavedLocation>,
     pub right: Vec<SavedLocation>,
@@ -769,6 +776,7 @@ impl Default for Settings {
             show_hidden: true,
             brief: true,
             presentations: None,
+            viewer_presentations: BTreeMap::new(),
             font_size: 13.,
             left: vec![SavedLocation::Local(home.clone())],
             right: vec![SavedLocation::Local(home)],
@@ -934,6 +942,11 @@ mod tests {
     #[test]
     fn panel_split_tracks_the_pointer_and_preserves_minimum_widths() {
         let viewport = 1200.;
+        for offset in [-8., 0., 8.] {
+            assert_eq!(panel_split_at(viewport, viewport / 2. + offset), Some(0.5));
+        }
+        assert!(panel_split_at(viewport, viewport / 2. - 9.).unwrap() < 0.5);
+        assert!(panel_split_at(viewport, viewport / 2. + 9.).unwrap() > 0.5);
         let pointer = 740.;
         let split = panel_split_at(viewport, pointer).unwrap();
         let [left, right] = panel_widths(viewport, split);

@@ -8,6 +8,7 @@ use crate::{
     operations::OperationKind,
     quick_actions, selection_inspector, terminal,
     theme::Palette,
+    viewer_presentation::Presentation as ViewerPresentation,
     workspace,
 };
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
@@ -926,6 +927,7 @@ impl DotDir {
                         this.open_panel_menu(pane, window, cx);
                     })),
             );
+        let viewer_tab = self.panes[pane].tabs[self.panes[pane].active].id();
         let (displayed, retained) =
             self.panes[pane].tabs[self.panes[pane].active].displayed_content();
         let content = match displayed {
@@ -1084,9 +1086,19 @@ impl DotDir {
                                     )
                                 },
                             )
-                            .child(completion.map(StyledText::new).unwrap_or_else(|| {
-                                self.signature_label(id, active && !retained, status, p.accent)
-                            })),
+                            .child(div().flex_1().min_w_0().truncate().child(
+                                completion.map(StyledText::new).unwrap_or_else(|| {
+                                    self.signature_label(id, active && !retained, status, p.accent)
+                                }),
+                            ))
+                            .when(doc.readonly && !retained, |bar| {
+                                bar.child(self.viewer_menu(
+                                    viewer_tab,
+                                    &doc.path,
+                                    ViewerPresentation::Text,
+                                    cx,
+                                ))
+                            }),
                     )
                     .into_any_element()
             }
@@ -1121,7 +1133,12 @@ impl DotDir {
                 )
                 .into_any_element(),
             TabContent::Hex { path, view, .. } => {
-                view.update(cx, |view, _| view.palette = p);
+                let menu = (view.read(cx).readonly && !retained)
+                    .then(|| self.viewer_menu(viewer_tab, path, view.read(cx).mode().into(), cx));
+                view.update(cx, |view, _| {
+                    view.palette = p;
+                    view.viewer_menu = menu;
+                });
                 div()
                     .flex()
                     .flex_col()
@@ -1131,14 +1148,19 @@ impl DotDir {
                     .child(div().flex_1().min_h_0().child(view.clone()))
                     .into_any_element()
             }
-            TabContent::Media { path, view, .. } => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_breadcrumbs(pane, path, true, cx))
-                .child(div().flex_1().min_h_0().child(view.clone()))
-                .into_any_element(),
+            TabContent::Media { path, view, .. } => {
+                let menu = (!retained)
+                    .then(|| self.viewer_menu(viewer_tab, path, ViewerPresentation::Media, cx));
+                view.update(cx, |view, _| view.viewer_menu = menu);
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_breadcrumbs(pane, path, true, cx))
+                    .child(div().flex_1().min_h_0().child(view.clone()))
+                    .into_any_element()
+            }
             TabContent::Image { path, image, .. } => div()
                 .flex()
                 .flex_col()
@@ -1158,6 +1180,22 @@ impl DotDir {
                         .object_fit(ObjectFit::Contain),
                     ),
                 )
+                .when(!retained, |panel| {
+                    panel.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .items_center()
+                            .h(px(26.))
+                            .px(px(12.))
+                            .child(self.viewer_menu(
+                                viewer_tab,
+                                path,
+                                ViewerPresentation::Media,
+                                cx,
+                            )),
+                    )
+                })
                 .into_any_element(),
             TabContent::SelectionInspector { snapshot, .. } => div()
                 .id(("selection-inspector", pane))

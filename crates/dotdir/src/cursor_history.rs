@@ -1,13 +1,9 @@
-use crate::{archive::SavedLocation, model::save_json};
 use gpui_kit::{
     Context,
     component::input::{EditorState, Position, RopeExt},
     point, px,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, path::Path};
-
-const CAPACITY: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CursorPosition {
@@ -37,82 +33,31 @@ impl CursorPosition {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct CursorHistory {
-    recent: VecDeque<(SavedLocation, CursorPosition)>,
-    changed: bool,
-}
-
-impl CursorHistory {
-    pub fn load(path: &Path) -> Self {
-        let mut recent: VecDeque<_> = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        recent.truncate(CAPACITY);
-        Self {
-            recent,
-            changed: false,
-        }
-    }
-
-    pub fn get(&mut self, path: &SavedLocation) -> Option<CursorPosition> {
-        let index = self.recent.iter().position(|(key, _)| key == path)?;
-        let position = self.recent[index].1;
-        if index != 0 {
-            let entry = self.recent.remove(index).unwrap();
-            self.recent.push_front(entry);
-            self.changed = true;
-        }
-        Some(position)
-    }
-
-    pub fn record(&mut self, path: SavedLocation, position: CursorPosition) {
-        if let Some(index) = self.recent.iter().position(|(key, _)| *key == path) {
-            if self.recent[index].1 == position {
-                return;
-            }
-            self.recent.remove(index);
-        }
-        self.recent.push_front((path, position));
-        self.recent.truncate(CAPACITY);
-        self.changed = true;
-    }
-
-    pub fn save(&mut self, path: &Path) -> anyhow::Result<()> {
-        if self.changed {
-            save_json(path, &self.recent)?;
-            self.changed = false;
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{archive::SavedLocation, state_db::StateDb};
 
     #[test]
     fn cursor_history_evicts_the_least_recently_used_and_persists_positions() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("cursors.json");
+        let path = temp.path().join(crate::state_db::FILENAME);
         let position = CursorPosition {
             position: Position::new(3, 7),
             scroll_x: -12.,
             scroll_y: -35.,
         };
         let key = |index: usize| SavedLocation::Local(index.to_string().into());
-        let mut history = CursorHistory::default();
-        for index in 0..CAPACITY {
-            history.record(key(index), position);
+        let mut db = StateDb::open(&path).unwrap();
+        for index in 0..256 {
+            db.remember_cursor(key(index), position).unwrap();
         }
-        assert!(history.get(&key(0)) == Some(position));
-        history.record(key(CAPACITY), position);
-        history.save(&path).unwrap();
+        assert!(db.restore_cursor(&key(0)).unwrap() == Some(position));
+        db.remember_cursor(key(256), position).unwrap();
+        drop(db);
 
-        let mut history = CursorHistory::load(&path);
-        assert_eq!(history.recent.len(), CAPACITY);
-        assert!(history.get(&key(0)) == Some(position));
-        assert!(history.get(&key(1)).is_none());
+        let db = StateDb::open(&path).unwrap();
+        assert!(db.restore_cursor(&key(0)).unwrap() == Some(position));
+        assert!(db.restore_cursor(&key(1)).unwrap().is_none());
     }
 }

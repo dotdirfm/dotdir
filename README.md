@@ -122,6 +122,11 @@ modifier combination's F-key commands in the bottom bar (for example, Alt+F7
 shows Find Files). The labels and clicks follow the active keyboard context
 and custom bindings. Unbound slots are empty; unavailable commands are dimmed.
 
+DotDir stores window layouts, editor and viewer cursors, destination history, and
+VS Code extension global and workspace state in `state.sqlite3` in the profile.
+Extensions can still keep their own files in `vscode-storage/`. Dragging the
+divider within 8 pixels of the center snaps the panels to equal widths.
+
 Use **F1 → Show Keystrokes** to briefly display shortcuts and navigation keys
 above the function-key bar during a presentation. **Hide Keystrokes** turns it
 off. The overlay starts off each time you launch DotDir.
@@ -227,6 +232,12 @@ archive entries are limited to 16 MiB. Hex, video, and nested archive reads use
 direct seeks for plain TAR and stored ZIP or 7z entries. Other entries that
 need random access use up to 64 MiB each in memory. System AVIF decoding is
 available on macOS. Video playback on Windows and Linux requires libmpv.
+
+Click the presentation name at the bottom right of an **F3** viewer to choose
+**Text**, **Hex**, **Dump**, or **Image**/**Video** for supported media. DotDir
+remembers the choice by file extension across windows and restarts. Choose
+**Automatic** to restore detection. Text previews use UTF-8 with replacement
+characters for invalid bytes. Files over the 16 MiB text limit use a paged byte view.
 
 Press **F3** to view a binary file and **F4** to edit a local binary file.
 **View as Hex** and **Edit as Hex** in the command palette can also open any

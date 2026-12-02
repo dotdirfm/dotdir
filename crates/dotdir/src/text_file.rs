@@ -109,6 +109,7 @@ pub(crate) fn check_for_update(
     previous: ContentHash,
     filesystems: &Filesystems,
     readonly: bool,
+    forced_text: bool,
 ) -> Option<(DiskRevision, Result<Option<TextUpdate>>)> {
     let host = path.host_path()?;
     let revision = disk_revision(host);
@@ -118,7 +119,7 @@ pub(crate) fn check_for_update(
     let result = revision
         .map_err(io::Error::from)
         .map_err(Into::into)
-        .and_then(|_| reload(path, previous, filesystems, readonly));
+        .and_then(|_| reload(path, previous, filesystems, readonly, forced_text));
     // A writer may still be modifying the file. Read the next stable revision.
     (disk_revision(host) == revision).then_some((revision, result))
 }
@@ -128,6 +129,7 @@ fn reload(
     previous: ContentHash,
     filesystems: &Filesystems,
     readonly: bool,
+    forced_text: bool,
 ) -> Result<Option<TextUpdate>> {
     let bytes = match path.local() {
         Some(local) => read_local(local)?,
@@ -137,9 +139,14 @@ fn reload(
     if hash == previous {
         return Ok(None);
     }
-    ensure!(!bytes.contains(&0), "The file now contains binary data");
+
     let appended_lines = readonly && previous.appended_lines(&bytes);
-    let text = String::from_utf8(bytes).context("The file is no longer valid UTF-8")?;
+    let text = if forced_text {
+        String::from_utf8_lossy(&bytes).into_owned()
+    } else {
+        ensure!(!bytes.contains(&0), "The file now contains binary data");
+        String::from_utf8(bytes).context("The file is no longer valid UTF-8")?
+    };
     Ok(Some(TextUpdate {
         text,
         hash,

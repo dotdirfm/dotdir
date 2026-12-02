@@ -1,0 +1,158 @@
+//! Per-profile state shared by DotDir windows. Node extension hosts use their own
+//! table in the same database. User-editable configuration lives separately.
+use crate::{
+    archive::SavedLocation, cursor_history::CursorPosition, path_input::PathHistory,
+    workspace::WindowSession,
+};
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+
+pub(crate) const FILENAME: &str = "state.sqlite3";
+const CURSOR_CAPACITY: i64 = 256;
+
+pub(crate) struct StateDb(Connection);
+
+impl StateDb {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(path)?;
+        }
+        let db = Connection::open(path).with_context(|| format!("Opening {}", path.display()))?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        Self::initialize(db)
+    }
+
+    pub fn temporary() -> Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn initialize(db: Connection) -> Result<Self> {
+        db.execute_batch("
+            CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cursors (
+                location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS cursors_recent ON cursors(recent);
+            CREATE TABLE IF NOT EXISTS path_history (id INTEGER PRIMARY KEY CHECK(id=1), entries TEXT NOT NULL);
+        ")?;
+        Ok(Self(db))
+    }
+
+    pub fn windows(&self) -> Result<BTreeMap<u64, WindowSession>> {
+        let mut stmt = self.0.prepare("SELECT session FROM windows ORDER BY id")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut windows = BTreeMap::new();
+        for row in rows {
+            let session: WindowSession = serde_json::from_str(&row?)?;
+            windows.insert(session.id, session);
+        }
+        Ok(windows)
+    }
+
+    pub fn save_window(
+        &mut self,
+        session: &WindowSession,
+        cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+    ) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO windows (id, session) VALUES (?1, ?2)
+                    ON CONFLICT(id) DO UPDATE SET session=excluded.session WHERE session<>excluded.session",
+                   params![session.id, serde_json::to_string(session)?])?;
+        Self::record_cursors(&tx, cursors)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_window(&self, id: u64) -> Result<()> {
+        self.0.execute("DELETE FROM windows WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn remember_cursor(&mut self, path: SavedLocation, position: CursorPosition) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::record_cursors(&tx, std::iter::once((path, position)))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn record_cursors(
+        tx: &Transaction<'_>,
+        cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+    ) -> Result<()> {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO cursors (location, position, recent)
+            VALUES (?1, ?2, (SELECT COALESCE(MAX(recent), 0)+1 FROM cursors))
+            ON CONFLICT(location) DO UPDATE SET position=excluded.position, recent=excluded.recent
+            WHERE position<>excluded.position",
+        )?;
+        let mut changed = false;
+        for (location, position) in cursors {
+            changed |= stmt.execute(params![
+                serde_json::to_string(&location)?,
+                serde_json::to_string(&position)?
+            ])? != 0;
+        }
+        if changed {
+            tx.execute(
+                "DELETE FROM cursors WHERE location IN
+                (SELECT location FROM cursors ORDER BY recent DESC LIMIT -1 OFFSET ?1)",
+                [CURSOR_CAPACITY],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn restore_cursor(&self, location: &SavedLocation) -> Result<Option<CursorPosition>> {
+        let position: Option<String> = self.0.query_row(
+            "UPDATE cursors SET recent=(SELECT MAX(recent)+1 FROM cursors) WHERE location=?1 RETURNING position",
+            [serde_json::to_string(location)?], |row| row.get(0)).optional()?;
+        Ok(position.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    fn read_paths(db: &Connection) -> Result<PathHistory> {
+        let json: Option<String> = db
+            .query_row("SELECT entries FROM path_history WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub fn path_history(&self) -> Result<PathHistory> {
+        Self::read_paths(&self.0)
+    }
+
+    pub fn update_path_history(&mut self, change: impl FnOnce(&mut PathHistory)) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut history = Self::read_paths(&tx)?;
+        change(&mut history);
+        tx.execute(
+            "INSERT INTO path_history (id,entries) VALUES (1,?1)
+                    ON CONFLICT(id) DO UPDATE SET entries=excluded.entries",
+            [serde_json::to_string(&history)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}

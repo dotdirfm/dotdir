@@ -40,6 +40,8 @@ const LANGUAGE_HOST: &str = concat!(
     "\n",
     include_str!("vscode_prompts.mjs"),
     "\n",
+    include_str!("vscode_memento.mjs"),
+    "\n",
     include_str!("vscode_language.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
@@ -756,6 +758,7 @@ impl Extension {
                 "configuration": self.catalog.defaults,
                 "configurationOverrides": settings.configuration,
                 "restrictedConfigurations": self.catalog.restricted,
+                "stateDatabase": config.join(crate::state_db::FILENAME),
                 "storage": config.join("vscode-storage"),
             }),
         }
