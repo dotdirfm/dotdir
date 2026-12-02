@@ -1725,6 +1725,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         &self.text
     }
 
+    /// Changes whenever the document text is edited, including Undo and Redo.
+    pub fn document_revision(&self) -> u64 {
+        self.document_revision
+    }
+
     /// Report the change with its own snapshot before the legacy notification.
     fn emit_change(&mut self, cx: &mut Context<Self>) {
         if let Some(original) = self.ime_original_text.take() {

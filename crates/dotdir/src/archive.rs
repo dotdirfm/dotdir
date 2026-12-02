@@ -74,7 +74,7 @@ pub enum Location {
     Provider(ProviderPath),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SavedLocation {
     Local(PathBuf),

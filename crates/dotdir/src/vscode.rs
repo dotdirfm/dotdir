@@ -109,21 +109,46 @@ impl QuickPick {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
+#[schemars(rename = "VSCodeSettings", deny_unknown_fields)]
 pub(crate) struct Settings {
     pub node: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     pub enabled: Vec<String>,
+    #[schemars(with = "BTreeMap<String, Value>")]
     pub configuration: Map<String, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(with = "BTreeMap<PathBuf, BTreeMap<String, Value>>")]
     pub workspaces: BTreeMap<PathBuf, Map<String, Value>>,
+    #[serde(skip)]
+    pub project_layers: BTreeMap<PathBuf, Map<String, Value>>,
 }
 
 const SHOW_INLAYS: &str = "editor.inlayHints.enabled";
 
 impl Settings {
+    pub fn workspace_layer(&self, root: &Path) -> Option<std::borrow::Cow<'_, Map<String, Value>>> {
+        use std::borrow::Cow;
+        match (self.workspaces.get(root), self.project_layers.get(root)) {
+            (Some(fallback), Some(file)) if !fallback.is_empty() => Some(Cow::Owned(
+                crate::project_settings::layer(Some(fallback), file),
+            )),
+            (fallback, file) => file.or(fallback).map(Cow::Borrowed),
+        }
+    }
+
+    pub fn initial_layer(&self, root: &Path) -> Map<String, Value> {
+        match crate::project_settings::read(root) {
+            Ok(values) => crate::project_settings::layer(self.workspaces.get(root), &values),
+            Err(_) => self
+                .workspace_layer(root)
+                .map(|v| v.into_owned())
+                .unwrap_or_default(),
+        }
+    }
+
     pub fn show_inlay_hints(&self) -> bool {
         match self.configuration.get(SHOW_INLAYS) {
             Some(Value::Bool(enabled)) => *enabled,
@@ -145,6 +170,7 @@ impl Settings {
         }
         // Showing or hiding labels only changes the editor presentation.
         let mut previous = self.clone();
+        previous.project_layers.clone_from(&next.project_layers);
         match next.configuration.get(SHOW_INLAYS) {
             Some(value) => {
                 previous
@@ -364,7 +390,7 @@ pub(crate) struct Extension {
     pub configuration_context_keys: std::collections::BTreeSet<String>,
     root: PathBuf,
     main: PathBuf,
-    catalog: Arc<crate::configuration::Catalog>,
+    pub(crate) catalog: Arc<crate::configuration::Catalog>,
     pub markers: crate::activation::Markers,
     activation_events: Vec<String>,
     languages: Vec<ManifestLanguage>,
@@ -430,6 +456,7 @@ pub(crate) fn discover_with_catalog(
     for (id, (_, root, manifest)) in &packages {
         let messages = locale.manifest(root);
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
+        catalog.json.register(root, &manifest["contributes"]);
         let mut schema = manifest["contributes"]["configuration"].clone();
         messages.localize(&mut schema);
         catalog
@@ -984,6 +1011,11 @@ pub(crate) struct Invocation {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
+    WillSave {
+        id: u64,
+        editor: Snapshot,
+        dirty: bool,
+    },
     PromptEvent {
         event: Value,
     },
@@ -1002,10 +1034,14 @@ enum Request {
         restricted: Vec<String>,
         configuration: Map<String, Value>,
         overrides: Map<String, Value>,
-        workspaces: BTreeMap<PathBuf, Map<String, Value>>,
+    },
+    ConfigurationResult {
+        id: u64,
+        result: Value,
     },
     Workspace {
         directory: Option<PathBuf>,
+        values: Map<String, Value>,
     },
     Activate {
         extension: String,
@@ -1021,6 +1057,18 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    SaveListeners {
+        active: bool,
+    },
+    SaveEdits {
+        id: u64,
+        batches: SaveEdits,
+    },
+    UpdateConfiguration {
+        id: u64,
+        directory: PathBuf,
+        update: crate::project_settings::Update,
+    },
     Prompt {
         request: crate::prompts::Request,
     },
@@ -1090,8 +1138,14 @@ pub(crate) struct Pending {
     deadline: Instant,
 }
 
+pub(crate) type SaveEdits = Vec<Vec<lsp_types::TextEdit>>;
+
 pub(crate) struct Host {
+    pub has_save_listeners: bool,
+    save_id: u64,
+    save_reply: Option<async_channel::Sender<SaveEdits>>,
     pub trusted: bool,
+    excluded: Vec<String>,
     directory: Option<PathBuf>,
     pub context: Map<String, Value>,
     next_process: u64,
@@ -1112,7 +1166,11 @@ impl Host {
             context: Map::new(),
             directory: None,
             trusted: false,
+            excluded: Vec::new(),
             next_process: 0,
+            has_save_listeners: false,
+            save_id: 0,
+            save_reply: None,
             process: None,
             pending: None,
             notify: Arc::new(notify),
@@ -1150,32 +1208,65 @@ impl Host {
                 })
                 .collect();
 
+            self.excluded = extensions
+                .first()
+                .map(|e| e.catalog.excluded_workspace_keys(self.trusted))
+                .unwrap_or_default();
             self.send(Request::Initialize {
                 packages,
                 trusted: self.trusted,
-                restricted: extensions
-                    .first()
-                    .map(|e| e.catalog.restricted.iter().cloned().collect())
-                    .unwrap_or_default(),
+                restricted: self.excluded.clone(),
                 configuration: extensions
                     .first()
                     .map(|e| e.catalog.defaults.clone())
                     .unwrap_or_default(),
                 overrides: settings.configuration.clone(),
-                workspaces: settings.workspaces.clone(),
             })?;
+            self.refresh_configuration(
+                self.directory
+                    .as_deref()
+                    .map(|p| settings.initial_layer(p))
+                    .unwrap_or_default(),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn refresh_configuration(&mut self, values: Map<String, Value>) -> Result<()> {
+        if self.process.is_some() {
             self.send(Request::Workspace {
                 directory: self.directory.clone(),
+                values,
             })?;
         }
         Ok(())
+    }
+
+    pub fn update_configuration(
+        &mut self,
+        id: u64,
+        root: &Path,
+        update: crate::project_settings::Update,
+        settings: &Settings,
+    ) -> Result<()> {
+        let result = if self.workspace() == Some(root) {
+            update.reply(Some(root), settings.workspaces.get(root), &self.excluded)
+        } else {
+            serde_json::json!({"error":"Workspace changed"})
+        };
+        self.send(Request::ConfigurationResult { id, result })
     }
 
     pub fn workspace(&self) -> Option<&Path> {
         self.directory.as_deref()
     }
 
-    pub fn set_workspace(&mut self, directory: Option<PathBuf>, trusted: bool) -> Result<()> {
+    pub fn set_workspace(
+        &mut self,
+        directory: Option<PathBuf>,
+        trusted: bool,
+        settings: &Settings,
+    ) -> Result<()> {
         if self.trusted != trusted {
             self.reset();
             self.trusted = trusted;
@@ -1183,9 +1274,14 @@ impl Host {
         if self.directory == directory {
             return Ok(());
         }
+        self.save_reply = None;
         self.directory = directory.clone();
         if self.process.is_some() {
-            self.send(Request::Workspace { directory })?;
+            let values = directory
+                .as_ref()
+                .map(|p| settings.initial_layer(p))
+                .unwrap_or_default();
+            self.refresh_configuration(values)?;
         }
         Ok(())
     }
@@ -1239,6 +1335,10 @@ impl Host {
         Ok(())
     }
 
+    pub fn process_id(&self) -> Option<u64> {
+        self.process.as_ref().map(|process| process.id)
+    }
+
     pub fn is_current(&self, process: u64) -> bool {
         self.process
             .as_ref()
@@ -1274,7 +1374,33 @@ impl Host {
         pending
     }
 
+    pub fn will_save(
+        &mut self,
+        editor: Snapshot,
+        dirty: bool,
+    ) -> Result<async_channel::Receiver<SaveEdits>> {
+        self.save_id += 1;
+        let (reply, receiver) = async_channel::bounded(1);
+        self.send(Request::WillSave {
+            id: self.save_id,
+            editor,
+            dirty,
+        })?;
+        self.save_reply = Some(reply);
+        Ok(receiver)
+    }
+
+    pub fn receive_save_edits(&mut self, id: u64, edits: SaveEdits) {
+        if self.save_id == id
+            && let Some(reply) = self.save_reply.take()
+        {
+            let _ = reply.try_send(edits);
+        }
+    }
+
     pub fn reset(&mut self) {
+        self.has_save_listeners = false;
+        self.save_reply = None;
         self.context.clear();
         self.pending = None;
         self.process = None;
@@ -1743,7 +1869,7 @@ mod tests {
         let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
             let _ = send.send(e);
         });
-        host.set_workspace(Some(root.clone()), true)?;
+        host.set_workspace(Some(root.clone()), true, &settings)?;
         for _ in 0..2 {
             host.activate(&settings, &packages, "fixture.startup")?;
         }
@@ -1752,6 +1878,89 @@ mod tests {
             matches!(event, Reply::Log { extension, message } if extension == "fixture.startup" && message.trim() == "activated")
         );
         assert_eq!(fs::read_to_string(root.join("activations"))?, "1");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn save_listeners_await_delayed_edits_in_registration_order() -> anyhow::Result<()> {
+        use serde_json::json;
+        use std::{fs, time::Instant};
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let package = root.join("fixture");
+        fs::create_dir(&package)?;
+        fs::write(
+            package.join("package.json"),
+            json!({
+                "name":"save","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+                "activationEvents":["onStartupFinished"]
+            })
+            .to_string(),
+        )?;
+        fs::write(
+            package.join("main.cjs"),
+            r#"
+            const v = require('vscode');
+            const insert = (line, text) => v.TextEdit.insert(new v.Position(line, 0), text);
+            exports.activate = () => {
+                v.workspace.onWillSaveTextDocument(event => {
+                    event.waitUntil(new Promise(resolve => setTimeout(() => {
+                        let lateRejected = false;
+                        try { event.waitUntil(Promise.resolve()); }
+                        catch { lateRejected = true; }
+                        resolve(lateRejected && event.reason === v.TextDocumentSaveReason.Manual
+                            ? [insert(0, 'header\r\n')] : []);
+                    }, 30)));
+                });
+                v.workspace.onWillSaveTextDocument(event => {
+                    if (event.document.lineAt(0).text === 'header' && event.document.isDirty)
+                        event.waitUntil(Promise.resolve([insert(1, 'body: ')]));
+                });
+                v.workspace.onWillSaveTextDocument(() => { throw Error('disposed listener'); }).dispose();
+                console.log('ready');
+            };"#,
+        )?;
+        let settings = Settings {
+            enabled: vec!["fixture.save".into()],
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        let (send, events) = mpsc::channel();
+        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |event| {
+            let _ = send.send(event);
+        });
+        host.set_workspace(Some(root.clone()), true, &settings)?;
+        host.activate(&settings, &packages, "fixture.save")?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let receive = || events.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        loop {
+            match receive()?.reply? {
+                Reply::SaveListeners { active } => host.has_save_listeners = active,
+                Reply::Log { message, .. } if message.trim() == "ready" => break,
+                _ => {}
+            }
+        }
+        assert!(host.has_save_listeners);
+        let mut text = Rope::from("β");
+        let snapshot = Snapshot::new(&root.join("file.txt"), 7, &text, 0..0, false);
+        let result = host.will_save(snapshot, true)?;
+        loop {
+            if let Reply::SaveEdits { id, batches } = receive()?.reply? {
+                host.receive_save_edits(id, batches);
+                break;
+            }
+        }
+        let groups = result.recv_blocking()?;
+        assert_eq!(groups.len(), 2);
+        for group in groups {
+            let edit =
+                EditBatch::prepare(&text, group.into_iter().map(Into::into).collect()).unwrap();
+            text.remove(edit.range.clone());
+            text.insert(edit.range.start, &edit.text);
+        }
+        assert_eq!(text.to_string(), "header\r\nbody: β");
         Ok(())
     }
 
@@ -1797,21 +2006,31 @@ mod tests {
             )?;
         }
         let settings = Settings {
-            enabled: ["limited", "full", "blocked", "dependent"].map(|id| format!("fixture.{id}")).into(),
-            configuration: json!({"tool.path": "user", "tool.options": {"runtime": "user"}}).as_object().unwrap().clone(),
-            workspaces: [(root.clone(), json!({
-                "tool.path": "workspace", "tool.options": {"runtime": "workspace", "keep": true},
-                "[go][rust]": {"tool.path": "language"}, "[go]": {"tool.path": "single"}
-            }).as_object().unwrap().clone())].into(),
+            enabled: ["limited", "full", "blocked", "dependent"]
+                .map(|id| format!("fixture.{id}"))
+                .into(),
+            configuration: json!({"tool.path": "user", "tool.options": {"runtime": "user"}})
+                .as_object()
+                .unwrap()
+                .clone(),
             ..Default::default()
         };
+        fs::create_dir(root.join(".vscode"))?;
+        fs::write(
+            crate::project_settings::path(&root),
+            json!({
+                "tool.path": "workspace", "tool.options": {"runtime": "workspace", "keep": true},
+                "[go][rust]": {"tool.path": "language"}, "[go]": {"tool.path": "single"}
+            })
+            .to_string(),
+        )?;
         let packages = discover(&root, &settings);
         let (send, events) = mpsc::channel();
         let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
             let _ = send.send(e);
         });
         for trusted in [false, true, false] {
-            host.set_workspace(Some(root.clone()), trusted)?;
+            host.set_workspace(Some(root.clone()), trusted, &settings)?;
             host.activate(&settings, &packages, "fixture.limited")?;
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
@@ -1941,7 +2160,7 @@ mod tests {
                 let _ = send.send(e);
             },
         );
-        host.set_workspace(Some(root.path().to_owned()), true)
+        host.set_workspace(Some(root.path().to_owned()), true, &settings)
             .unwrap();
         let text = Rope::from("abc");
         let editor = Snapshot::new(&root.path().join("test.txt"), 1, &text, 0..0, false);
@@ -1994,7 +2213,8 @@ mod tests {
             enabled: vec![extension.id.clone()],
             ..Default::default()
         };
-        host.set_workspace(Some(root.clone()), true).unwrap();
+        host.set_workspace(Some(root.clone()), true, &settings)
+            .unwrap();
         let path = root.join("fixture.txt");
         let text = Rope::from("header\r\nzebra\r\nbanana\r\napple\r\nfooter");
         let selection = 8..28;

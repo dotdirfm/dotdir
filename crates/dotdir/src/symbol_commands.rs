@@ -9,6 +9,14 @@ use std::{
     io::{Read, Seek, Write},
 };
 
+// A moved entry may no longer exist. Resolve aliases in its parent path.
+fn local_entry_path(path: &Path) -> PathBuf {
+    path.parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .zip(path.file_name())
+        .map_or_else(|| path.to_owned(), |(parent, name)| parent.join(name))
+}
+
 impl WorkspaceTextEdit {
     pub(crate) fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
         let mut hash = Sha256::new();
@@ -385,12 +393,7 @@ impl DotDir {
         let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
         let guard = LOCAL_SAVE_LOCK.lock().unwrap();
         let applied = edit.apply(|path, destination| {
-            let canonical = path
-                .parent()
-                .and_then(|parent| parent.canonicalize().ok())
-                .zip(path.file_name())
-                .map(|(parent, name)| parent.join(name))
-                .unwrap_or_else(|| path.to_owned());
+            let canonical = local_entry_path(path);
             let mut inspect = |view: &Self| -> Result<()> {
                 for tab in view.panes.iter().flat_map(|p| &p.tabs) {
                     let Some((location, saving, _)) = view.file_changes(&tab.content, cx) else {
@@ -439,6 +442,130 @@ impl DotDir {
                     view.retarget_workspace_documents(&mut moved, cx)
                 });
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_local_move(
+        &self,
+        source: &Path,
+        destination: &Path,
+        ready: mpsc::Sender<lsp::MovePreparation>,
+        cx: &Context<Self>,
+    ) {
+        let old = local_entry_path(source);
+        let new = local_entry_path(destination);
+        self.rename_listeners(&old, &new, cx)
+            .prepare(&old, &new, ready);
+    }
+
+    fn rename_listeners(
+        &self,
+        source: &Path,
+        destination: &Path,
+        cx: &Context<Self>,
+    ) -> lsp::RenameListeners {
+        let mut listeners = lsp::RenameListeners::default();
+        let mut collect = |view: &Self| {
+            view.language_servers
+                .collect_rename_listeners(source, destination, &mut listeners);
+            for doc in view.documents.values() {
+                if let Some(buffer) = &doc.lsp {
+                    buffer.change(doc.input.read(cx).text().clone());
+                }
+            }
+        };
+        collect(self);
+        for other in self
+            .workspace
+            .other_windows(self.window_id)
+            .into_iter()
+            .filter_map(|w| w.upgrade())
+        {
+            collect(other.read(cx));
+        }
+        listeners
+    }
+
+    pub(super) fn local_file_moved(
+        &mut self,
+        source: &Path,
+        destination: &Path,
+        edits: Vec<lsp::PreparedRename>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = local_entry_path(source);
+        let new = local_entry_path(destination);
+        let others: Vec<_> = self
+            .workspace
+            .other_windows(self.window_id)
+            .into_iter()
+            .filter_map(|w| w.upgrade())
+            .collect();
+        let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
+        let mut inspect = |view: &Self| {
+            for (&id, doc) in &view.documents {
+                if let Some(path) = doc.path.local()
+                    && let Some(relative) = path
+                        .strip_prefix(source)
+                        .ok()
+                        .or_else(|| path.strip_prefix(&old).ok())
+                {
+                    let target = if relative.as_os_str().is_empty() {
+                        new.clone()
+                    } else {
+                        new.join(relative)
+                    };
+                    moved.entry(view.window_id).or_default().insert(id, target);
+                }
+            }
+        };
+        inspect(self);
+        for other in &others {
+            inspect(other.read(cx));
+        }
+        self.retarget_workspace_documents(&mut moved, cx);
+        for other in others {
+            other.update(cx, |view, cx| {
+                view.retarget_workspace_documents(&mut moved, cx)
+            });
+        }
+        if let Err(error) = self.apply_prepared_imports(edits, &old, &new, window, cx) {
+            self.report_error("Could Not Update Imports", &error, cx);
+        }
+        self.rename_listeners(&old, &new, cx).notify(&old, &new);
+    }
+
+    fn apply_prepared_imports(
+        &mut self,
+        edits: Vec<lsp::PreparedRename>,
+        old: &Path,
+        new: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut files = std::collections::BTreeMap::<String, WorkspaceTextEdit>::new();
+        for batch in edits {
+            for file in batch.into_files(old, new)? {
+                let key = file.uri.as_str().to_owned();
+                let Some(merged) = files.get_mut(&key) else {
+                    files.insert(key, file);
+                    continue;
+                };
+                ensure!(
+                    merged.digest == file.digest,
+                    "Import updates disagree about the original contents"
+                );
+                for edit in file.edits {
+                    if !merged.edits.contains(&edit) {
+                        merged.edits.push(edit);
+                    }
+                }
+            }
+        }
+        if !files.is_empty() {
+            self.apply_workspace_text(files.into_values().collect(), window, cx)?;
         }
         Ok(())
     }
@@ -637,7 +764,7 @@ mod tests {
         let mut host = vscode::Host::new(root.join("cache"), logs, move |e| {
             let _ = send.send(e);
         });
-        host.set_workspace(Some(root.to_owned()), true)?;
+        host.set_workspace(Some(root.to_owned()), true, &settings)?;
         host.start(&settings, &extensions)?;
         let endpoint = host.filesystem().unwrap();
         let scheme = extensions[0].filesystem_schemes().next().unwrap();

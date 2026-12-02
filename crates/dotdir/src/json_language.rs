@@ -1,0 +1,201 @@
+//! Schema associations are declarative contributions, including from packages with no entry point.
+use crate::{configuration::Catalog, lsp::Launch, vscode};
+use anyhow::Context as _;
+use globset::{GlobBuilder, GlobMatcher};
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeSet, path::Path};
+
+pub const ID: &str = "dotdir.json-language";
+
+#[derive(Default)]
+pub(crate) struct Associations {
+    schemas: Vec<Value>,
+    patterns: Vec<Vec<(GlobMatcher, bool)>>,
+    extension_roots: BTreeSet<String>,
+    languages: BTreeSet<String>,
+}
+
+impl Associations {
+    pub fn register(&mut self, root: &Path, contributes: &Value) {
+        for language in contributes["languages"].as_array().into_iter().flatten() {
+            if let Some(id) = language["id"].as_str() {
+                self.languages.insert(id.to_owned());
+            }
+        }
+        for item in contributes["jsonValidation"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(url) = item["url"].as_str() else {
+                continue;
+            };
+            let uri = match url::Url::parse(url) {
+                Ok(uri) if matches!(uri.scheme(), "https" | "http") => uri,
+                Err(url::ParseError::RelativeUrlWithoutBase) => {
+                    let Ok(base) = url::Url::from_directory_path(root) else {
+                        continue;
+                    };
+                    let Ok(uri) = base.join(url) else { continue };
+                    if !uri.as_str().starts_with(base.as_str()) {
+                        continue;
+                    }
+                    self.extension_roots.insert(base.to_string());
+                    uri
+                }
+                _ => continue,
+            };
+            let patterns: Vec<&str> = item["fileMatch"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(&item["fileMatch"]))
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|p| !p.is_empty())
+                .collect();
+            let matches: Vec<_> = patterns
+                .iter()
+                .filter_map(|pattern| {
+                    let excluded = pattern.starts_with('!');
+                    let glob = pattern.trim_start_matches('!').trim_start_matches('/');
+                    let matcher = GlobBuilder::new(&format!("**/{glob}"))
+                        .literal_separator(true)
+                        .build()
+                        .ok()?
+                        .compile_matcher();
+                    Some((matcher, !excluded))
+                })
+                .collect();
+            if !matches.is_empty() {
+                self.patterns.push(matches);
+                self.schemas
+                    .push(json!({"uri":uri.as_str(),"fileMatch":patterns}));
+            }
+        }
+    }
+
+    pub fn associated(&self, path: &Path) -> bool {
+        self.patterns.iter().any(|patterns| {
+            patterns
+                .iter()
+                .rev()
+                .find(|(matcher, _)| matcher.is_match(path))
+                .is_some_and(|(_, include)| *include)
+        })
+    }
+
+    pub fn language(&self, path: &Path) -> Option<&'static str> {
+        if path.ends_with(".vscode/settings.json")
+            || path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("jsonc"))
+        {
+            return Some("jsonc");
+        }
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+            || self.associated(path)
+        {
+            return Some("json");
+        }
+        None
+    }
+}
+
+fn settings_schema(catalog: &Catalog, workspace: bool, definition: &str) -> Value {
+    let mut properties: Map<String, Value> = catalog
+        .properties
+        .iter()
+        .filter(|(k, p)| {
+            !k.starts_with('[')
+                && !(workspace
+                    && matches!(p.schema["scope"].as_str(), Some("machine" | "application")))
+        })
+        .map(|(k, p)| (k.clone(), p.schema.clone()))
+        .collect();
+    // F9 resolves language overrides using the same workspace-eligible setting IDs.
+    let language_schema =
+        json!({"type":"object","properties":properties,"additionalProperties":false});
+    let reference = json!({"$ref":format!("#/definitions/{definition}")});
+    for id in catalog.json.languages.iter().map(String::as_str).chain([
+        "json",
+        "jsonc",
+        "rust",
+        "go",
+        "typescript",
+        "javascript",
+        "python",
+        "c",
+        "csharp",
+        "typescriptreact",
+        "javascriptreact",
+        "yaml",
+        "toml",
+        "markdown",
+        "css",
+        "perl",
+        "shellscript",
+        "plaintext",
+    ]) {
+        properties.insert(format!("[{id}]"), reference.clone());
+    }
+    properties.insert(
+        "$schema".into(),
+        json!({"type":"string","format":"uri-reference"}),
+    );
+    json!({"type":"object", "properties":properties, "additionalProperties":false,
+        "patternProperties":{r"^(\[[^\[\]]+\])+$":reference}, "definitions":{(definition):language_schema}})
+}
+
+fn profile_schema(catalog: &Catalog) -> Value {
+    // Draft 7 also describes fixed-length tuples in a form the JSON language service understands.
+    let generator = schemars::generate::SchemaSettings::draft07().into_generator();
+    let mut schema =
+        serde_json::to_value(generator.into_root_schema_for::<crate::model::Settings>())
+            .expect("Settings schema is JSON");
+    for (key, workspace) in [("configuration", false), ("workspaces", true)] {
+        let definition = format!("{key}Language");
+        let mut layer = settings_schema(catalog, workspace, &definition);
+        let definitions = layer
+            .as_object_mut()
+            .unwrap()
+            .remove("definitions")
+            .unwrap();
+        schema["definitions"][&definition] = definitions[&definition].clone();
+        schema["definitions"]["VSCodeSettings"]["properties"][key] = if workspace {
+            json!({"type":"object","additionalProperties":layer})
+        } else {
+            layer
+        };
+    }
+    schema
+}
+
+pub fn launch(
+    catalog: &Catalog,
+    settings: &vscode::Settings,
+    trusted: bool,
+    profile: bool,
+) -> Launch {
+    let node = settings.node.clone();
+    let schemas = if profile {
+        vec![
+            json!({"uri":"dotdir://schemas/settings","fileMatch":["*"],"schema":profile_schema(catalog)}),
+        ]
+    } else {
+        let mut schemas = catalog.json.schemas.clone();
+        schemas.push(json!({"uri":"vscode://schemas/settings/folder","fileMatch":[".vscode/settings.json"],"schema":settings_schema(catalog, true, "language")}));
+        schemas
+    };
+    Launch {
+        name: "JSON Language Service".into(),
+        script: include_str!("../../../extensions/json-language/server.bundle.mjs"),
+        command: Box::new(move || {
+            let node = vscode::node_path(node.as_deref())
+                .context("JSON language support requires Node.js 22.15 or newer")?;
+            Ok(vscode::node_command(&node))
+        }),
+        options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
+    }
+}

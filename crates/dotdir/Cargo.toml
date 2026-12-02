@@ -52,6 +52,7 @@ globset = "0.4"
 ignore = "0.4"
 regex = "1"
 async-channel = "2"
+futures-lite = "2"
 lsp-types = "0.97"
 url = "2"
 percent-encoding = "2"
@@ -60,7 +61,7 @@ same-file = "1"
 ring = "0.17"
 roxmltree = "0.21"
 zip.workspace = true
-jsonc-parser = { version = "0.34", features = ["serde"] }
+jsonc-parser = { version = "0.34", features = ["serde", "cst"] }
 plist = "1.10"
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 sha2 = "0.10"

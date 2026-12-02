@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, renameSync, rmSync, watch, writeFileSync } from 
 import * as fs from 'node:fs/promises';
 import { matchesGlob } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 
 class MarkdownString {
   constructor(value = '') { this.value = value; }
@@ -185,6 +184,9 @@ class LanguageSession {
   change = new EventEmitter();
   close = new EventEmitter();
   save = new EventEmitter();
+  willRename = new EventEmitter();
+  renamed = new EventEmitter();
+  beforeWorkspaceWrite = new EventEmitter();
   active = new EventEmitter();
   tabsChanged = new EventEmitter();
   visibleEditorsChanged = new EventEmitter();
@@ -258,18 +260,17 @@ class LanguageSession {
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
       setStatusBarMessage: message => { console.error(message); return emptyEvent(); },
 
-      withProgress: (_options, task) => task({ report() {} }, new CancellationTokenSource().token)
+      withProgress: (_options, task) => this.trackRenameTask(task({ report() {} }, new CancellationTokenSource().token))
     });
     Object.defineProperties(api.window, {
       activeTextEditor: { get: () => session.editor },
       visibleTextEditors: { get: () => session.visibleEditors() }
     });
     Object.assign(api.workspace, {
-      applyEdit: async edit => {
-        try {
-          await this.applyWorkspaceEdit(edit, this.commandRequest?.baseline ?? workspaceBaseline(this.documents));
-          return true;
-        } catch (error) { console.error(error); return false; }
+      applyEdit: edit => {
+        const owner = messageContext.getStore()?.rename ?? this.commandRequest;
+        return this.trackRenameTask(this.applyWorkspaceEdit(edit, owner?.baseline)
+          .then(() => true, error => { console.error(error); return false; }));
       },
       notebookDocuments: [],
       onDidOpenNotebookDocument: emptyEvent,
@@ -284,17 +285,16 @@ class LanguageSession {
       onDidChangeWorkspaceFolders: emptyEvent,
       onDidCreateFiles: emptyEvent,
       onDidDeleteFiles: emptyEvent,
-      onDidRenameFiles: emptyEvent,
+      onDidRenameFiles: this.renameEvent(this.renamed),
+      onWillRenameFiles: this.renameEvent(this.willRename),
       onWillCreateFiles: emptyEvent,
       onWillDeleteFiles: emptyEvent,
-      onWillRenameFiles: emptyEvent,
-      onWillSaveTextDocument: emptyEvent,
       getConfiguration: (section, scope) => getConfiguration(
         section, session.configuration, session.configurationOverrides,
         { ...Object.fromEntries((session.workspaceConfiguration?.keys() ?? []).map(k => [k, session.workspaceConfiguration.get(k)])), ...session.request?.workspaceOverrides },
         scope?.languageId ?? session.documents.get((scope?.uri ?? scope)?.toString())?.languageId,
-        (key, value, target) => session.updateConfiguration(key, value, target),
-        session.request?.isTrusted ? [] : session.request?.restrictedConfigurations
+        (key, value, target, language) => session.updateConfiguration(key, value, target, language),
+        session.request?.excludedWorkspaceKeys ?? (session.request?.isTrusted ? [] : session.request?.restrictedConfigurations)
       ),
       getWorkspaceFolder: uri => session.folders.find(folder => {
         if (uri.scheme !== folder.uri.scheme) return false;
@@ -546,24 +546,28 @@ class LanguageSession {
     }
   }
 
-  async updateConfiguration(key, value, target) {
-    if ((target === 1 || target === true) && value === undefined && !Object.hasOwn(this.configurationOverrides, key)) return;
-    if (target !== 2 && target !== false) {
-      throw new Error('DotDir supports workspace-scoped configuration updates');
-    }
-    const previous = this.workspaceConfiguration.get(key);
-    if (isDeepStrictEqual(previous, value)) return;
-    const inherited = Object.hasOwn(this.configurationOverrides, key)
-      ? this.configurationOverrides[key]
-      : this.configuration[key];
-    await this.workspaceConfiguration.update(key, value);
-    if (isDeepStrictEqual(previous === undefined ? inherited : previous, value === undefined ? inherited : value)) return;
-    this.configurationChanged.fire({
-      affectsConfiguration: section => section === key || key.startsWith(section + '.') || section.startsWith(key + '.')
-    });
+  setWorkspaceConfiguration(values) {
+    const previous = this.request.workspaceOverrides;
+    this.request.workspaceOverrides = values;
+    if (isDeepStrictEqual(previous ?? {}, values)) return;
+    if (!changedWorkspaceSettings(previous, values, this.configurationChanged, this.configuration,
+        this.configurationOverrides, this.request.excludedWorkspaceKeys)) return;
+    // Refresh cached editor decorations even for providers without a change event.
+    this.inlayGeneration++;
+    this.semanticGeneration++;
+    this.publishEditorProviders();
   }
 
-
+  async updateConfiguration(key, value, target, language) {
+    if ((target === 1 || target === true) && value === undefined && !Object.hasOwn(this.configurationOverrides, key)) return;
+    const params = workspaceUpdate(key, value, target, language);
+    const id = 'configuration:' + (++this.nextEdit);
+    const ack = new Promise(resolve => this.editReplies.set(id, resolve));
+    this.send({ id, method: 'dotdir/updateConfiguration', params });
+    const result = await ack;
+    if (result.error) throw new Error(result.error);
+    this.setWorkspaceConfiguration(result.values);
+  }
 
   async goToLocations(_uri, _position, locations, multiple, noResultsMessage) {
     const command = this.commandRequest;
@@ -631,7 +635,7 @@ class LanguageSession {
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
         implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
-        formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
+        willSave: willSave.listeners.size > 0, formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
   }
 
@@ -851,13 +855,19 @@ class LanguageSession {
     const create = new EventEmitter(), change = new EventEmitter(), remove = new EventEmitter();
     const roots = typeof pattern === 'string' ? this.folders.map(folder => folder.uri.fsPath) : [pattern.baseUri?.fsPath ?? pattern.base];
     const entries = new Map();
+    const matches = (root, path) => pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, path);
+    // macOS may report an in-place write as "rename". Text edits target known
+    // existing files, including closed importers the watcher has never observed.
+    const writes = this.beforeWorkspaceWrite.event(path => {
+      if (roots.some(root => root && matches(root, path))) entries.set(path, true);
+    });
     const watchers = roots.flatMap(root => {
       if (!root) return [];
       try {
         const watcher = watch(root, { recursive: true, persistent: false }, (event, name) => {
           if (!name) return;
           const path = resolve(root, name);
-          if (!pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, path)) return;
+          if (!matches(root, path)) return;
           const uri = Uri.file(path);
           if (event === 'change' || entries.get(path) && existsSync(path)) {
             entries.set(path, true);
@@ -879,6 +889,7 @@ class LanguageSession {
       ignoreCreateEvents: !!ignoreCreate, ignoreChangeEvents: !!ignoreChange, ignoreDeleteEvents: !!ignoreDelete,
       onDidCreate: create.event, onDidChange: change.event, onDidDelete: remove.event,
       dispose: () => {
+        writes.dispose();
         for (const watcher of watchers) { watcher.close(); this.readers.delete(watcher); }
         create.dispose(); change.dispose(); remove.dispose();
       }
@@ -969,20 +980,99 @@ class LanguageSession {
 
   async applyWorkspaceEdit(edit, baseline) {
     const command = this.commandRequest;
-    if (!command?.document) throw new Error('Workspace edits require an active extension command or code action');
+    const rename = messageContext.getStore()?.rename;
+    if (!rename && !command?.document) throw new Error('Workspace edits require an active extension command, code action or file rename');
     const files = await workspaceFiles(edit, this.documents, baseline);
     if (!files.length) return;
+    for (const file of files) {
+      if (file.edits && !this.documents.has(file.uri)) this.beforeWorkspaceWrite.fire(Uri.parse(file.uri).fsPath);
+    }
     const id = 'workspace-edit:' + (++this.nextEdit);
     const ack = new Promise(resolve => this.editReplies.set(id, resolve));
     this.send({ id, method: 'dotdir/workspaceEdit', params: {
-      command: command.id, uri: command.document.uri.toString(), version: command.document.version, files
+      ...(rename ? {rename: rename.id} : {command: command.id, uri: command.document.uri.toString(), version: command.document.version}), files
     } });
     const result = await ack;
     if (!Array.isArray(result)) throw new Error(result?.error ?? 'Workspace edit was rejected');
     for (const {uri, version, text} of result) {
       await this.handle('textDocument/didChange', {textDocument: {uri, version}, contentChanges: [{text}]});
     }
-    command.baseline = workspaceBaseline(this.documents);
+    (rename ?? command).baseline = workspaceBaseline(this.documents);
+  }
+
+  trackRenameTask(task) {
+    messageContext.getStore()?.rename?.tasks.push(Promise.resolve(task));
+    return task;
+  }
+
+  renameEvent(emitter) {
+    return (listener, receiver, subscriptions) => {
+      const registration = emitter.event(listener, receiver);
+      const publish = () => this.send({method: 'dotdir/renameListener', params: {
+        active: !!(this.renamed.listeners.size || this.willRename.listeners.size)
+      }});
+      if (emitter.listeners.size === 1) publish();
+      const disposable = new Disposable(() => {
+        registration.dispose();
+        if (!emitter.listeners.size) publish();
+      });
+      subscriptions?.push(disposable);
+      return disposable;
+    };
+  }
+
+  async prepareRename(files, token) {
+    if (this.renamed.listeners.size) {
+      // Post-rename providers may need to resolve the old imports before the move.
+      const dirty = [...this.documents.values()].filter(doc => doc.isDirty);
+      const documents = dirty.length ? dirty : [...this.documents.values()].slice(0, 1);
+      await Promise.all(documents.map(doc => this.symbols(doc.uri, '', token)));
+    }
+    if (token.isCancellationRequested || !this.willRename.listeners.size) return [];
+    const baseline = workspaceBaseline(this.documents);
+    const paths = files.map(({oldUri, newUri}) => ({oldUri: Uri.parse(oldUri), newUri: Uri.parse(newUri)}));
+    const pending = [];
+    for (const listener of this.willRename.listeners) {
+      let dispatching = true;
+      const waitUntil = value => {
+        if (!dispatching) throw new Error('waitUntil must be called during onWillRenameFiles dispatch');
+        pending.push(Promise.resolve(value).then(edit => {
+          if (!(edit instanceof WorkspaceEdit)) return [];
+          if (edit.operations.some(op => !op.text)) throw new Error('Import updates require text edits');
+          return workspaceFiles(edit, this.documents, baseline);
+        }));
+      };
+      try {
+        Promise.resolve(listener({files: paths, token, waitUntil})).catch(console.error);
+      } catch (error) { console.error(error); }
+      finally { dispatching = false; }
+    }
+    let cancel;
+    const cancelled = new Promise(resolve => { cancel = token.onCancellationRequested(() => resolve([])); });
+    try {
+      const results = await Promise.race([Promise.allSettled(pending), cancelled]);
+      return results.flatMap(result => {
+        if (result.status === 'fulfilled') return result.value;
+        console.error(result.reason);
+        return [];
+      });
+    } finally { cancel.dispose(); }
+  }
+
+  async didRenameFiles(id, files) {
+    if (!this.renamed.listeners.size) return;
+    const event = { files: files.map(({oldUri, newUri}) => ({oldUri: Uri.parse(oldUri), newUri: Uri.parse(newUri)})) };
+    const rename = {id, baseline: workspaceBaseline(this.documents), tasks: []};
+    await messageContext.run({command: id, rename}, async () => {
+      for (const listener of this.renamed.listeners) {
+        this.trackRenameTask(Promise.resolve().then(() => listener(event)));
+      }
+      // A listener can start progress work which in turn starts an unawaited applyEdit.
+      while (rename.tasks.length) {
+        const results = await Promise.allSettled(rename.tasks.splice(0));
+        for (const result of results) if (result.status === 'rejected') console.error(result.reason);
+      }
+    });
   }
 
   send(message) {
@@ -1109,6 +1199,17 @@ class LanguageSession {
         implementationProvider: true, typeDefinitionProvider: true
       } };
     }
+    if (method === 'dotdir/configurationChanged') {
+      this.setWorkspaceConfiguration(params);
+      return;
+    }
+    if (method === 'dotdir/willSave') {
+      const document = this.documents.get(params.textDocument.uri);
+      if (document?.version !== params.textDocument.version) return [];
+      return collectSaveEdits(document);
+    }
+    if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
+    if (method === 'dotdir/didRenameFiles') return this.didRenameFiles(messageContext.getStore().command, params.files);
     if (method === 'dotdir/activate') return this.activate(activateExtension);
     if (method === 'dotdir/closeVirtualDocument') {
       this.virtualViews.delete(params.view);

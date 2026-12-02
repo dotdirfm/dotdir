@@ -1,0 +1,180 @@
+use super::*;
+use gpui_kit::component::input::Rope;
+
+#[derive(Clone, Copy)]
+enum Participant {
+    Commands,
+    Language,
+    Formatter,
+    Write,
+}
+
+fn prepare_batches(
+    source: &Rope,
+    groups: vscode::SaveEdits,
+) -> anyhow::Result<Vec<vscode::EditBatch>> {
+    let mut source = source.clone();
+    let mut batches = Vec::new();
+    for group in groups.into_iter().filter(|group| !group.is_empty()) {
+        let batch =
+            vscode::EditBatch::prepare(&source, group.into_iter().map(Into::into).collect())
+                .context("Invalid edits from onWillSaveTextDocument")?;
+        source.remove(batch.range.clone());
+        source.insert(batch.range.start, &batch.text);
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
+impl DotDir {
+    pub(super) fn save_to(
+        &mut self,
+        id: u64,
+        path: Location,
+        expected: Option<ContentHash>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        if doc.readonly
+            || self.saving_file.is_some()
+            || self.documents.values().any(|doc| doc.saving)
+            || (!doc.path.editable() && (doc.remote_edit.is_none() || !doc.dirty()))
+        {
+            return;
+        }
+        self.documents.get_mut(&id).unwrap().saving = true;
+        self.run_save_participant(id, path, expected, Participant::Commands, window, cx);
+    }
+
+    fn run_save_participant(
+        &mut self,
+        id: u64,
+        path: Location,
+        expected: Option<ContentHash>,
+        mut participant: Participant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = &self.documents[&id];
+        let input = doc.input.clone();
+        let text = input.read(cx).text().clone();
+        let buffer = doc.lsp.clone();
+        let command_root = self.vscode_host.workspace().map(Path::to_owned);
+        let trusted = doc.restricted_folder.is_none();
+        let (request, next, timeout) = loop {
+            match participant {
+                Participant::Commands => {
+                    participant = Participant::Language;
+                    if let Some(local) = doc.path.local()
+                        && self.vscode_host.has_save_listeners
+                        && command_root
+                            .as_deref()
+                            .is_some_and(|root| local.starts_with(root))
+                        && self.vscode_host.trusted == (trusted && self.settings.trusts(local))
+                    {
+                        let editor = input.read(cx);
+                        let snapshot = vscode::Snapshot::new(
+                            local,
+                            doc.version,
+                            &text,
+                            editor.selected_range(),
+                            editor.is_selection_reversed(),
+                        );
+                        let receiver = self.vscode_host.will_save(snapshot, doc.dirty());
+                        let source = text.clone();
+                        let request = cx.spawn(async move |_, _| {
+                            prepare_batches(
+                                &source,
+                                receiver?
+                                    .recv()
+                                    .await
+                                    .context("Command host workspace changed")?,
+                            )
+                        });
+                        break (request, participant, Duration::from_secs(2));
+                    }
+                }
+                Participant::Language => {
+                    participant = Participant::Formatter;
+                    if let Some(buffer) = &buffer
+                        && buffer.providers.borrow().will_save
+                    {
+                        buffer.change(text.clone());
+                        let request = buffer.query(&text, "dotdir/willSave",
+                            json!({"textDocument":{"uri":buffer.uri(),"version":buffer.revision()}}), cx);
+                        let source = text.clone();
+                        let request = cx.spawn(async move |_, _| {
+                            prepare_batches(&source, serde_json::from_value(request.await?)?)
+                        });
+                        break (request, participant, Duration::from_secs(2));
+                    }
+                }
+                Participant::Formatter => {
+                    participant = Participant::Write;
+                    if let Some(buffer) = &buffer
+                        && buffer.providers.borrow().formatting
+                        && self.config_catalog.runtime_value(
+                            "editor.formatOnSave",
+                            &self.settings.vscode,
+                            Some(buffer.workspace_root()),
+                            Some(&buffer.language),
+                            trusted,
+                        ) == Some(json!(true))
+                    {
+                        let format = buffer.formatting(&text, None, cx);
+                        let request =
+                            cx.spawn(async move |_, _| Ok(format.await?.into_iter().collect()));
+                        break (request, participant, Duration::from_secs(5));
+                    }
+                }
+                Participant::Write => {
+                    self.documents.get_mut(&id).unwrap().saving = false;
+                    self.write_document(id, path, expected, window, cx);
+                    return;
+                }
+            }
+        };
+        let revision = input.read(cx).document_revision();
+        let process = self.vscode_host.process_id();
+        let timer = cx.background_executor().timer(timeout);
+        cx.notify();
+        let restricted = doc.restricted_folder.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = futures_lite::future::or(request, async {
+                timer.await;
+                anyhow::bail!("Save participant timed out")
+            }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(doc) = this.documents.get_mut(&id) else { return };
+                let same_session = match (&buffer, &doc.lsp) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                };
+                let command_host_changed = matches!(next, Participant::Language)
+                    && (this.vscode_host.workspace() != command_root.as_deref()
+                        || this.vscode_host.process_id() != process);
+                if input.read(cx).document_revision() != revision || !same_session
+                    || doc.restricted_folder != restricted || command_host_changed
+                {
+                    doc.saving = false;
+                    this.status = "Document or workspace changed during save. Save again to write your edits.".into();
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(batches) => {
+                        for batch in batches {
+                            input.update(cx, |editor, cx| batch.apply(editor, window, cx));
+                        }
+                    }
+                    Err(error) => this.extension_logs.source("dotdir", "Save participants").error(&format!("{error:#}")),
+                }
+                this.run_save_participant(id, path, expected, next, window, cx);
+            });
+        }).detach();
+    }
+}

@@ -37,7 +37,7 @@ const SEGMENT_ENCODING: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~')
     .remove(b':');
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ProviderPath {
     scheme: String,

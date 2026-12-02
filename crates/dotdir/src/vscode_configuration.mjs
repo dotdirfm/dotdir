@@ -1,3 +1,40 @@
+import { isDeepStrictEqual } from 'node:util';
+
+function changedWorkspaceSettings(previous = {}, next = {}, emitter, defaults, overrides, restricted) {
+  const changes = [];
+  function compare(old, current, languages) {
+    for (const key of new Set([...Object.keys(old), ...Object.keys(current)])) {
+      if (isDeepStrictEqual(old[key], current[key])) continue;
+      if (!languages && key.startsWith('[') && key.endsWith(']')) {
+        compare(old[key] ?? {}, current[key] ?? {}, key.slice(1, -1).split(']['));
+      } else {
+        const effective = (layer, lang) =>
+          getConfiguration(key, defaults, overrides, layer, lang, undefined, restricted).get('');
+        if ((languages ?? [undefined]).some(lang => !isDeepStrictEqual(effective(previous, lang), effective(next, lang)))) {
+          changes.push({ key, languages });
+        }
+      }
+    }
+  }
+  compare(previous, next);
+  if (!changes.length) return false;
+  emitter.fire({
+    affectsConfiguration(section, scope) {
+      return changes.some(({ key, languages }) =>
+        (!scope?.languageId || !languages || languages.includes(scope.languageId)) &&
+        (section === key || key.startsWith(section + '.') || section.startsWith(key + '.')));
+    }
+  });
+  return true;
+}
+
+function workspaceUpdate(key, value, target, language) {
+  if (![undefined, null, false, 2, 3].includes(target)) {
+    throw new Error('DotDir supports workspace-scoped configuration updates');
+  }
+  return { key, value, remove: value === undefined, language };
+}
+
 function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}, language, update, restricted = []) {
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   // Keep the user and default layers intact, including their language-specific values.
@@ -98,7 +135,7 @@ function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}
       return { key: name, defaultValue, globalValue, workspaceValue,
         defaultLanguageValue, globalLanguageValue, workspaceLanguageValue };
     } },
-    update: { value: (key, value, target) => update(keyFor(key), value, target) }
+    update: { value: (key, value, target, overrideInLanguage) => update(keyFor(key), value, target, overrideInLanguage ? language : undefined) }
   });
   return result;
 }

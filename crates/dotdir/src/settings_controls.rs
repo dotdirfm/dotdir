@@ -124,21 +124,15 @@ impl DotDir {
         value: Option<Value>,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        let prefs = self.workspace.snapshot().settings.vscode;
+        let prefs = &self.settings.vscode;
         let target = &field.target;
-        let current =
-            self.config_catalog
-                .effective(&target.key, &prefs, target.workspace.as_deref(), None);
-        let layer = match &target.workspace {
-            Some(root) => prefs.workspaces.get(root),
-            None => Some(&prefs.configuration),
-        };
-        let next = patched_value(
-            &field.part,
-            current.as_ref(),
-            layer.and_then(|l| l.get(&target.key)),
-            value,
-        )?;
+        let current = self.config_catalog.effective(
+            &target.key,
+            prefs,
+            target.workspace.as_deref(),
+            target.language.as_deref(),
+        );
+        let next = patched_value(&field.part, current.as_ref(), target.explicit(prefs), value)?;
         if let Some(list) = next.as_ref().and_then(Value::as_array)
             && matches!(field.part, Part::Item { .. })
         {
@@ -208,11 +202,7 @@ impl DotDir {
                 );
             }
             let prefs = &self.settings.vscode;
-            let explicit = match &field.target.workspace {
-                Some(root) => prefs.workspaces.get(root),
-                None => Some(&prefs.configuration),
-            }
-            .and_then(|m| m.get(&field.target.key));
+            let explicit = field.target.explicit(prefs);
             for (idx, (key, sub)) in props.iter().enumerate() {
                 let member = field.child(Part::Member(key.clone()));
                 let mut row = div()

@@ -59,6 +59,7 @@ fn support(key: &str, section: &str) -> Support {
         | "semanticTokenScopes"
         | "themes"
         | "iconThemes"
+        | "jsonValidation"
         | "grammars"
         | "commands"
         | "extensionDependencies" => Supported,
@@ -189,6 +190,14 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 }
             } else {
                 let (mut label, mut detail) = describe(item);
+                if key == "jsonValidation" {
+                    label = items(&item["fileMatch"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    detail = item["url"].as_str().unwrap_or_default().into();
+                }
                 if key == "commands"
                     && let Some(category) = field(item, "category")
                 {

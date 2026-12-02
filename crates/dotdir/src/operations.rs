@@ -2,6 +2,7 @@ use crate::{
     archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
     filesystems::Filesystems,
+    lsp::{MovePreparation, PreparedRename},
     remote_transfer,
     text_file::{ContentHash, ExternalChange},
 };
@@ -59,6 +60,16 @@ impl OperationKind {
     }
 }
 pub enum OperationEvent {
+    PrepareLocalMove {
+        source: PathBuf,
+        destination: PathBuf,
+        ready: mpsc::Sender<MovePreparation>,
+    },
+    LocalMoveCommitted {
+        source: PathBuf,
+        destination: PathBuf,
+        edits: Vec<PreparedRename>,
+    },
     Progress(CopyEvent),
     Conflict {
         source: PathBuf,
@@ -102,11 +113,25 @@ impl Operation {
     }
 
     pub fn rename(id: u64, source: PathBuf, name: String) -> Self {
-        Self::spawn_located(id, OperationKind::Rename, move |cancel, _, _| {
+        Self::spawn_located(id, OperationKind::Rename, move |cancel, emit, _| {
             if cancel.is_cancelled() {
                 return Ok(None);
             }
-            Ok(Some(move_op::rename_item(&source, &name)?.into()))
+            emit(CopyEvent::PreparingMove {
+                source: source.clone(),
+                destination: source.with_file_name(&name),
+            });
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+            let destination = move_op::rename_item(&source, &name)?;
+            if source != destination {
+                emit(CopyEvent::Moved {
+                    source,
+                    destination: destination.clone(),
+                });
+            }
+            Ok(Some(destination.into()))
         })
     }
 
@@ -534,8 +559,57 @@ impl Operation {
         let token = CancelToken::new();
         let cancel = token.clone();
         std::thread::spawn(move || {
+            // Only wait for preparation once per folder pair when no extension subscribes.
+            let unobserved = std::cell::RefCell::new(None::<(PathBuf, PathBuf)>);
+            let staged = std::cell::RefCell::new(Vec::new());
             let emit = |event| {
-                let _ = tx.send(OperationEvent::Progress(event));
+                if let CopyEvent::PreparingMove {
+                    source,
+                    destination,
+                } = event
+                {
+                    staged.borrow_mut().clear();
+                    let parents = source.parent().zip(destination.parent());
+                    if unobserved
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|(a, b)| parents == Some((a.as_path(), b.as_path())))
+                    {
+                        return;
+                    }
+                    let parents = parents.map(|(a, b)| (a.to_owned(), b.to_owned()));
+                    let (ready, wait) = mpsc::channel();
+                    let _ = tx.send(OperationEvent::PrepareLocalMove {
+                        source,
+                        destination,
+                        ready,
+                    });
+                    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                    let mut observed = false;
+                    while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+                        match wait.recv_timeout(Duration::from_millis(50)) {
+                            Ok(MovePreparation::Listening) => observed = true,
+                            Ok(MovePreparation::Edits(edits)) => staged.borrow_mut().push(edits),
+                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                *unobserved.borrow_mut() = if observed { None } else { parents };
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        }
+                    }
+                } else if let CopyEvent::Moved {
+                    source,
+                    destination,
+                } = event
+                {
+                    let _ = tx.send(OperationEvent::LocalMoveCommitted {
+                        source,
+                        destination,
+                        edits: staged.take(),
+                    });
+                } else {
+                    let _ = tx.send(OperationEvent::Progress(event));
+                }
             };
             let conflict = |source: &std::path::Path, destination: &std::path::Path| {
                 let (reply, rx) = mpsc::channel();
@@ -648,6 +722,74 @@ pub fn save_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_events_report_only_committed_paths_after_conflict_resolution() {
+        let temp = tempfile::tempdir().unwrap();
+        let dest = temp.path().join("dest");
+        std::fs::create_dir(&dest).unwrap();
+        let names = ["rename.txt", "skip.txt", "cancel.txt"];
+        let sources: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let path = temp.path().join(name);
+                std::fs::write(&path, "source").unwrap();
+                std::fs::write(dest.join(name), "existing").unwrap();
+                Location::from(path)
+            })
+            .collect();
+        let operation = Operation::transfer(
+            1,
+            OperationKind::Move,
+            sources,
+            dest.clone().into(),
+            Default::default(),
+            Filesystems::new(Default::default()),
+            false,
+        );
+        let mut moved = Vec::new();
+        loop {
+            match operation
+                .events
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+            {
+                OperationEvent::Conflict { source, reply, .. } => {
+                    let resolution = match source.file_name().unwrap().to_str().unwrap() {
+                        "rename.txt" => ConflictResolution::Rename("actual.txt".into()),
+                        "skip.txt" => ConflictResolution::Skip,
+                        "cancel.txt" => ConflictResolution::Cancel,
+                        other => panic!("Unexpected conflict for {other}"),
+                    };
+                    reply.send(resolution).unwrap();
+                }
+                OperationEvent::LocalMoveCommitted {
+                    source,
+                    destination,
+                    ..
+                } => moved.push((source, destination)),
+                OperationEvent::Settled(_) => break,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            moved,
+            vec![(temp.path().join(names[0]), dest.join("actual.txt"))]
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("actual.txt")).unwrap(),
+            "source"
+        );
+        for name in &names[1..] {
+            assert!(temp.path().join(name).exists());
+        }
+        for name in names {
+            assert_eq!(
+                std::fs::read_to_string(dest.join(name)).unwrap(),
+                "existing"
+            );
+        }
+    }
 
     #[test]
     fn transfer_creates_parent_directories_and_honors_filename_intent() {

@@ -256,6 +256,28 @@ const extensions = new Map();
 const registered = new Map();
 const contributed = new Map();
 let commandConfiguration = {};
+let commandWorkspaceValues = {};
+const commandConfigurationChanged = new EventEmitter();
+const configurationReplies = new Map();
+
+function setCommandWorkspace(directory, values) {
+  const previous = commandWorkspaceValues;
+  workspaceDirectory = directory;
+  commandWorkspaceValues = values;
+  changedWorkspaceSettings(previous, values, commandConfigurationChanged,
+    commandConfiguration.configuration, commandConfiguration.overrides, commandConfiguration.restrictedConfigurations);
+}
+
+async function updateCommandConfiguration(directory, key, value, target, language) {
+  if (!directory) throw new Error('No local workspace folder');
+  const update = workspaceUpdate(key, value, target, language);
+  const id = ++nextEdit;
+  const reply = new Promise(resolve => configurationReplies.set(id, resolve));
+  send({ type: 'update_configuration', id, directory, update });
+  const result = await reply;
+  if (result.error) throw new Error(result.error);
+  if (directory === workspaceDirectory) setCommandWorkspace(directory, result.values);
+}
 
 function installPackages(packages) {
   for (const request of packages) {
@@ -365,6 +387,84 @@ class TextEdit {
   static replace(range, text) { return new TextEdit(range, text); }
   static insert(position, text) { return TextEdit.replace(new Range(position, position), text); }
   static delete(range) { return TextEdit.replace(range, ''); }
+}
+
+// Save listeners run in registration order. Stage their edits on a private copy
+// so later listeners see earlier changes while the editor remains free to accept typing.
+const willSave = new EventEmitter();
+const saveListenerFailures = new WeakMap();
+function onWillSave(listener, receiver, subscriptions) {
+  const publish = () => {
+    if (languageSession) languageSession.publishEditorProviders();
+    else send({ type: 'save_listeners', active: willSave.listeners.size > 0 });
+  };
+  const entry = willSave.event(listener, receiver);
+  publish();
+  const disposable = new Disposable(() => { entry.dispose(); publish(); });
+  subscriptions?.push(disposable);
+  return disposable;
+}
+
+async function collectSaveEdits(source) {
+  if (!source || !willSave.listeners.size) return [];
+  let document = source;
+  const batches = [];
+  const deadline = performance.now() + 1500;
+  for (const listener of [...willSave.listeners]) {
+    if ((saveListenerFailures.get(listener) ?? 0) >= 3 || !willSave.listeners.has(listener)) continue;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    let accepting = true;
+    const pending = [];
+    let timer;
+    try {
+      const version = document.version;
+      try {
+        const returned = listener({ document, reason: api.TextDocumentSaveReason.Manual, waitUntil(value) {
+          if (!accepting) throw new Error('waitUntil must be called during onWillSaveTextDocument dispatch');
+          const promise = Promise.resolve(value);
+          promise.catch(() => {}); // The listener itself may throw before we await its results.
+          pending.push(promise);
+        } });
+        Promise.resolve(returned).catch(error => console.error(error));
+      } finally { accepting = false; }
+      const results = await Promise.race([
+        Promise.all(pending),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Save listener timed out')), remaining);
+        })
+      ]);
+      if (document.version !== version) return [];
+      const edits = results.filter(Array.isArray).flat();
+      if (!edits.length) continue;
+      const offset = position => {
+        if (!Number.isInteger(position?.line) || !Number.isInteger(position.character)
+            || position.line < 0 || position.line >= document.lineCount
+            || position.character < 0 || position.character > document.lines[position.line].length)
+          throw new Error('Invalid save edit position');
+        return document.offsetAt(position);
+      };
+      const sorted = edits.map(({ range, newText }) => ({
+        start: offset(range.start), end: offset(range.end), newText, range
+      })).sort((a, b) => a.start - b.start || a.end - b.end);
+      let end = 0;
+      const pieces = [];
+      for (const edit of sorted) {
+        if (typeof edit.newText !== 'string' || edit.start < end || edit.end < edit.start)
+          throw new Error('Invalid or overlapping save edits');
+        pieces.push(document.text.slice(end, edit.start), edit.newText);
+        end = edit.end;
+      }
+      pieces.push(document.text.slice(end));
+      batches.push(sorted.map(({ range, newText }) => ({ range, newText })));
+      document = new TextDocument({ ...document, text: pieces.join(''), version: version + 1 });
+      document.isDirty = true;
+    } catch (error) {
+      saveListenerFailures.set(listener, (saveListenerFailures.get(listener) ?? 0) + 1);
+      console.error('onWillSaveTextDocument:', error);
+    } finally { clearTimeout(timer); }
+  }
+  return batches;
 }
 
 class WorkspaceEdit {
@@ -524,6 +624,7 @@ const api = {
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
+  TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   extensions: {
     get all() { return [...extensions.values()].map(record => record.metadata); },
@@ -564,6 +665,7 @@ const api = {
     get activeTextEditor() { return current?.editor; }
   },
   workspace: {
+    onWillSaveTextDocument: onWillSave,
     fs: workspaceFs, registerFileSystemProvider,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
     // DotDir starts a fresh host when trust changes.
@@ -599,14 +701,13 @@ const api = {
       job.transactions.push(transaction);
       return transaction;
     },
+    onDidChangeConfiguration: commandConfigurationChanged.event,
     getConfiguration(section, scope) {
       const document = current?.editor?.document;
       const uri = scope?.uri ?? scope;
       const language = scope?.languageId ?? (uri && uri.toString() === document?.uri?.toString() ? document.languageId : undefined);
       return getConfiguration(section, commandConfiguration.configuration, commandConfiguration.overrides,
-        commandConfiguration.workspaces?.[workspaceDirectory] ?? {}, language,
-        async () => { throw new Error('This host does not support writing configuration'); },
-        commandConfiguration.isTrusted ? [] : commandConfiguration.restrictedConfigurations);
+        commandWorkspaceValues, language, updateCommandConfiguration.bind(null, workspaceDirectory), commandConfiguration.restrictedConfigurations);
     }
   },
   commands: {
@@ -816,7 +917,14 @@ if (languageSession) {
       installPackages(message.packages);
       commandConfiguration = message;
     } else if (message.type === 'workspace') {
-      workspaceDirectory = message.directory;
+      setCommandWorkspace(message.directory, message.values);
+    } else if (message.type === 'will_save') {
+      const document = new TextDocument(message.editor);
+      document.isDirty = message.dirty;
+      void collectSaveEdits(document).then(batches => send({ type: 'save_edits', id: message.id, batches }));
+    } else if (message.type === 'configuration_result') {
+      configurationReplies.get(message.id)?.(message.result);
+      configurationReplies.delete(message.id);
     } else if (message.type === 'activate') {
       const record = extensions.get(message.extension);
       if (record) {

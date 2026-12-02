@@ -14,7 +14,8 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize)]
+#[schemars(deny_unknown_fields)]
 pub(crate) struct ThemeSource {
     pub path: PathBuf,
     root: PathBuf,

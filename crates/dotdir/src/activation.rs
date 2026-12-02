@@ -139,7 +139,7 @@ pub(crate) fn discover(
         .iter()
         .filter_map(|(_, root)| root.as_deref())
         .min_by_key(|p| p.components().count())
-        .or_else(|| dir.and_then(repository))
+        .or_else(|| dir.and_then(settings_workspace))
         .or(dir)
         .map(Path::to_owned);
     publish(Event::Workspace(workspace.clone()));
@@ -184,6 +184,15 @@ pub(crate) fn discover(
             }
         });
     }
+}
+
+/// A repository or an explicit settings file identifies a local workspace even
+/// when no installed extension contributes markers for it.
+pub(crate) fn settings_workspace(dir: &Path) -> Option<&Path> {
+    let home = dirs::home_dir();
+    dir.ancestors()
+        .take_while(|p| *p == dir || (p.parent().is_some() && Some(*p) != home.as_deref()))
+        .find(|p| p.join(".git").exists() || crate::project_settings::path(p).is_file())
 }
 
 pub(crate) fn repository(dir: &Path) -> Option<&Path> {

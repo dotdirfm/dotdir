@@ -126,6 +126,14 @@ pub struct CopyProgress {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum CopyEvent {
     Progress(CopyProgress),
+    PreparingMove {
+        source: PathBuf,
+        destination: PathBuf,
+    },
+    Moved {
+        source: PathBuf,
+        destination: PathBuf,
+    },
     Conflict {
         src: String,
         dest: String,
@@ -720,7 +728,7 @@ fn check_cancelled(token: &CancelToken) -> Result<(), FsError> {
     Ok(())
 }
 
-fn existing(path: &Path) -> Result<Option<fs::Metadata>, FsError> {
+pub(crate) fn existing(path: &Path) -> Result<Option<fs::Metadata>, FsError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -1299,7 +1307,10 @@ fn same_revision(previous: &fs::Metadata, current: &fs::Metadata) -> bool {
         && previous.created().ok() == current.created().ok()
 }
 
-fn same_destination(previous: Option<&fs::Metadata>, current: Option<&fs::Metadata>) -> bool {
+pub(crate) fn same_destination(
+    previous: Option<&fs::Metadata>,
+    current: Option<&fs::Metadata>,
+) -> bool {
     match (previous, current) {
         (Some(previous), Some(current)) => same_revision(previous, current),
         (None, None) => true,

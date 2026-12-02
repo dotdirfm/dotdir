@@ -76,19 +76,14 @@ impl DotDir {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        let mut keys = vec!["vscode"];
-        if let Some(root) = &target.workspace {
-            let Some(path) = root.to_str() else {
-                self.report_error(
-                    "Could Not Open Workspace Settings",
-                    &anyhow::anyhow!("This workspace path cannot be stored as a JSON key"),
-                    cx,
-                );
-                return;
-            };
-            keys.extend(["workspaces", path]);
+        let mut keys = if target.workspace.is_some() {
+            vec![]
         } else {
-            keys.push("configuration");
+            vec!["vscode", "configuration"]
+        };
+        let selector = target.language.as_ref().map(|lang| format!("[{lang}]"));
+        if let Some(selector) = selector.as_deref() {
+            keys.push(selector);
         }
         keys.push(&target.key);
         let initial = self
@@ -97,7 +92,7 @@ impl DotDir {
                 &target.key,
                 &self.settings.vscode,
                 target.workspace.as_deref(),
-                None,
+                target.language.as_deref(),
             )
             .unwrap_or(Value::Null);
         let result = doc.input.update(cx, |editor, cx| -> anyhow::Result<()> {
@@ -126,18 +121,52 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.settings_path.exists()
-            && let Err(e) = self.workspace.update_settings(|_| {})
+        let path = if let Some(root) = &target.workspace {
+            match crate::project_settings::checked_path(root) {
+                Ok(path) => path,
+                Err(e) => {
+                    self.report_error("Could Not Open Workspace Settings", &e, cx);
+                    return;
+                }
+            }
+        } else {
+            if !self.settings_path.exists()
+                && let Err(e) = self.workspace.update_settings(|_| {})
+            {
+                self.report_error("Could Not Open settings.json", &e, cx);
+                return;
+            }
+            self.settings_path
+                .canonicalize()
+                .unwrap_or_else(|_| self.settings_path.clone())
+        };
+        let pane = self.active;
+        let location = Location::Local(path.clone());
+        if target.workspace.is_some()
+            && !path.exists()
+            && !self.documents.values().any(|d| d.path == location)
         {
-            self.report_error("Could Not Open settings.json", &e, cx);
+            self.open_request[pane] += 1;
+            let request = self.open_request[pane];
+            self.settings_jump[pane] = Some((request, target));
+            let text = "{}\n".to_owned();
+            let _ = self.tx.send(Message::Opened {
+                request,
+                pane,
+                path: location,
+                readonly: false,
+                target: FileTab::Permanent,
+                byte_mode: Default::default(),
+                result: Ok(OpenedFile::Text {
+                    hash: ContentHash::new(text.as_bytes()),
+                    text,
+                    disk_revision: Some(Err(std::io::ErrorKind::NotFound)),
+                    remote_edit: None,
+                }),
+            });
             return;
         }
-        let path = self
-            .settings_path
-            .canonicalize()
-            .unwrap_or_else(|_| self.settings_path.clone());
-        let pane = self.active;
-        self.open_source_at(pane, Location::Local(path.clone()), None, window, cx);
+        self.open_source_at(pane, location, None, window, cx);
         if let Some(id) = self.active_document()
             && self.documents[&id].path.local() == Some(path.as_path())
         {

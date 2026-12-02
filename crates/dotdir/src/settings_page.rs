@@ -99,7 +99,9 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<DotDir>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search settings or filter by @lang:rust")
+        });
         let subscription = cx.subscribe(&search, move |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(page) = this.settings_page_mut(id) {
@@ -145,7 +147,11 @@ impl DotDir {
         self.panels_visible = true;
         let root = self
             .active_document()
-            .and_then(|id| self.documents.get(&id)?.lsp.as_ref())
+            .and_then(|id| {
+                let doc = self.documents.get(&id)?;
+                doc.path.local()?;
+                doc.lsp.as_ref()
+            })
             .map(|b| b.workspace_root().to_owned())
             .or_else(|| {
                 let dir = self
@@ -157,7 +163,7 @@ impl DotDir {
                     self.vscode_host
                         .workspace()
                         .filter(|root| dir.starts_with(root))
-                        .or_else(|| crate::activation::repository(&dir))
+                        .or_else(|| crate::activation::settings_workspace(&dir))
                         .unwrap_or(&dir)
                         .to_owned(),
                 )
@@ -189,19 +195,39 @@ impl DotDir {
         value: Option<Value>,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        if let Some(root) = target.workspace {
+            let update = crate::project_settings::Update {
+                key: target.key,
+                language: target.language,
+                remove: value.is_none(),
+                value: value.unwrap_or_default(),
+            };
+            let project = update.write(&root)?;
+            self.apply_project_settings(&root, &project);
+            self.project_revisions.remove(&root);
+            cx.notify();
+            return Ok(());
+        }
         self.update_shared_settings(
             move |s| {
                 let settings = &mut s.vscode;
-                let layer = match &target.workspace {
-                    Some(root) => settings.workspaces.entry(root.clone()).or_default(),
-                    None => &mut settings.configuration,
+                let layer = if let Some(language) = target.language {
+                    let block = settings
+                        .configuration
+                        .entry(format!("[{language}]"))
+                        .or_insert_with(|| json!({}));
+                    let Some(layer) = block.as_object_mut() else {
+                        return;
+                    };
+                    layer
+                } else {
+                    &mut settings.configuration
                 };
                 if let Some(v) = value {
                     layer.insert(target.key, v);
                 } else {
                     layer.remove(&target.key);
                 }
-                settings.workspaces.retain(|_, values| !values.is_empty());
             },
             cx,
         )
@@ -398,7 +424,16 @@ impl DotDir {
     pub(crate) fn render_settings_page(&self, page: &Page, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let id = page.id;
-        let search = page.search.read(cx).value().trim().to_lowercase();
+        let query = page.search.read(cx).value().trim().to_lowercase();
+        let language = query
+            .split_whitespace()
+            .find_map(|s| s.strip_prefix("@lang:"))
+            .filter(|s| !s.is_empty());
+        let search = query
+            .split_whitespace()
+            .filter(|s| !s.starts_with("@lang:"))
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut header = div()
             .flex()
             .flex_col()
@@ -437,7 +472,7 @@ impl DotDir {
             );
         }
         header = header.child(scopes);
-        let nav = self.settings_tree(page, search.is_empty(), cx);
+        let nav = self.settings_tree(page, query.is_empty(), cx);
         let mut body = div()
             .id(SharedString::from(format!(
                 "settings-body-{id}-{}-{:?}",
@@ -449,7 +484,7 @@ impl DotDir {
             .overflow_y_scroll()
             .p(px(12.))
             .child(
-                text(if search.is_empty() {
+                text(if query.is_empty() {
                     page.category.label().to_owned()
                 } else {
                     "Search results".into()
@@ -458,15 +493,18 @@ impl DotDir {
                 .font_weight(FontWeight::SEMIBOLD)
                 .mb(px(8.)),
             );
-        let native = (!page.workspace && (page.category == Category::DotDir || !search.is_empty()))
-            .then(|| self.native_settings(&search, cx))
-            .flatten();
+        let native = (language.is_none()
+            && !page.workspace
+            && (page.category == Category::DotDir || !search.is_empty()))
+        .then(|| self.native_settings(&search, cx))
+        .flatten();
         let has_native = native.is_some();
         body = body.children(native);
         let scope = page.root.as_deref().filter(|_| page.workspace);
         let prefs = &self.settings.vscode;
+        let restricted = scope.is_some_and(|root| !self.settings.trusts(root));
         let mut count = 0;
-        let grouped = search.is_empty()
+        let grouped = query.is_empty()
             && matches!(page.category, Category::Extensions | Category::Extension(_));
         let mut properties: Vec<_> = self.config_catalog.properties.iter().collect();
         if grouped {
@@ -478,7 +516,7 @@ impl DotDir {
         }
         let mut last_group = None;
         for (key, prop) in properties {
-            if search.is_empty() {
+            if query.is_empty() {
                 if !page.category.contains(prop) {
                     continue;
                 }
@@ -526,12 +564,31 @@ impl DotDir {
                 }
                 last_group = Some(&prop.category);
             }
-            let current = self.config_catalog.effective(key, prefs, scope, None);
-            let explicit = scope
-                .map_or(Some(&prefs.configuration), |p| prefs.workspaces.get(p))
-                .is_some_and(|m| m.contains_key(key));
-            let source = if explicit && page.workspace {
+            let target = Target {
+                key: key.clone(),
+                workspace: scope.map(Path::to_owned),
+                language: language.map(str::to_owned),
+            };
+            let current = self.config_catalog.effective(key, prefs, scope, language);
+            let explicit = target.explicit(prefs).is_some();
+            let source = if explicit
+                && restricted
+                && self
+                    .config_catalog
+                    .restricted
+                    .iter()
+                    .any(|id| id == key || key.starts_with(&format!("{id}.")))
+            {
+                "Ignored in Restricted Mode".into()
+            } else if explicit && page.workspace {
                 "Workspace override".into()
+            } else if explicit {
+                "User override".into()
+            } else if scope
+                .and_then(|p| prefs.workspaces.get(p))
+                .is_some_and(|m| m.contains_key(key))
+            {
+                "Inherited from profile workspace settings".into()
             } else if prefs.configuration.contains_key(key) {
                 "User override".into()
             } else {
@@ -540,10 +597,6 @@ impl DotDir {
                     .get(key)
                     .map(|source| format!("Default from {source}"))
                     .unwrap_or_else(|| "No default".into())
-            };
-            let target = Target {
-                key: key.clone(),
-                workspace: scope.map(Path::to_owned),
             };
             let field = Field {
                 target: target.clone(),

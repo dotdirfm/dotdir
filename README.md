@@ -369,6 +369,17 @@ when the language extension provides them. Rename applies text edits across the
 project. Open editors keep the edits as undoable, unsaved changes. Files
 without an open editor are updated on disk.
 
+In a file panel, **F6**, **Shift+F6**, and **Shift-drag** can update imports
+when moving or renaming local files. Active language extensions can use
+`workspace.onWillRenameFiles` and `event.waitUntil` to propose text edits
+while the old path still exists. For example, rust-analyzer can update
+`mod widget;` and uses of `widget` when you rename `widget.rs` to `panel.rs`.
+rust-analyzer currently handles module renames within the same parent folder.
+DotDir applies the edits after the move succeeds and discards them if it is
+cancelled or fails. Extensions such as Svelte can also update imports through
+`workspace.onDidRenameFiles`. Open importers keep their changes in the editor
+until you save. Closed importers are updated on disk.
+
 The editor lightbulb opens Code Actions. A quick fix can edit several local
 text files, run an extension command, or apply edits and then run its command.
 In a TypeScript 7 editor, **F1 → TypeScript: Sort Imports** keeps unused imports.
@@ -436,7 +447,13 @@ Choose a result and press **Enter** to jump to its declaration.
 **Shift+Alt+F** (Mac: **Shift+Option+F**) runs **Format Document**. To
 format a selection, select text and choose **F1 → Language: Format Selection**.
 The commands appear when the active language extension supplies a formatter.
-Formatting is undoable and leaves the file open for review before saving.
+Manual formatting is undoable. To format automatically, enable **Format On Save**
+in F9, or set `"[go]": { "editor.formatOnSave": true }` in a project's
+`.vscode/settings.json` for Go files. The default is off.
+Extensions can register `workspace.onWillSaveTextDocument` and pass edits to
+`event.waitUntil(...)`. DotDir applies those edits before formatting and writing.
+If you type while a participant is responding, the pending save is cancelled
+and your newer text stays in the editor.
 For Rust selection formatting, rust-analyzer requires nightly rustfmt and
 `rust-analyzer.rustfmt.rangeFormatting.enable` set to `true` in
 `vscode.configuration`.
@@ -486,15 +503,28 @@ Simple lists and fixed-property objects can be edited inline. For nested or open
 settings, **Edit in settings.json** selects the value in the editor. A missing override
 is inserted as an unsaved edit.
 Choose **User** for all projects or **Workspace** for the folder
-shown in the header. **Reset** removes the override at the selected scope.
+shown in the header. Add `@lang:rust` to the search to view or change a Rust override. **Reset** removes the override at the selected scope.
 Click a registered setting in the Open VSX **Features** tab to jump to it.
 
 DotDir reads both `configuration` and `configurationDefaults` from installed
 extension manifests. Object settings inherit individual properties, including
 semantic token styling rules. Arrays are replaced as a whole. Both Node hosts
-receive the effective settings. DotDir stores user overrides in
-`vscode.configuration` and workspace overrides in `vscode.workspaces` in the
-profile’s `settings.json`.
+receive the effective settings. DotDir stores user overrides in `vscode.configuration`
+in the profile. For local projects, F9 and extensions share the detected workspace’s
+`.vscode/settings.json`. It accepts comments, trailing commas, and language blocks
+such as `[rust]` and `[javascript][typescript]`. Edits reload in open windows.
+An invalid file keeps the last valid settings active until corrected. Existing
+profile workspace overrides supply fallback values. Restricted Mode filters
+restricted settings from the workspace layer, including language overrides.
+
+In the editor, **Ctrl+Space** completes setting names and values from the same
+catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
+values as you type. Installed extensions can associate schemas with other files
+through `contributes.jsonValidation`, including extensionless files like
+`.prettierrc`. The bundled JSON language service runs on Node.js and supports
+document `$schema` declarations and relative `$ref` references. In Restricted
+Mode it uses built-in and packaged schemas. Trusted workspaces can also load
+project schemas and fetch remote schemas over HTTPS.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call
@@ -530,8 +560,7 @@ multi-step prompts with Back and custom actions. In a multi-select picker,
 click rows or use **Ctrl+Space** to toggle the highlighted item. **Enter**
 confirms and **Escape** dismisses. A cancelled one-shot prompt returns
 `undefined`.
-Workspace settings changed by a language extension are stored in DotDir's
-profile for that extension and workspace.
+Both Node hosts support workspace configuration updates and change notifications.
 
 Open **F11 → Extension Logs** to see recent extension output, startup events,
 and errors from this DotDir run. Use **Copy Logs** to copy the log history.

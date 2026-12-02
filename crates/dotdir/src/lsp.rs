@@ -61,6 +61,8 @@ pub struct EditorProviders {
     pub rename: bool,
     pub formatting: bool,
     pub range_formatting: bool,
+    #[serde(default)]
+    pub will_save: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -100,6 +102,11 @@ impl Drop for VirtualSubscription {
     }
 }
 
+pub enum WorkspaceEditOrigin {
+    Command { document: u64, revision: i32 },
+    FileRename,
+}
+
 pub enum Notice {
     Notification(Toast),
     Filesystem {
@@ -125,8 +132,7 @@ pub enum Notice {
     },
     WorkspaceEdit {
         session: u64,
-        document: u64,
-        revision: i32,
+        origin: WorkspaceEditOrigin,
         files: Vec<vscode::WorkspaceChange>,
         respond: Box<dyn FnOnce(Value) + Send>,
     },
@@ -253,6 +259,11 @@ impl Project {
                         || (!requires_marker && dir.join(".git").exists())
                 })
             })
+            .or_else(|| {
+                (!requires_marker)
+                    .then(|| crate::activation::settings_workspace(parent))
+                    .flatten()
+            })
             .or_else(|| (!requires_marker).then_some(parent));
         Some(Self {
             trusted: false,
@@ -298,6 +309,53 @@ impl LanguageServers {
             next_session: 0,
             notify: Arc::new(notify),
         }
+    }
+
+    pub fn collect_rename_listeners(
+        &self,
+        source: &Path,
+        destination: &Path,
+        listeners: &mut RenameListeners,
+    ) {
+        for connection in self.sessions.values() {
+            if connection.running.load(Ordering::Relaxed)
+                && connection.commands.read().unwrap().listens_for_rename
+                && (source.starts_with(&connection.root)
+                    || destination.starts_with(&connection.root))
+            {
+                let key = (connection.extension.clone(), connection.root.clone());
+                let selected = listeners.0.entry(key).or_insert_with(|| connection.clone());
+                if connection.documents.get() > selected.documents.get() {
+                    *selected = connection.clone();
+                }
+            }
+        }
+    }
+
+    pub fn validate_rename_edits(
+        &self,
+        session: u64,
+        files: &[vscode::WorkspaceChange],
+    ) -> Result<()> {
+        let connection = self
+            .sessions
+            .values()
+            .find(|c| c.id == session && c.running.load(Ordering::Relaxed))
+            .context("The originating extension session has closed")?;
+        for file in files {
+            let vscode::WorkspaceChange::Text(file) = file else {
+                bail!("Import updates require text edits");
+            };
+            let path = uri_to_path(&file.uri)
+                .context("Import updates require local files")?
+                .canonicalize()?;
+            ensure!(
+                path.starts_with(&connection.root),
+                "Import update outside the workspace: {}",
+                path.display()
+            );
+        }
+        Ok(())
     }
 
     pub fn expire_idle(&mut self, now: Instant) {
@@ -399,6 +457,51 @@ impl LanguageServers {
         Buffer::open(id, file, text, language, connection)
     }
 
+    pub(crate) fn attach_json(
+        &mut self,
+        id: u64,
+        path: &Path,
+        text: Rope,
+        language: &str,
+        root: &Path,
+        trusted: bool,
+        catalog: &crate::configuration::Catalog,
+        settings: &vscode::Settings,
+    ) -> Option<Rc<Buffer>> {
+        let project = Project {
+            root: root.into(),
+            trusted,
+            detached: None,
+        };
+        let profile_path = self.config.join("settings.json");
+        let profile = path == profile_path
+            || (path.file_name() == profile_path.file_name()
+                && profile_path.canonicalize().is_ok_and(|p| p == path));
+        let key = (
+            if profile {
+                "dotdir.profile-json"
+            } else {
+                crate::json_language::ID
+            }
+            .to_owned(),
+            project,
+        );
+        self.expire_idle(Instant::now());
+        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
+            self.next_session += 1;
+            Connection::start(
+                self.next_session,
+                crate::json_language::ID.to_owned(),
+                crate::json_language::launch(catalog, settings, trusted, profile),
+                key.1,
+                None,
+                self.logs.clone(),
+                self.notify.clone(),
+            )
+        });
+        Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
+    }
+
     pub(crate) fn project_for(
         &self,
         path: &Path,
@@ -493,6 +596,21 @@ impl LanguageServers {
         detached
     }
 
+    pub fn configuration_roots(&self) -> impl Iterator<Item = &PathBuf> {
+        self.sessions
+            .iter()
+            .filter(|((_, p), conn)| p.detached.is_none() && conn.archive.is_none())
+            .map(|((_, p), _)| &p.root)
+    }
+
+    pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
+        for ((_, p), conn) in &self.sessions {
+            if p.detached.is_none() && conn.archive.is_none() && p.root == root {
+                let _ = conn.send(Event::WorkspaceConfiguration(json!(values)));
+            }
+        }
+    }
+
     fn extension_connection(
         &mut self,
         extension: &vscode::Extension,
@@ -507,14 +625,13 @@ impl LanguageServers {
         } else {
             let mut launch = extension.language_launch(settings, &self.config);
             launch.options["isTrusted"] = json!(key.1.trusted);
-            launch.options["workspaceOverrides"] = json!(
-                settings.workspaces.get(
-                    &key.1
-                        .root
-                        .canonicalize()
-                        .unwrap_or_else(|_| key.1.root.clone())
-                )
-            );
+            let root = &key.1.root;
+            if key.1.detached.is_none() {
+                launch.options["workspaceOverrides"] = json!(settings.initial_layer(root));
+                launch.options["workspaceFallback"] = json!(settings.workspaces.get(root));
+            }
+            launch.options["excludedWorkspaceKeys"] =
+                json!(extension.catalog.excluded_workspace_keys(key.1.trusted));
             self.next_session += 1;
             let connection = Connection::start(
                 self.next_session,
@@ -527,6 +644,88 @@ impl LanguageServers {
             );
             self.sessions.insert(key, connection.clone());
             connection
+        }
+    }
+}
+
+pub enum MovePreparation {
+    Listening,
+    Edits(PreparedRename),
+}
+
+pub struct PreparedRename {
+    root: PathBuf,
+    files: Vec<vscode::WorkspaceTextEdit>,
+}
+
+impl PreparedRename {
+    /// Resolve edits to the moved entry (or its children) at their committed paths.
+    pub fn into_files(self, old: &Path, new: &Path) -> Result<Vec<vscode::WorkspaceTextEdit>> {
+        let mut files = self.files;
+        for file in &mut files {
+            let path = uri_to_path(&file.uri).context("Import updates require local files")?;
+            ensure!(
+                path.starts_with(&self.root),
+                "Import update outside the workspace: {}",
+                path.display()
+            );
+            let target = match path.strip_prefix(old) {
+                Ok(relative) if relative.as_os_str().is_empty() => new.to_owned(),
+                Ok(relative) => new.join(relative),
+                Err(_) => path,
+            }
+            .canonicalize()?;
+            ensure!(
+                target.starts_with(&self.root),
+                "Import update outside the workspace: {}",
+                target.display()
+            );
+            file.uri = file_uri(&target)
+                .context("Invalid import update path")?
+                .parse()?;
+        }
+        Ok(files)
+    }
+}
+
+struct RenameReply {
+    ready: mpsc::Sender<MovePreparation>,
+    root: PathBuf,
+}
+
+#[derive(Default)]
+pub struct RenameListeners(HashMap<(String, PathBuf), Rc<Connection>>);
+
+impl RenameListeners {
+    pub fn prepare(self, source: &Path, destination: &Path, ready: mpsc::Sender<MovePreparation>) {
+        let (Some(old_uri), Some(new_uri)) = (file_uri(source), file_uri(destination)) else {
+            return;
+        };
+        let files = json!([{"oldUri":old_uri, "newUri":new_uri}]);
+        // Signal interest, then retain a sender until each host has synchronized.
+        if !self.0.is_empty() {
+            let _ = ready.send(MovePreparation::Listening);
+        }
+        for connection in self.0.into_values() {
+            let reply = RenameReply {
+                ready: ready.clone(),
+                root: connection.root.clone(),
+            };
+            let _ = connection.send(Event::PrepareRename {
+                files: files.clone(),
+                reply,
+            });
+        }
+    }
+
+    pub fn notify(self, source: &Path, destination: &Path) {
+        if let (Some(old_uri), Some(new_uri)) = (file_uri(source), file_uri(destination)) {
+            for connection in self.0.into_values() {
+                let _ = connection.send(Event::FilesRenamed {
+                    old_uri: old_uri.clone(),
+                    new_uri: new_uri.clone(),
+                });
+            }
         }
     }
 }
@@ -1082,6 +1281,9 @@ impl CompletionProvider for EditorProvider {
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        if matches!(self.0.language.as_str(), "json" | "jsonc") && matches!(new_text, "\"" | ":") {
+            return true;
+        }
         let mut chars = new_text.chars();
         chars
             .next()
@@ -1256,6 +1458,7 @@ fn splits_crlf(text: &Rope, byte: usize) -> bool {
 
 #[derive(Default)]
 struct CommandState {
+    listens_for_rename: bool,
     ids: HashSet<String>,
     context: serde_json::Map<String, Value>,
 }
@@ -1375,6 +1578,15 @@ impl Drop for Connection {
 type Reply = async_channel::Sender<Result<Value>>;
 
 enum Event {
+    WorkspaceConfiguration(Value),
+    PrepareRename {
+        files: Value,
+        reply: RenameReply,
+    },
+    FilesRenamed {
+        old_uri: String,
+        new_uri: String,
+    },
     Activate,
     ArchiveChanged(PathBuf),
     PerformCodeAction(u64, CodeAction),
@@ -1414,6 +1626,8 @@ struct TrackedDocument {
 }
 
 enum Pending {
+    PrepareRename(RenameReply),
+    FileRename,
     Query {
         reply: Reply,
         command_document: Option<u64>,
@@ -1425,6 +1639,9 @@ enum Pending {
 }
 
 struct Server {
+    settings_root: Option<PathBuf>,
+    settings_fallback: Option<crate::configuration::Values>,
+    excluded_settings: Vec<String>,
     messages: MessageRequests,
     filesystem: Arc<Endpoint>,
     id: u64,
@@ -1532,6 +1749,9 @@ impl Server {
             requests: HashMap::new(),
             pull_diagnostics: false,
             workspace_folders: Value::Null,
+            settings_root: None,
+            settings_fallback: None,
+            excluded_settings: Vec::new(),
             log,
             commands,
             prompts,
@@ -1547,6 +1767,11 @@ impl Server {
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
+        self.settings_root =
+            (project.detached.is_none() && self.archive.is_none()).then(|| project.root.clone());
+        self.settings_fallback = options["workspaceFallback"].as_object().cloned();
+        self.excluded_settings =
+            serde_json::from_value(options["excludedWorkspaceKeys"].clone()).unwrap_or_default();
         self.workspace_folders = if project.detached.is_none() {
             json!([{"uri": root_uri, "name": name}])
         } else {
@@ -1643,6 +1868,9 @@ impl Server {
                     action,
                 });
             }
+            Event::WorkspaceConfiguration(values) => {
+                self.notify("dotdir/configurationChanged", values)?
+            }
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::ArchiveChanged(path) => {
                 self.notify("dotdir/archiveChanged", json!({"uri": file_uri(&path)}))?;
@@ -1704,6 +1932,26 @@ impl Server {
             Event::Close(id) => {
                 self.close_document(id)?;
             }
+            Event::PrepareRename { files, reply } => {
+                self.flush_pending_documents()?;
+                let id = self.request("dotdir/prepareRename", json!({"files":files}))?;
+                self.requests.insert(
+                    id,
+                    (
+                        Instant::now() + REQUEST_TIMEOUT,
+                        Pending::PrepareRename(reply),
+                    ),
+                );
+            }
+            Event::FilesRenamed { old_uri, new_uri } => {
+                self.flush_pending_documents()?;
+                let id = self.request(
+                    "dotdir/didRenameFiles",
+                    json!({"files":[{"oldUri":old_uri,"newUri":new_uri}]}),
+                )?;
+                self.requests
+                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, Pending::FileRename));
+            }
             Event::Query {
                 id,
                 method,
@@ -1722,15 +1970,7 @@ impl Server {
                             | "textDocument/implementation"
                             | "textDocument/typeDefinition"
                     ) {
-                        let pending: Vec<_> = self
-                            .documents
-                            .iter()
-                            .filter(|(_, d)| d.pending.is_some())
-                            .map(|(&id, _)| id)
-                            .collect();
-                        for document in pending {
-                            self.flush_document(document)?;
-                        }
+                        self.flush_pending_documents()?;
                     } else {
                         self.flush_document(id)?;
                     }
@@ -1754,6 +1994,19 @@ impl Server {
             Event::Message(message) => self.handle_message(message, notify)?,
             Event::Disconnected(error) => bail!("{error}"),
             Event::Stop => {}
+        }
+        Ok(())
+    }
+
+    fn flush_pending_documents(&mut self) -> Result<()> {
+        let pending: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|(_, d)| d.pending.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        for document in pending {
+            self.flush_document(document)?;
         }
         Ok(())
     }
@@ -1839,6 +2092,10 @@ impl Server {
         for id in expired {
             if let Some((_, pending)) = self.requests.remove(&id) {
                 match pending {
+                    Pending::PrepareRename(_) => {
+                        self.log.error("Timed out synchronizing before file move")
+                    }
+                    Pending::FileRename => self.log.error("Import update timed out"),
                     Pending::Query { reply, .. } => {
                         let _ = reply.try_send(Err(anyhow!("Language server request timed out")));
                     }
@@ -1875,6 +2132,13 @@ impl Server {
     fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
         if let Some(method) = message["method"].as_str() {
             match method {
+                "dotdir/updateConfiguration" => {
+                    let result = match serde_json::from_value::<crate::project_settings::Update>(message["params"].clone()) {
+                        Ok(update) => update.reply(self.settings_root.as_deref(), self.settings_fallback.as_ref(), &self.excluded_settings),
+                        Err(error) => json!({"error":error.to_string()}),
+                    };
+                    self.respond(&message,result)?;
+                }
                 "dotdir/archiveFile" if !message["id"].is_null() => {
                     let result = self.archive.as_ref().context("No archive workspace")
                         .and_then(|workspace| workspace.serve(&message["params"]));
@@ -1887,12 +2151,17 @@ impl Server {
                 "dotdir/filesystem" => notify(Notice::Filesystem {endpoint: self.filesystem.clone(), message: message["params"].clone()}),
                 "dotdir/workspaceEdit" => {
                     let params = &message["params"];
-                    if let Some((document, revision)) = self.command_edit_origin(params)
+                    let origin = if params["rename"].as_u64().is_some_and(|id| matches!(self.requests.get(&id), Some((_, Pending::FileRename)))) {
+                        Some(WorkspaceEditOrigin::FileRename)
+                    } else {
+                        self.command_edit_origin(params).map(|(document, revision)| WorkspaceEditOrigin::Command { document, revision })
+                    };
+                    if let Some(origin) = origin
                         && let Ok(files) = serde_json::from_value(params["files"].clone())
                     {
                         let outgoing = self.outgoing.clone();
                         let id = message["id"].clone();
-                        notify(Notice::WorkspaceEdit { document, session: self.id, revision, files,
+                        notify(Notice::WorkspaceEdit { origin, session: self.id, files,
                             respond: Box::new(move |result| {
                                 let _ = outgoing.send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
                             })
@@ -1957,6 +2226,9 @@ impl Server {
                         drop(state);
                         notify(Notice::CommandsChanged);
                     }
+                }
+                "dotdir/renameListener" => {
+                    self.commands.write().unwrap().listens_for_rename = message["params"]["active"].as_bool() == Some(true);
                 }
                 "dotdir/commandsChanged" => {
                     if let Ok(commands) =
@@ -2025,6 +2297,29 @@ impl Server {
         {
             let result = response_result(message);
             match pending {
+                Pending::PrepareRename(reply) => {
+                    match result.and_then(|value| {
+                        Ok(serde_json::from_value::<Vec<vscode::WorkspaceTextEdit>>(
+                            value,
+                        )?)
+                    }) {
+                        Ok(files) if !files.is_empty() => {
+                            let _ = reply.ready.send(MovePreparation::Edits(PreparedRename {
+                                root: reply.root,
+                                files,
+                            }));
+                        }
+                        Ok(_) => {}
+                        Err(error) => self
+                            .log
+                            .error(&format!("Could not prepare import updates: {error:#}")),
+                    }
+                }
+                Pending::FileRename => {
+                    if let Err(error) = result {
+                        self.log.error(&format!("Import update failed: {error:#}"));
+                    }
+                }
                 Pending::Query { reply, .. } => {
                     let _ = reply.try_send(result);
                 }
@@ -2249,6 +2544,192 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn json_schema_completions_and_diagnostics_follow_unsaved_text() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let package = root.join("extensions/example");
+        fs::create_dir_all(&package)?;
+        fs::write(package.join("package.json"), json!({
+            "name":"example","publisher":"fixture","version":"1.0.0",
+            "contributes":{
+                "configuration":{"properties":{"example.mode":{"type":"string","enum":["fast","slow"]}}},
+                "jsonValidation":[{"fileMatch":[".toolrc","*.tool.json","!skip.tool.json"],"url":"./schema.json"}]
+            }
+        }).to_string())?;
+        fs::write(
+            package.join("schema.json"),
+            r#"{"type":"object","properties":{"choice":{"$ref":"values.json"}}}"#,
+        )?;
+        fs::write(
+            package.join("values.json"),
+            r#"{"type":"string","enum":["first","second"]}"#,
+        )?;
+        let settings = vscode::Settings::default();
+        let (_, catalog) = vscode::discover_with_catalog(&root.join("extensions"), &settings);
+        assert!(
+            catalog
+                .json
+                .language(&root.join("skip.tool.json"))
+                .is_some()
+        ); // still a JSON file
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+        let path = crate::project_settings::path(&root);
+        let source = "{\n  // draft settings\n  \"[rust]\": {\n    \"example.mo\"\n  },\n}";
+        let doc = servers
+            .attach_json(
+                1,
+                &path,
+                Rope::from(source),
+                "jsonc",
+                &root,
+                false,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        let list = query(&doc, "textDocument/completion", 3, 15);
+        let items = completion_items(
+            &Rope::from(source),
+            source.find("example.mo").unwrap() + 10,
+            serde_json::from_value(list)?,
+        );
+        let key = items
+            .iter()
+            .find(|i| i.label == "example.mode")
+            .context("Missing extension setting inside [rust]")?;
+        assert!(!serde_json::to_string(&key.text_edit)?.contains("${1"));
+        let check = |buffer: &Buffer| {
+            query(buffer, "textDocument/diagnostic", 0, 0)["items"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        doc.change(Rope::from(r#"{"[rust]":{"example.mode":"nope"},"editor.formatOnSave":"wrong","unknown.name":true}"#));
+        let errors = check(&doc);
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        doc.change(Rope::from(
+            "{ // allowed\n \"[rust]\": {\"example.mode\": \"fast\",},}",
+        ));
+        assert!(check(&doc).is_empty());
+        let native = servers
+            .attach_json(
+                5,
+                &root.join("profile/settings.json"),
+                Rope::from("{\n  \"show_hi\"\n}"),
+                "json",
+                &root,
+                false,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        let completions = query(&native, "textDocument/completion", 1, 9);
+        assert!(
+            completions["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["label"] == "show_hidden")
+        );
+        native.change(Rope::from(r#"{"show_hidden":"yes","vscode":{"configuration":{"[rust]":{"example.mode":"nope"}}}}"#));
+        assert_eq!(check(&native).len(), 2);
+        native.change(Rope::from(
+            serde_json::to_string(&crate::model::Settings::default())?.as_str(),
+        ));
+        assert!(check(&native).is_empty(), "{:?}", check(&native));
+        let unrelated = servers
+            .attach_json(
+                6,
+                &root.join("settings.json"),
+                Rope::from(r#"{"show_hidden":"yes"}"#),
+                "json",
+                &root,
+                false,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        assert!(check(&unrelated).is_empty());
+        let target = root.join(".toolrc");
+        let language = catalog
+            .json
+            .language(&target)
+            .context("Extensionless schema association")?;
+        let source = r#"{"choice": ""}"#;
+        let tool = servers
+            .attach_json(
+                2,
+                &target,
+                Rope::from(source),
+                language,
+                &root,
+                false,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        let values = query(&tool, "textDocument/completion", 0, 12);
+        assert!(values.to_string().contains("second"), "{values}");
+        assert!(!check(&tool).is_empty());
+        tool.change(Rope::from(r#"{"choice":"second"}"#));
+        assert!(check(&tool).is_empty());
+        tool.change(Rope::from("{ // strict JSON\n}"));
+        assert!(!check(&tool).is_empty());
+        let excluded = servers
+            .attach_json(
+                3,
+                &root.join("skip.tool.json"),
+                Rope::from(source),
+                "json",
+                &root,
+                false,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        assert!(check(&excluded).is_empty());
+        fs::write(
+            root.join("local-schema.json"),
+            r#"{"type":"object","required":["projectKey"]}"#,
+        )?;
+        let explicit = r#"{"$schema":"./local-schema.json"}"#;
+        excluded.change(Rope::from(explicit));
+        assert!(check(&excluded).iter().any(|d| {
+            d["message"]
+                .to_string()
+                .contains("outside the permitted folders")
+        }));
+        excluded.change(Rope::from(
+            r#"{"$schema":"https://example.invalid/schema.json"}"#,
+        ));
+        assert!(
+            check(&excluded)
+                .iter()
+                .any(|d| d["message"].to_string().contains("trusted workspace"))
+        );
+        let trusted = servers
+            .attach_json(
+                4,
+                &root.join("other.json"),
+                Rope::from(explicit),
+                "json",
+                &root,
+                true,
+                &catalog,
+                &settings,
+            )
+            .unwrap();
+        assert!(
+            check(&trusted)
+                .iter()
+                .any(|d| d["message"].to_string().contains("projectKey"))
+        );
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires the installed TypeScript 7 extension"]
     fn typescript_inlay_hints_signature_help_and_symbol_navigation() {
         exercise_navigation("typescriptteam.native-preview");
@@ -2258,6 +2739,90 @@ mod tests {
     #[ignore = "requires the installed rust-analyzer extension"]
     fn rust_inlay_hints_signature_help_and_symbol_navigation() {
         exercise_navigation("rust-lang.rust-analyzer");
+    }
+
+    #[test]
+    #[ignore = "requires the installed rust-analyzer extension"]
+    fn two_rust_projects_reload_independent_inlay_settings() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let settings = vscode::Settings {
+            enabled: vec!["rust-lang.rust-analyzer".into()],
+            ..Default::default()
+        };
+        let packages = vscode::discover(&installed_extensions_root(), &settings);
+        let extension = packages
+            .iter()
+            .find(|e| e.id == "rust-lang.rust-analyzer")
+            .context("Install rust-analyzer")?;
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+        let source = "fn sum(first:i32,second:i32)->i32 {first+second}\nfn main(){ let total = sum(10,20); println!(\"{total}\"); }\n";
+        let write_settings = |project: &Path, types: bool| -> Result<()> {
+            let values = json!({"rust-analyzer.inlayHints.typeHints.enable":types, "rust-analyzer.inlayHints.parameterHints.enable":!types});
+            fs::write(
+                crate::project_settings::path(project),
+                serde_json::to_string_pretty(&values)?,
+            )?;
+            Ok(())
+        };
+        let mut buffers = vec![];
+        for (i, name) in ["left", "right"].iter().enumerate() {
+            let project = root.join(name);
+            fs::create_dir_all(project.join("src"))?;
+            fs::create_dir(project.join(".vscode"))?;
+            fs::write(
+                project.join("Cargo.toml"),
+                format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n"),
+            )?;
+            let file = project.join("src/main.rs");
+            fs::write(&file, source)?;
+            write_settings(&project, i == 0)?;
+            buffers.push(
+                servers
+                    .attach_extension(
+                        i as u64 + 1,
+                        &file,
+                        Rope::from(source),
+                        "rust",
+                        extension,
+                        &settings,
+                    )
+                    .context("Rust workspace")?,
+            );
+        }
+        assert_ne!(buffers[0].session(), buffers[1].session());
+        for swap in [false, true] {
+            for (i, buffer) in buffers.iter().enumerate() {
+                let types = (i == 0) != swap;
+                if swap {
+                    let project = buffer.workspace_root();
+                    write_settings(project, types)?;
+                    let change = crate::project_settings::poll(project.to_owned(), None)
+                        .context("settings read")?;
+                    servers.configuration_changed(project, &change.values?);
+                }
+                let deadline = Instant::now() + Duration::from_secs(40);
+                loop {
+                    let params = json!({"textDocument":{"uri":buffer.uri()},"range":{"start":Position::new(0,0),"end":Position::new(2,0)}});
+                    let hints = buffer
+                        .request("textDocument/inlayHint", params)?
+                        .recv_blocking()??;
+                    let hints = hints.as_array().context("Expected inlay hints")?;
+                    let has = |kind| hints.iter().any(|h| h["kind"].as_u64() == Some(kind));
+                    if has(1) == types && has(2) != types {
+                        break;
+                    }
+                    ensure!(
+                        Instant::now() < deadline,
+                        "Wrong hints for {}: {hints:?}",
+                        buffer.workspace_root().display()
+                    );
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn exercise_navigation(id: &str) {
@@ -3529,8 +4094,7 @@ mod tests {
             }
             if let Ok(Notice::WorkspaceEdit {
                 session,
-                document,
-                revision,
+                origin: WorkspaceEditOrigin::Command { document, revision },
                 mut files,
                 respond,
             }) = notices.recv_timeout(Duration::from_millis(100))
@@ -3591,6 +4155,7 @@ mod tests {
             };
             fs::write(dir.join("package.json"), json!({
                 "publisher":"fixture","name":name,"version":"1","main":"main.cjs",
+                "capabilities":{"untrustedWorkspaces":{"supported":"limited","restrictedConfigurations":["fixture.binary"]}},
                 "activationEvents":events,"contributes":{"commands":[{"command":"fixture.inspect","title":"Inspect"}]}
             }).to_string())?;
             fs::write(
@@ -3598,7 +4163,7 @@ mod tests {
                 r#"
                 const assert = require('node:assert/strict');
                 const v = require('vscode');
-                exports.activate = () => v.commands.registerCommand('fixture.inspect', () => {
+                exports.activate = () => v.commands.registerCommand('fixture.inspect', async () => {
                     const config = v.workspace.getConfiguration('basedpyright');
                     const info = config.inspect('disableLanguageServices');
                     assert.equal(info.defaultValue, true);
@@ -3610,6 +4175,21 @@ mod tests {
                     assert.equal(rules['variable.readonly:python'].bold, true);
                     assert.equal(rules.function, '#123456');
                     assert.equal(editor.get('inlayHints.enabled'), 'off');
+                    const scope = { languageId:'typescript' };
+                    assert.equal(v.workspace.getConfiguration('fixture', scope).get('binary'), v.workspace.isTrusted ? 'project' : 'user');
+                    if (!v.workspace.isTrusted) {
+                        await assert.rejects(() => v.workspace.getConfiguration('fixture', scope).update('binary', 'changed', 2, true));
+                    }
+                    let changed = 0;
+                    const sub = v.workspace.onDidChangeConfiguration(e => {
+                        if (e.affectsConfiguration('fixture.setting', scope)) changed++;
+                    });
+                    for (const value of ['written', null, undefined]) {
+                        await v.workspace.getConfiguration('fixture', scope).update('setting', value, 3, true);
+                        assert.equal(v.workspace.getConfiguration('fixture', scope).inspect('setting')?.workspaceLanguageValue, value);
+                    }
+                    sub.dispose();
+                    assert.equal(changed, 3);
                 });
             "#,
             )?;
@@ -3620,16 +4200,23 @@ mod tests {
         };
         let key = "basedpyright.disableLanguageServices";
         settings.configuration.insert(key.into(), json!(false));
+        settings
+            .configuration
+            .insert("fixture.binary".into(), json!("user"));
         settings.configuration.insert(
             crate::configuration::SEMANTIC.into(),
             json!({"rules":{"function":"#123456"}}),
         );
         let workspace = settings.workspaces.entry(root.clone()).or_default();
         workspace.insert(key.into(), json!(true));
-        workspace.insert(
-            "[typescript]".into(),
-            json!({"editor.inlayHints.enabled":"off"}),
-        );
+        fs::create_dir(root.join(".vscode"))?;
+        fs::write(
+            crate::project_settings::path(&root),
+            r#"{
+            // Shared by both hosts.
+            "[typescript]":{"editor.inlayHints.enabled":"off","fixture.binary":"project",},
+        }"#,
+        )?;
         let packages = vscode::discover(&root, &settings);
         let path = root.join("file.ts");
         fs::write(&path, "")?;
@@ -3638,7 +4225,7 @@ mod tests {
         let mut host = vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
             let _ = tx.send(e);
         });
-        host.set_workspace(Some(root.clone()), true)?;
+        host.set_workspace(Some(root.clone()), true, &settings)?;
         let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
         let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
         host.run(
@@ -3649,13 +4236,19 @@ mod tests {
             text.clone(),
         )?;
         loop {
-            if let vscode::Reply::Done { error, .. } =
-                events.recv_timeout(Duration::from_secs(10))?.reply?
-            {
-                if let Some(e) = error {
-                    return Err(e.into());
+            match events.recv_timeout(Duration::from_secs(10))?.reply? {
+                vscode::Reply::UpdateConfiguration {
+                    id,
+                    directory,
+                    update,
+                } => host.update_configuration(id, &directory, update, &settings)?,
+                vscode::Reply::Done { error, .. } => {
+                    if let Some(e) = error {
+                        return Err(e.into());
+                    }
+                    break;
                 }
-                break;
+                _ => {}
             }
         }
         let (tx, events) = mpsc::channel();
@@ -3667,8 +4260,18 @@ mod tests {
             .iter()
             .find(|e| e.id == "fixture.language")
             .unwrap();
+        let project = servers.project_for(&path, ext, "typescript").unwrap();
+        assert!(!project.trusted);
         let buffer = servers
-            .attach_extension(1, &path, text.clone(), "typescript", ext, &settings)
+            .attach_project(
+                project,
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                ext,
+                &settings,
+            )
             .unwrap();
         while !buffer.command_available("fixture.inspect") {
             if let Notice::Failed { error, .. } = events.recv_timeout(Duration::from_secs(10))? {
@@ -3941,21 +4544,7 @@ mod tests {
             }
             command.recv_blocking().unwrap().unwrap();
         }
-        let storage = fs::read_dir(temp.path().join("vscode-storage"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        let workspace = fs::read_dir(storage.join("workspace"))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        let configuration: Value =
-            serde_json::from_slice(&fs::read(workspace.join("configuration.json")).unwrap())
-                .unwrap();
+        let configuration = crate::project_settings::read(&project).unwrap();
         assert_eq!(configuration["js/ts.experimental.useTsgo"], true);
         assert!(
             query(&buffer, "textDocument/hover", 1, 2)
@@ -4211,6 +4800,409 @@ mod tests {
                 .iter()
                 .any(|link| uri_to_path(&link.target_uri).as_ref() == Some(&component))
         );
+    }
+
+    #[test]
+    #[ignore = "requires the installed Svelte for VS Code extension and Node.js"]
+    fn installed_svelte_updates_unsaved_and_closed_importers_after_moves() {
+        use crate::operations::{Operation, OperationEvent, OperationKind};
+        use dotdir_core::copy::ConflictResolution;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("App.svelte");
+        let closed = root.join("other.ts");
+        let component = root.join("Child.svelte");
+        let folder = root.join("components");
+        fs::create_dir(&folder).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("tsconfig.json"), r#"{"include":["**/*.svelte","**/*.ts"],"compilerOptions":{"moduleResolution":"bundler","module":"esnext","allowJs":true}}"#).unwrap();
+        let source =
+            "<script lang=\"ts\">\nimport Child from './Child.svelte';\n</script>\n<Child />";
+        let draft = format!("<!-- unsaved -->\n{source}");
+        let peer = folder.join("Peer.svelte");
+        fs::write(&peer, "<p>Peer</p>").unwrap();
+        let other = "export { default as Child } from './Child.svelte'; export {default as Peer} from './components/Peer.svelte';\n";
+        fs::write(&path, source).unwrap();
+        fs::write(&component, "<button>Click</button>").unwrap();
+        fs::write(&closed, other).unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        let (events, notices) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = events.send(event);
+            },
+        );
+        let buffer = servers
+            .attach_extension(1, &path, Rope::from(source), language, extension, &settings)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match notices
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::EditorProviders { providers, .. } if providers.references => break,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let locations: Vec<LocationLink> =
+            serde_json::from_value(query(&buffer, "textDocument/definition", 3, 3)).unwrap();
+        assert!(
+            locations
+                .iter()
+                .any(|link| uri_to_path(&link.target_uri).as_ref() == Some(&component))
+        );
+        buffer.change(Rope::from(draft.as_str()));
+
+        let check_edits = |expected: &str, targets: usize| {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            loop {
+                match notices
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "No import edits for {expected}: {e}: {}",
+                            servers.logs.snapshot()
+                        )
+                    }) {
+                    Notice::WorkspaceEdit {
+                        origin: WorkspaceEditOrigin::FileRename,
+                        session,
+                        files,
+                        respond,
+                    } => {
+                        servers.validate_rename_edits(session, &files).unwrap();
+                        assert_eq!(files.len(), targets, "Unexpected importers for {expected}");
+                        let mut snapshots = Vec::new();
+                        for change in files {
+                            let vscode::WorkspaceChange::Text(file) = change else {
+                                panic!("expected text edits")
+                            };
+                            let target = uri_to_path(&file.uri).unwrap();
+                            let is_open = target == path;
+                            let text = if is_open {
+                                buffer.text.borrow().to_string()
+                            } else {
+                                assert_eq!(target, closed);
+                                fs::read_to_string(&target).unwrap()
+                            };
+                            let batch =
+                                file.prepare(&Rope::from(text.as_str()))
+                                    .unwrap_or_else(|e| {
+                                        panic!("{target:?} {:?} {text:?}: {e:#}", file.edits)
+                                    });
+                            let mut result = text;
+                            result.replace_range(batch.range, &batch.text);
+                            if is_open {
+                                snapshots.push(
+                                    buffer
+                                        .acknowledge_workspace_text(&Rope::from(result.as_str()))
+                                        .unwrap(),
+                                );
+                            } else {
+                                fs::write(target, result).unwrap();
+                            }
+                        }
+                        respond(json!(snapshots));
+                        break;
+                    }
+                    Notice::Failed { error, .. } => panic!("{error}"),
+                    _ => {}
+                }
+            }
+        };
+        let transfer = |sources: &[&Path], to: &Path, named: bool, cancel: bool| {
+            let operation = Operation::transfer(
+                1,
+                OperationKind::Move,
+                sources.iter().map(|p| Location::from(*p)).collect(),
+                to.into(),
+                Default::default(),
+                Filesystems::new(Default::default()),
+                named,
+            );
+            let mut committed = Vec::new();
+            loop {
+                match operation
+                    .events
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap()
+                {
+                    OperationEvent::PrepareLocalMove {
+                        source,
+                        destination,
+                        ready,
+                    } => {
+                        let mut listeners = RenameListeners::default();
+                        servers.collect_rename_listeners(&source, &destination, &mut listeners);
+                        listeners.prepare(&source, &destination, ready);
+                    }
+                    OperationEvent::LocalMoveCommitted {
+                        source,
+                        destination,
+                        ..
+                    } => {
+                        let mut listeners = RenameListeners::default();
+                        servers.collect_rename_listeners(&source, &destination, &mut listeners);
+                        listeners.notify(&source, &destination);
+                        check_edits(
+                            destination.to_str().unwrap(),
+                            if source == peer { 1 } else { 2 },
+                        );
+                        committed.push((source, destination));
+                    }
+                    OperationEvent::Conflict { reply, .. } => {
+                        assert!(cancel);
+                        reply.send(ConflictResolution::Cancel).unwrap();
+                    }
+                    OperationEvent::Settled(result) => {
+                        if !cancel {
+                            result.unwrap();
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            committed
+        };
+        let taken = root.join("Taken.svelte");
+        fs::write(&taken, "existing").unwrap();
+        assert!(transfer(&[&component], &taken, true, true).is_empty());
+        assert!(component.exists());
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "existing");
+        assert_eq!(fs::read_to_string(&closed).unwrap(), other);
+        assert_eq!(buffer.text.borrow().to_string(), draft);
+
+        let renamed = root.join("Renamed.svelte");
+        for (from, to, destination, named, expected) in [
+            (
+                &component,
+                &renamed,
+                renamed.clone(),
+                true,
+                "./Renamed.svelte",
+            ),
+            (
+                &renamed,
+                &folder,
+                folder.join("Renamed.svelte"),
+                false,
+                "./components/Renamed.svelte",
+            ),
+        ] {
+            assert_eq!(
+                transfer(&[from], to, named, false),
+                vec![(from.clone(), destination)]
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+            assert_eq!(
+                buffer.text.borrow().to_string(),
+                draft.replace("./Child.svelte", expected)
+            );
+            assert_eq!(
+                fs::read_to_string(&closed).unwrap(),
+                other.replace("./Child.svelte", expected)
+            );
+        }
+        let both = root.join("both");
+        let from = folder.join("Renamed.svelte");
+        let paths = transfer(&[&from, &peer], &both, false, false);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(
+            fs::read_to_string(&closed).unwrap(),
+            other
+                .replace("./Child.svelte", "./both/Renamed.svelte")
+                .replace("./components/Peer.svelte", "./both/Peer.svelte")
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the installed rust-analyzer extension and Cargo"]
+    fn installed_rust_analyzer_prepares_module_rename_before_move() -> Result<()> {
+        use crate::operations::{Operation, OperationEvent, OperationKind};
+        use dotdir_core::copy::ConflictResolution;
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let src = root.join("src");
+        fs::create_dir(&src)?;
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='rename_probe'\nversion='0.1.0'\nedition='2024'\n",
+        )?;
+        let open = src.join("lib.rs");
+        let closed = src.join("caller.rs");
+        let old = src.join("widget.rs");
+        let new = src.join("panel.rs");
+        let saved = "mod widget;\nmod caller;\n";
+        let draft = format!("// unsaved 🦀\n{saved}pub use widget::Widget;\n");
+        let unopened = "use crate::widget::Widget;\npub fn make() -> Widget { Widget }\n";
+        fs::write(&open, saved)?;
+        fs::write(&closed, unopened)?;
+        fs::write(&old, "pub struct Widget;\n")?;
+        let settings = vscode::Settings {
+            enabled: vec!["rust-lang.rust-analyzer".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &open).unwrap();
+        let logs = ExtensionLogs::default();
+        let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), |_| {});
+        let buffer = servers
+            .attach_extension(1, &open, Rope::from(saved), language, extension, &settings)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let module_uri = file_uri(&old).unwrap();
+        loop {
+            let locations = query(&buffer, "textDocument/definition", 0, 6);
+            if locations.to_string().contains(&module_uri) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "rust-analyzer did not index widget.rs: {}",
+                logs.snapshot()
+            );
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        buffer.change(Rope::from(draft.as_str()));
+
+        // Intercept the preparation reply so cancellation can be tested after
+        // the real provider has returned both edits but before the file moves.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Outcome {
+            Cancel,
+            DestinationChanged,
+            Success,
+        }
+
+        for outcome in [
+            Outcome::Cancel,
+            Outcome::DestinationChanged,
+            Outcome::Success,
+        ] {
+            let operation = Operation::transfer(
+                1,
+                OperationKind::Move,
+                vec![old.clone().into()],
+                new.clone().into(),
+                Default::default(),
+                Filesystems::new(Default::default()),
+                true,
+            );
+            let mut committed = false;
+            loop {
+                match operation.events.recv_timeout(Duration::from_secs(25))? {
+                    OperationEvent::PrepareLocalMove {
+                        source,
+                        destination,
+                        ready,
+                    } => {
+                        let mut listeners = RenameListeners::default();
+                        servers.collect_rename_listeners(&source, &destination, &mut listeners);
+                        let (send, receive) = mpsc::channel();
+                        listeners.prepare(&source, &destination, send);
+                        let mut targets = 0;
+                        for response in receive {
+                            if let MovePreparation::Edits(batch) = &response {
+                                targets += batch.files.len();
+                            }
+                            ready.send(response).unwrap();
+                        }
+                        assert_eq!(targets, 2, "{}", logs.snapshot());
+                        assert!(old.is_file() && !new.exists());
+                        assert_eq!(fs::read_to_string(&closed)?, unopened);
+                        assert_eq!(buffer.text.borrow().to_string(), draft);
+                        match outcome {
+                            Outcome::Cancel => operation.token.cancel(),
+                            Outcome::DestinationChanged => {
+                                fs::write(&new, "created during preflight")?
+                            }
+                            Outcome::Success => {}
+                        }
+                    }
+                    OperationEvent::Conflict { reply, .. } => {
+                        reply.send(ConflictResolution::Cancel).unwrap();
+                        panic!("unexpected conflict");
+                    }
+                    OperationEvent::LocalMoveCommitted {
+                        source,
+                        destination,
+                        edits,
+                    } => {
+                        assert!(
+                            outcome == Outcome::Success
+                                && !source.exists()
+                                && destination.is_file()
+                        );
+                        for batch in edits {
+                            for file in batch.into_files(&source, &destination)? {
+                                let path = uri_to_path(&file.uri).unwrap();
+                                let mut text = if path == open {
+                                    buffer.text.borrow().to_string()
+                                } else {
+                                    assert_eq!(path, closed);
+                                    fs::read_to_string(&path)?
+                                };
+                                let change = file.prepare(&Rope::from(text.as_str()))?;
+                                text.replace_range(change.range, &change.text);
+                                if path == open {
+                                    buffer.change(Rope::from(text));
+                                } else {
+                                    fs::write(path, text)?;
+                                }
+                            }
+                        }
+                        committed = true;
+                    }
+                    OperationEvent::Settled(result) => {
+                        if outcome == Outcome::DestinationChanged {
+                            assert!(
+                                result
+                                    .unwrap_err()
+                                    .to_string()
+                                    .contains("Destination changed")
+                            );
+                            assert_eq!(fs::read_to_string(&new)?, "created during preflight");
+                            fs::remove_file(&new)?;
+                        } else {
+                            result?;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(committed, outcome == Outcome::Success);
+            assert_eq!(fs::read_to_string(&open)?, saved);
+            if outcome != Outcome::Success {
+                assert!(old.is_file() && !new.exists());
+                assert_eq!(fs::read_to_string(&closed)?, unopened);
+                assert_eq!(buffer.text.borrow().to_string(), draft);
+            } else {
+                assert_eq!(
+                    fs::read_to_string(&closed)?,
+                    unopened.replace("widget", "panel")
+                );
+                assert_eq!(
+                    buffer.text.borrow().to_string(),
+                    draft.replace("widget", "panel")
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

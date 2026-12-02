@@ -170,7 +170,9 @@ pub enum SortOrder {
 }
 
 /// Presentation is independent for each pane. Brief retains the original layout.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Presentation {
     #[default]
@@ -718,8 +720,9 @@ impl DirectoryBrowser {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[schemars(deny_unknown_fields)]
 pub struct Settings {
     pub theme: String,
     #[serde(skip_serializing_if = "Option::is_none")]

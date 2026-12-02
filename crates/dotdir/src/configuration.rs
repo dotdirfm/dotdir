@@ -77,6 +77,7 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub json: crate::json_language::Associations,
     pub restricted: std::collections::BTreeSet<String>,
     pub properties: BTreeMap<String, Property>,
     pub defaults: Values,
@@ -101,6 +102,7 @@ impl Catalog {
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
             "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
+            "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
             "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
             "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}
         }}));
@@ -124,6 +126,9 @@ impl Catalog {
             };
             let namespace = setting_namespace(name, title, config, group);
             for (key, schema) in group["properties"].as_object().into_iter().flatten() {
+                if schema["restricted"] == true {
+                    self.restricted.insert(key.clone());
+                }
                 if let Some(default) = schema
                     .get("default")
                     .cloned()
@@ -146,15 +151,38 @@ impl Catalog {
     }
 
     pub fn contribute(&mut self, title: &str, config: &Value) {
-        for (key, v) in config.as_object().into_iter().flatten() {
-            if self.properties.get(key).is_some_and(|p| {
-                matches!(p.schema["scope"].as_str(), Some("machine" | "application"))
-            }) {
+        let accepts_default = |properties: &BTreeMap<String, Property>, key: &str| {
+            properties.get(key).is_none_or(|p| {
+                p.schema["disallowConfigurationDefault"] != true
+                    && !matches!(p.schema["scope"].as_str(), Some("machine" | "application"))
+            })
+        };
+        for (key, value) in config.as_object().into_iter().flatten() {
+            if !accepts_default(&self.properties, key) {
                 continue;
             }
+            let language = key.starts_with('[') && key.ends_with(']');
+            let filtered;
+            let v = if language {
+                let Some(values) = value.as_object() else {
+                    continue;
+                };
+                let allowed: Values = values
+                    .iter()
+                    .filter(|(k, _)| accepts_default(&self.properties, k))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                if allowed.is_empty() {
+                    continue;
+                }
+                filtered = Value::Object(allowed);
+                &filtered
+            } else {
+                value
+            };
             merge(self.defaults.entry(key).or_insert(Value::Null), v);
             self.sources.insert(key.clone(), title.into());
-            if key.starts_with('[') && key.ends_with(']') {
+            if language {
                 self.language_selectors.insert(key.clone());
             }
             self.properties
@@ -168,6 +196,14 @@ impl Catalog {
         }
     }
 
+    pub fn excluded_workspace_keys(&self, trusted: bool) -> Vec<String> {
+        self.properties
+            .iter()
+            .filter(|(_, p)| matches!(p.schema["scope"].as_str(), Some("machine" | "application")))
+            .map(|(key, _)| key.clone())
+            .chain(self.restricted.iter().filter(|_| !trusted).cloned())
+            .collect()
+    }
     pub fn effective(
         &self,
         key: &str,
@@ -186,7 +222,13 @@ impl Catalog {
         lang: Option<&str>,
         trusted: bool,
     ) -> Option<Value> {
-        let workspace = workspace.and_then(|p| settings.workspaces.get(p));
+        let workspace = workspace
+            .filter(|_| {
+                !self.properties.get(key).is_some_and(|p| {
+                    matches!(p.schema["scope"].as_str(), Some("machine" | "application"))
+                })
+            })
+            .and_then(|p| settings.workspace_layer(p));
         let mut result = None;
         let mut apply = |layer: &Values, workspace_layer: bool| {
             if let Some(value) = layer.get(key) {
@@ -206,7 +248,7 @@ impl Catalog {
         let layers = [
             (Some(&self.defaults), false),
             (Some(&settings.configuration), false),
-            (workspace, true),
+            (workspace.as_deref(), true),
         ];
         for (layer, scoped) in layers {
             if let Some(layer) = layer {
@@ -239,7 +281,7 @@ impl Catalog {
                 false,
                 &mut settings.configuration.keys(),
             );
-            if let Some(layer) = workspace {
+            if let Some(layer) = workspace.as_deref() {
                 apply_language(layer, true, &mut layer.keys());
             }
         }
@@ -322,6 +364,20 @@ pub fn parse_input(schema: &Value, text: &str) -> anyhow::Result<Value> {
 pub(crate) struct Target {
     pub key: String,
     pub workspace: Option<PathBuf>,
+    pub language: Option<String>,
+}
+
+impl Target {
+    pub fn explicit<'a>(&self, settings: &'a Settings) -> Option<&'a Value> {
+        let layer = match &self.workspace {
+            Some(root) => settings.project_layers.get(root)?,
+            None => &settings.configuration,
+        };
+        match &self.language {
+            Some(language) => layer.get(&format!("[{language}]"))?.get(&self.key),
+            None => layer.get(&self.key),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -390,6 +446,35 @@ mod tests {
         assert_eq!(
             setting_label("gopher.path", &Value::Null, "go"),
             "Gopher: Path"
+        );
+    }
+
+    #[test]
+    fn formatting_on_save_requires_opt_in_even_with_a_language_default() {
+        let mut catalog = Catalog::builtin();
+        catalog.contribute(
+            "Go",
+            &json!({
+                "editor.formatOnSave": true,
+                "[go]": {"editor.formatOnSave": true, "editor.insertSpaces": false}
+            }),
+        );
+        let mut settings = Settings::default();
+        assert_eq!(
+            catalog.effective("editor.formatOnSave", &settings, None, Some("go")),
+            Some(json!(false))
+        );
+        assert_eq!(catalog.defaults["[go]"]["editor.insertSpaces"], false);
+        settings
+            .configuration
+            .insert("[go]".into(), json!({"editor.formatOnSave": true}));
+        assert_eq!(
+            catalog.effective("editor.formatOnSave", &settings, None, Some("go")),
+            Some(json!(true))
+        );
+        assert_eq!(
+            catalog.effective("editor.formatOnSave", &settings, None, Some("rust")),
+            Some(json!(false))
         );
     }
 

@@ -197,6 +197,15 @@ pub fn move_to(
             None => continue, // skipped
         };
 
+        let expected_destination = copy::existing(&actual_dest)?;
+        on_progress(CopyEvent::PreparingMove {
+            source: source.clone(),
+            destination: actual_dest.clone(),
+        });
+        if token.is_cancelled() {
+            break;
+        }
+
         on_progress(CopyEvent::Progress(CopyProgress {
             bytes_copied: bytes_moved.get(),
             bytes_total: pre.total_bytes,
@@ -206,8 +215,14 @@ pub fn move_to(
         }));
 
         // If dest already exists and we're overwriting, remove it first for rename to work
-        if actual_dest.exists() {
-            let dest_meta = fs::symlink_metadata(&actual_dest).map_err(FsError::from_io)?;
+        let current_destination = copy::existing(&actual_dest)?;
+        if !copy::same_destination(expected_destination.as_ref(), current_destination.as_ref()) {
+            return Err(FsError::Io(std::io::Error::other(format!(
+                "Destination changed while preparing move: {}",
+                actual_dest.display()
+            ))));
+        }
+        if let Some(dest_meta) = current_destination {
             if dest_meta.is_dir() {
                 let source_parent = source
                     .parent()
@@ -239,6 +254,10 @@ pub fn move_to(
                     bytes_moved.set(bytes_moved.get() + meta.len());
                     files_done.set(files_done.get() + 1);
                 }
+                on_progress(CopyEvent::Moved {
+                    source: source.clone(),
+                    destination: actual_dest.clone(),
+                });
                 first_destination.get_or_insert(actual_dest);
                 continue;
             }
@@ -275,9 +294,10 @@ pub fn move_to(
                 &mut visited_dirs,
             )?;
             // Delete original directory tree
-            if !token.is_cancelled() {
-                fs::remove_dir_all(source).map_err(FsError::from_io)?;
+            if token.is_cancelled() {
+                break;
             }
+            fs::remove_dir_all(source).map_err(FsError::from_io)?;
         } else {
             copy::copy_single_file(source, &actual_dest, options, token, &|delta| {
                 bytes_moved.set(bytes_moved.get() + delta);
@@ -295,9 +315,11 @@ pub fn move_to(
             fs::remove_file(source).map_err(FsError::from_io)?;
             files_done.set(files_done.get() + 1);
         }
-        if !token.is_cancelled() {
-            first_destination.get_or_insert(actual_dest);
-        }
+        on_progress(CopyEvent::Moved {
+            source: source.clone(),
+            destination: actual_dest.clone(),
+        });
+        first_destination.get_or_insert(actual_dest);
     }
 
     let result = MoveResult {

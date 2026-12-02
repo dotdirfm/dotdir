@@ -68,6 +68,8 @@ mod navigation;
 mod path_completion;
 #[path = "prompt_ui.rs"]
 pub(crate) mod prompt_ui;
+#[path = "save_participants.rs"]
+mod save_participants;
 #[path = "semantic_highlights.rs"]
 pub(crate) mod semantic_highlights;
 #[path = "settings_page.rs"]
@@ -126,6 +128,7 @@ pub(crate) enum Message {
     IconTheme(u64, anyhow::Result<Box<IconTheme>>),
     ColorTheme(u64, anyhow::Result<Box<ImportedTheme>>),
     Lsp(lsp::Notice),
+    ProjectSettings(Vec<crate::project_settings::Change>),
     MountedRoots(Vec<PathBuf>),
     Directory(u64, u64, bool, anyhow::Result<Vec<Entry>>),
     FolderSize(FolderSizeEvent),
@@ -350,7 +353,7 @@ impl DotDir {
                             .any(|d| d.id != id && d.path == target),
                         "The destination is already open in this window"
                     );
-                    self.save_to(id, target, None, window, cx);
+                    self.write_document(id, target, None, window, cx);
                 }
                 PromptKind::IconTheme => {
                     self.choose_icon_theme(self.resolve_path(value.trim()), window, cx)?;
@@ -1100,10 +1103,14 @@ impl DotDir {
             values.insert(key.into(), value.into());
         }
         if let Some(path) = doc.and_then(|d| d.path.local()) {
-            let language =
-                vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
-                    .map(|(_, lang)| lang)
-                    .unwrap_or_else(|| vscode::language_id(path));
+            let language = doc
+                .and_then(|doc| doc.lsp.as_ref())
+                .map(|b| b.language.as_str())
+                .or_else(|| {
+                    vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
+                        .map(|(_, lang)| lang)
+                })
+                .unwrap_or_else(|| vscode::language_id(path));
             for (key, value) in [
                 ("editorLangId", language),
                 ("resourceLangId", language),
@@ -1208,15 +1215,24 @@ impl DotDir {
                     return None;
                 }
                 let desired = if let Some(path) = document.path.local() {
-                    vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
+                    if self.bundled_json_language(path).is_some() {
+                        Some(crate::json_language::ID)
+                    } else {
+                        vscode::language_extension(
+                            &self.vscode_extensions,
+                            &self.settings.vscode,
+                            path,
+                        )
+                        .map(|(extension, _)| extension.id.as_str())
+                    }
                 } else {
                     archive_typescript::extension(
                         &document.path,
                         &self.vscode_extensions,
                         &self.settings.vscode,
                     )
-                }
-                .map(|(extension, _)| extension.id.as_str());
+                    .map(|(extension, _)| extension.id.as_str())
+                };
                 let current = document.lsp.as_ref().map(|buffer| buffer.extension_id());
                 (desired != current
                     || document.restricted_folder.is_some()
@@ -1306,7 +1322,19 @@ impl DotDir {
             return;
         }
         self.language_servers.leave_workspace();
-        self.set_command_workspace(directory.clone(), trusted_location);
+        let root = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id))
+            .and_then(|doc| doc.path.local().and(doc.lsp.as_ref()))
+            .map(|buffer| buffer.workspace_root().to_owned())
+            .or_else(|| {
+                directory
+                    .as_deref()
+                    .and_then(crate::activation::settings_workspace)
+                    .map(Path::to_owned)
+            })
+            .or_else(|| directory.clone());
+        self.set_command_workspace(root, trusted_location);
         let rules: Vec<_> = self
             .vscode_extensions
             .iter()
@@ -1365,7 +1393,10 @@ impl DotDir {
                 .as_ref()
                 .is_some_and(|dir| self.settings.trust_source(dir).is_some());
         let changed = self.vscode_host.trusted != trusted;
-        if let Err(error) = self.vscode_host.set_workspace(root, trusted) {
+        if let Err(error) = self
+            .vscode_host
+            .set_workspace(root, trusted, &self.settings.vscode)
+        {
             self.report_extension_error(format!("{error:#}"));
         }
         if changed || self.activation_scan.is_none() {
@@ -1633,6 +1664,24 @@ impl DotDir {
             }
         };
         match reply {
+            vscode::Reply::SaveListeners { active } => self.vscode_host.has_save_listeners = active,
+            vscode::Reply::SaveEdits { id, batches } => {
+                self.vscode_host.receive_save_edits(id, batches)
+            }
+            vscode::Reply::UpdateConfiguration {
+                id,
+                directory,
+                update,
+            } => {
+                if let Err(e) = self.vscode_host.update_configuration(
+                    id,
+                    &directory,
+                    update,
+                    &self.settings.vscode,
+                ) {
+                    self.report_error("Workspace Settings", &e, cx);
+                }
+            }
             vscode::Reply::Prompt { request } => {
                 if let Some(update) = self.vscode_host.prompt(request) {
                     self.extension_prompt(update, window, cx);
@@ -2010,8 +2059,69 @@ impl DotDir {
             cx.notify();
         }
     }
+    fn apply_project_settings(&mut self, root: &Path, project: &crate::configuration::Values) {
+        let prefs = &mut self.settings.vscode;
+        if prefs.project_layers.get(root) == Some(project) {
+            return;
+        }
+        prefs
+            .project_layers
+            .insert(root.to_owned(), project.clone());
+        let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
+        self.language_servers.configuration_changed(root, &values);
+        if self.vscode_host.workspace() == Some(root) {
+            let _ = self.vscode_host.refresh_configuration(values.clone());
+        }
+    }
+
+    fn poll_project_settings(&mut self, cx: &mut Context<Self>) {
+        if self
+            .next_project_poll
+            .is_none_or(|due| Instant::now() < due)
+        {
+            return;
+        }
+        let mut roots: std::collections::BTreeSet<_> = self
+            .language_servers
+            .configuration_roots()
+            .cloned()
+            .collect();
+        roots.extend(self.vscode_host.workspace().map(Path::to_owned));
+        for pane in &self.panes {
+            for tab in &pane.tabs {
+                if let TabContent::Settings(page) = &tab.content {
+                    roots.extend(page.root.clone());
+                }
+            }
+        }
+        self.settings
+            .vscode
+            .project_layers
+            .retain(|p, _| roots.contains(p));
+        self.project_revisions.retain(|p, _| roots.contains(p));
+        let paths: Vec<_> = roots
+            .into_iter()
+            .map(|p| {
+                let revision = self.project_revisions.get(&p).copied();
+                (p, revision)
+            })
+            .collect();
+        self.next_project_poll = None;
+        let tx = self.tx.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let changes = paths
+                    .into_iter()
+                    .filter_map(|(p, prev)| crate::project_settings::poll(p, prev))
+                    .collect();
+                let _ = tx.send(Message::ProjectSettings(changes));
+            })
+            .detach();
+    }
+
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.sync_workspace(cx);
+        self.poll_project_settings(cx);
         if self.modal.is_none()
             && let Some(folder) = self.trust_prompt.take()
             && let Ok(folder) = folder.canonicalize()
@@ -2305,55 +2415,66 @@ impl DotDir {
                     }
                     lsp::Notice::WorkspaceEdit {
                         session,
-                        document,
-                        revision,
+                        origin,
                         files,
                         respond,
                     } => {
-                        let result =
-                            (|| -> anyhow::Result<_> {
-                                anyhow::ensure!(
-                                    self.active_document() == Some(document)
-                                        && self
-                                            .vscode_language_command
-                                            .is_some_and(|(_, owner)| owner == session),
-                                    "The originating command is no longer active"
-                                );
-                                let doc = self.documents.get(&document).context("Editor closed")?;
-                                let buffer = doc
+                        let result = (|| -> anyhow::Result<_> {
+                            match origin {
+                                lsp::WorkspaceEditOrigin::FileRename => self
+                                    .language_servers
+                                    .validate_rename_edits(session, &files)?,
+                                lsp::WorkspaceEditOrigin::Command { document, revision } => {
+                                    anyhow::ensure!(
+                                        self.active_document() == Some(document)
+                                            && self
+                                                .vscode_language_command
+                                                .is_some_and(|(_, owner)| owner == session),
+                                        "The originating command is no longer active"
+                                    );
+                                    let doc =
+                                        self.documents.get(&document).context("Editor closed")?;
+                                    let buffer = doc
+                                        .lsp
+                                        .as_ref()
+                                        .filter(|b| b.session() == session)
+                                        .context("Language server changed")?;
+                                    buffer.change(doc.input.read(cx).text().clone());
+                                    anyhow::ensure!(
+                                        !doc.readonly && buffer.revision() == revision,
+                                        "The source document changed"
+                                    );
+                                }
+                            }
+                            let uris: std::collections::HashSet<_> = files
+                                .iter()
+                                .filter_map(|f| match f {
+                                    vscode::WorkspaceChange::Text(f) => {
+                                        Some(f.uri.as_str().to_owned())
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            self.apply_workspace_edits(files, window, cx)?;
+                            let mut updated = Vec::new();
+                            for doc in self.documents.values() {
+                                if let Some(buffer) = doc
                                     .lsp
                                     .as_ref()
-                                    .filter(|b| b.session() == session)
-                                    .context("Language server changed")?;
-                                buffer.change(doc.input.read(cx).text().clone());
-                                anyhow::ensure!(
-                                    !doc.readonly && buffer.revision() == revision,
-                                    "The source document changed"
-                                );
-                                let uris: std::collections::HashSet<_> = files
-                                    .iter()
-                                    .filter_map(|f| match f {
-                                        vscode::WorkspaceChange::Text(f) => {
-                                            Some(f.uri.as_str().to_owned())
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect();
-                                self.apply_workspace_edits(files, window, cx)?;
-                                let mut updated = Vec::new();
-                                for doc in self.documents.values() {
-                                    if let Some(buffer) = doc.lsp.as_ref().filter(|b| {
-                                        b.session() == session && uris.contains(b.uri())
-                                    }) {
-                                        let text = doc.input.read(cx).text();
-                                        updated.push(buffer.acknowledge_workspace_text(text)?);
-                                    }
+                                    .filter(|b| b.session() == session && uris.contains(b.uri()))
+                                {
+                                    let text = doc.input.read(cx).text();
+                                    updated.push(buffer.acknowledge_workspace_text(text)?);
                                 }
-                                Ok(serde_json::Value::Array(updated))
-                            })();
-                        respond(result.unwrap_or_else(
-                            |error| serde_json::json!({"error":format!("{error:#}")}),
-                        ));
+                            }
+                            Ok(serde_json::Value::Array(updated))
+                        })();
+                        respond(result.unwrap_or_else(|error| {
+                            if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
+                                self.report_error("Could Not Update Imports", &error, cx);
+                            }
+                            serde_json::json!({"error":format!("{error:#}")})
+                        }));
                     }
                 },
                 Message::Directory(id, generation, interactive, result) => {
@@ -2397,6 +2518,21 @@ impl DotDir {
                     self.unwatch_removed_columns(old_ids);
                     if let Some((message, details)) = error {
                         self.log_error(message, &details, cx);
+                    }
+                }
+                Message::ProjectSettings(changes) => {
+                    self.next_project_poll = Some(Instant::now() + Duration::from_millis(450));
+                    for change in changes {
+                        if self.project_revisions.get(&change.root).copied() != change.previous {
+                            continue;
+                        }
+                        self.project_revisions
+                            .insert(change.root.clone(), change.revision);
+                        match change.values {
+                            Ok(values) => self.apply_project_settings(&change.root, &values),
+                            Err(e) => self.report_error("Invalid Workspace Settings", &e, cx),
+                        }
+                        changed = true;
                     }
                 }
                 Message::Watch(id) => {
@@ -2616,6 +2752,14 @@ impl DotDir {
                                         input,
                                         inactive_view: None,
                                         diagnostics: DiagnosticDecorations::default(),
+                                        settings_draft_root: self.settings_jump[pane]
+                                            .as_ref()
+                                            .filter(|(r, _)| {
+                                                *r == request
+                                                    && disk_revision
+                                                        == Some(Err(std::io::ErrorKind::NotFound))
+                                            })
+                                            .and_then(|(_, target)| target.workspace.clone()),
                                         saved: hash,
                                         remote_edit,
                                         version: 1,
@@ -2688,6 +2832,7 @@ impl DotDir {
                                 if let Some(buffer) = &d.lsp {
                                     buffer.save();
                                 }
+                                d.settings_draft_root = None;
                                 d.saved = hash;
                                 d.saved_version = version;
                                 d.remote_edit = remote_edit;
@@ -2939,6 +3084,8 @@ impl DotDir {
         }
         let mut settled = None;
         let mut focus_conflict = false;
+        let mut moves = Vec::new();
+        let mut preparation = None;
         if self.modal.is_none()
             && self.error_messages.is_empty()
             && let Some(op) = &mut self.operation
@@ -2953,6 +3100,19 @@ impl DotDir {
                 };
                 changed = true;
                 match event {
+                    OperationEvent::PrepareLocalMove {
+                        source,
+                        destination,
+                        ready,
+                    } => {
+                        preparation = Some((source, destination, ready));
+                        break;
+                    }
+                    OperationEvent::LocalMoveCommitted {
+                        source,
+                        destination,
+                        edits,
+                    } => moves.push((source, destination, edits)),
                     OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p),
                     OperationEvent::Progress(CopyEvent::Error { message }) => op.progress = message,
                     OperationEvent::Conflict {
@@ -2980,6 +3140,12 @@ impl DotDir {
                     _ => {}
                 }
             }
+        }
+        for (source, destination, edits) in moves {
+            self.local_file_moved(&source, &destination, edits, window, cx);
+        }
+        if let Some((source, destination, ready)) = preparation {
+            self.prepare_local_move(&source, &destination, ready, cx);
         }
         if focus_conflict {
             self.focus_modal(window, cx);
@@ -3084,6 +3250,7 @@ pub(crate) struct Document {
     inactive_view: Option<InactiveEditor>,
     pub(crate) diagnostics: DiagnosticDecorations,
     saved: ContentHash,
+    settings_draft_root: Option<PathBuf>,
     remote_edit: Option<RemoteDocument>,
     version: u64,
     saved_version: u64,
@@ -3898,6 +4065,8 @@ pub(crate) struct DotDir {
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
     navigation: navigation::NavigationHistory,
+    project_revisions: HashMap<PathBuf, DiskRevision>,
+    next_project_poll: Option<Instant>,
     settings_jump: [Option<(u64, crate::configuration::Target)>; 2],
     source_jump: [Option<(u64, lsp_types::Position)>; 2],
     pub extension_errors: Vec<String>,
@@ -4150,6 +4319,8 @@ impl DotDir {
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
             navigation: Default::default(),
+            project_revisions: HashMap::new(),
+            next_project_poll: Some(Instant::now()),
             settings_jump: [None, None],
             source_jump: [None, None],
             extension_errors: vec![],
@@ -4389,7 +4560,12 @@ impl DotDir {
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale;
+        let layers = std::mem::take(&mut self.settings.vscode.project_layers);
+        if self.settings.vscode.workspaces != shared.settings.vscode.workspaces {
+            self.project_revisions.clear();
+        }
         self.settings.vscode = shared.settings.vscode;
+        self.settings.vscode.project_layers = layers;
         self.icon_theme = shared.icon_theme;
         if self.appearance_revision != shared.appearance_revision {
             self.appearance_revision = shared.appearance_revision;
@@ -7388,6 +7564,22 @@ Selected entries will be permanently removed from the archive."
             });
         });
     }
+    fn bundled_json_language(&self, path: &Path) -> Option<&'static str> {
+        let json = &self.config_catalog.json;
+        let language = json.language(path)?;
+        // Keep explicitly enabled language providers for files without a schema association.
+        if self.is_settings_file(&Location::Local(path.into()))
+            || path.ends_with(".vscode/settings.json")
+            || json.associated(path)
+            || vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
+                .is_none()
+        {
+            Some(language)
+        } else {
+            None
+        }
+    }
+
     fn enable_language_server(&mut self, id: u64, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         let Some(doc) = self
@@ -7399,7 +7591,41 @@ Selected entries will be permanently removed from the archive."
         };
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
-        let buffer = if let Some(local) = path.local() {
+        let buffer = if let Some((local, language)) = path
+            .local()
+            .and_then(|p| self.bundled_json_language(p).map(|language| (p, language)))
+        {
+            let Some(parent) = local.parent() else { return };
+            let root = doc
+                .settings_draft_root
+                .as_deref()
+                .or_else(|| {
+                    local
+                        .ends_with(".vscode/settings.json")
+                        .then(|| parent.parent())
+                        .flatten()
+                })
+                .or_else(|| crate::activation::settings_workspace(parent))
+                .unwrap_or(parent);
+            let trusted = self.settings.trusts(root)
+                && (local
+                    .canonicalize()
+                    .is_ok_and(|target| self.settings.trusts(&target))
+                    || doc.settings_draft_root.is_some());
+            let buffer = self.language_servers.attach_json(
+                id,
+                local,
+                text,
+                language,
+                root,
+                trusted,
+                &self.config_catalog,
+                &self.settings.vscode,
+            );
+            self.documents.get_mut(&id).unwrap().restricted_folder =
+                (!trusted).then(|| root.to_owned());
+            buffer
+        } else if let Some(local) = path.local() {
             let Ok(target) = local.canonicalize() else {
                 return;
             };
@@ -7787,7 +8013,8 @@ Selected entries will be permanently removed from the archive."
             return;
         };
         match choice {
-            0 => self.save_to(id, target, observed, window, cx),
+            // The initial save already applied its participants before finding the conflict.
+            0 => self.write_document(id, target, observed, window, cx),
             1 => {
                 let suggested = target.local().map(Path::to_owned).unwrap_or_else(|| {
                     self.cwd(self.active)
@@ -7809,11 +8036,17 @@ Selected entries will be permanently removed from the archive."
 
     pub fn save(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(doc) = self.documents.get(&id) {
-            self.save_to(id, doc.path.clone(), Some(doc.saved), window, cx);
+            self.save_to(
+                id,
+                doc.path.clone(),
+                doc.settings_draft_root.is_none().then_some(doc.saved),
+                window,
+                cx,
+            );
         }
     }
 
-    fn save_to(
+    fn write_document(
         &mut self,
         id: u64,
         path: Location,
@@ -7837,13 +8070,21 @@ Selected entries will be permanently removed from the archive."
             d.saving = true;
             let version = d.version;
             self.saving_file = Some(path.display());
+            let draft_root = d.settings_draft_root.clone().filter(|_| path == d.path);
             let remote_edit = d.remote_edit.clone();
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let hash = ContentHash::new(text.as_bytes());
                 let result = match &path {
-                    Location::Local(local) => save_document(local, expected, &text).map(|()| None),
+                    Location::Local(local) => (|| {
+                        if let Some(root) = draft_root {
+                            let path = crate::project_settings::checked_path(&root)?;
+                            std::fs::create_dir_all(path.parent().unwrap())?;
+                        }
+                        save_document(local, expected, &text)?;
+                        Ok(None)
+                    })(),
                     Location::Archive { .. } => expected
                         .context("Missing archive entry version")
                         .and_then(|expected| {
