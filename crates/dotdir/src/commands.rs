@@ -521,6 +521,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "manage-workspace-trust",
+        title: "Workspaces: Manage Workspace Trust",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "settings",
         title: "Settings",
         key: "f9",

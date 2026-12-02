@@ -170,10 +170,19 @@ pub(crate) fn language_extension<'a>(
     settings: &Settings,
     path: &Path,
 ) -> Option<(&'a Extension, &'a str)> {
+    matching_language_extension(extensions, settings, path, |_| true)
+}
+
+pub(crate) fn matching_language_extension<'a>(
+    extensions: &'a [Extension],
+    settings: &Settings,
+    path: &Path,
+    eligible: impl Fn(&Extension) -> bool,
+) -> Option<(&'a Extension, &'a str)> {
     extensions
         .iter()
         .rev() // Keep discovery order for equally specific matches.
-        .filter(|extension| settings.enabled(&extension.id))
+        .filter(|extension| settings.enabled(&extension.id) && eligible(extension))
         .filter_map(|extension| {
             let (score, language) = extension.language_match(path)?;
             Some((score, extension, language))
@@ -316,7 +325,38 @@ struct ManifestCommand {
     enablement: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RestrictedSupport {
+    Full,
+    Limited,
+    Disabled,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TrustDeclaration {
+    supported: Value,
+    description: Option<String>,
+    restricted_configurations: Vec<String>,
+}
+
+impl TrustDeclaration {
+    fn from_manifest(manifest: &Value) -> Self {
+        Self::deserialize(&manifest["capabilities"]["untrustedWorkspaces"]).unwrap_or_default()
+    }
+
+    fn support(&self) -> RestrictedSupport {
+        match &self.supported {
+            Value::Bool(true) => RestrictedSupport::Full,
+            value if value.as_str() == Some("limited") => RestrictedSupport::Limited,
+            _ => RestrictedSupport::Disabled,
+        }
+    }
+}
+
 pub(crate) struct Extension {
+    trust: TrustDeclaration,
+    blocked_dependency: Option<String>,
     pub id: String,
     pub title: String,
     pub version: String,
@@ -392,6 +432,9 @@ pub(crate) fn discover_with_catalog(
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
         let mut schema = manifest["contributes"]["configuration"].clone();
         messages.localize(&mut schema);
+        catalog
+            .restricted
+            .extend(TrustDeclaration::from_manifest(manifest).restricted_configurations);
         catalog.declare(manifest["name"].as_str().unwrap_or(id), title, &schema);
         overrides.push((
             title.to_string(),
@@ -401,10 +444,47 @@ pub(crate) fn discover_with_catalog(
     for (title, values) in overrides {
         catalog.contribute(&title, values);
     }
+    // A package cannot offer Restricted Mode if a required executable dependency cannot activate.
+    let mut blocked: BTreeMap<_, _> = packages
+        .iter()
+        .filter(|(_, (_, _, manifest))| {
+            manifest["main"].is_string()
+                && TrustDeclaration::from_manifest(manifest).support()
+                    == RestrictedSupport::Disabled
+        })
+        .map(|(id, _)| (id.clone(), None))
+        .collect();
+    loop {
+        let before = blocked.len();
+        for (id, (_, _, manifest)) in &packages {
+            if !blocked.contains_key(id)
+                && let Some(dep) = manifest["extensionDependencies"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_ascii_lowercase)
+                    .find(|dep| blocked.contains_key(dep))
+            {
+                blocked.insert(id.clone(), Some(dep));
+            }
+        }
+        if before == blocked.len() {
+            break;
+        }
+    }
     let catalog = Arc::new(catalog);
     let extensions = packages
-        .into_values()
-        .filter_map(|(_, root, manifest)| read_extension(root, manifest, &locale, catalog.clone()))
+        .into_iter()
+        .filter_map(|(id, (_, root, manifest))| {
+            read_extension(
+                root,
+                manifest,
+                &locale,
+                catalog.clone(),
+                blocked.remove(&id).flatten(),
+            )
+        })
         .collect();
     (extensions, catalog)
 }
@@ -414,6 +494,7 @@ fn read_extension(
     mut package_json: Value,
     locale: &Locale,
     catalog: Arc<crate::configuration::Catalog>,
+    blocked_dependency: Option<String>,
 ) -> Option<Extension> {
     let manifest = Manifest::deserialize(&package_json).ok()?;
     let main = manifest.main?;
@@ -497,6 +578,8 @@ fn read_extension(
     }
     messages.localize(&mut package_json);
     let extension = Extension {
+        trust: TrustDeclaration::from_manifest(&package_json),
+        blocked_dependency,
         id,
         title: messages
             .translate(manifest.display_name.as_deref().unwrap_or(&manifest.name))
@@ -597,6 +680,29 @@ impl Extension {
             .then_some((0, language))
     }
 
+    pub fn restricted_support(&self) -> RestrictedSupport {
+        if self.blocked_dependency.is_some() {
+            RestrictedSupport::Disabled
+        } else {
+            self.trust.support()
+        }
+    }
+
+    pub fn available(&self, trusted: bool) -> bool {
+        trusted || self.restricted_support() != RestrictedSupport::Disabled
+    }
+
+    pub fn restricted_description(&self) -> Option<String> {
+        self.blocked_dependency
+            .as_ref()
+            .map(|id| format!("Requires {id}, which is disabled in Restricted Mode."))
+            .or_else(|| self.trust.description.clone())
+    }
+
+    pub fn restricted_settings(&self) -> &[String] {
+        &self.trust.restricted_configurations
+    }
+
     pub fn language_launch(&self, settings: &Settings, config: &Path) -> crate::lsp::Launch {
         let cache = dirs::cache_dir()
             .unwrap_or_else(env::temp_dir)
@@ -622,6 +728,7 @@ impl Extension {
                 "localization": self.localization,
                 "configuration": self.catalog.defaults,
                 "configurationOverrides": settings.configuration,
+                "restrictedConfigurations": self.catalog.restricted,
                 "storage": config.join("vscode-storage"),
             }),
         }
@@ -889,6 +996,10 @@ enum Request {
     },
     Initialize {
         packages: Vec<CommandPackage>,
+        #[serde(rename = "isTrusted")]
+        trusted: bool,
+        #[serde(rename = "restrictedConfigurations")]
+        restricted: Vec<String>,
         configuration: Map<String, Value>,
         overrides: Map<String, Value>,
         workspaces: BTreeMap<PathBuf, Map<String, Value>>,
@@ -980,6 +1091,7 @@ pub(crate) struct Pending {
 }
 
 pub(crate) struct Host {
+    pub trusted: bool,
     directory: Option<PathBuf>,
     pub context: Map<String, Value>,
     next_process: u64,
@@ -999,6 +1111,7 @@ impl Host {
         Self {
             context: Map::new(),
             directory: None,
+            trusted: false,
             next_process: 0,
             process: None,
             pending: None,
@@ -1024,7 +1137,11 @@ impl Host {
 
             let packages = extensions
                 .iter()
-                .filter(|ext| settings.enabled(&ext.id) && !ext.provides_language())
+                .filter(|ext| {
+                    settings.enabled(&ext.id)
+                        && ext.available(self.trusted)
+                        && !ext.provides_language()
+                })
                 .map(|ext| CommandPackage {
                     extension: ext.id.clone(),
                     root: ext.root.clone(),
@@ -1035,6 +1152,11 @@ impl Host {
 
             self.send(Request::Initialize {
                 packages,
+                trusted: self.trusted,
+                restricted: extensions
+                    .first()
+                    .map(|e| e.catalog.restricted.iter().cloned().collect())
+                    .unwrap_or_default(),
                 configuration: extensions
                     .first()
                     .map(|e| e.catalog.defaults.clone())
@@ -1053,7 +1175,11 @@ impl Host {
         self.directory.as_deref()
     }
 
-    pub fn set_workspace(&mut self, directory: Option<PathBuf>) -> Result<()> {
+    pub fn set_workspace(&mut self, directory: Option<PathBuf>, trusted: bool) -> Result<()> {
+        if self.trusted != trusted {
+            self.reset();
+            self.trusted = trusted;
+        }
         if self.directory == directory {
             return Ok(());
         }
@@ -1617,7 +1743,7 @@ mod tests {
         let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
             let _ = send.send(e);
         });
-        host.set_workspace(Some(root.clone()))?;
+        host.set_workspace(Some(root.clone()), true)?;
         for _ in 0..2 {
             host.activate(&settings, &packages, "fixture.startup")?;
         }
@@ -1626,6 +1752,97 @@ mod tests {
             matches!(event, Reply::Log { extension, message } if extension == "fixture.startup" && message.trim() == "activated")
         );
         assert_eq!(fs::read_to_string(root.join("activations"))?, "1");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn restricted_command_host_respects_grant_and_revocation() -> anyhow::Result<()> {
+        use serde_json::{Value, json};
+        use std::{fs, time::Instant};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        for (name, support, deps) in [
+            ("limited", json!("limited"), vec![]),
+            ("full", json!(true), vec![]),
+            ("blocked", json!(false), vec![]),
+            ("dependent", json!(true), vec!["fixture.blocked"]),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir(&dir)?;
+            fs::write(
+                dir.join("package.json"),
+                json!({
+                    "name": name, "publisher": "fixture", "version": "1.0.0", "main": "main.cjs",
+                    "extensionDependencies": deps, "activationEvents": ["onStartupFinished"],
+                    "capabilities": {"untrustedWorkspaces": {"supported": support,
+                        "restrictedConfigurations": ["tool.path", "tool.options.runtime"]}}
+                })
+                .to_string(),
+            )?;
+            fs::write(
+                dir.join("main.cjs"),
+                r#"
+                const v = require('vscode');
+                exports.activate = () => {
+                    const config = v.workspace.getConfiguration('tool', { languageId: 'go' });
+                    console.log(JSON.stringify([
+                        v.workspace.isTrusted, config.get('path'), config.options.runtime,
+                        config.get('options.keep'), config.inspect('path').workspaceLanguageValue,
+                        !!v.extensions.getExtension('fixture.blocked'),
+                        !!v.extensions.getExtension('fixture.dependent'),
+                        !!v.extensions.getExtension('fixture.full')
+                    ]));
+                };"#,
+            )?;
+        }
+        let settings = Settings {
+            enabled: ["limited", "full", "blocked", "dependent"].map(|id| format!("fixture.{id}")).into(),
+            configuration: json!({"tool.path": "user", "tool.options": {"runtime": "user"}}).as_object().unwrap().clone(),
+            workspaces: [(root.clone(), json!({
+                "tool.path": "workspace", "tool.options": {"runtime": "workspace", "keep": true},
+                "[go][rust]": {"tool.path": "language"}, "[go]": {"tool.path": "single"}
+            }).as_object().unwrap().clone())].into(),
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        let (send, events) = mpsc::channel();
+        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
+            let _ = send.send(e);
+        });
+        for trusted in [false, true, false] {
+            host.set_workspace(Some(root.clone()), trusted)?;
+            host.activate(&settings, &packages, "fixture.limited")?;
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                let event =
+                    events.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
+                if !host.is_current(event.process) {
+                    continue;
+                }
+                if let Reply::Log { message, .. } = event.reply? {
+                    let observed: Value = serde_json::from_str(message.trim())?;
+                    assert_eq!(
+                        observed,
+                        if trusted {
+                            json!([
+                                true,
+                                "single",
+                                "workspace",
+                                true,
+                                "single",
+                                true,
+                                true,
+                                true
+                            ])
+                        } else {
+                            json!([false, "user", "user", true, null, false, false, true])
+                        }
+                    );
+                    break;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1724,6 +1941,8 @@ mod tests {
                 let _ = send.send(e);
             },
         );
+        host.set_workspace(Some(root.path().to_owned()), true)
+            .unwrap();
         let text = Rope::from("abc");
         let editor = Snapshot::new(&root.path().join("test.txt"), 1, &text, 0..0, false);
         host.run(
@@ -1775,6 +1994,7 @@ mod tests {
             enabled: vec![extension.id.clone()],
             ..Default::default()
         };
+        host.set_workspace(Some(root.clone()), true).unwrap();
         let path = root.join("fixture.txt");
         let text = Rope::from("header\r\nzebra\r\nbanana\r\napple\r\nfooter");
         let selection = 8..28;

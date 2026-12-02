@@ -73,11 +73,12 @@ impl DotDir {
             let Some(buffer) = doc.lsp.clone() else {
                 continue;
             };
-            let setting = self.config_catalog.effective(
+            let setting = self.config_catalog.runtime_value(
                 "editor.inlayHints.enabled",
                 &self.settings.vscode,
                 Some(buffer.workspace_root()),
                 Some(&buffer.language),
+                doc.restricted_folder.is_none(),
             );
             if setting.as_ref().is_some_and(|v| v == false || v == "off") {
                 continue;

@@ -637,6 +637,7 @@ mod tests {
         let mut host = vscode::Host::new(root.join("cache"), logs, move |e| {
             let _ = send.send(e);
         });
+        host.set_workspace(Some(root.to_owned()), true)?;
         host.start(&settings, &extensions)?;
         let endpoint = host.filesystem().unwrap();
         let scheme = extensions[0].filesystem_schemes().next().unwrap();

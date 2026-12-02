@@ -139,11 +139,12 @@ impl DotDir {
             };
             let root = Some(buffer.workspace_root());
             let language = Some(buffer.language.as_str());
-            let enabled = self.config_catalog.effective(
+            let enabled = self.config_catalog.runtime_value(
                 "editor.semanticHighlighting.enabled",
                 &self.settings.vscode,
                 root,
                 language,
+                self.documents[&id].restricted_folder.is_none(),
             );
             if enabled.as_ref().and_then(serde_json::Value::as_bool) == Some(false) {
                 continue;
@@ -203,11 +204,12 @@ impl DotDir {
                 .try_global::<crate::semantic_theme::ThemeRules>()
                 .cloned()
                 .unwrap_or_default();
-            if let Some(custom) = self.config_catalog.effective(
+            if let Some(custom) = self.config_catalog.runtime_value(
                 crate::configuration::SEMANTIC,
                 &self.settings.vscode,
                 root,
                 language,
+                self.documents[&id].restricted_folder.is_none(),
             ) {
                 rules.customize(
                     &custom,

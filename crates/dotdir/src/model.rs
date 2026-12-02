@@ -791,10 +791,17 @@ impl Settings {
 
     pub fn trusted_path(&self, path: &Path) -> Option<PathBuf> {
         let target = path.canonicalize().ok()?;
+        self.trust_source(&target)?;
+        Some(target)
+    }
+
+    /// The most specific saved grant covering an already canonicalized path.
+    pub fn trust_source(&self, canonical: &Path) -> Option<&Path> {
         self.trusted_folders
             .iter()
-            .any(|root| root.is_absolute() && target.starts_with(root))
-            .then_some(target)
+            .map(PathBuf::as_path)
+            .filter(|root| root.is_absolute() && canonical.starts_with(root))
+            .max_by_key(|root| root.components().count())
     }
 
     pub fn presentation(&self, pane: usize) -> Presentation {
@@ -884,6 +891,17 @@ mod tests {
             std::os::unix::fs::symlink(&other, &link).unwrap();
             assert!(!settings.trusts(&link));
         }
+        let child = trusted.join("crate").canonicalize().unwrap();
+        let mut nested = settings;
+        nested.trusted_folders.push(child.clone());
+        assert_eq!(nested.trust_source(&child), Some(child.as_path()));
+        nested.trusted_folders.pop();
+        assert_eq!(
+            nested.trust_source(&child),
+            Some(trusted.canonicalize().unwrap().as_path())
+        );
+        nested.trusted_folders.clear();
+        assert!(!nested.trusts(&child));
         assert!(!Settings::default().trusts(&trusted));
         assert!(Settings::default().confirm_run_programs);
     }

@@ -305,11 +305,23 @@ Copies keep symbolic links as links by default. **Smart** and **Always copy
 target** in the copy dialog copy what links point to, which can include files
 outside the selection.
 
-Language servers and VS Code extensions that a folder's contents activate can
-run that folder's code, such as Cargo build scripts. DotDir starts them only in
-trusted folders. Opening a file for editing in an untrusted project asks once
-per session; **Trust Folder** adds it to `trusted_folders` in `settings.json`,
-and its subfolders are trusted too. Remove an entry there to revoke trust.
+In **Restricted Mode**, DotDir runs enabled VS Code extensions that declare
+full or limited support in `capabilities.untrustedWorkspaces`. Extensions that
+require trust, including those without a declaration, stay off. Extensions can
+check `workspace.isTrusted` to decide which tools to start. Settings listed in
+`restrictedConfigurations` use user values and defaults in this mode, even if
+the workspace supplies a language-specific override.
+
+Opening a file whose language extension is limited or disabled prompts once per
+folder per session. The **Workspace Trust** editor lists affected extensions,
+their explanations, and restricted setting IDs. Choose **Continue in Restricted Mode** to keep editing, or **Trust
+Folder** to enable project tools. To trust sibling projects too, select the
+parent-folder checkbox and review the displayed path before confirming.
+
+Reopen the editor from **F1 → Workspaces: Manage Workspace Trust** or click
+**Restricted Mode** in the editor status bar. The trusted folders list is shared
+across windows. Remove a folder there to revoke its grant. A folder still
+inherits trust from any remaining trusted ancestor.
 
 Remote connections over plain `ftp://` or `http://` show a warning, and saving a
 password for one requires confirming that it may be sent unencrypted.

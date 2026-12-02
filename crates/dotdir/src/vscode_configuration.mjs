@@ -1,5 +1,22 @@
-function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}, language, update) {
+function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}, language, update, restricted = []) {
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  // Keep the user and default layers intact, including their language-specific values.
+  if (restricted.length) {
+    const allowed = (entries, prefix) => {
+      const result = [];
+      for (const [key, value] of Object.entries(entries)) {
+        const name = prefix + key;
+        if (!prefix && key.startsWith('[') && key.endsWith(']') && isRecord(value)) {
+          result.push([key, allowed(value, '')]);
+        } else if (!restricted.some(id => name === id || name.startsWith(id + '.'))) {
+          if (!restricted.some(id => id.startsWith(name + '.'))) result.push([key, value]);
+          else if (isRecord(value)) result.push([key, allowed(value, name + '.')]);
+        }
+      }
+      return Object.fromEntries(result);
+    };
+    workspace = allowed(workspace, '');
+  }
   const merge = (prior, next) => {
     if (!isRecord(prior) || !isRecord(next)) return structuredClone(next);
     const merged = { ...prior };

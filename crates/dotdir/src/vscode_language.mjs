@@ -265,7 +265,6 @@ class LanguageSession {
       visibleTextEditors: { get: () => session.visibleEditors() }
     });
     Object.assign(api.workspace, {
-      isTrusted: true,
       applyEdit: async edit => {
         try {
           await this.applyWorkspaceEdit(edit, this.commandRequest?.baseline ?? workspaceBaseline(this.documents));
@@ -294,7 +293,8 @@ class LanguageSession {
         section, session.configuration, session.configurationOverrides,
         { ...Object.fromEntries((session.workspaceConfiguration?.keys() ?? []).map(k => [k, session.workspaceConfiguration.get(k)])), ...session.request?.workspaceOverrides },
         scope?.languageId ?? session.documents.get((scope?.uri ?? scope)?.toString())?.languageId,
-        (key, value, target) => session.updateConfiguration(key, value, target)
+        (key, value, target) => session.updateConfiguration(key, value, target),
+        session.request?.isTrusted ? [] : session.request?.restrictedConfigurations
       ),
       getWorkspaceFolder: uri => session.folders.find(folder => {
         if (uri.scheme !== folder.uri.scheme) return false;

@@ -163,6 +163,7 @@ type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Project {
+    pub(crate) trusted: bool,
     pub(crate) root: PathBuf,
     detached: Option<PathBuf>,
 }
@@ -254,6 +255,7 @@ impl Project {
             })
             .or_else(|| (!requires_marker).then_some(parent));
         Some(Self {
+            trusted: false,
             root: workspace.unwrap_or(parent).into(),
             detached: workspace.is_none().then(|| path.into()),
         })
@@ -311,6 +313,10 @@ impl LanguageServers {
     }
 
     pub fn forget_extension_sessions(&mut self) {
+        // Pending editor requests can outlive a session reset, including trust revocation.
+        for connection in self.sessions.values().chain(self.archive_sessions.values()) {
+            connection.stop();
+        }
         self.active_workspaces.clear();
         self.sessions.clear();
         self.archive_sessions.clear();
@@ -368,6 +374,7 @@ impl LanguageServers {
                 self.archive_files.clone(),
             )?);
             let project = Project {
+                trusted: false,
                 root: workspace.root.clone(),
                 detached: None,
             };
@@ -419,7 +426,8 @@ impl LanguageServers {
         extension: &vscode::Extension,
         settings: &vscode::Settings,
     ) -> Option<Rc<Buffer>> {
-        let project = self.project_for(path, extension, language)?;
+        let mut project = self.project_for(path, extension, language)?;
+        project.trusted = true;
         self.attach_project(project, id, path, text, language, extension, settings)
     }
 
@@ -433,6 +441,9 @@ impl LanguageServers {
         extension: &vscode::Extension,
         settings: &vscode::Settings,
     ) -> Option<Rc<Buffer>> {
+        if !extension.available(project.trusted) {
+            return None;
+        }
         let uri = file_uri(path)?;
         let connection = self.extension_connection(extension, project, settings);
         Buffer::open(id, uri, text, language, connection).ok()
@@ -454,9 +465,14 @@ impl LanguageServers {
         &mut self,
         extension: &vscode::Extension,
         root: PathBuf,
+        trusted: bool,
         settings: &vscode::Settings,
     ) -> Vec<u64> {
+        if !extension.available(trusted) {
+            return Vec::new();
+        }
         let project = Project {
+            trusted,
             root,
             detached: None,
         };
@@ -490,6 +506,7 @@ impl LanguageServers {
             active
         } else {
             let mut launch = extension.language_launch(settings, &self.config);
+            launch.options["isTrusted"] = json!(key.1.trusted);
             launch.options["workspaceOverrides"] = json!(
                 settings.workspaces.get(
                     &key.1
@@ -3251,6 +3268,7 @@ mod tests {
         assert_eq!(
             Project::for_extension(&path, extension, &[]),
             Some(Project {
+                trusted: false,
                 root,
                 detached: None
             })
@@ -3259,6 +3277,7 @@ mod tests {
         assert_eq!(
             Project::for_extension(&standalone, extension, &[]),
             Some(Project {
+                trusted: false,
                 root: temp.path().into(),
                 detached: Some(standalone),
             })
@@ -3322,7 +3341,7 @@ mod tests {
         assert_eq!(owner, root);
         assert!(
             servers
-                .activate_extension(extension, owner, &settings)
+                .activate_extension(extension, owner, true, &settings)
                 .is_empty()
         );
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -3619,7 +3638,7 @@ mod tests {
         let mut host = vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
             let _ = tx.send(e);
         });
-        host.set_workspace(Some(root.clone()))?;
+        host.set_workspace(Some(root.clone()), true)?;
         let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
         let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
         host.run(
@@ -4192,6 +4211,73 @@ mod tests {
                 .iter()
                 .any(|link| uri_to_path(&link.target_uri).as_ref() == Some(&component))
         );
+    }
+
+    #[test]
+    #[ignore = "requires the installed Svelte for VS Code extension and Node.js"]
+    fn installed_svelte_runs_in_restricted_mode() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("Example.svelte");
+        let text = "<button>Click</button>";
+        fs::write(&path, text).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            workspaces: [(
+                root.clone(),
+                json!({
+                    "svelte.language-server.runtime": root.join("missing-runtime"),
+                    "svelte.language-server.ls-path": root.join("missing-server")
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        assert_eq!(
+            extension.restricted_support(),
+            vscode::RestrictedSupport::Limited
+        );
+        let (events, notices) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = events.send(event);
+            },
+        );
+        let project = servers.project_for(&path, extension, language).unwrap();
+        assert!(!project.trusted);
+        let buffer = servers
+            .attach_project(
+                project,
+                1,
+                &path,
+                Rope::from(text),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match notices
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::EditorProviders { providers, .. } if providers.references => break,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let hover = query(&buffer, "textDocument/hover", 0, 3);
+        assert!(hover.get("contents").is_some(), "{hover}");
     }
 
     #[test]

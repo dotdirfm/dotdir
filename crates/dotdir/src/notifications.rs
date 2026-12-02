@@ -318,6 +318,7 @@ mod tests {
                     vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |event| {
                         let _ = tx.send(event);
                     });
+                host.set_workspace(Some(root.to_owned()), true)?;
                 let editor = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
                 host.run(
                     &settings,

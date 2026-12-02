@@ -62,7 +62,7 @@ use gpui_kit::{
 };
 use std::borrow::Cow;
 
-icon_assets!(ExtraIcons, [Lightbulb]);
+icon_assets!(ExtraIcons, [Lightbulb, Shield]);
 
 struct DotDirAssets;
 

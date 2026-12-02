@@ -565,6 +565,9 @@ const api = {
   },
   workspace: {
     fs: workspaceFs, registerFileSystemProvider,
+    get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
+    // DotDir starts a fresh host when trust changes.
+    onDidGrantWorkspaceTrust: () => new Disposable(() => {}),
     get workspaceFolders() { const folder = commandWorkspace(); return folder && [folder]; },
     get rootPath() { return commandWorkspace()?.uri.fsPath; },
     getWorkspaceFolder(uri) {
@@ -602,7 +605,8 @@ const api = {
       const language = scope?.languageId ?? (uri && uri.toString() === document?.uri?.toString() ? document.languageId : undefined);
       return getConfiguration(section, commandConfiguration.configuration, commandConfiguration.overrides,
         commandConfiguration.workspaces?.[workspaceDirectory] ?? {}, language,
-        async () => { throw new Error('This host does not support writing configuration'); });
+        async () => { throw new Error('This host does not support writing configuration'); },
+        commandConfiguration.isTrusted ? [] : commandConfiguration.restrictedConfigurations);
     }
   },
   commands: {

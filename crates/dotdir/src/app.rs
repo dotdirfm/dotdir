@@ -74,6 +74,8 @@ pub(crate) mod semantic_highlights;
 pub(crate) mod settings_page;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
+#[path = "workspace_trust.rs"]
+mod workspace_trust;
 
 const VSCODE_RUNNING: &str = "Running VS Code extension…";
 const OPERATION_CANCELLED: &str = "Operation cancelled. Completed changes are retained.";
@@ -593,33 +595,6 @@ impl DotDir {
                 PromptKind::CloseOtherTabs { pane, keep, ids } => {
                     self.close_tabs(pane, &ids, Some(keep), window, cx);
                 }
-                PromptKind::TrustFolder(folder) => {
-                    anyhow::ensure!(
-                        folder.canonicalize()? == folder && folder.is_dir(),
-                        "This folder changed. Open it again to review its location."
-                    );
-                    self.update_shared_settings(
-                        |settings| {
-                            if !settings.trusted_folders.contains(&folder) {
-                                settings.trusted_folders.push(folder.clone());
-                            }
-                        },
-                        cx,
-                    )?;
-                    self.declined_trust.clear();
-                    // Rescan the active folder and start language servers now allowed.
-                    self.activation_scan = None;
-                    self.check_extension_workspace(cx);
-                    let waiting: Vec<_> = self
-                        .documents
-                        .values()
-                        .filter(|doc| doc.lsp.is_none() && !doc.readonly)
-                        .map(|doc| doc.id)
-                        .collect();
-                    for id in waiting {
-                        self.enable_language_server(id, cx);
-                    }
-                }
                 PromptKind::OpenExternal { path, can_skip } => {
                     if can_skip && self.skip_run_confirmation {
                         self.update_shared_settings(
@@ -1064,7 +1039,10 @@ impl DotDir {
         self.vscode_extensions
             .iter()
             .filter(move |extension| {
-                document.is_some() && self.settings.vscode.enabled(&extension.id)
+                document.is_some()
+                    && self.settings.vscode.enabled(&extension.id)
+                    && (extension.provides_language()
+                        || extension.available(self.vscode_host.trusted))
             })
             .flat_map(move |extension| {
                 let language_session = document
@@ -1152,17 +1130,22 @@ impl DotDir {
             .and_then(|doc| doc.lsp.as_ref())
             .map(|buffer| buffer.workspace_root())
             .or_else(|| self.vscode_host.workspace());
+        let trusted = doc.map_or(self.vscode_host.trusted, |doc| {
+            doc.restricted_folder.is_none() && self.vscode_host.trusted
+        });
+        values.insert("isWorkspaceTrusted".into(), trusted.into());
         let language = values
             .get("resourceLangId")
             .and_then(|v| v.as_str())
             .map(str::to_owned);
         for ext in &self.vscode_extensions {
             for key in &ext.configuration_context_keys {
-                if let Some(value) = self.config_catalog.effective(
+                if let Some(value) = self.config_catalog.runtime_value(
                     key,
                     &self.settings.vscode,
                     root,
                     language.as_deref(),
+                    trusted,
                 ) {
                     values.insert(format!("config.{key}"), value);
                 }
@@ -1235,7 +1218,10 @@ impl DotDir {
                 }
                 .map(|(extension, _)| extension.id.as_str());
                 let current = document.lsp.as_ref().map(|buffer| buffer.extension_id());
-                (desired != current || (reload && current.is_some())).then_some(document.id)
+                (desired != current
+                    || document.restricted_folder.is_some()
+                    || (reload && current.is_some()))
+                .then_some(document.id)
             })
             .collect::<Vec<_>>();
         if !documents.is_empty() {
@@ -1284,22 +1270,43 @@ impl DotDir {
     fn check_extension_workspace(&mut self, cx: &mut Context<Self>) {
         let location = self.pane_location(self.active);
         let directory = location.local().filter(|p| p.is_absolute());
+        let document = self.active_document().map(|id| {
+            (
+                id,
+                self.documents
+                    .get(&id)
+                    .is_some_and(|doc| doc.restricted_folder.is_some()),
+            )
+        });
         if self
             .activation_scan
             .as_ref()
-            .is_some_and(|scan| scan.directory.as_deref() == directory)
+            .is_some_and(|scan| scan.directory.as_deref() == directory && scan.document == document)
         {
             return;
         }
-        self.language_servers.leave_workspace();
         let directory = directory.map(Path::to_owned);
-        if let Err(error) = self.vscode_host.set_workspace(
-            directory
-                .as_deref()
-                .and_then(|p| self.settings.trusted_path(p)),
-        ) {
-            self.report_extension_error(format!("{error:#}"));
+        let trusted_location = directory
+            .as_deref()
+            .is_some_and(|dir| self.settings.trusts(dir))
+            && document
+                .and_then(|(id, _)| self.documents.get(&id))
+                .is_none_or(|doc| {
+                    doc.restricted_folder.is_none()
+                        && doc
+                            .path
+                            .local()
+                            .is_some_and(|path| self.settings.trusts(path))
+                });
+        if let Some(scan) = self.activation_scan.as_mut()
+            && scan.directory == directory
+            && scan.trusted_location == trusted_location
+        {
+            scan.document = document;
+            return;
         }
+        self.language_servers.leave_workspace();
+        self.set_command_workspace(directory.clone(), trusted_location);
         let rules: Vec<_> = self
             .vscode_extensions
             .iter()
@@ -1315,6 +1322,8 @@ impl DotDir {
             .collect();
         let generation = self.id();
         let scan = ActivationScan {
+            document,
+            trusted_location,
             directory: directory.clone(),
             cancel: CancelToken::new(),
             generation,
@@ -1342,11 +1351,37 @@ impl DotDir {
 
     pub(crate) fn reset_vscode_host(&mut self) {
         self.activation_scan = None;
+        self.vscode_language_command = None;
         self.vscode_host.reset();
+        if self.status == VSCODE_RUNNING {
+            self.status.clear();
+        }
+    }
+
+    fn set_command_workspace(&mut self, root: Option<PathBuf>, trusted_location: bool) {
+        let root = root.and_then(|path| path.canonicalize().ok());
+        let trusted = trusted_location
+            && root
+                .as_ref()
+                .is_some_and(|dir| self.settings.trust_source(dir).is_some());
+        let changed = self.vscode_host.trusted != trusted;
+        if let Err(error) = self.vscode_host.set_workspace(root, trusted) {
+            self.report_extension_error(format!("{error:#}"));
+        }
+        if changed || self.activation_scan.is_none() {
+            self.mount_workspace_filesystems();
+        }
+    }
+
+    fn mount_workspace_filesystems(&mut self) {
         let schemes: Vec<_> = self
             .vscode_extensions
             .iter()
-            .filter(|e| self.settings.vscode.enabled(&e.id) && !e.provides_language())
+            .filter(|e| {
+                self.settings.vscode.enabled(&e.id)
+                    && e.available(self.vscode_host.trusted)
+                    && !e.provides_language()
+            })
             .flat_map(|e| e.filesystem_schemes().map(str::to_owned))
             .collect();
         if !schemes.is_empty() {
@@ -1367,7 +1402,6 @@ impl DotDir {
                 self.report_extension_error(format!("{error:#}"));
             }
         }
-        self.vscode_language_command = None;
         if self.status == VSCODE_RUNNING {
             self.status.clear();
         }
@@ -1380,27 +1414,26 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.check_extension_workspace(cx);
         let id = self.id();
         let Some(document) = self.vscode_document() else {
             return;
         };
-        let local = document.path.local().expect("local editor");
-        if !self.settings.trusts(local) {
-            if let Ok(path) = local.canonicalize()
-                && let Some(folder) = path.parent()
-            {
-                self.trust_prompt = Some(folder.to_owned());
-            }
-            self.status = "Trust this folder to run extension commands".into();
-            cx.notify();
-            return;
-        }
         let Some((extension, command)) = self
             .vscode_commands()
             .find(|(_, command)| command.id == command_id)
         else {
             return;
         };
+        let local = document.path.local().expect("local editor");
+        let trusted_file = self.settings.trusts(local) && document.restricted_folder.is_none();
+        if !extension
+            .available(trusted_file && (extension.provides_language() || self.vscode_host.trusted))
+        {
+            let folder = self.active_trust_folder();
+            self.open_workspace_trust(folder, window, cx);
+            return;
+        }
         let editor = document.input.read(cx);
         let text = editor.text().clone();
         let selection = editor.selected_range();
@@ -1978,20 +2011,13 @@ impl DotDir {
         }
     }
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = self.sync_workspace(cx);
         if self.modal.is_none()
-            && let Some(folder) = self.trust_prompt.take().and_then(|p| p.canonicalize().ok())
+            && let Some(folder) = self.trust_prompt.take()
+            && let Ok(folder) = folder.canonicalize()
+            && !self.settings.trusts(&folder)
         {
-            let shown = crate::display_name::display_name(&folder.to_string_lossy()).into_owned();
-            self.prompt(
-                PromptKind::TrustFolder(folder),
-                "Trust This Folder?",
-                format!(
-                    "Language servers and extensions for “{shown}” can run code from it, such as build scripts and project tools.\nTrust it only if you trust its authors. Without trust, files open with editing but no language features."
-                ),
-                String::new(),
-                window,
-                cx,
-            );
+            self.open_workspace_trust(Some(folder), window, cx);
         }
         if matches!(&self.modal,Some(Modal::ExtensionPrompt(form)) if form.route.closed()) {
             self.close_modal(window, cx);
@@ -2009,7 +2035,6 @@ impl DotDir {
         }
         self.check_extension_workspace(cx);
         self.language_servers.expire_idle(Instant::now());
-        let mut changed = self.sync_workspace(cx);
         // Editor selection and native focus can change without a pane redraw.
         let editor_state = self
             .vscode_document()
@@ -2604,6 +2629,7 @@ impl DotDir {
                                         reload_error: None,
                                         lsp: None,
                                         lsp_status: None,
+                                        restricted_folder: None,
                                         _subscription: subscription,
                                     },
                                 );
@@ -2779,48 +2805,32 @@ impl DotDir {
                     {
                         continue;
                     }
-                    if self
-                        .activation_scan
-                        .as_ref()
-                        .and_then(|scan| scan.directory.as_ref())
-                        .is_some_and(|dir| !self.settings.trusts(dir))
-                    {
-                        continue;
-                    }
+                    let trusted_location = self.activation_scan.as_ref().unwrap().trusted_location;
                     let (extension, root) = match event {
                         crate::activation::Event::Workspace(root) => {
-                            if let Err(error) = self
-                                .vscode_host
-                                .set_workspace(root.and_then(|p| self.settings.trusted_path(&p)))
-                            {
-                                self.report_extension_error(format!("{error:#}"));
-                            }
+                            self.set_command_workspace(root, trusted_location);
                             continue;
                         }
                         crate::activation::Event::Activate(id, root) => (id, root),
                     };
-                    // Extensions found by a folder's contents run that folder's
-                    // tools (build scripts, linters). Only do that in trusted folders.
-                    if let Some(root) = root.as_deref().filter(|root| !self.settings.trusts(root)) {
-                        self.status = format!(
-                            "Language features are off in {}: open a file for editing to choose whether to trust it",
-                            root.display()
-                        );
-                        continue;
-                    }
-                    if let Some(ext) = self
-                        .vscode_extensions
-                        .iter()
-                        .find(|e| e.id == extension && self.settings.vscode.enabled(&e.id))
-                    {
+                    let root = root.and_then(|p| p.canonicalize().ok());
+                    let trusted = trusted_location
+                        && root
+                            .as_ref()
+                            .is_some_and(|p| self.settings.trust_source(p).is_some());
+                    if let Some(ext) = self.vscode_extensions.iter().find(|e| {
+                        e.id == extension
+                            && self.settings.vscode.enabled(&e.id)
+                            && e.available(trusted)
+                    }) {
                         if ext.provides_language() {
-                            let Some(root) = root.and_then(|p| self.settings.trusted_path(&p))
-                            else {
+                            let Some(root) = root else {
                                 continue;
                             };
                             let detached = self.language_servers.activate_extension(
                                 ext,
                                 root,
+                                trusted,
                                 &self.settings.vscode,
                             );
                             if !detached.is_empty() {
@@ -2837,11 +2847,14 @@ impl DotDir {
                                     self.enable_language_server(id, cx);
                                 }
                             }
-                        } else if let Err(error) = self.vscode_host.activate(
-                            &self.settings.vscode,
-                            &self.vscode_extensions,
-                            &extension,
-                        ) {
+                        } else if (trusted || !self.vscode_host.trusted)
+                            && ext.available(self.vscode_host.trusted)
+                            && let Err(error) = self.vscode_host.activate(
+                                &self.settings.vscode,
+                                &self.vscode_extensions,
+                                &extension,
+                            )
+                        {
                             self.report_extension_error(format!("{extension}: {error:#}"));
                         }
                     }
@@ -3083,6 +3096,7 @@ pub(crate) struct Document {
     pub reload_error: Option<String>,
     pub lsp: Option<Rc<lsp::Buffer>>,
     pub lsp_status: Option<String>,
+    pub restricted_folder: Option<PathBuf>,
     pub _subscription: Subscription,
 }
 
@@ -3177,6 +3191,7 @@ impl Document {
         if let Some(buffer) = self.lsp.take() {
             buffer.close();
         }
+        self.restricted_folder = None;
         self.lsp_status = status;
         self.input.update(cx, |state, cx| {
             let lsp = state.lsp_mut();
@@ -3616,7 +3631,6 @@ pub(crate) enum PromptKind {
     },
     QuitApplication,
     Quit,
-    TrustFolder(PathBuf),
     OpenExternal {
         path: PathBuf,
         /// The file is a program with an ordinary name, so the user may turn
@@ -3625,6 +3639,10 @@ pub(crate) enum PromptKind {
     },
 }
 pub(crate) enum Modal {
+    WorkspaceTrust {
+        folder: Option<PathBuf>,
+        trust_parent: bool,
+    },
     ExtensionPrompt(Box<prompt_ui::Form>),
     ExternalChange {
         id: u64,
@@ -3787,6 +3805,8 @@ struct PanelPosition {
 }
 
 struct ActivationScan {
+    document: Option<(u64, bool)>,
+    trusted_location: bool,
     directory: Option<PathBuf>,
     cancel: CancelToken,
     generation: u64,
@@ -4359,6 +4379,12 @@ impl DotDir {
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
         self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
+        let revoked = self
+            .settings
+            .trusted_folders
+            .iter()
+            .any(|root| !shared.settings.trusted_folders.contains(root));
+        let trust_changed = self.settings.trusted_folders != shared.settings.trusted_folders;
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
@@ -4389,7 +4415,7 @@ impl DotDir {
             if profiles_changed {
                 self.refresh_remote_connections();
             }
-            if vscode_changed {
+            if vscode_changed || trust_changed {
                 if rediscover {
                     self.load_vscode_extensions(
                         &self.settings_path.with_file_name("extensions"),
@@ -4399,6 +4425,13 @@ impl DotDir {
                 self.reset_vscode_host();
                 self.refresh_vscode_language_servers(true, cx);
             }
+        }
+        if trust_changed {
+            self.activation_scan = None;
+            self.check_extension_workspace(cx);
+        }
+        if revoked {
+            self.trust_prompt = None;
         }
         true
     }
@@ -4902,7 +4935,6 @@ impl DotDir {
                             | PromptKind::QuitApplication
                             | PromptKind::Quit
                             | PromptKind::OpenExternal { .. }
-                            | PromptKind::TrustFolder(_)
                     ),
                     None => return,
                     _ => false,
@@ -5593,7 +5625,6 @@ impl DotDir {
                 | PromptKind::QuitApplication
                 | PromptKind::Quit
                 | PromptKind::OpenExternal { .. }
-                | PromptKind::TrustFolder(_)
         );
         self.modal = Some(Modal::Prompt {
             kind,
@@ -6558,6 +6589,10 @@ Selected entries will be permanently removed from the archive."
             "palette" => self.show_modal(Modal::Palette, window, cx),
             "select-color-theme" => self.pick_appearance(false, window, cx),
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
+            "manage-workspace-trust" => {
+                let folder = self.active_trust_folder();
+                self.open_workspace_trust(folder, window, cx);
+            }
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
             "find" => self.show_modal(Modal::Search, window, cx),
@@ -7365,34 +7400,51 @@ Selected entries will be permanently removed from the archive."
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
         let buffer = if let Some(local) = path.local() {
-            let found =
-                vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, local);
-            let Some((extension, language)) = found else {
+            let Ok(target) = local.canonicalize() else {
                 return;
             };
-            let Some(target) = local.canonicalize().ok() else {
+            let candidate = |restricted_only: bool| {
+                let (extension, language) = vscode::matching_language_extension(
+                    &self.vscode_extensions,
+                    &self.settings.vscode,
+                    local,
+                    |ext| !restricted_only || ext.available(false),
+                )?;
+                let mut project = self
+                    .language_servers
+                    .project_for(local, extension, language)?;
+                let restricted_folder = if !self.settings.trusts(&project.root) {
+                    Some(project.root.clone())
+                } else if self.settings.trust_source(&target).is_none() {
+                    target.parent().map(Path::to_owned)
+                } else {
+                    None
+                };
+                project.trusted = restricted_folder.is_none();
+                Some((extension, language, project, restricted_folder))
+            };
+            let Some(preferred) = candidate(false) else {
                 return;
             };
-            let Some(project) = self
-                .language_servers
-                .project_for(local, extension, language)
-            else {
-                return;
-            };
-            let untrusted = if !self.settings.trusts(&project.root) {
-                Some(project.root.as_path())
-            } else if !self.settings.trusts(&target) {
-                target.parent()
-            } else {
-                None
-            };
+            let (extension, language, project, untrusted) =
+                if preferred.0.available(preferred.2.trusted) {
+                    preferred
+                } else {
+                    candidate(true).unwrap_or(preferred)
+                };
+            self.documents.get_mut(&id).unwrap().restricted_folder = untrusted.clone();
             if let Some(root) = untrusted {
-                self.documents.get_mut(&id).unwrap().lsp_status =
-                    Some("Language server off: this folder is not trusted".into());
-                if self.trust_prompt.is_none() && self.declined_trust.insert(root.to_owned()) {
+                let doc = self.documents.get_mut(&id).unwrap();
+                doc.lsp_status = None;
+                if extension.restricted_support() != vscode::RestrictedSupport::Full
+                    && self.trust_prompt.is_none()
+                    && self.declined_trust.insert(root.to_owned())
+                {
                     self.trust_prompt = Some(root.to_owned());
                 }
-                return;
+                if !extension.available(false) {
+                    return;
+                }
             }
             self.language_servers.attach_project(
                 project,

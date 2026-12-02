@@ -1059,6 +1059,31 @@ impl DotDir {
                             .border_color(p.border)
                             .text_size(px(12.))
                             .text_color(p.muted)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(
+                                doc.restricted_folder.clone().filter(|_| !retained),
+                                |bar, folder| {
+                                    bar.child(
+                                        div()
+                                            .id(("restricted-mode", pane))
+                                            .role(Role::Button)
+                                            .aria_label("Manage Workspace Trust")
+                                            .cursor_pointer()
+                                            .text_color(p.accent)
+                                            .hover(|s| s.underline())
+                                            .child("Restricted Mode")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_workspace_trust(
+                                                    folder.canonicalize().ok(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                },
+                            )
                             .child(completion.map(StyledText::new).unwrap_or_else(|| {
                                 self.signature_label(id, active && !retained, status, p.accent)
                             })),
@@ -2041,6 +2066,7 @@ impl DotDir {
             return self.render_panel_menu(menu, window, cx);
         }
         let (title, description) = match modal {
+            Modal::WorkspaceTrust { .. } => ("Workspace Trust".into(), String::new()),
             Modal::Prompt {
                 title, description, ..
             } => (title.clone(), description.clone()),
@@ -2115,7 +2141,13 @@ impl DotDir {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .w(px(if marketplace { 1100. } else { 620. }))
+            .w(px(if marketplace {
+                1100.
+            } else if matches!(modal, Modal::WorkspaceTrust { .. }) {
+                800.
+            } else {
+                620.
+            }))
             .max_w(relative(if marketplace { 0.95 } else { 0.9 }))
             .max_h(relative(0.82))
             .when(!marketplace, |s| s.overflow_y_scroll())
@@ -2168,6 +2200,17 @@ impl DotDir {
             );
         }
         match modal {
+            Modal::WorkspaceTrust {
+                folder,
+                trust_parent,
+            } => {
+                content = content.child(self.render_workspace_trust(
+                    folder.as_deref(),
+                    *trust_parent,
+                    window,
+                    cx,
+                ));
+            }
             Modal::PanelMenu(_) => unreachable!(),
             Modal::ArchivePassword { request, input } => {
                 if request.incorrect {
@@ -2497,7 +2540,6 @@ impl DotDir {
                     }
                     PromptKind::Quit | PromptKind::QuitApplication => "Close Without Saving",
                     PromptKind::OpenExternal { .. } => "Open Anyway",
-                    PromptKind::TrustFolder(_) => "Trust Folder",
                     PromptKind::Transfer { .. }
                         if self
                             .path_input
@@ -3221,6 +3263,14 @@ impl Render for DotDir {
                         cx.stop_propagation();
                         window.prevent_default();
                     } else if key == "enter"
+                        && matches!(this.modal, Some(Modal::WorkspaceTrust { .. }))
+                        && this.modal_focus.is_focused(window)
+                    {
+                        this.close_modal(window, cx);
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    } else if key == "enter"
+                        && !matches!(this.modal, Some(Modal::WorkspaceTrust { .. }))
                         && !event.keystroke.modifiers.shift
                         && (!transfer
                             || this

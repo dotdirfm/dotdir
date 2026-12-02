@@ -77,6 +77,7 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub restricted: std::collections::BTreeSet<String>,
     pub properties: BTreeMap<String, Property>,
     pub defaults: Values,
     pub sources: BTreeMap<String, String>,
@@ -174,23 +175,48 @@ impl Catalog {
         workspace: Option<&Path>,
         lang: Option<&str>,
     ) -> Option<Value> {
+        self.runtime_value(key, settings, workspace, lang, true)
+    }
+
+    pub fn runtime_value(
+        &self,
+        key: &str,
+        settings: &Settings,
+        workspace: Option<&Path>,
+        lang: Option<&str>,
+        trusted: bool,
+    ) -> Option<Value> {
         let workspace = workspace.and_then(|p| settings.workspaces.get(p));
-        let layers = [
-            Some(&self.defaults),
-            Some(&settings.configuration),
-            workspace,
-        ];
         let mut result = None;
-        let mut apply = |v: &Value| merge(result.get_or_insert(Value::Null), v);
-        for layer in layers.into_iter().flatten() {
-            if let Some(v) = layer.get(key) {
-                apply(v);
+        let mut apply = |layer: &Values, workspace_layer: bool| {
+            if let Some(value) = layer.get(key) {
+                let filtered;
+                let value = if !trusted && workspace_layer && !self.restricted.is_empty() {
+                    let Some(v) = self.allowed_workspace_value(key, value) else {
+                        return;
+                    };
+                    filtered = v;
+                    &filtered
+                } else {
+                    value
+                };
+                merge(result.get_or_insert(Value::Null), value);
+            }
+        };
+        let layers = [
+            (Some(&self.defaults), false),
+            (Some(&settings.configuration), false),
+            (workspace, true),
+        ];
+        for (layer, scoped) in layers {
+            if let Some(layer) = layer {
+                apply(layer, scoped);
             }
         }
         if let Some(lang) = lang {
             let single = format!("[{lang}]");
             let mut apply_language =
-                |layer: &Values, selectors: &mut dyn Iterator<Item = &String>| {
+                |layer: &Values, scoped, selectors: &mut dyn Iterator<Item = &String>| {
                     for selector in selectors {
                         if selector != &single
                             && selector.starts_with('[')
@@ -198,24 +224,52 @@ impl Catalog {
                             && selector[1..selector.len() - 1]
                                 .split("][")
                                 .any(|s| s == lang)
-                            && let Some(v) = layer.get(selector).and_then(|block| block.get(key))
+                            && let Some(values) = layer.get(selector).and_then(Value::as_object)
                         {
-                            apply(v);
+                            apply(values, scoped);
                         }
                     }
-                    if let Some(v) = layer.get(&single).and_then(|block| block.get(key)) {
-                        apply(v);
+                    if let Some(values) = layer.get(&single).and_then(Value::as_object) {
+                        apply(values, scoped);
                     }
                 };
-            apply_language(&self.defaults, &mut self.language_selectors.iter());
-            for layer in [Some(&settings.configuration), workspace]
-                .into_iter()
-                .flatten()
-            {
-                apply_language(layer, &mut layer.keys());
+            apply_language(&self.defaults, false, &mut self.language_selectors.iter());
+            apply_language(
+                &settings.configuration,
+                false,
+                &mut settings.configuration.keys(),
+            );
+            if let Some(layer) = workspace {
+                apply_language(layer, true, &mut layer.keys());
             }
         }
         result
+    }
+    fn allowed_workspace_value(&self, key: &str, value: &Value) -> Option<Value> {
+        if self
+            .restricted
+            .iter()
+            .any(|id| key == id || key.strip_prefix(id).is_some_and(|s| s.starts_with('.')))
+        {
+            return None;
+        }
+        if self
+            .restricted
+            .iter()
+            .any(|id| id.strip_prefix(key).is_some_and(|s| s.starts_with('.')))
+        {
+            return Some(Value::Object(
+                value
+                    .as_object()?
+                    .iter()
+                    .filter_map(|(name, child)| {
+                        self.allowed_workspace_value(&format!("{key}.{name}"), child)
+                            .map(|v| (name.clone(), v))
+                    })
+                    .collect(),
+            ));
+        }
+        Some(value.clone())
     }
 }
 
@@ -273,6 +327,41 @@ pub(crate) struct Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricted_workspace_values_preserve_user_values_and_unrestricted_siblings() {
+        let catalog = Catalog {
+            restricted: ["tool.options.binary".to_owned(), "tool.path".to_owned()].into(),
+            ..Default::default()
+        };
+        let root = Path::new("workspace");
+        let prefs = Settings {
+            configuration: json!({"tool.options": {"binary":"user"}, "tool.path":"user"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            workspaces: [(
+                root.to_owned(),
+                json!({
+                    "tool.options": {"binary":"workspace", "enabled":true},
+                    "[go][rust]": {"tool.path":"override"}
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let read =
+            |key, trusted| catalog.runtime_value(key, &prefs, Some(root), Some("go"), trusted);
+        assert_eq!(read("tool.path", false), Some(json!("user")));
+        assert_eq!(read("tool.path", true), Some(json!("override")));
+        assert_eq!(
+            read("tool.options", false),
+            Some(json!({"binary":"user", "enabled":true}))
+        );
+    }
 
     #[test]
     fn settings_use_contributed_names_and_readable_ids() {
