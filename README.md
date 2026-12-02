@@ -346,7 +346,7 @@ settings and other contributions. Badges identify partial or unsupported contrib
 in DotDir. The Installed view reads the installed version’s manifest. README screenshots and animated GIFs render
 inline. Direct video embeds play on macOS, with a browser link also available.
 Use **Installed** to find local packages,
-enable or disable executable extensions, and apply installed color or file
+uninstall a package, enable or disable executable extensions, and apply color or file
 icon themes. Extension commands and features depend on DotDir's VS Code API
 support.
 
@@ -675,7 +675,9 @@ take precedence over compound extensions, language IDs, and defaults. Named
 folders and light-theme overrides use the same rules for images and glyphs.
 DotDir loads these declarative mappings in the background and caches rendered
 icons at the display resolution. **Use built-in icons** restores the default
-appearance. Extension-specific icon configuration commands remain unsupported.
+appearance. Enable Material Icon Theme in **F11 → Installed** to use its configuration
+commands from F1 or change its saturation in F9. DotDir reloads the generated
+theme when the extension rewrites its icon manifest.
 
 Open **F11 → Selection Inspector**, or find it with F1. The built-in inspector
 opens in the opposite pane and can refresh the selection without leaving the

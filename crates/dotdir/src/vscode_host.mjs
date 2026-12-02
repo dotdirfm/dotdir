@@ -269,14 +269,18 @@ function setCommandWorkspace(directory, values) {
 }
 
 async function updateCommandConfiguration(directory, key, value, target, language) {
-  if (!directory) throw new Error('No local workspace folder');
-  const update = workspaceUpdate(key, value, target, language);
+  const global = target === true || target === 1;
+  if (!global && !directory) throw new Error('No local workspace folder');
+  const update = workspaceUpdate(key, value, global ? undefined : target, language);
+  if (global && !commandConfiguration.isTrusted && commandConfiguration.restrictedConfigurations?.some(id => id === key || key.startsWith(id + '.') || id.startsWith(key + '.'))) {
+    throw new Error('This setting requires a trusted workspace');
+  }
   const id = ++nextEdit;
   const reply = new Promise(resolve => configurationReplies.set(id, resolve));
-  send({ type: 'update_configuration', id, directory, update });
+  send({ type: global ? 'update_user_configuration' : 'update_configuration', id, directory, update });
   const result = await reply;
   if (result.error) throw new Error(result.error);
-  if (directory === workspaceDirectory) setCommandWorkspace(directory, result.values);
+  if (!global && directory === workspaceDirectory) setCommandWorkspace(directory, result.values);
 }
 
 function installPackages(packages) {
@@ -859,7 +863,7 @@ async function loadExtension(record) {
   let exports;
   try {
     exports = await extension.activate?.({
-      ...context,
+      ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
       extension: metadata,
       subscriptions,
       extensionPath: root, extensionUri: metadata.extensionUri,
@@ -882,7 +886,7 @@ async function run(request) {
     edits: new Map(),
     transactions: []
   };
-  job.editor = textEditor(job, request.editor);
+  if (request.editor) job.editor = textEditor(job, request.editor);
   current = job;
   let error = null;
   try {
@@ -916,6 +920,11 @@ if (languageSession) {
     if (message.type === 'initialize') {
       installPackages(message.packages);
       commandConfiguration = message;
+    } else if (message.type === 'user_configuration') {
+      const previous = commandConfiguration.overrides;
+      commandConfiguration.overrides = message.overrides;
+      changedWorkspaceSettings(previous, message.overrides, commandConfigurationChanged,
+        commandConfiguration.configuration, undefined, commandConfiguration.restrictedConfigurations, commandWorkspaceValues);
     } else if (message.type === 'workspace') {
       setCommandWorkspace(message.directory, message.values);
     } else if (message.type === 'will_save') {

@@ -533,6 +533,42 @@ impl DotDir {
                 self.market.feature_request = None;
                 self.market.features = Some(result.map_err(|e| format!("{e:#}")));
             }
+            Event::Uninstalled(id, result) => {
+                let was_enabled = self.market.installing.take()
+                    == Some(InstallSource::Uninstall(id.clone(), true));
+                match result {
+                    Ok(roots) => {
+                        let removed = |path: &Path| roots.iter().any(|root| path.starts_with(root));
+                        if self.settings.icon_theme.as_deref().is_some_and(removed) {
+                            self.clear_icon_theme(cx);
+                        }
+                        if self
+                            .settings
+                            .color_theme
+                            .as_ref()
+                            .is_some_and(|theme| removed(&theme.path))
+                        {
+                            let fallback = self.settings.theme.clone();
+                            self.use_builtin_theme(&fallback, cx);
+                        }
+                        self.status = format!("Uninstalled {id}");
+                    }
+                    Err(error) => {
+                        if was_enabled
+                            && open_vsx::installed(&self.extensions_directory()).contains_key(&id)
+                            && !self.settings.vscode.enabled(&id)
+                        {
+                            self.toggle_vscode_extension(&id, cx);
+                        }
+                        self.report_error("Could Not Uninstall Extension", &error, cx);
+                    }
+                }
+                self.reload_shared_extensions(cx);
+                if matches!(self.modal, Some(Modal::OpenVsx)) {
+                    self.sync_market_selection(cx);
+                    self.load_market_features(cx);
+                }
+            }
             Event::Installed(source, result) => {
                 self.market.installing = None;
                 match result {
@@ -554,6 +590,7 @@ impl DotDir {
                                 self.market.install_error = Some((id, message.clone()));
                                 self.error(format!("Open VSX install: {message}"), cx);
                             }
+                            InstallSource::Uninstall(..) => unreachable!(),
                             InstallSource::Vsix => {
                                 self.market.vsix_result = Some(Err(message.clone()));
                                 self.error(format!("VSIX install: {message}"), cx);
@@ -1414,7 +1451,41 @@ impl DotDir {
         } else if self.market.detail.is_some() && !release.installable() && installed.is_none() {
             actions = actions.child(text("Unavailable for this platform").text_color(p.muted));
         }
+        if matches!(&self.market.installing, Some(InstallSource::Uninstall(current, _)) if current == &id)
+        {
+            return actions.child(text("Uninstalling…").text_color(p.muted));
+        }
         if installed.is_some() {
+            if self.market.installing.is_none() {
+                let package_id = id.clone();
+                actions = actions.child(self.button(
+                    "open-vsx-uninstall",
+                    "Uninstall",
+                    move |this, _, cx| {
+                        if this.market.installing.is_some() {
+                            return;
+                        }
+                        let enabled = this.settings.vscode.enabled(&package_id);
+                        if enabled {
+                            this.toggle_vscode_extension(&package_id, cx);
+                            if this.settings.vscode.enabled(&package_id) {
+                                return;
+                            }
+                        }
+                        this.market.installing =
+                            Some(InstallSource::Uninstall(package_id.clone(), enabled));
+                        let directory = this.extensions_directory();
+                        let id = package_id.clone();
+                        let tx = this.tx.clone();
+                        std::thread::spawn(move || {
+                            let result = open_vsx::uninstall(&directory, &id);
+                            let _ = tx.send(Message::Market(Event::Uninstalled(id, result)));
+                        });
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
             actions = actions.child(text("Installed").text_color(p.accent));
             if self
                 .vscode_extensions

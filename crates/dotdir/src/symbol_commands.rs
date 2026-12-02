@@ -761,9 +761,14 @@ mod tests {
         logs.append("fixture", "hello from DotDir");
         let files = Filesystems::new(logs.clone());
         let (send, events) = mpsc::channel();
-        let mut host = vscode::Host::new(root.join("cache"), logs, move |e| {
-            let _ = send.send(e);
-        });
+        let mut host = vscode::Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            logs,
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
         host.set_workspace(Some(root.to_owned()), true, &settings)?;
         host.start(&settings, &extensions)?;
         let endpoint = host.filesystem().unwrap();

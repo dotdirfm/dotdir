@@ -26,19 +26,22 @@ export function extensionMementos(path, extension, workspace) {
     }
     return statements;
   }
-  function memento(scope) {
+  function memento(resolveScope) {
     return {
       get(key, fallback) {
-        const row = storage().get.get(extension, scope, key);
+        const row = storage().get.get(extension, resolveScope(), key);
         return row ? JSON.parse(row.value) : fallback;
       },
-      keys: () => storage().keys.all(extension, scope).map(row => row.key),
+      keys: () => storage().keys.all(extension, resolveScope()).map(row => row.key),
       async update(key, value) {
-        if (value === undefined) storage().remove.run(extension, scope, key);
-        else storage().put.run(extension, scope, key, JSON.stringify(value));
+        if (value === undefined) storage().remove.run(extension, resolveScope(), key);
+        else storage().put.run(extension, resolveScope(), key, JSON.stringify(value));
       },
       setKeysForSync() {}
     };
   }
-  return { globalState: memento('global'), workspaceState: memento('workspace:' + workspace) };
+  return {
+    globalState: memento(() => 'global'),
+    workspaceState: memento(() => 'workspace:' + (workspace() ?? ''))
+  };
 }

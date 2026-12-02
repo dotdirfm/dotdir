@@ -30,11 +30,13 @@ pub(crate) enum Event {
     Selected(u64, Result<Box<Detail>>),
     Features(u64, Result<Features>),
     Installed(InstallSource, Result<Box<Installed>>),
+    Uninstalled(String, Result<Vec<PathBuf>>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum InstallSource {
     OpenVsx(String),
+    Uninstall(String, bool),
     Vsix,
 }
 
@@ -669,14 +671,38 @@ fn read_installed(root: &Path) -> Result<Installed> {
     })
 }
 
+fn package_in(directory: &Path) -> Option<Installed> {
+    [directory.join("extension"), directory.to_path_buf()]
+        .into_iter()
+        .find_map(|root| read_installed(&root).ok())
+}
+
+pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
+    let mut packages = Vec::new();
+    let mut roots = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if let Some(package) = package_in(&path)
+            && package.entry.id() == id
+        {
+            let canonical = package.root.canonicalize()?;
+            if canonical != package.root {
+                roots.push(canonical);
+            }
+            roots.push(package.root);
+            // Move the profile entry itself to Trash, including when it is a symlink.
+            packages.push(path);
+        }
+    }
+    ensure!(!packages.is_empty(), "Extension is no longer installed");
+    trash::delete_all(packages).context("Could not move the extension to Trash")?;
+    Ok(roots)
+}
+
 pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let path = item.path();
-        let Some(package) = [path.join("extension"), path]
-            .into_iter()
-            .find_map(|root| read_installed(&root).ok())
-        else {
+        let Some(package) = package_in(&item.path()) else {
             continue;
         };
         let id = package.entry.id();

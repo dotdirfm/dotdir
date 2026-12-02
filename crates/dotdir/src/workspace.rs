@@ -495,6 +495,21 @@ impl Workspace {
         self.0.borrow().icon_request == request
     }
 
+    pub fn refresh_icon_theme(&self, old: &Arc<IconTheme>, new: Arc<IconTheme>) {
+        let mut state = self.0.borrow_mut();
+        if let Some(current) = &mut state.shared.icon_theme
+            && Arc::ptr_eq(current, old)
+        {
+            *current = new;
+            state.shared.revision += 1;
+        } else if let Some((_, ThemePreview::Icons(Some(current)))) = &mut state.preview
+            && Arc::ptr_eq(current, old)
+        {
+            *current = new;
+            state.shared.revision += 1;
+        }
+    }
+
     pub fn set_icon_theme(&self, theme: Option<IconTheme>) -> anyhow::Result<()> {
         self.update_settings(|settings| {
             settings.icon_theme = theme.as_ref().map(|theme| theme.root.clone());

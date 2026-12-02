@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-function changedWorkspaceSettings(previous = {}, next = {}, emitter, defaults, overrides, restricted) {
+function changedWorkspaceSettings(previous = {}, next = {}, emitter, defaults, overrides, restricted, workspace) {
   const changes = [];
   function compare(old, current, languages) {
     for (const key of new Set([...Object.keys(old), ...Object.keys(current)])) {
@@ -9,7 +9,7 @@ function changedWorkspaceSettings(previous = {}, next = {}, emitter, defaults, o
         compare(old[key] ?? {}, current[key] ?? {}, key.slice(1, -1).split(']['));
       } else {
         const effective = (layer, lang) =>
-          getConfiguration(key, defaults, overrides, layer, lang, undefined, restricted).get('');
+          getConfiguration(key, defaults, workspace === undefined ? overrides : layer, workspace ?? layer, lang, undefined, restricted).get('');
         if ((languages ?? [undefined]).some(lang => !isDeepStrictEqual(effective(previous, lang), effective(next, lang)))) {
           changes.push({ key, languages });
         }

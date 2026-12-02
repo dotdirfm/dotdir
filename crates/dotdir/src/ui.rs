@@ -419,11 +419,12 @@ impl DotDir {
             )
     }
     fn themed_file_icon(&self, name: &str, kind: IconKind, size: f32) -> Option<ImageSource> {
-        Some(
-            self.icon_theme
-                .as_ref()?
-                .icon(name, kind, !self.palette.mode.is_dark())?
-                .image(size, self.palette.fg),
+        self.icon_theme.as_ref()?.image(
+            name,
+            kind,
+            !self.palette.mode.is_dark(),
+            size,
+            self.palette.fg,
         )
     }
     fn file_tab_label(&self, name: &OsStr, kind: IconKind) -> (String, TabIcon) {

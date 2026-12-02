@@ -25,6 +25,8 @@ use std::{
 };
 
 const HOST: &str = concat!(
+    include_str!("vscode_memento.mjs"),
+    "\n",
     include_str!("vscode_configuration.mjs"),
     "\n",
     include_str!("vscode_fs.mjs"),
@@ -764,13 +766,18 @@ impl Extension {
         }
     }
 
-    pub fn invocation(&self, command: &ExtensionCommand, id: u64, editor: Snapshot) -> Invocation {
+    pub fn invocation(
+        &self,
+        command: &ExtensionCommand,
+        id: u64,
+        editor: impl Into<Option<Snapshot>>,
+    ) -> Invocation {
         Invocation {
             args: None,
             id,
             extension: self.id.clone(),
             command: command.command.clone(),
-            editor,
+            editor: editor.into(),
         }
     }
 }
@@ -1008,7 +1015,7 @@ pub(crate) struct Invocation {
     id: u64,
     extension: String,
     command: String,
-    editor: Snapshot,
+    editor: Option<Snapshot>,
 }
 
 #[derive(Serialize)]
@@ -1030,12 +1037,17 @@ enum Request {
         message: Value,
     },
     Initialize {
+        #[serde(rename = "stateDatabase")]
+        state_database: PathBuf,
         packages: Vec<CommandPackage>,
         #[serde(rename = "isTrusted")]
         trusted: bool,
         #[serde(rename = "restrictedConfigurations")]
         restricted: Vec<String>,
         configuration: Map<String, Value>,
+        overrides: Map<String, Value>,
+    },
+    UserConfiguration {
         overrides: Map<String, Value>,
     },
     ConfigurationResult {
@@ -1060,6 +1072,10 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    UpdateUserConfiguration {
+        id: u64,
+        update: crate::project_settings::Update,
+    },
     SaveListeners {
         active: bool,
     },
@@ -1133,7 +1149,7 @@ pub(crate) struct Event {
 
 pub(crate) struct Pending {
     pub id: u64,
-    pub document: u64,
+    pub document: Option<u64>,
     pub version: u64,
     pub text: Rope,
     pub extension: String,
@@ -1156,12 +1172,14 @@ pub(crate) struct Host {
     pub pending: Option<Pending>,
     notify: Arc<dyn Fn(Event) + Send + Sync>,
     cache: PathBuf,
+    state_database: PathBuf,
     logs: ExtensionLogs,
 }
 
 impl Host {
     pub fn new(
         cache: PathBuf,
+        state_database: PathBuf,
         logs: ExtensionLogs,
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
@@ -1178,6 +1196,7 @@ impl Host {
             pending: None,
             notify: Arc::new(notify),
             cache,
+            state_database,
             logs,
         }
     }
@@ -1216,6 +1235,7 @@ impl Host {
                 .map(|e| e.catalog.excluded_workspace_keys(self.trusted))
                 .unwrap_or_default();
             self.send(Request::Initialize {
+                state_database: self.state_database.clone(),
                 packages,
                 trusted: self.trusted,
                 restricted: self.excluded.clone(),
@@ -1243,6 +1263,19 @@ impl Host {
             })?;
         }
         Ok(())
+    }
+
+    pub fn refresh_user_configuration(&mut self, settings: &Settings) -> Result<()> {
+        if self.process.is_some() {
+            self.send(Request::UserConfiguration {
+                overrides: settings.configuration.clone(),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn configuration_result(&mut self, id: u64, result: Value) -> Result<()> {
+        self.send(Request::ConfigurationResult { id, result })
     }
 
     pub fn update_configuration(
@@ -1310,7 +1343,7 @@ impl Host {
         settings: &Settings,
         extensions: &[Extension],
         invocation: Invocation,
-        document: u64,
+        document: impl Into<Option<u64>>,
         text: Rope,
     ) -> Result<()> {
         ensure!(
@@ -1319,7 +1352,10 @@ impl Host {
         );
         self.start(settings, extensions)?;
         let id = invocation.id;
-        let version = invocation.editor.version;
+        let version = invocation
+            .editor
+            .as_ref()
+            .map_or(0, |editor| editor.version);
         self.logs
             .source(&invocation.extension, "VS Code commands")
             .append(&format!("Running {}", invocation.command));
@@ -1328,7 +1364,7 @@ impl Host {
         self.send(Request::Run(invocation))?;
         self.pending = Some(Pending {
             id,
-            document,
+            document: document.into(),
             version,
             text,
             extension,
@@ -1869,9 +1905,14 @@ mod tests {
         let packages = discover(&root, &settings);
         assert!(packages[0].on_startup());
         let (send, recv) = mpsc::channel();
-        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
-            let _ = send.send(e);
-        });
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
         host.set_workspace(Some(root.clone()), true, &settings)?;
         for _ in 0..2 {
             host.activate(&settings, &packages, "fixture.startup")?;
@@ -1931,9 +1972,14 @@ mod tests {
         };
         let packages = discover(&root, &settings);
         let (send, events) = mpsc::channel();
-        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |event| {
-            let _ = send.send(event);
-        });
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = send.send(event);
+            },
+        );
         host.set_workspace(Some(root.clone()), true, &settings)?;
         host.activate(&settings, &packages, "fixture.save")?;
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -2029,9 +2075,14 @@ mod tests {
         )?;
         let packages = discover(&root, &settings);
         let (send, events) = mpsc::channel();
-        let mut host = Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
-            let _ = send.send(e);
-        });
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
         for trusted in [false, true, false] {
             host.set_workspace(Some(root.clone()), trusted, &settings)?;
             host.activate(&settings, &packages, "fixture.limited")?;
@@ -2158,6 +2209,7 @@ mod tests {
         let (send, recv) = mpsc::channel();
         let mut host = Host::new(
             root.path().join("cache"),
+            root.path().join("state.sqlite3"),
             ExtensionLogs::default(),
             move |e| {
                 let _ = send.send(e);
@@ -2207,6 +2259,7 @@ mod tests {
         let (send, receive) = mpsc::channel();
         let mut host = Host::new(
             cache.path().into(),
+            cache.path().join("state.sqlite3"),
             ExtensionLogs::default(),
             move |event| {
                 let _ = send.send(event);

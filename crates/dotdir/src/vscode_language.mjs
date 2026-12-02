@@ -438,7 +438,7 @@ class LanguageSession {
       extensionMode: 1,
       globalStorageUri: Uri.file(storage), storageUri: Uri.file(workspace),
       logUri: Uri.file(resolve(storage, 'logs')),
-      ...extensionMementos(request.stateDatabase, request.extension, root ?? ''),
+      ...extensionMementos(request.stateDatabase, request.extension, () => root),
       environmentVariableCollection: { replace() {}, append() {}, prepend() {}, delete() {}, clear() {} }
     };
   }

@@ -238,6 +238,16 @@ impl<'a> Parser<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn native_only_command_enablement() {
+        let rule = Rule::parse(Some("!isWeb"));
+        let mut context = Map::new();
+        context.insert("isWeb".into(), Value::Bool(false));
+        assert!(rule.test(&context));
+        context.insert("isWeb".into(), Value::Bool(true));
+        assert!(!rule.test(&context));
+    }
+
+    #[test]
     fn manifest_conditions() {
         let values = serde_json::json!({"lang":"typescriptreact","running":true,"count":3,"available":["typescriptreact"]});
         let values = values.as_object().unwrap();

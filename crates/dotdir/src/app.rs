@@ -130,6 +130,7 @@ pub(crate) enum Message {
     ColorTheme(u64, anyhow::Result<Box<ImportedTheme>>),
     Lsp(lsp::Notice),
     ProjectSettings(Vec<crate::project_settings::Change>),
+    IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
     MountedRoots(Vec<PathBuf>),
     Directory(u64, u64, bool, anyhow::Result<Vec<Entry>>),
     FolderSize(FolderSizeEvent),
@@ -1037,14 +1038,12 @@ impl DotDir {
     fn vscode_commands(
         &self,
     ) -> impl Iterator<Item = (&vscode::Extension, &vscode::ExtensionCommand)> {
-        let document = self.vscode_document().filter(|_| {
-            self.vscode_host.pending.is_none() && self.vscode_language_command.is_none()
-        });
+        let document = self.vscode_document();
+        let idle = self.vscode_host.pending.is_none() && self.vscode_language_command.is_none();
         self.vscode_extensions
             .iter()
             .filter(move |extension| {
-                document.is_some()
-                    && self.settings.vscode.enabled(&extension.id)
+                idle && self.settings.vscode.enabled(&extension.id)
                     && (extension.provides_language()
                         || extension.available(self.vscode_host.trusted))
             })
@@ -1165,7 +1164,7 @@ impl DotDir {
     pub(crate) fn extension_key_context(&self, window: &Window, cx: &App) -> KeyContext {
         let mut context = KeyContext::default();
         context.add("DotDir");
-        if !self.has_dialog() && self.vscode_document().is_some() {
+        if !self.has_dialog() {
             let values = self.vscode_context(window, cx);
             for (_, cmd) in self
                 .vscode_commands()
@@ -1448,17 +1447,21 @@ impl DotDir {
     ) {
         self.check_extension_workspace(cx);
         let id = self.id();
-        let Some(document) = self.vscode_document() else {
-            return;
-        };
+        let document = self.vscode_document();
+        let values = self.vscode_context(window, cx);
         let Some((extension, command)) = self
             .vscode_commands()
-            .find(|(_, command)| command.id == command_id)
+            .find(|(_, command)| command.id == command_id && command.enabled.test(&values))
         else {
             return;
         };
-        let local = document.path.local().expect("local editor");
-        let trusted_file = self.settings.trusts(local) && document.restricted_folder.is_none();
+        let trusted_file = document.is_none_or(|doc| {
+            doc.restricted_folder.is_none()
+                && doc
+                    .path
+                    .local()
+                    .is_some_and(|path| self.settings.trusts(path))
+        });
         if !extension
             .available(trusted_file && (extension.provides_language() || self.vscode_host.trusted))
         {
@@ -1466,12 +1469,13 @@ impl DotDir {
             self.open_workspace_trust(folder, window, cx);
             return;
         }
-        let editor = document.input.read(cx);
-        let text = editor.text().clone();
-        let selection = editor.selected_range();
-        let reversed = editor.is_selection_reversed();
         let command_name = command.command.clone();
         if extension.provides_language() {
+            let Some(document) = document else { return };
+            let editor = document.input.read(cx);
+            let text = editor.text().clone();
+            let selection = editor.selected_range();
+            let reversed = editor.is_selection_reversed();
             let Some(buffer) = &document.lsp else {
                 return;
             };
@@ -1493,14 +1497,20 @@ impl DotDir {
             );
             return;
         }
-        let snapshot = vscode::Snapshot::new(
-            document.path.local().expect("local editor"),
-            document.version,
-            &text,
-            selection,
-            reversed,
-        );
-        let document_id = document.id;
+        let snapshot = document.map(|doc| {
+            let editor = doc.input.read(cx);
+            vscode::Snapshot::new(
+                doc.path.local().expect("local editor"),
+                doc.version,
+                editor.text(),
+                editor.selected_range(),
+                editor.is_selection_reversed(),
+            )
+        });
+        let document_id = document.map(|doc| doc.id);
+        let text = document
+            .map(|doc| doc.input.read(cx).text().clone())
+            .unwrap_or_default();
         let extension_id = extension.id.clone();
         let mut invocation = extension.invocation(command, id, snapshot);
         invocation.args = args;
@@ -1669,6 +1679,35 @@ impl DotDir {
             vscode::Reply::SaveEdits { id, batches } => {
                 self.vscode_host.receive_save_edits(id, batches)
             }
+            vscode::Reply::UpdateUserConfiguration { id, update } => {
+                let key = update.key;
+                let result = if key.is_empty()
+                    || key.starts_with('[')
+                    || update
+                        .language
+                        .as_ref()
+                        .is_some_and(|s| s.is_empty() || s.contains(['[', ']']))
+                {
+                    Err(anyhow::anyhow!("Invalid setting key or language"))
+                } else {
+                    self.save_setting(
+                        crate::configuration::Target {
+                            key,
+                            language: update.language,
+                            workspace: None,
+                        },
+                        (!update.remove).then_some(update.value),
+                        cx,
+                    )
+                };
+                let result = match result {
+                    Ok(()) => json!({}),
+                    Err(error) => json!({"error": format!("{error:#}")}),
+                };
+                if let Err(error) = self.vscode_host.configuration_result(id, result) {
+                    self.report_error("User Settings", &error, cx);
+                }
+            }
             vscode::Reply::UpdateConfiguration {
                 id,
                 directory,
@@ -1737,7 +1776,9 @@ impl DotDir {
                         .as_ref()
                         .filter(|p| p.id == id && p.version == version)
                         .context("The originating command changed")?;
-                    let document = pending.document;
+                    let document = pending
+                        .document
+                        .context("This operation requires an editor")?;
                     let doc = self.documents.get(&document).context("Editor closed")?;
                     anyhow::ensure!(
                         !doc.readonly && !doc.saving && doc.input.read(cx).text() == &pending.text,
@@ -1854,7 +1895,7 @@ impl DotDir {
         }
         let document = self
             .documents
-            .get(&pending.document)
+            .get(&pending.document?)
             .filter(|doc| !doc.readonly)?;
         let path = document.path.local()?;
         document.input.update(cx, |editor, cx| {
@@ -2108,6 +2149,7 @@ impl DotDir {
             })
             .collect();
         self.next_project_poll = None;
+        let icons = self.icon_theme.clone();
         let tx = self.tx.clone();
         cx.background_executor()
             .spawn(async move {
@@ -2115,6 +2157,11 @@ impl DotDir {
                     .into_iter()
                     .filter_map(|(p, prev)| crate::project_settings::poll(p, prev))
                     .collect();
+                if let Some(old) = icons
+                    && let Some(new) = old.reload_if_changed()
+                {
+                    let _ = tx.send(Message::IconThemeChanged(old, Arc::new(new)));
+                }
                 let _ = tx.send(Message::ProjectSettings(changes));
             })
             .detach();
@@ -2520,6 +2567,10 @@ impl DotDir {
                     if let Some((message, details)) = error {
                         self.log_error(message, &details, cx);
                     }
+                }
+                Message::IconThemeChanged(old, new) => {
+                    self.workspace.refresh_icon_theme(&old, new);
+                    changed |= self.sync_workspace(cx);
                 }
                 Message::ProjectSettings(changes) => {
                     self.next_project_poll = Some(Instant::now() + Duration::from_millis(450));
@@ -4219,10 +4270,14 @@ impl DotDir {
             .map(|pane| Pane::restore_tabs(pane, &mut next_id));
         let cache = extension_cache_directory();
         let vscode_tx = tx.clone();
-        let vscode_host =
-            vscode::Host::new(cache.join("node"), extension_logs.clone(), move |event| {
+        let vscode_host = vscode::Host::new(
+            cache.join("node"),
+            settings_path.with_file_name(crate::state_db::FILENAME),
+            extension_logs.clone(),
+            move |event| {
                 let _ = vscode_tx.send(Message::VsCode(event));
-            });
+            },
+        );
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| {
@@ -4569,6 +4624,11 @@ impl DotDir {
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale;
+        let user_settings_changed =
+            self.settings.vscode.configuration != shared.settings.vscode.configuration;
+        let command_runtime_changed = rediscover
+            || self.settings.vscode.enabled != shared.settings.vscode.enabled
+            || self.settings.vscode.node != shared.settings.vscode.node;
         let layers = std::mem::take(&mut self.settings.vscode.project_layers);
         if self.settings.vscode.workspaces != shared.settings.vscode.workspaces {
             self.project_revisions.clear();
@@ -4607,9 +4667,21 @@ impl DotDir {
                         cx,
                     );
                 }
-                self.reset_vscode_host();
+                if command_runtime_changed || trust_changed {
+                    self.reset_vscode_host();
+                } else if let Some(root) = self.vscode_host.workspace() {
+                    let values = self.settings.vscode.initial_layer(root);
+                    let _ = self.vscode_host.refresh_configuration(values);
+                }
                 self.refresh_vscode_language_servers(true, cx);
             }
+        }
+        if user_settings_changed
+            && let Err(error) = self
+                .vscode_host
+                .refresh_user_configuration(&self.settings.vscode)
+        {
+            self.report_extension_error(format!("{error:#}"));
         }
         if trust_changed {
             self.activation_scan = None;

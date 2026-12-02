@@ -314,10 +314,14 @@ mod tests {
                 }
             } else {
                 let (tx, rx) = mpsc::channel();
-                let mut host =
-                    vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |event| {
+                let mut host = vscode::Host::new(
+                    root.join("cache"),
+                    root.join("state.sqlite3"),
+                    ExtensionLogs::default(),
+                    move |event| {
                         let _ = tx.send(event);
-                    });
+                    },
+                );
                 host.set_workspace(Some(root.to_owned()), true, &settings)?;
                 let editor = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
                 host.run(

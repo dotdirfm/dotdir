@@ -4222,9 +4222,14 @@ mod tests {
         fs::write(&path, "")?;
         let text = Rope::from("");
         let (tx, events) = mpsc::channel();
-        let mut host = vscode::Host::new(root.join("cache"), ExtensionLogs::default(), move |e| {
-            let _ = tx.send(e);
-        });
+        let mut host = vscode::Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = tx.send(e);
+            },
+        );
         host.set_workspace(Some(root.clone()), true, &settings)?;
         let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
         let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);

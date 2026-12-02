@@ -125,6 +125,8 @@ pub struct IconTheme {
     pub id: String,
     pub name: String,
     pub version: String,
+    manifest: PathBuf,
+    revision: std::time::SystemTime,
     dark: Associations,
     light: Associations,
     icons: HashMap<String, ThemeIcon>,
@@ -164,6 +166,7 @@ impl IconTheme {
             .find(|entry| id.is_none_or(|id| id == entry.id))
             .context("File icon theme not found in the extension manifest")?;
         let path = confined_file(&root, &root, &contribution.path)?;
+        let revision = std::fs::metadata(&path)?.modified()?;
         let theme: ThemeFile = jsonc_parser::parse_to_serde_value(
             std::fs::read_to_string(&path)?.trim_start_matches('\u{feff}'),
             &Default::default(),
@@ -223,11 +226,36 @@ impl IconTheme {
                 .or(package.display_name)
                 .unwrap_or(contribution.id),
             version: package.version.unwrap_or_default(),
+            manifest: path,
+            revision,
             dark,
             light,
             icons,
         })
     }
+    pub fn reload_if_changed(&self) -> Option<Self> {
+        let revision = std::fs::metadata(&self.manifest).ok()?.modified().ok()?;
+        if revision == self.revision {
+            return None;
+        }
+        // A generator can briefly expose incomplete assets. Retry on the next poll.
+        Self::load(&self.root, Some(&self.id)).ok()
+    }
+
+    pub fn image(
+        &self,
+        name: &str,
+        kind: IconKind,
+        light: bool,
+        size: f32,
+        foreground: gpui_kit::Hsla,
+    ) -> Option<gpui_kit::ImageSource> {
+        Some(
+            self.icon(name, kind, light)?
+                .image(size, foreground, self.revision),
+        )
+    }
+
     /// Maps were loaded once; lookup does no filesystem work. GPUI caches images.
     pub(crate) fn icon(&self, name: &str, kind: IconKind, light: bool) -> Option<&ThemeIcon> {
         let associations = if light { &self.light } else { &self.dark };
@@ -518,6 +546,29 @@ mod tests {
     }
 
     #[test]
+    fn renders_saturation_filters_on_the_root_svg() {
+        let bytes = br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" filter="url(#saturation)"><rect width="12" height="12" fill="#ff7043"/><filter id="saturation"><feColorMatrix type="saturate" values="0"/></filter></svg>"##;
+        let renderer = gpui_kit::SvgRenderer::new(Arc::new(()));
+        let tree = renderer.parse_svg(&svg_icon_paints(bytes)).unwrap();
+        let image = renderer
+            .render_parsed(
+                &tree,
+                gpui_kit::SvgSize::Size(gpui_kit::size(
+                    gpui_kit::DevicePixels(12),
+                    gpui_kit::DevicePixels(12),
+                )),
+            )
+            .unwrap();
+        assert!(
+            image
+                .as_bytes(0)
+                .unwrap()
+                .chunks_exact(4)
+                .any(|p| p[3] == 255 && p[0] != 0 && p[0] == p[1] && p[1] == p[2])
+        );
+    }
+
+    #[test]
     fn renders_display_p3_paints_with_color_and_alpha() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
           <title>color(display-p3 0 1 0)</title>
@@ -631,13 +682,13 @@ impl std::hash::Hash for GlyphKey {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum SvgSource {
-    File(PathBuf),
+    File(PathBuf, std::time::SystemTime),
     Glyph(GlyphKey, u32),
 }
 impl SvgSource {
     fn bytes(&self) -> std::io::Result<Vec<u8>> {
         match self {
-            Self::File(path) => {
+            Self::File(path, _) => {
                 let bytes = std::fs::read(path)?;
                 Ok(match svg_icon_paints(&bytes) {
                     Cow::Borrowed(_) => bytes,
@@ -672,14 +723,19 @@ impl gpui_kit::Asset for SizedThemeSvg {
     }
 }
 impl ThemeIcon {
-    pub fn image(&self, logical_size: f32, foreground: gpui_kit::Hsla) -> gpui_kit::ImageSource {
+    fn image(
+        &self,
+        logical_size: f32,
+        foreground: gpui_kit::Hsla,
+        revision: std::time::SystemTime,
+    ) -> gpui_kit::ImageSource {
         let source = match self {
             Self::Image(path)
                 if path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("svg")) =>
             {
-                SvgSource::File(path.clone())
+                SvgSource::File(path.clone(), revision)
             }
             Self::Image(path) => return path.clone().into(),
             Self::Glyph { shape, color } => SvgSource::Glyph(
