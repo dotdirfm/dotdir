@@ -19,11 +19,7 @@ impl DotDir {
             used.insert(p.to_owned());
         }
         for ext in &self.vscode_extensions {
-            if let Ok(Some(r)) = node::choose(
-                &all,
-                preferred,
-                &node::requirements(&self.vscode_extensions, &ext.id),
-            ) {
+            if let Ok(Some(r)) = node::choose(&all, preferred, &ext.ranges) {
                 used.insert(r.path.clone());
             }
         }
@@ -41,7 +37,7 @@ impl DotDir {
         let Some(ext) = self.vscode_extensions.iter().find(|e| e.id == id) else {
             return;
         };
-        let ranges = node::requirements(&self.vscode_extensions, &id);
+        let ranges = ext.ranges.clone();
         let preferred = self.settings.vscode.node.as_deref();
         if matches!(
             node::choose(&node::inventory(preferred), preferred, &ranges),

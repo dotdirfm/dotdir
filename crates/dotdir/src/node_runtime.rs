@@ -151,8 +151,10 @@ pub fn choose<'a>(
     preferred: Option<&Path>,
     ranges: &[String],
 ) -> Result<Option<&'a Runtime>> {
+    let mut common = Range::parse(">=22.15.0")?;
     for s in ranges {
-        Range::parse(s).with_context(|| format!("Invalid engines.node range {s}"))?;
+        let range = Range::parse(s).with_context(|| format!("Invalid engines.node range {s}"))?;
+        common=common.intersect(&range).with_context(||format!("Conflicting Node.js requirements: DotDir needs >=22.15 and the extension group requires {ranges:?}"))?;
     }
     Ok(all
         .iter()
@@ -376,11 +378,18 @@ fn install(v: &Version, sums: &[u8], sig: &[u8], bytes: &[u8]) -> Result<PathBuf
 }
 
 // Dependency exports are live JS objects. Resolve the whole connected component together.
-pub fn requirements(extensions: &[crate::vscode::Extension], id: &str) -> Vec<String> {
+pub fn requirements(
+    extensions: &[crate::vscode::Extension],
+    id: &str,
+    settings: &crate::vscode::Settings,
+) -> Vec<String> {
     let mut ids = BTreeSet::from([id.to_lowercase()]);
     loop {
         let before = ids.len();
-        for e in extensions {
+        for e in extensions
+            .iter()
+            .filter(|e| e.id == id || settings.enabled(&e.id))
+        {
             if ids.contains(&e.id) || e.dependencies.iter().any(|d| ids.contains(d)) {
                 ids.insert(e.id.clone());
                 ids.extend(e.dependencies.iter().cloned());
@@ -435,8 +444,8 @@ mod tests {
             pick(None, &["^22 || ~24.18.0", "24.18.x"]).unwrap(),
             "24.18.0"
         );
-        assert_eq!(pick(None, &["^20"]), None);
-        assert_eq!(pick(None, &["^24", "^26"]), None);
+        assert!(choose(&all, None, &["^20".into()]).is_err());
+        assert!(choose(&all, None, &["^24".into(), "^26".into()]).is_err());
         assert!(choose(&all, None, &["invalid".into()]).is_err());
     }
     #[test]

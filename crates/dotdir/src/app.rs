@@ -1149,7 +1149,7 @@ impl DotDir {
         window: &Window,
         cx: &App,
     ) -> serde_json::Map<String, serde_json::Value> {
-        let mut values = self.vscode_host.context.clone();
+        let mut values = self.vscode_host.context();
         if let Some(doc) = doc {
             for buffer in doc.services.buffers.iter().rev() {
                 buffer.extend_context(&mut values);
@@ -1468,18 +1468,25 @@ impl DotDir {
                     && e.available(self.vscode_host.trusted)
                     && !e.provides_language()
             })
-            .flat_map(|e| e.filesystem_schemes().map(str::to_owned))
+            .flat_map(|e| {
+                e.filesystem_schemes()
+                    .map(move |s| (e.id.clone(), s.to_owned()))
+            })
             .collect();
         if !schemes.is_empty() {
             let mounted = self
                 .vscode_host
                 .start(&self.settings.vscode, &self.vscode_extensions)
                 .and_then(|_| {
-                    let endpoint = self
-                        .vscode_host
-                        .filesystem()
-                        .context("Filesystem host exited")?;
-                    for scheme in schemes {
+                    for (id, scheme) in schemes {
+                        if let Err(e) = self.vscode_host.select_extension(&id) {
+                            self.report_extension_error(format!("{e:#}"));
+                            continue;
+                        }
+                        let endpoint = self
+                            .vscode_host
+                            .filesystem()
+                            .context("Filesystem host exited")?;
                         self.filesystems.mount_vscode(&scheme, &endpoint, false)?;
                     }
                     Ok(())
@@ -1868,14 +1875,13 @@ impl DotDir {
     }
 
     fn handle_vscode(&mut self, event: vscode::Event, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.vscode_host.is_current(event.process) {
+        if !self.vscode_host.select_process(event.process) {
             return;
         }
         let reply = match event.reply {
             Ok(reply) => reply,
             Err(error) => {
-                let pending = self.vscode_host.pending.take();
-                self.vscode_host.reset();
+                let pending = self.vscode_host.disconnect(event.process);
                 if let Some(pending) = pending {
                     self.report_vscode_error(&pending.extension, &pending.command, error, cx);
                 } else {
@@ -1887,7 +1893,7 @@ impl DotDir {
             }
         };
         match reply {
-            vscode::Reply::SaveListeners { active } => self.vscode_host.has_save_listeners = active,
+            vscode::Reply::SaveListeners { active } => self.vscode_host.save_listener(active),
             vscode::Reply::SaveEdits { id, batches } => {
                 self.vscode_host.receive_save_edits(id, batches)
             }
@@ -1961,11 +1967,7 @@ impl DotDir {
                 }
             }
             vscode::Reply::Context { key, value } => {
-                if let Some(value) = value {
-                    self.vscode_host.context.insert(key, value);
-                } else {
-                    self.vscode_host.context.remove(&key);
-                }
+                self.vscode_host.set_context(key, value);
             }
             vscode::Reply::Log { extension, message } => {
                 self.extension_logs
@@ -5211,12 +5213,12 @@ impl DotDir {
         self.settings.trust_usage = shared.settings.trust_usage;
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
-        let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale;
-        let user_settings_changed =
-            self.settings.vscode.configuration != shared.settings.vscode.configuration;
-        let command_runtime_changed = rediscover
+        let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale
             || self.settings.vscode.enabled != shared.settings.vscode.enabled
             || self.settings.vscode.node != shared.settings.vscode.node;
+        let user_settings_changed =
+            self.settings.vscode.configuration != shared.settings.vscode.configuration;
+        let command_runtime_changed = rediscover;
         let layers = std::mem::take(&mut self.settings.vscode.project_layers);
         if user_settings_changed
             || trust_changed

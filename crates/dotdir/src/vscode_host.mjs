@@ -1033,12 +1033,17 @@ async function run(request) {
 if (languageSession) {
   languageSession.registeredCommands = () => [...registered.keys()];
   languageSession.start(async (request, context) => {
-    installPackages([request]);
+    installPackages([request,...(request.dependencies ?? [])]);
+    for (const dep of request.dependencies ?? []) {
+      extensions.get(dep.extension).context=languageSession.context({...request,...dep});
+    }
     const record = extensions.get(request.extension);
     record.context = context;
     current = { extensionId: request.extension };
     await activatePackage(record);
-    languageSession.deactivate = record.deactivate;
+    languageSession.deactivate = async () => {
+      for (const item of extensions.values()) if (item.active) await item.deactivate?.();
+    };
   });
 } else {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });

@@ -413,6 +413,8 @@ pub(crate) struct Extension {
     pub commands: Vec<ExtensionCommand>,
     pub engine: Option<String>,
     pub dependencies: Vec<String>,
+    pub ranges: Vec<String>,
+    dependency_packages: Vec<(CommandPackage, bool)>,
     pub menus: crate::app::resource_menus::Menus,
     pub configuration_context_keys: std::collections::BTreeSet<String>,
     root: PathBuf,
@@ -528,7 +530,7 @@ pub(crate) fn discover_with_catalog(
         }
     }
     let catalog = Arc::new(catalog);
-    let extensions = packages
+    let mut extensions: Vec<_> = packages
         .into_iter()
         .filter_map(|(id, (_, root, manifest))| {
             read_extension(
@@ -540,6 +542,25 @@ pub(crate) fn discover_with_catalog(
             )
         })
         .collect();
+    for i in 0..extensions.len() {
+        extensions[i].ranges =
+            crate::node_runtime::requirements(&extensions, &extensions[i].id, settings);
+        if !extensions[i].provides_language() {
+            continue;
+        }
+        let mut todo = extensions[i].dependencies.clone();
+        let mut seen = std::collections::BTreeSet::from([extensions[i].id.clone()]);
+        while let Some(id) = todo.pop() {
+            if !seen.insert(id.clone()) || !settings.enabled(&id) {
+                continue;
+            }
+            if let Some(dep) = extensions.iter().find(|e| e.id == id) {
+                todo.extend(dep.dependencies.clone());
+                let pair = (dep.package(), dep.available(false));
+                extensions[i].dependency_packages.push(pair);
+            }
+        }
+    }
     (extensions, catalog)
 }
 
@@ -632,6 +653,8 @@ fn read_extension(
     }
     messages.localize(&mut package_json);
     let extension = Extension {
+        ranges: vec![],
+        dependency_packages: vec![],
         engine: package_json["engines"]["node"].as_str().map(String::from),
         dependencies: package_json["extensionDependencies"]
             .as_array()
@@ -784,19 +807,31 @@ impl Extension {
         &self.trust.restricted_configurations
     }
 
-    pub fn language_launch(&self, settings: &Settings, config: &Path) -> crate::lsp::Launch {
+    fn package(&self) -> CommandPackage {
+        CommandPackage {
+            extension: self.id.clone(),
+            root: self.root.clone(),
+            main: self.main.clone(),
+            localization: self.localization.clone(),
+        }
+    }
+    pub fn language_launch(
+        &self,
+        settings: &Settings,
+        config: &Path,
+        trusted: bool,
+    ) -> crate::lsp::Launch {
         let cache = dirs::cache_dir()
             .unwrap_or_else(env::temp_dir)
             .join("dev.dotdir.native/node");
         let configured_node = settings.node.clone();
+        let ranges = self.ranges.clone();
         crate::lsp::Launch {
             protocol: crate::lsp::Protocol::ExtensionHost,
             name: self.title.clone(),
             script: Some(LANGUAGE_HOST),
             command: Box::new(move || {
-                let node = node_path(configured_node.as_deref()).context(
-                    "Node.js 22.15 or newer is required. Set vscode.node in settings.json to its executable",
-                )?;
+                let node = crate::node_runtime::resolve(configured_node.as_deref(), &ranges)?;
                 let mut command = node_command(&node);
                 command
                     .env("DOTDIR_VSCODE_LANGUAGE", "1")
@@ -805,6 +840,7 @@ impl Extension {
             }),
             options: json!({
                 "extension": self.id,
+                "dependencies":self.dependency_packages.iter().filter(|(_,allowed)|trusted||*allowed).map(|(p,_)|p).collect::<Vec<_>>(),
                 "root": self.root,
                 "main": self.main,
                 "localization": self.localization,
@@ -1223,15 +1259,19 @@ pub(crate) struct Pending {
 pub(crate) type SaveEdits = Vec<Vec<lsp_types::TextEdit>>;
 
 pub(crate) struct Host {
-    pub has_save_listeners: bool,
+    listeners: std::collections::BTreeSet<u64>,
     save_id: u64,
     save_reply: Option<async_channel::Sender<SaveEdits>>,
     pub trusted: bool,
     excluded: Vec<String>,
     directory: Option<PathBuf>,
-    pub context: Map<String, Value>,
+    initialized: bool,
+    saving_process: u64,
     next_process: u64,
-    process: Option<Process>,
+    processes: BTreeMap<u64, Process>,
+    routes: BTreeMap<String, u64>,
+    unavailable: BTreeMap<String, String>,
+    current: u64,
     pub pending: Option<Pending>,
     notify: Arc<dyn Fn(Event) + Send + Sync>,
     cache: PathBuf,
@@ -1247,15 +1287,19 @@ impl Host {
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            context: Map::new(),
+            initialized: false,
+            saving_process: 0,
             directory: None,
             trusted: false,
             excluded: Vec::new(),
             next_process: 0,
-            has_save_listeners: false,
+            listeners: Default::default(),
             save_id: 0,
             save_reply: None,
-            process: None,
+            processes: Default::default(),
+            routes: Default::default(),
+            unavailable: Default::default(),
+            current: 0,
             pending: None,
             notify: Arc::new(notify),
             cache,
@@ -1265,38 +1309,53 @@ impl Host {
     }
 
     pub fn start(&mut self, settings: &Settings, extensions: &[Extension]) -> Result<()> {
-        if self.process.is_none() {
-            let node = node_path(settings.node.as_deref()).context(
-                "Node.js 22.15 or newer is required. Set vscode.node in settings.json to its executable",
-            )?;
+        if self.initialized {
+            return Ok(());
+        }
+        let preferred = settings.node.as_deref();
+        let all = crate::node_runtime::inventory(preferred);
+        let mut groups: BTreeMap<PathBuf, Vec<CommandPackage>> = BTreeMap::new();
+        self.unavailable.clear();
+        for ext in extensions.iter().filter(|e| {
+            settings.enabled(&e.id) && e.available(self.trusted) && !e.provides_language()
+        }) {
+            if self.routes.contains_key(&ext.id) {
+                continue;
+            }
+            match crate::node_runtime::choose(&all, preferred, &ext.ranges) {
+                Ok(Some(r)) => groups
+                    .entry(r.path.clone())
+                    .or_default()
+                    .push(ext.package()),
+                result => {
+                    let reason=result.err().map(|e|format!("{e:#}")).unwrap_or_else(||format!("No installed Node.js matches >=22.15 and {:?}. Open Manage Node.js Runtimes.",ext.ranges));
+                    self.unavailable.insert(ext.id.clone(), reason);
+                }
+            }
+        }
+        self.excluded = extensions
+            .first()
+            .map(|e| e.catalog.excluded_workspace_keys(self.trusted))
+            .unwrap_or_default();
+        for (node, packages) in groups {
             self.next_process += 1;
-            self.process = Some(Process::start(
-                self.next_process,
-                &node,
-                &self.cache,
-                &self.logs,
-                &self.notify,
-            )?);
-
-            let packages = extensions
-                .iter()
-                .filter(|ext| {
-                    settings.enabled(&ext.id)
-                        && ext.available(self.trusted)
-                        && !ext.provides_language()
-                })
-                .map(|ext| CommandPackage {
-                    extension: ext.id.clone(),
-                    root: ext.root.clone(),
-                    main: ext.main.clone(),
-                    localization: ext.localization.clone(),
-                })
-                .collect();
-
-            self.excluded = extensions
-                .first()
-                .map(|e| e.catalog.excluded_workspace_keys(self.trusted))
-                .unwrap_or_default();
+            let id = self.next_process;
+            let process = match crate::node_runtime::retain(&node)
+                .and_then(|_| Process::start(id, &node, &self.cache, &self.logs, &self.notify))
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    for p in packages {
+                        self.unavailable.insert(p.extension, format!("{e:#}"));
+                    }
+                    continue;
+                }
+            };
+            for p in &packages {
+                self.routes.insert(p.extension.clone(), id);
+            }
+            self.processes.insert(id, process);
+            self.current = id;
             self.send(Request::Initialize {
                 state_database: self.state_database.clone(),
                 packages,
@@ -1308,35 +1367,51 @@ impl Host {
                     .unwrap_or_default(),
                 overrides: settings.configuration.clone(),
             })?;
-            self.refresh_configuration(
-                self.directory
-                    .as_deref()
-                    .map(|p| settings.initial_layer(p))
-                    .unwrap_or_default(),
-            )?;
+        }
+        self.initialized = true;
+        self.refresh_configuration(
+            self.directory
+                .as_deref()
+                .map(|p| settings.initial_layer(p))
+                .unwrap_or_default(),
+        )
+    }
+    pub fn select_extension(&mut self, id: &str) -> Result<()> {
+        if let Some(error) = self.unavailable.get(id) {
+            bail!("{id}: {error}")
+        }
+        self.current = *self
+            .routes
+            .get(id)
+            .with_context(|| format!("Extension {id} is unavailable in this workspace"))?;
+        Ok(())
+    }
+    pub fn select_process(&mut self, id: u64) -> bool {
+        if !self.is_current(id) {
+            return false;
+        }
+        self.current = id;
+        true
+    }
+    fn broadcast(&self, request: impl Fn() -> Request) -> Result<()> {
+        for p in self.processes.values() {
+            p.input
+                .send(request())
+                .map_err(|_| anyhow::anyhow!("VS Code extension host disconnected"))?;
         }
         Ok(())
     }
-
     pub fn refresh_configuration(&mut self, values: Map<String, Value>) -> Result<()> {
-        if self.process.is_some() {
-            self.send(Request::Workspace {
-                directory: self.directory.clone(),
-                values,
-            })?;
-        }
-        Ok(())
+        self.broadcast(|| Request::Workspace {
+            directory: self.directory.clone(),
+            values: values.clone(),
+        })
     }
-
     pub fn refresh_user_configuration(&mut self, settings: &Settings) -> Result<()> {
-        if self.process.is_some() {
-            self.send(Request::UserConfiguration {
-                overrides: settings.configuration.clone(),
-            })?;
-        }
-        Ok(())
+        self.broadcast(|| Request::UserConfiguration {
+            overrides: settings.configuration.clone(),
+        })
     }
-
     pub fn configuration_result(&mut self, id: u64, result: Value) -> Result<()> {
         self.send(Request::ConfigurationResult { id, result })
     }
@@ -1375,7 +1450,7 @@ impl Host {
         }
         self.save_reply = None;
         self.directory = directory.clone();
-        if self.process.is_some() {
+        if !self.processes.is_empty() {
             let values = directory
                 .as_ref()
                 .map(|p| settings.initial_layer(p))
@@ -1392,13 +1467,14 @@ impl Host {
         id: &str,
     ) -> Result<()> {
         self.start(settings, extensions)?;
+        self.select_extension(id)?;
         self.send(Request::Activate {
             extension: id.into(),
         })
     }
 
     pub fn filesystem(&self) -> Option<Arc<Endpoint>> {
-        Some(self.process.as_ref()?.filesystem.clone())
+        Some(self.processes.get(&self.current)?.filesystem.clone())
     }
 
     pub fn run(
@@ -1414,6 +1490,7 @@ impl Host {
             "A VS Code extension command is already running"
         );
         self.start(settings, extensions)?;
+        self.select_extension(&invocation.extension)?;
         let id = invocation.id;
         let version = invocation
             .editor
@@ -1438,27 +1515,40 @@ impl Host {
     }
 
     pub fn window_peer(&self) -> Option<crate::extension_window::Peer> {
-        self.process.as_ref().map(|p| Arc::downgrade(&p.window))
+        self.processes
+            .get(&self.current)
+            .map(|p| Arc::downgrade(&p.window))
     }
     pub fn process_id(&self) -> Option<u64> {
-        self.process.as_ref().map(|process| process.id)
+        self.processes.get(&self.current).map(|p| p.id)
     }
-
     pub fn is_current(&self, process: u64) -> bool {
-        self.process
-            .as_ref()
-            .is_some_and(|child| child.id == process)
+        self.processes.contains_key(&process)
     }
-
+    pub fn save_listener(&mut self, active: bool) {
+        if active {
+            self.listeners.insert(self.current);
+        } else {
+            self.listeners.remove(&self.current);
+        }
+    }
+    pub fn next_save_host(&mut self, after: u64) -> Option<u64> {
+        let id = *self.listeners.range((after + 1)..).next()?;
+        self.current = id;
+        Some(id)
+    }
     pub fn prompt(&mut self, request: crate::prompts::Request) -> Option<crate::prompts::Update> {
-        self.process.as_mut()?.prompts.receive(request)
+        self.processes
+            .get_mut(&self.current)?
+            .prompts
+            .receive(request)
     }
 
     pub fn progress(
         &mut self,
         request: crate::extension_progress::Request,
     ) -> Option<crate::extension_progress::Task> {
-        let process = self.process.as_mut()?;
+        let process = self.processes.get_mut(&self.current)?;
         let input = process.input.clone();
         process.progress.receive(request, move |id| {
             let _ = input.send(Request::CancelProgress { id });
@@ -1467,11 +1557,16 @@ impl Host {
 
     pub fn notification(&mut self, request: MessageRequest) -> Option<Toast> {
         request.log_to(&self.logs.source(&request.extension, "VS Code commands"));
-        Some(self.process.as_mut()?.messages.open(request))
+        Some(
+            self.processes
+                .get_mut(&self.current)?
+                .messages
+                .open(request),
+        )
     }
 
     pub fn expire(&mut self) -> Option<Pending> {
-        if let Some(process) = &mut self.process {
+        for process in self.processes.values_mut() {
             if let Some(pending) = &mut self.pending
                 && (process.messages.waiting_on_command(pending.id)
                     || process.prompts.waiting(pending.id)
@@ -1487,9 +1582,8 @@ impl Host {
         if Instant::now() < self.pending.as_ref()?.deadline {
             return None;
         }
-        let pending = self.pending.take();
-        self.reset();
-        pending
+        let id = *self.routes.get(&self.pending.as_ref()?.extension)?;
+        self.disconnect(id)
     }
 
     pub fn will_save(
@@ -1504,24 +1598,57 @@ impl Host {
             editor,
             dirty,
         })?;
+        self.saving_process = self.current;
         self.save_reply = Some(reply);
         Ok(receiver)
     }
 
     pub fn receive_save_edits(&mut self, id: u64, edits: SaveEdits) {
-        if self.save_id == id
+        if self.current == self.saving_process
+            && self.save_id == id
             && let Some(reply) = self.save_reply.take()
         {
             let _ = reply.try_send(edits);
         }
     }
 
+    pub fn context(&self) -> Map<String, Value> {
+        let mut values = Map::new();
+        for p in self.processes.values() {
+            values.extend(p.context.clone())
+        }
+        values
+    }
+    pub fn set_context(&mut self, key: String, value: Option<Value>) {
+        if let Some(p) = self.processes.get_mut(&self.current) {
+            if let Some(value) = value {
+                p.context.insert(key, value);
+            } else {
+                p.context.remove(&key);
+            }
+        }
+    }
+    pub fn disconnect(&mut self, id: u64) -> Option<Pending> {
+        let pending = self
+            .pending
+            .take_if(|p| self.routes.get(&p.extension) == Some(&id));
+        self.processes.remove(&id);
+        self.routes.retain(|_, owner| *owner != id);
+        self.listeners.remove(&id);
+        if self.saving_process == id {
+            self.save_reply = None;
+        }
+        self.initialized = false;
+        pending
+    }
     pub fn reset(&mut self) {
-        self.has_save_listeners = false;
+        self.listeners.clear();
         self.save_reply = None;
-        self.context.clear();
+        self.initialized = false;
         self.pending = None;
-        self.process = None;
+        self.processes.clear();
+        self.routes.clear();
+        self.unavailable.clear();
     }
 
     pub fn acknowledge(&mut self, id: u64, serial: u64, editor: Option<Snapshot>) -> Result<()> {
@@ -1530,11 +1657,11 @@ impl Host {
 
     fn send(&mut self, request: Request) -> Result<()> {
         let sent = self
-            .process
-            .as_ref()
+            .processes
+            .get(&self.current)
             .is_some_and(|process| process.input.send(request).is_ok());
         if !sent {
-            self.reset();
+            self.disconnect(self.current);
             bail!("VS Code extension host disconnected");
         }
         Ok(())
@@ -1542,6 +1669,7 @@ impl Host {
 }
 
 struct Process {
+    context: Map<String, Value>,
     window: Arc<crate::extension_window::Endpoint>,
     messages: MessageRequests,
     progress: crate::extension_progress::Host,
@@ -1627,6 +1755,7 @@ impl Process {
         Ok(Self {
             id,
             child,
+            context: Map::new(),
             window: {
                 let tx = input.clone();
                 crate::extension_window::endpoint(move |event| {
@@ -1719,6 +1848,113 @@ mod tests {
                 return Ok(event);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires two installed compatible Node versions"]
+    fn separate_node_versions_route_commands_and_language_launches() -> anyhow::Result<()> {
+        use serde_json::json;
+        use std::fs;
+        let root = tempfile::tempdir()?;
+        let all = crate::node_runtime::inventory(None);
+        let mut versions = all
+            .iter()
+            .filter(|r| crate::node_runtime::matches(&r.version, &[]).unwrap())
+            .map(|r| r.version.to_string())
+            .collect::<Vec<_>>();
+        versions.dedup();
+        assert!(versions.len() >= 2);
+        let mut settings = Settings::default();
+        for (name, engine, dependency, language) in [
+            ("first", versions[0].as_str(), None, false),
+            ("second", versions[1].as_str(), None, false),
+            ("client", "*", Some("fixture.second"), false),
+            ("language", versions[1].as_str(), None, true),
+            ("broken", "^20", None, false),
+        ] {
+            let dir = root.path().join(name);
+            fs::create_dir(&dir)?;
+            let id = format!("fixture.{name}");
+            settings.enabled.push(id.clone());
+            fs::write(dir.join("package.json"),json!({"publisher":"fixture","name":name,"version":"1.0.0","main":"main.js","engines":{"node":engine},"activationEvents":if language{vec!["onLanguage:test"]}else{vec![]},"extensionDependencies":dependency.into_iter().collect::<Vec<_>>(),"contributes":{"commands":[{"command":id,"title":name}]}}).to_string())?;
+            let expected = if name == "first" {
+                &versions[0]
+            } else {
+                &versions[1]
+            };
+            fs::write(
+                dir.join("main.js"),
+                format!(
+                    r#"exports.activate=()=>{{
+                const api=require('vscode');
+                api.commands.registerCommand('{id}',()=>{{
+                    require('node:assert').equal(process.versions.node,'{expected}');
+                    if ('{name}'==='client') require('node:assert').equal(api.extensions.getExtension('fixture.second').exports,process.pid);
+                }});
+                return process.pid;
+            }}"#
+                ),
+            )?;
+        }
+        let extensions = discover(root.path(), &settings);
+        let (tx, rx) = mpsc::channel();
+        let mut host = Host::new(
+            root.path().join("cache"),
+            root.path().join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = tx.send(e);
+            },
+        );
+        host.set_workspace(Some(root.path().into()), true, &settings)?;
+        host.start(&settings, &extensions)?;
+        assert_eq!(host.processes.len(), 2);
+        assert!(host.select_extension("fixture.broken").is_err());
+        for (i, name) in ["first", "second", "client", "first"].iter().enumerate() {
+            let e = extensions
+                .iter()
+                .find(|e| e.id == format!("fixture.{name}"))
+                .unwrap();
+            if i == 2 {
+                let survivor = host.routes["fixture.second"];
+                let failed = host.routes["fixture.first"];
+                host.disconnect(failed);
+                assert!(!host.is_current(failed));
+                assert_eq!(host.routes["fixture.second"], survivor);
+            }
+            host.run(
+                &settings,
+                &extensions,
+                e.invocation(&e.commands[0], i as u64, None),
+                None,
+                Rope::from(""),
+            )?;
+            loop {
+                let event = rx.recv_timeout(Duration::from_secs(6))?;
+                if !host.select_process(event.process) {
+                    continue;
+                }
+                if let Reply::Done { id, error } = event.reply? {
+                    assert_eq!(id, i as u64);
+                    if let Some(err) = error {
+                        return Err(err.into());
+                    }
+                    host.pending.take();
+                    break;
+                }
+            }
+        }
+        let lang = extensions
+            .iter()
+            .find(|e| e.id == "fixture.language")
+            .unwrap();
+        let launch = lang.language_launch(&settings, root.path(), true);
+        let output = (launch.command)()?.arg("--version").output()?;
+        assert_eq!(
+            String::from_utf8(output.stdout)?.trim(),
+            format!("v{}", versions[1])
+        );
+        Ok(())
     }
 
     #[test]
@@ -2152,12 +2388,12 @@ mod tests {
         let receive = || events.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         loop {
             match receive()?.reply? {
-                Reply::SaveListeners { active } => host.has_save_listeners = active,
+                Reply::SaveListeners { active } => host.save_listener(active),
                 Reply::Log { message, .. } if message.trim() == "ready" => break,
                 _ => {}
             }
         }
-        assert!(host.has_save_listeners);
+        assert!(!host.listeners.is_empty());
         let mut text = Rope::from("β");
         let snapshot = Snapshot::new(&root.join("file.txt"), 7, &text, 0..0, false);
         let result = host.will_save(snapshot, true)?;
