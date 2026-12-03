@@ -1162,6 +1162,7 @@ class LanguageSession {
   async handle(method, params, token, activateExtension) {
     if (method === 'initialize') {
       this.request = params.initializationOptions;
+      publishCommandCatalog();
       this.configuration = this.request.configuration;
       this.configurationOverrides = this.request.configurationOverrides;
       this.folders = (params.workspaceFolders ?? []).map((folder, index) => ({ uri: Uri.parse(folder.uri), name: folder.name, index }));
@@ -1204,6 +1205,7 @@ class LanguageSession {
         get isDirty() { return document.isDirty; }
       };
       this.documents.set(item.uri, document);
+      publishCommandCatalog();
       this.tabs.set(item.uri, tab);
       this.editor = this.textEditor(document, new Selection(0, 0, 0, 0));
       if (this.activated) this.open.fire(document);
@@ -1243,6 +1245,7 @@ class LanguageSession {
       const tab = this.tabs.get(uri);
       if (!document || !tab) return;
       this.documents.delete(uri);
+      publishCommandCatalog();
       this.tabs.delete(uri);
       this.codeActions.delete(uri);
       this.completionLists.delete(uri);

@@ -1649,6 +1649,21 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Catalog { catalog } => {
+                self.command_router.publish(peer, catalog)
+            }
+            crate::extension_window::Event::Route {
+                id,
+                command,
+                args,
+                uri,
+                path,
+            } => self
+                .command_router
+                .route(peer, id, command, args, uri, path),
+            crate::extension_window::Event::Result { id, value, error } => {
+                self.command_router.result(&peer, id, value, error)
+            }
             crate::extension_window::Event::Output { handle, action } => {
                 self.handle_output(peer, handle, action, window, cx)
             }
@@ -2299,6 +2314,7 @@ impl DotDir {
                 cursor.restore(e, cx);
             });
         }
+        self.command_router.refresh();
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
@@ -4221,6 +4237,7 @@ pub(crate) struct DotDir {
     pub error_messages: VecDeque<ErrorMessage>,
     pub output_channels: Vec<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
+    command_router: crate::extension_commands::Router,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
@@ -4482,6 +4499,7 @@ impl DotDir {
             error_messages: VecDeque::new(),
             output_channels: Vec::new(),
             output_view: None,
+            command_router: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx

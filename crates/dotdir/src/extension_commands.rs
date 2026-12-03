@@ -1,0 +1,217 @@
+use super::extension_window::Peer;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+};
+
+#[derive(Deserialize)]
+pub(crate) struct Catalog {
+    commands: BTreeSet<String>,
+    documents: BTreeSet<String>,
+    root: Option<PathBuf>,
+    language: bool,
+    trusted: bool,
+}
+impl Catalog {
+    fn score(&self, uri: Option<&str>, path: Option<&std::path::Path>) -> Option<usize> {
+        if !self.language {
+            return Some(0);
+        }
+        if uri.is_some_and(|uri| self.documents.contains(uri)) {
+            return Some(usize::MAX);
+        }
+        self.root
+            .as_ref()
+            .filter(|root| path.is_some_and(|path| path.starts_with(root)))
+            .map(|root| root.components().count() + 1)
+    }
+}
+#[derive(Default)]
+pub(crate) struct Router {
+    hosts: Vec<(Peer, Catalog)>,
+    pending: HashMap<u64, (Peer, u64, Peer)>,
+    next: u64,
+}
+fn send(peer: &Peer, event: Value) {
+    if let Some(peer) = peer.upgrade() {
+        (peer.0)(event);
+    }
+}
+impl Router {
+    pub fn publish(&mut self, peer: Peer, catalog: Catalog) {
+        self.hosts.retain(|(p, _)| !p.ptr_eq(&peer));
+        self.hosts.push((peer, catalog));
+        self.broadcast();
+    }
+    fn broadcast(&self) {
+        for (peer, own) in &self.hosts {
+            let names: BTreeSet<_> = self
+                .hosts
+                .iter()
+                .filter(|(p, c)| !p.ptr_eq(peer) && own.trusted == c.trusted)
+                .flat_map(|(_, c)| &c.commands)
+                .collect();
+            send(peer, json!({"kind":"remoteCommands","names":names}));
+        }
+    }
+    pub fn route(
+        &mut self,
+        from: Peer,
+        id: u64,
+        command: String,
+        args: Value,
+        uri: Option<String>,
+        path: Option<PathBuf>,
+    ) {
+        let Some((_, origin)) = self.hosts.iter().find(|(p, _)| p.ptr_eq(&from)) else {
+            send(
+                &from,
+                json!({"kind":"commandResponse","id":id,"error":"Command host is no longer registered"}),
+            );
+            return;
+        };
+        let path = path.as_deref().or(origin.root.as_deref());
+        let target = self
+            .hosts
+            .iter()
+            .filter(|(p, c)| {
+                !p.ptr_eq(&from)
+                    && p.strong_count() > 0
+                    && c.trusted == origin.trusted
+                    && c.commands.contains(&command)
+            })
+            .filter_map(|(p, c)| Some((c.score(uri.as_deref(), path)?, p)))
+            .max_by_key(|(score, _)| *score);
+        let Some((_, target)) = target else {
+            send(
+                &from,
+                json!({"kind":"commandResponse","id":id,"missing":true}),
+            );
+            return;
+        };
+        self.next += 1;
+        self.pending.insert(self.next, (from, id, target.clone()));
+        send(
+            target,
+            json!({"kind":"invokeCommand","id":self.next,"command":command,"args":args}),
+        );
+    }
+    pub fn result(&mut self, peer: &Peer, call: u64, value: Value, error: Option<String>) {
+        if self
+            .pending
+            .get(&call)
+            .is_some_and(|(_, _, target)| target.ptr_eq(peer))
+        {
+            let (origin, id, _) = self.pending.remove(&call).unwrap();
+            send(
+                &origin,
+                json!({"kind":"commandResponse","id":id,"value":value,"error":error}),
+            );
+        }
+    }
+    pub fn refresh(&mut self) {
+        let before = self.hosts.len();
+        self.hosts.retain(|(p, _)| p.strong_count() > 0);
+        if before != self.hosts.len() {
+            self.broadcast();
+        }
+        self.pending.retain(|_, (origin, id, target)| {
+            if target.strong_count() == 0 {
+                send(
+                    origin,
+                    json!({"kind":"commandResponse","id":id,"error":"The command host exited"}),
+                );
+                return false;
+            }
+            origin.strong_count() > 0
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension_window::endpoint;
+    use std::sync::{Arc, mpsc};
+    fn catalog(root: Option<&str>, commands: &[&str]) -> Catalog {
+        Catalog {
+            commands: commands.iter().map(|s| s.to_string()).collect(),
+            documents: Default::default(),
+            root: root.map(PathBuf::from),
+            language: root.is_some(),
+            trusted: true,
+        }
+    }
+    #[test]
+    fn routes_by_workspace_and_settles_calls_when_the_recipient_exits() {
+        let mut router = Router::default();
+        let host = || {
+            let (tx, rx) = mpsc::channel();
+            (
+                endpoint(move |e| {
+                    let _ = tx.send(e);
+                }),
+                rx,
+            )
+        };
+        let (cmd, calls) = host();
+        let (a, ar) = host();
+        let (b, br) = host();
+        let cmd = Arc::downgrade(&cmd);
+        let pa = Arc::downgrade(&a);
+        let pb = Arc::downgrade(&b);
+        router.publish(cmd.clone(), catalog(None, &["UI"]));
+        router.publish(pa.clone(), catalog(Some("/a"), &["inspect"]));
+        router.publish(pb.clone(), catalog(Some("/b"), &["inspect"]));
+        let invoke = |router: &mut Router, path: &str| {
+            router.route(
+                cmd.clone(),
+                7,
+                "inspect".into(),
+                json!([42]),
+                None,
+                Some(path.into()),
+            )
+        };
+        invoke(&mut router, "/b/main.rs");
+        let invocation = br
+            .try_iter()
+            .find(|e| e["kind"] == "invokeCommand")
+            .unwrap();
+        assert_eq!(invocation["args"], json!([42]));
+        assert!(ar.try_iter().all(|e| e["kind"] != "invokeCommand"));
+        router.result(&pa, invocation["id"].as_u64().unwrap(), json!(false), None);
+        assert!(calls.try_iter().all(|e| e["kind"] != "commandResponse"));
+        drop(b);
+        router.refresh();
+        assert_eq!(
+            calls
+                .try_iter()
+                .find(|e| e["kind"] == "commandResponse")
+                .unwrap()["error"],
+            "The command host exited"
+        );
+        let (new_b, new_calls) = host();
+        router.publish(Arc::downgrade(&new_b), catalog(Some("/b"), &["inspect"]));
+        invoke(&mut router, "/b/main.rs");
+        let invocation = new_calls
+            .try_iter()
+            .find(|e| e["kind"] == "invokeCommand")
+            .unwrap();
+        router.result(
+            &Arc::downgrade(&new_b),
+            invocation["id"].as_u64().unwrap(),
+            json!(42),
+            None,
+        );
+        assert_eq!(
+            calls
+                .try_iter()
+                .find(|e| e["kind"] == "commandResponse")
+                .unwrap()["value"],
+            42
+        );
+    }
+}
