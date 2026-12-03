@@ -29,7 +29,7 @@ pub(crate) fn launch(extension: &vscode::Extension, settings: &vscode::Settings)
     let configured_node = settings.node.clone();
     Launch {
         name: "TypeScript 7 (Archive)".into(),
-        script: HOST,
+        script: Some(HOST),
         command: Box::new(move || {
             let node = vscode::node_path(configured_node.as_deref())
                 .context("Node.js 22.15 or newer is required for TypeScript in archives")?;

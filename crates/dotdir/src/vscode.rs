@@ -755,7 +755,7 @@ impl Extension {
         let configured_node = settings.node.clone();
         crate::lsp::Launch {
             name: self.title.clone(),
-            script: LANGUAGE_HOST,
+            script: Some(LANGUAGE_HOST),
             command: Box::new(move || {
                 let node = node_path(configured_node.as_deref()).context(
                     "Node.js 22.15 or newer is required. Set vscode.node in settings.json to its executable",
@@ -1606,8 +1606,14 @@ impl Process {
 }
 
 pub(crate) fn node_command(node: &Path) -> Command {
-    let mut command = Command::new(node);
+    let mut command = background_command(node);
     command.env_remove("NODE_OPTIONS");
+    command
+}
+
+pub(crate) fn background_command(path: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

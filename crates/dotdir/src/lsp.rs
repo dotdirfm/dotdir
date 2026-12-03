@@ -253,9 +253,17 @@ impl Project {
         extension: &vscode::Extension,
         contributed: &[String],
     ) -> Option<Self> {
+        Self::discover(path, Some(extension), contributed)
+    }
+
+    fn discover(
+        path: &Path,
+        extension: Option<&vscode::Extension>,
+        contributed: &[String],
+    ) -> Option<Self> {
         let parent = path.parent()?;
-        let requires_marker = !extension.markers.is_empty();
-        let owner = extension.markers.owner(parent);
+        let requires_marker = extension.is_some_and(|ext| !ext.markers.is_empty());
+        let owner = extension.and_then(|ext| ext.markers.owner(parent));
         let workspace = owner
             .as_deref()
             .or_else(|| {
@@ -280,7 +288,7 @@ impl Project {
 
 pub(crate) struct Launch {
     pub name: String,
-    pub script: &'static str,
+    pub script: Option<&'static str>,
     pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
     pub options: Value,
 }
@@ -498,6 +506,39 @@ impl LanguageServers {
                 self.next_session,
                 crate::json_language::ID.to_owned(),
                 crate::json_language::launch(catalog, settings, trusted, profile),
+                key.1,
+                None,
+                self.logs.clone(),
+                self.notify.clone(),
+            )
+        });
+        Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
+    }
+
+    pub(crate) fn typescript_project(&self, path: &Path, language: &str) -> Option<Project> {
+        Project::discover(path, None, self.workspace_markers.files(language))
+    }
+
+    pub(crate) fn attach_typescript(
+        &mut self,
+        project: Project,
+        id: u64,
+        path: &Path,
+        text: Rope,
+        language: &str,
+        executable: PathBuf,
+    ) -> Option<Rc<Buffer>> {
+        if !project.trusted {
+            return None;
+        }
+        self.expire_idle(Instant::now());
+        let key = (crate::typescript::ID.to_owned(), project);
+        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
+            self.next_session += 1;
+            Connection::start(
+                self.next_session,
+                key.0,
+                crate::typescript::launch(executable),
                 key.1,
                 None,
                 self.logs.clone(),
@@ -1084,6 +1125,10 @@ impl Buffer {
         range: std::ops::Range<usize>,
         cx: &App,
     ) -> Task<Result<Vec<CodeAction>>> {
+        // Applying actions currently requires the VS Code host's action handles.
+        if self.extension_id() == crate::typescript::ID {
+            return Task::ready(Ok(Vec::new()));
+        }
         self.change(text.clone());
         if let Some(list) = self
             .code_actions
@@ -1514,16 +1559,21 @@ impl Connection {
             log.append(&format!("Starting in {}", project.root.display()));
             let result = (launch.command)().and_then(|mut command| {
                 // The bundled host can exceed the Windows command line limit.
-                let mut script = tempfile::Builder::new()
-                    .prefix("dotdir-")
-                    .suffix(".mjs")
-                    .tempfile()
-                    .context("Creating the language host script")?;
-                script
-                    .write_all(launch.script.as_bytes())
-                    .context("Writing the language host script")?;
-                let script = script.into_temp_path();
-                command.arg(&*script);
+                let _script = if let Some(source) = launch.script {
+                    let mut script = tempfile::Builder::new()
+                        .prefix("dotdir-")
+                        .suffix(".mjs")
+                        .tempfile()
+                        .context("Creating the language host script")?;
+                    script
+                        .write_all(source.as_bytes())
+                        .context("Writing the language host script")?;
+                    let script = script.into_temp_path();
+                    command.arg(&*script);
+                    Some(script)
+                } else {
+                    None
+                };
                 let mut server = Server::start(
                     id,
                     command,
@@ -1534,7 +1584,7 @@ impl Connection {
                     commands,
                     archive,
                 )?;
-                server.run(&project, launch.options, &notify)
+                server.run(&project, launch.options, launch.script.is_none(), &notify)
             });
             running.store(false, Ordering::Relaxed);
             if let Err(error) = result {
@@ -1658,6 +1708,7 @@ struct Server {
     next_request: u64,
     documents: HashMap<u64, TrackedDocument>,
     requests: HashMap<u64, (Instant, Pending)>,
+    standard_providers: Option<EditorProviders>,
     pull_diagnostics: bool,
     workspace_folders: Value,
     log: LogSource,
@@ -1761,6 +1812,7 @@ impl Server {
             next_request: 1,
             documents: HashMap::new(),
             requests: HashMap::new(),
+            standard_providers: None,
             pull_diagnostics: false,
             workspace_folders: Value::Null,
             settings_root: None,
@@ -1775,7 +1827,13 @@ impl Server {
         })
     }
 
-    fn run(&mut self, project: &Project, options: Value, notify: &Notify) -> Result<()> {
+    fn run(
+        &mut self,
+        project: &Project,
+        options: Value,
+        standard_lsp: bool,
+        notify: &Notify,
+    ) -> Result<()> {
         let root_uri = file_uri(&project.root).context("Invalid language server project path")?;
         let name = project
             .root
@@ -1835,6 +1893,18 @@ impl Server {
                         "Unsupported language server position encoding"
                     );
                     self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
+                    if standard_lsp {
+                        let supports =
+                            |key: &str| capabilities[key].is_object() || capabilities[key] == true;
+                        self.standard_providers = Some(EditorProviders {
+                            references: supports("referencesProvider"),
+                            implementation: supports("implementationProvider"),
+                            type_definition: supports("typeDefinitionProvider"),
+                            formatting: supports("documentFormattingProvider"),
+                            range_formatting: supports("documentRangeFormattingProvider"),
+                            ..Default::default()
+                        });
+                    }
                     break;
                 }
                 Event::Message(message) => self.handle_message(message, notify)?,
@@ -1918,9 +1988,23 @@ impl Server {
                         pending: None,
                         due: Some(Instant::now()),
                         diagnostic: None,
-                        ready_deadline: Some(Instant::now() + ACTIVATION_TIMEOUT),
+                        ready_deadline: self
+                            .standard_providers
+                            .is_none()
+                            .then(|| Instant::now() + ACTIVATION_TIMEOUT),
                     },
                 );
+                if let Some(providers) = &self.standard_providers {
+                    notify(Notice::EditorProviders {
+                        session: self.id,
+                        document: id,
+                        providers: providers.clone(),
+                    });
+                    notify(Notice::Ready {
+                        session: self.id,
+                        document: id,
+                    });
+                }
             }
             Event::Change { id, revision, text } => {
                 if let Some(document) = self.documents.get_mut(&id) {
@@ -2429,7 +2513,13 @@ impl Server {
     }
 
     fn shutdown(&mut self) -> Result<()> {
-        if let Ok(id) = self.request("shutdown", Value::Null) {
+        // Parameterless LSP methods omit params. tsrs rejects explicit null.
+        let id = self.next_request;
+        self.next_request += 1;
+        if self
+            .write(json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}))
+            .is_ok()
+        {
             let deadline = Instant::now() + Duration::from_millis(700);
             while let Ok(event) = self
                 .receiver
@@ -2437,7 +2527,7 @@ impl Server {
             {
                 if matches!(event, Event::Message(ref msg) if msg["id"].as_u64() == Some(id) && msg.get("method").is_none())
                 {
-                    let _ = self.notify("exit", Value::Null);
+                    let _ = self.write(json!({"jsonrpc":"2.0","method":"exit"}));
                     for _ in 0..20 {
                         if self.child.try_wait()?.is_some() {
                             break;
@@ -3518,6 +3608,143 @@ mod tests {
             }
         }
         assert_eq!(fs::read_to_string(path).unwrap(), "// on disk\n");
+    }
+
+    #[test]
+    fn native_typescript_languages() {
+        for (ext, id) in [
+            ("js", "javascript"),
+            ("mjs", "javascript"),
+            ("cjs", "javascript"),
+            ("jsx", "javascriptreact"),
+            ("ts", "typescript"),
+            ("mts", "typescript"),
+            ("cts", "typescript"),
+            ("tsx", "typescriptreact"),
+        ] {
+            assert_eq!(
+                crate::typescript::language(Path::new(&format!("file.{ext}"))),
+                Some(id)
+            );
+        }
+        assert_eq!(crate::typescript::language(Path::new("file.svelte")), None);
+    }
+
+    #[test]
+    #[ignore = "set DOTDIR_TEST_BINARY to a built DotDir executable"]
+    fn native_typescript_projects() {
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            temp.path().into(),
+            ExtensionLogs::default(),
+            move |notice| {
+                let _ = tx.send(notice);
+            },
+        );
+        let mut open = Vec::new();
+        for (id, name, ext) in [(1, "first", "tsx"), (2, "second", "js")] {
+            let root = temp.path().canonicalize().unwrap().join(name);
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(root.join("tsconfig.json"),r#"{"compilerOptions":{"allowJs":true,"checkJs":true,"jsx":"preserve","types":[]}}"#).unwrap();
+            let lib = root.join("lib.ts");
+            fs::write(&lib, format!("export const data = {{ {name}: 42 }};")).unwrap();
+            let path = root.join(format!("src/main.{ext}"));
+            fs::write(&path, "").unwrap();
+            let language = crate::typescript::language(&path).unwrap();
+            let mut project = servers.typescript_project(&path, language).unwrap();
+            assert_eq!(project.root, root);
+            let text = Rope::from("import { data } from '../lib';\ndata.missing;");
+            assert!(
+                servers
+                    .attach_typescript(
+                        project.clone(),
+                        id,
+                        &path,
+                        text.clone(),
+                        language,
+                        exe.clone()
+                    )
+                    .is_none()
+            );
+            project.trusted = true;
+            let attach = |servers: &mut LanguageServers, id| {
+                servers
+                    .attach_typescript(
+                        project.clone(),
+                        id,
+                        &path,
+                        text.clone(),
+                        language,
+                        exe.clone(),
+                    )
+                    .unwrap()
+            };
+            let buffer = attach(&mut servers, id);
+            let wait = |revision, missing| {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                loop {
+                    match rx
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .unwrap()
+                    {
+                        Notice::Failed { error, .. } => panic!("{error}"),
+                        Notice::Diagnostics {
+                            document,
+                            revision: r,
+                            items,
+                            ..
+                        } if document == id && r == revision => {
+                            assert_eq!(
+                                items.iter().any(|d| d.message.contains("missing")),
+                                missing,
+                                "{items:?}"
+                            );
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+            };
+            wait(1, true);
+            assert!(
+                query(&buffer, "textDocument/definition", 1, 2)
+                    .to_string()
+                    .contains(&file_uri(&lib).unwrap())
+            );
+            let response: CompletionResponse =
+                serde_json::from_value(query(&buffer, "textDocument/completion", 1, 5)).unwrap();
+            assert!(
+                completion_items(
+                    &text,
+                    text.to_string().find("missing").unwrap(),
+                    Some(response)
+                )
+                .iter()
+                .any(|item| item.label == name)
+            );
+            buffer.change(Rope::from(
+                format!("import {{ data }} from '../lib';\ndata.{name};").as_str(),
+            ));
+            wait(2, false);
+            let session = buffer.session();
+            buffer.close();
+            let reopened = attach(&mut servers, id + 10);
+            assert_eq!(reopened.session(), session);
+            assert!(
+                query(&reopened, "textDocument/hover", 1, 2)
+                    .to_string()
+                    .contains(name)
+            );
+            open.push(reopened);
+        }
+        assert_ne!(open[0].session(), open[1].session());
+        for buffer in open {
+            buffer.close();
+        }
+        servers.expire_idle(Instant::now() + SESSION_IDLE_TIMEOUT + Duration::from_secs(1));
+        assert!(servers.sessions.is_empty());
     }
 
     #[test]

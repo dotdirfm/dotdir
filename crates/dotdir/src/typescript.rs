@@ -2,6 +2,28 @@ use std::{io, sync::Arc, time::Duration};
 use tsrs_core::context::Context;
 use tsrs_vfs::{bundled, osvfs};
 
+pub const ID: &str = "dotdir.typescript";
+
+pub fn language(path: &std::path::Path) -> Option<&'static str> {
+    match crate::vscode::language_id(path) {
+        id @ ("typescript" | "typescriptreact" | "javascript" | "javascriptreact") => Some(id),
+        _ => None,
+    }
+}
+
+pub fn launch(executable: std::path::PathBuf) -> crate::lsp::Launch {
+    crate::lsp::Launch {
+        name: "TypeScript (bundled)".into(),
+        script: None,
+        command: Box::new(move || {
+            let mut command = crate::vscode::background_command(&executable);
+            command.args(["--language-server", "typescript"]);
+            Ok(command)
+        }),
+        options: serde_json::json!({}),
+    }
+}
+
 pub const NOTICES: &str = concat!(
     include_str!("../assets/tsrs/NOTICE"),
     "\n",
