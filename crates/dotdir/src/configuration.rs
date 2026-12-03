@@ -102,6 +102,13 @@ impl Catalog {
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
             "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
+            (crate::typescript::SETTING):{
+                "title":"TypeScript Provider","type":"string","scope":"language-overridable","restricted":true,
+                "disallowConfigurationDefault":true,"default":"auto",
+                "enum":["auto","bundled","external","disabled"],
+                "enumDescriptions":["Prefer an enabled matching extension, otherwise use bundled tsrs.","Use tsrs without Node.js in trusted folders.","Require an enabled matching VS Code extension.","Turn off language services for local JavaScript and TypeScript editors."],
+                "description":"Choose the language server for local JavaScript and TypeScript files, including JSX and TSX. Changes apply to open editors. Workspace overrides require trust."
+            },
             "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
             "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
             "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}

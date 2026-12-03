@@ -150,9 +150,11 @@ impl DotDir {
             .and_then(|id| {
                 let doc = self.documents.get(&id)?;
                 doc.path.local()?;
-                doc.lsp.as_ref()
+                doc.typescript
+                    .as_ref()
+                    .map(|selection| selection.root.clone())
+                    .or_else(|| doc.lsp.as_ref().map(|b| b.workspace_root().to_owned()))
             })
-            .map(|b| b.workspace_root().to_owned())
             .or_else(|| {
                 let dir = self
                     .pane_location(self.active)
@@ -203,7 +205,7 @@ impl DotDir {
                 value: value.unwrap_or_default(),
             };
             let project = update.write(&root)?;
-            self.apply_project_settings(&root, &project);
+            self.apply_project_settings(&root, &project, cx);
             self.project_revisions.remove(&root);
             cx.notify();
             return Ok(());

@@ -383,6 +383,19 @@ impl LanguageServers {
             .retain(|_, connection| connection.retain_until_idle(now));
     }
 
+    pub fn retire_unused(&mut self, session: u64) {
+        self.sessions.retain(|(id, project), connection| {
+            if connection.id != session
+                || connection.documents.get() != 0
+                || self.active_workspaces.get(id) == Some(project)
+            {
+                return true;
+            }
+            connection.stop();
+            false
+        });
+    }
+
     pub fn forget_extension_sessions(&mut self) {
         // Pending editor requests can outlive a session reset, including trust revocation.
         for connection in self.sessions.values().chain(self.archive_sessions.values()) {
@@ -4630,6 +4643,101 @@ mod tests {
         )?;
         assert!(String::from_utf8(output)?.contains("hello from the language host"));
         Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY and the installed TypeScript 7 extension"]
+    fn switch_typescript_providers_with_unsaved_text() {
+        use crate::typescript::{SETTING, Selection};
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("main.ts");
+        fs::write(&path, "").unwrap();
+        fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        fs::create_dir(root.join(".vscode")).unwrap();
+        let extensions = vscode::discover(
+            &std::env::var_os("DOTDIR_TEST_TYPESCRIPT_EXTENSIONS")
+                .map(PathBuf::from)
+                .unwrap_or_else(installed_extensions_root),
+            &vscode::Settings::default(),
+        );
+        let mut settings = vscode::Settings {
+            enabled: vec!["typescriptteam.native-preview".into()],
+            ..Default::default()
+        };
+        let (ext, _) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+        let sdk = installed_typescript_sdk(ext, if cfg!(windows) { "tsc.exe" } else { "tsc" });
+        settings
+            .configuration
+            .insert("js/ts.experimental.useTsgo".into(), json!(true));
+        settings
+            .configuration
+            .insert("js/ts.tsdk.path".into(), json!(sdk));
+        let catalog = crate::configuration::Catalog::builtin();
+        let mut servers = LanguageServers::new(root.clone(), ExtensionLogs::default(), |_| {});
+        let text = Rope::from("const unsaved = 123;\nunsaved;");
+        let mut buffer: Option<Rc<Buffer>> = None;
+        for mode in ["external", "bundled", "disabled", "auto"] {
+            fs::write(
+                root.join(".vscode/settings.json"),
+                json!({(SETTING):mode}).to_string(),
+            )
+            .unwrap();
+            settings
+                .project_layers
+                .insert(root.clone(), crate::project_settings::read(&root).unwrap());
+            let selection = Selection::load(&root, "typescript", true, &catalog, &mut settings);
+            let old = buffer.take().map(|b| {
+                b.close();
+                b.session()
+            });
+            buffer = match selection
+                .mode
+                .external(|| vscode::language_extension(&extensions, &settings, &path))
+            {
+                Ok(Some((ext, lang))) => {
+                    servers.attach_extension(1, &path, text.clone(), lang, ext, &settings)
+                }
+                Ok(None) => {
+                    let mut project = servers.typescript_project(&path, "typescript").unwrap();
+                    project.trusted = true;
+                    servers.attach_typescript(
+                        project,
+                        1,
+                        &path,
+                        text.clone(),
+                        "typescript",
+                        exe.clone(),
+                    )
+                }
+                Err(_) => None,
+            };
+            if let Some(id) = old {
+                servers.retire_unused(id);
+            }
+            if mode == "disabled" {
+                assert!(buffer.is_none());
+                assert!(servers.sessions.is_empty());
+                continue;
+            }
+            let b = buffer.as_ref().unwrap();
+            assert_eq!(servers.sessions.len(), 1);
+            assert_eq!(
+                b.extension_id(),
+                if mode == "bundled" {
+                    crate::typescript::ID
+                } else {
+                    "typescriptteam.native-preview"
+                }
+            );
+            assert!(
+                query(b, "textDocument/hover", 1, 2)
+                    .to_string()
+                    .contains("unsaved")
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        }
     }
 
     #[test]

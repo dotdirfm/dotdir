@@ -186,17 +186,17 @@ impl Settings {
         if self == next {
             return false;
         }
-        // Showing or hiding labels only changes the editor presentation.
+        // DotDir handles these changes directly without restarting unrelated servers.
         let mut previous = self.clone();
         previous.project_layers.clone_from(&next.project_layers);
-        match next.configuration.get(SHOW_INLAYS) {
-            Some(value) => {
-                previous
-                    .configuration
-                    .insert(SHOW_INLAYS.into(), value.clone());
-            }
-            None => {
-                previous.configuration.remove(SHOW_INLAYS);
+        for key in [SHOW_INLAYS, crate::typescript::SETTING] {
+            match next.configuration.get(key) {
+                Some(value) => {
+                    previous.configuration.insert(key.into(), value.clone());
+                }
+                None => {
+                    previous.configuration.remove(key);
+                }
             }
         }
         previous != *next
