@@ -704,6 +704,22 @@ fn read_installed(root: &Path) -> Result<Installed> {
     })
 }
 
+impl Installed {
+    pub fn localize_labels(&mut self, locale: &Locale) {
+        let labels = [&mut self.entry.display_name, &mut self.entry.description];
+        if !labels
+            .iter()
+            .any(|label| label.as_deref().is_some_and(|v| v.starts_with('%')))
+        {
+            return;
+        }
+        let messages = locale.manifest(&self.root);
+        for label in labels.into_iter().flatten() {
+            *label = messages.translate(label).to_owned();
+        }
+    }
+}
+
 pub(crate) fn package_in(directory: &Path) -> Option<Installed> {
     [directory.join("extension"), directory.to_path_buf()]
         .into_iter()
@@ -728,7 +744,18 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
         }
     }
     ensure!(!packages.is_empty(), "Extension is no longer installed");
-    trash::delete_all(packages).context("Could not move the extension to Trash")?;
+    let trash = trash::TrashContext::new();
+    #[cfg(target_os = "macos")]
+    let trash = {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        // Uninstall should not require permission to send Apple Events to Finder.
+        let mut trash = trash;
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+        trash
+    };
+    trash
+        .delete_all(packages)
+        .context("Could not move the extension to Trash")?;
     Ok(roots)
 }
 
@@ -844,6 +871,53 @@ mod tests {
         let mut file = archive.finish().unwrap();
         file.rewind().unwrap();
         file
+    }
+
+    #[test]
+    #[ignore = "moves a temporary extension package to the system Trash"]
+    fn uninstall_trashes_only_the_selected_extension() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for name in ["remove", "keep"] {
+            let root = dir
+                .path()
+                .join(format!("dotdir-test-{name}"))
+                .join("extension");
+            fs::create_dir_all(&root)?;
+            fs::write(
+                root.join("package.json"),
+                serde_json::json!({
+                    "publisher":"fixture", "name":name, "version":"1.0.0"
+                })
+                .to_string(),
+            )?;
+        }
+        let removed = dir.path().join("dotdir-test-remove");
+        let roots = uninstall(dir.path(), "fixture.remove")?;
+        assert!(roots.contains(&removed.join("extension")));
+        assert!(!removed.exists());
+        assert!(installed(dir.path()).contains_key("fixture.keep"));
+        Ok(())
+    }
+
+    #[test]
+    fn installed_labels_use_locale_and_default_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("package.json"), r#"{"publisher":"example","name":"graph","version":"1.0.0","displayName":"%displayName%","description":"%extension.description%"}"#).unwrap();
+        fs::write(
+            root.join("package.nls.json"),
+            r#"{"displayName":"Graph","extension.description":"Git history"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.nls.fr.json"),
+            r#"{"displayName":"Graphe"}"#,
+        )
+        .unwrap();
+        let mut package = read_installed(root).unwrap();
+        package.localize_labels(&Locale::detect(Some("fr-CA")));
+        assert_eq!(package.entry.title(), "Graphe");
+        assert_eq!(package.entry.description.as_deref(), Some("Git history"));
     }
 
     #[test]

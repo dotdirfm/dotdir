@@ -156,6 +156,12 @@ pub(crate) struct Status {
     pub tooltip: String,
     #[serde(default)]
     pub markdown: bool,
+    #[serde(default)]
+    pub icons: bool,
+    #[serde(default)]
+    pub commands: Value,
+    #[serde(default)]
+    pub revision: u64,
     pub alignment: u8,
     pub priority: f64,
     pub selector: Option<Value>,
@@ -217,7 +223,12 @@ impl Items {
         alignment: u8,
         active_sessions: &[u64],
         doc: Option<(&str, &str, &str)>,
-    ) -> impl Iterator<Item = (&Status, impl Fn() + 'static)> {
+    ) -> impl Iterator<
+        Item = (
+            &Status,
+            impl Fn(Option<String>) + Clone + Send + Sync + 'static,
+        ),
+    > {
         self.0
             .iter()
             .filter(move |(_, _, s)| {
@@ -230,9 +241,10 @@ impl Items {
             .map(|(peer, h, s)| {
                 let peer = peer.clone();
                 let handle = *h;
-                (s, move || {
+                let revision = s.revision;
+                (s, move |link| {
                     if let Some(p) = peer.upgrade() {
-                        (p.0)(json!({"kind":"statusClick","handle":handle}));
+                        (p.0)(json!({"kind":"statusClick","handle":handle,"link":link,"revision":revision}));
                     }
                 })
             })
@@ -255,6 +267,9 @@ mod tests {
                     text: "local".into(),
                     tooltip: session.to_string(),
                     markdown: false,
+                    icons: false,
+                    commands: Value::Null,
+                    revision: 0,
                     alignment: 2,
                     priority: 0.,
                     selector: Some(json!(["typescript"])),
@@ -270,7 +285,7 @@ mod tests {
         let mut visible = items.visible(2, &[22], doc);
         let (item, click) = visible.next().unwrap();
         assert_eq!(item.tooltip, "22");
-        click();
+        click(None);
         assert!(visible.next().is_none());
         assert_eq!(items.visible(2, &[], doc).count(), 0);
     }
@@ -299,7 +314,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["1", "2"]
         );
-        items.visible(1, &[], doc).next().unwrap().1();
+        items.visible(1, &[], doc).next().unwrap().1(None);
         assert_eq!(items.visible(1, &[], None).count(), 1);
         assert_eq!(items.visible(2, &[], doc).count(), 0);
         items.status(peer, 2, None);

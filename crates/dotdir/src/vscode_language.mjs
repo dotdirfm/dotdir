@@ -103,20 +103,6 @@ const navigationProviders = {
   'textDocument/typeDefinition': ['TypeDefinition', 'provideTypeDefinition']
 };
 
-function documentScore(selector, document) {
-  if (Array.isArray(selector)) return selector.reduce((best, item) => Math.max(best, documentScore(item, document)), 0);
-  if (typeof selector === 'string') return selector === document.languageId ? 10 : selector === '*' ? 5 : 0;
-  if (!selector) return 0;
-  let score = 0;
-  for (const [filter, actual] of [[selector.language, document.languageId], [selector.scheme, document.uri.scheme]]) {
-    if (!filter) continue;
-    if (filter !== '*' && filter !== actual) return 0;
-    score = Math.max(score, filter === '*' ? 5 : 10);
-  }
-  if (selector.pattern) return pathMatches(selector.pattern, document.uri.fsPath) ? 10 : 0;
-  return score;
-}
-
 function editingPattern(value) {
   if (!(value instanceof RegExp)) return value;
   const flags = value.flags.replace(/[^ims]/g, '');
@@ -390,14 +376,6 @@ class LanguageSession {
       onDidStartDebugSession: emptyEvent,
       onDidTerminateDebugSession: emptyEvent
     };
-    Object.assign(api.env, {
-      appName: 'DotDir', appHost: 'desktop', uriScheme: 'dotdir', uiKind: 1,
-      isTelemetryEnabled: false, onDidChangeTelemetryEnabled: emptyEvent,
-      createTelemetryLogger: () => ({
-        isUsageEnabled: false, isErrorsEnabled: false, onDidChangeEnableStates: emptyEvent,
-        logUsage() {}, logError() {}, dispose() {}
-      })
-    });
     api.languages = new Proxy({
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,

@@ -6,9 +6,16 @@ function windowEvent(event) {
 }
 const statusClicks = new Map();
 let nextStatusItem = 0;
+function statusLinkTrust(tip) {
+  if (typeof tip?.value !== 'string') return [];
+  if (tip.isTrusted === true) return true;
+  const ids = tip.isTrusted?.enabledCommands;
+  return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [];
+}
 function makeStatusItem(id, alignment, priority, selector) {
   const handle = ++nextStatusItem;
   const extension = commandLog.getStore() ?? current?.extensionId ?? '';
+  let revision = 0;
   let visible = selector !== undefined, disposed = false, queued = false;
   const item = {id, alignment, priority, selector, text: '', severity: 0,
     show() { visible = true; schedule(); },
@@ -29,13 +36,27 @@ function makeStatusItem(id, alignment, priority, selector) {
       const tip = item.tooltip ?? item.detail ?? item.name;
       const value = visible && item.text ? {
         text: String(item.text), tooltip: String(tip?.value ?? tip ?? ''),
+        revision: ++revision, icons: tip?.supportThemeIcons === true,
+        commands: statusLinkTrust(tip),
         markdown: typeof tip?.value === 'string', alignment, priority,
         selector: item.selector, severity: item.severity, busy: !!item.busy, clickable: !!item.command
       } : undefined;
       windowEvent({kind:'status', handle, value});
     });
   }
-  statusClicks.set(handle, () => commandLog.run(extension, async () => {
+  statusClicks.set(handle, event => commandLog.run(extension, async () => {
+    if (!visible || disposed) return;
+    if (event.link != null) {
+      const tip = item.tooltip ?? item.detail ?? item.name;
+      if (event.revision !== revision || !event.link.startsWith('command:')) return;
+      const url = new URL(event.link);
+      const id = url.pathname;
+      const trust = statusLinkTrust(tip);
+      if (!/^[A-Za-z0-9_.-]+$/.test(id) || !(trust === true || trust.includes(id))) return;
+      const args = url.search ? JSON.parse(decodeURIComponent(url.search.slice(1))) : [];
+      await api.commands.executeCommand(id, ...(Array.isArray(args) ? args : [args]));
+      return;
+    }
     const cmd = item.command;
     if (visible && cmd) await api.commands.executeCommand(cmd.command ?? cmd, ...(cmd.arguments ?? []));
   }));
@@ -79,7 +100,7 @@ function receiveWindow(event) {
     else request?.resolve(event.value);
   }
   if (event.kind === 'commandResponse') commandResponse(event);
-  if (event.kind === 'statusClick') void statusClicks.get(event.handle)?.();
+  if (event.kind === 'statusClick') void statusClicks.get(event.handle)?.(event).catch(error => console.error('Status action failed:', error));
 }
 // Collections remain available for closed files until their owner clears them.
 const diagnosticCollections = new Set();

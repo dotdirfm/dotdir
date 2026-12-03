@@ -1,5 +1,5 @@
 class MarkdownString {
-  constructor(value = '') { this.value = value; }
+  constructor(value = '', supportThemeIcons = false) { this.value = value; this.supportThemeIcons = supportThemeIcons; }
   appendMarkdown(value) { this.value += value; return this; }
   appendText(value) { return this.appendMarkdown(value.replace(/[\\`*_{}\[\]()#+.!<>~-]/g, '\\$&')); }
   appendCodeblock(value, language = '') { return this.appendMarkdown('\n```' + language + '\n' + value + '\n```\n'); }
@@ -43,7 +43,7 @@ const providerTypes = {
   SnippetTextEdit: class SnippetTextEdit {
     constructor(range, snippet) { Object.assign(this, {range, snippet}); }
   },
-  SnippetString: class SnippetString { constructor(value = '') { this.value = value; } },
+  SnippetString: class SnippetString { constructor(value = '', supportThemeIcons = false) { this.value = value; this.supportThemeIcons = supportThemeIcons; } },
   Hover: class Hover { constructor(contents, range) { Object.assign(this, { contents, range }); } },
   Location: class Location { constructor(uri, range) { Object.assign(this, { uri, range: range instanceof Position ? new Range(range, range) : range }); } },
   DiagnosticSeverity: enumValues(['Error', 'Warning', 'Information', 'Hint']),

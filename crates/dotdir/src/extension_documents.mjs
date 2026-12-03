@@ -53,9 +53,7 @@ function knownTextDocuments(documents) {
 
 const commandContentProviders = new Map();
 function registerTextDocumentContentProvider(scheme, provider) {
-  if (commandContentProviders.has(scheme)) throw Error('Content provider already registered for ' + scheme);
-  commandContentProviders.set(scheme, provider);
-  return new Disposable(() => commandContentProviders.delete(scheme));
+  return registerOwnedProvider(commandContentProviders, scheme, provider, 'Content provider');
 }
 
 async function managedOpenTextDocument(value = {}) {
@@ -66,7 +64,7 @@ async function managedOpenTextDocument(value = {}) {
     uri = Uri.from({scheme:'untitled',path:'Untitled-' + (++nextUntitledDocument),query:String(process.pid)});
     ({ content, language } = value);
   }
-  const provider = commandContentProviders.get(uri.scheme);
+  const provider = commandContentProviders.get(uri.scheme)?.provider;
   if (provider) {
     const text = await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token);
     return new TextDocument({fileName:uri.fsPath, uri, text, version:1, languageId:'plaintext'});

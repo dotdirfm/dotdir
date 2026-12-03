@@ -1,5 +1,10 @@
 import { randomUUID as panelUUID } from 'node:crypto';
 const webviewPanels = new Map();
+// DotDir currently keeps hidden panels alive and does not restore them across restarts.
+const webviewSerializers = new Map();
+function registerWebviewPanelSerializer(viewType, serializer) {
+  return registerOwnedProvider(webviewSerializers, viewType, serializer, 'Webview serializer');
+}
 function createWebviewPanel(viewType, title, column, options = {}) {
   const custom = options.dotdirCustom;
   const owner = commandLog.getStore() ?? current?.extensionId;
@@ -187,4 +192,45 @@ function createWebviewPanel(viewType, title, column, options = {}) {
   webviewPanels.set(host, (event) => commandLog.run(owner, () => receive(event)));
   queueMicrotask(launch);
   return panel;
+}
+
+// A contributed sidebar webview gets one reusable panel tab in DotDir.
+function registerWebviewViewProvider(id, provider) {
+  const owner = extensions.get(commandLog.getStore());
+  const views = Object.values(owner.metadata.packageJSON.contributes?.views ?? {}).flat();
+  const title = views.find(view => view.id === id)?.name ?? id;
+  let panel;
+  const focus = api.commands.registerCommand(id + '.focus', async options => {
+    if (panel) return panel.reveal(undefined, options?.preserveFocus);
+    const current = panel = createWebviewPanel(id, title, {viewColumn:-1}, {});
+    const visibility = new EventEmitter();
+    const source = new CancellationTokenSource();
+    let visible = current.visible;
+    current.onDidChangeViewState(() => {
+      if (visible === current.visible) return;
+      visible = current.visible;
+      visibility.fire();
+    });
+    current.onDidDispose(() => {
+      if (panel === current) panel = undefined;
+      source.cancel();
+      source.dispose();
+      visibility.dispose();
+    });
+    const view = {
+      viewType:id, webview:current.webview,
+      get title() { return current.title; },
+      set title(value) { current.title = value ?? title; },
+      get visible() { return current.visible; },
+      onDidChangeVisibility:visibility.event, onDidDispose:current.onDidDispose,
+      show:preserve => current.reveal(undefined, preserve)
+    };
+    try {
+      await provider.resolveWebviewView(view, {state:undefined}, source.token);
+    } catch (error) {
+      current.dispose();
+      throw error;
+    }
+  });
+  return new Disposable(() => { focus.dispose(); panel?.dispose(); });
 }

@@ -185,10 +185,29 @@ pub(crate) enum Interaction {
     Palette,
 }
 
+fn rect(bounds: gpui_kit::Bounds<gpui_kit::Pixels>) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::LogicalPosition::new(
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+        )
+        .into(),
+        size: wry::dpi::LogicalSize::new(
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        )
+        .into(),
+    }
+}
+
+#[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+mod composition;
 mod snapshot;
 pub(crate) const CORNER_RADIUS: f32 = 7.;
 
 pub(crate) struct Surface {
+    #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+    composition: std::cell::RefCell<Option<composition::Composition>>,
     snapshot: std::cell::RefCell<Option<gpui_kit::Entity<snapshot::Snapshot>>>,
     page: std::cell::RefCell<Page>,
     view: wry::WebView,
@@ -203,6 +222,7 @@ impl Surface {
     pub fn new(
         config: &Value,
         window: &gpui_kit::Window,
+        _cx: &gpui_kit::App,
         emit: impl Fn(Value) + Clone + 'static,
     ) -> Result<Self> {
         let interaction = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -249,7 +269,19 @@ impl Surface {
             builder.build_as_child(&parent)?
         };
 
+        #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+        let composition = if std::env::var_os("DOTDIR_WEBVIEW_COMPOSITION").as_deref()
+            == Some(std::ffi::OsStr::new("0"))
+        {
+            None
+        } else {
+            composition::Composition::attach(&view, window, _cx)
+                .inspect_err(|error| eprintln!("Using webview snapshots: {error:#}"))
+                .ok()
+        };
         Ok(Self {
+            #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+            composition: composition.into(),
             snapshot: Default::default(),
             page: page.into(),
             view,
@@ -333,10 +365,35 @@ impl Surface {
         }})()"#));
     }
 
-    pub fn place(&self, rect: wry::Rect, scale: f32) {
+    pub fn composed(&self) -> bool {
+        #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+        if self.composition.borrow().is_some() {
+            return true;
+        }
+        false
+    }
+
+    pub fn place(&self, bounds: gpui_kit::Bounds<gpui_kit::Pixels>, window: &mut gpui_kit::Window) {
+        let scale = window.scale_factor();
+        let rect = rect(bounds);
         let old = self.bounds.replace(Some((rect, scale)));
         if old != Some((rect, scale)) {
-            let _ = self.view.set_bounds(rect);
+            #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+            {
+                let result = self
+                    .composition
+                    .borrow()
+                    .as_ref()
+                    .map(|surface| surface.place(&self.view, bounds, scale));
+                if let Some(Err(error)) = result {
+                    eprintln!("Webview composition failed, using snapshots: {error:#}");
+                    self.composition.borrow_mut().take();
+                    window.refresh();
+                }
+            }
+            if !self.composed() {
+                let _ = self.view.set_bounds(rect);
+            }
             snapshot::round(&self.view, rect);
         }
         if old.is_none() {
@@ -355,6 +412,10 @@ impl Surface {
     fn hide_native(&self) {
         self.set_active(false);
         if self.bounds.take().is_some() {
+            #[cfg(all(feature = "fast-ui", any(target_os = "macos", target_os = "linux")))]
+            if let Some(surface) = self.composition.borrow().as_ref() {
+                surface.hide();
+            }
             let _ = self.view.set_visible(false);
         }
     }
@@ -370,7 +431,21 @@ pub fn run() -> Result<()> {
     let custom = first["custom"] == true;
     let (mut page, builder) = Page::prepare(&first, false, |v| println!("{v}"))?;
     let events = EventLoopBuilder::<Value>::with_user_event().build();
+    // Integration tests exercise the real browser and IPC without taking focus.
+    let hidden = std::env::var_os("DOTDIR_TEST_HIDE_WEBVIEWS").is_some();
+    #[cfg(target_os = "macos")]
+    let events = {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        let mut events = events;
+        if hidden {
+            events.set_activation_policy(ActivationPolicy::Prohibited);
+            events.set_dock_visibility(false);
+            events.set_activate_ignoring_other_apps(false);
+        }
+        events
+    };
     let window = WindowBuilder::new()
+        .with_visible(!hidden)
         .with_title(first["title"].as_str().unwrap_or("DotDir"))
         .build(&events)?;
     #[cfg(target_os = "linux")]
@@ -412,6 +487,7 @@ pub fn run() -> Result<()> {
             Event::UserEvent(v) => match v["kind"].as_str() {
                 Some("close") => *flow = ControlFlow::Exit,
                 Some("title") => window.set_title(v["value"].as_str().unwrap_or("DotDir")),
+                Some("reveal") if hidden => {}
                 Some("reveal") => {
                     window.set_visible(true);
                     window.set_minimized(false);

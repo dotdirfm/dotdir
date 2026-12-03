@@ -71,7 +71,8 @@ fn support(key: &str, section: &str) -> Support {
         {
             Partial
         }
-        "customEditors" | "taskDefinitions" | "views" | "viewsContainers" | "submenus" => Partial,
+        "customEditors" | "taskDefinitions" | "views" | "viewsContainers" | "walkthroughs"
+        | "submenus" => Partial,
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
             Some(

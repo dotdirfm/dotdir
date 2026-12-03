@@ -33,3 +33,32 @@ test('both hosts distinguish Markdown status tooltips from literal text', async 
     item.dispose();
   }
 });
+
+test('tooltip links honor command trust, arguments, item lifetime and ordinary status clicks', async () => {
+  const events = [], calls = [];
+  const { create, receive } = Function(
+    'languageSession', 'send', 'commandLog', 'EventEmitter', 'api',
+    source + '\nreturn {create:createStatusBarItem,receive:receiveWindow};',
+  )(null, ({event}) => events.push(event), {getStore: () => 'fixture', run: (_, f) => f()},
+    class {}, {commands:{executeCommand: (...args) => calls.push(args)}});
+  const item = create('fixture.status');
+  item.text = '$(source-control)';
+  item.command = 'fixture.main';
+  item.tooltip = {value:'[$(terminal) Open](command:fixture.open)', supportThemeIcons:true};
+  item.show();
+  await Promise.resolve();
+  const click = (link, revision = events.at(-1).value?.revision) =>
+    receive({kind:'statusClick', handle:events[0].handle, link, revision});
+  click('command:fixture.open');
+  item.tooltip = {...item.tooltip, isTrusted:{enabledCommands:['fixture.open']}};
+  await Promise.resolve();
+  assert.equal(events.at(-1).value.icons, true);
+  assert.deepEqual(events.at(-1).value.commands, ['fixture.open']);
+  click('command:fixture.open', events[0].value.revision);
+  click('command:fixture.other');
+  click('command:fixture.open?%5B42%5D');
+  click(null);
+  item.dispose();
+  click('command:fixture.open');
+  assert.deepEqual(calls, [['fixture.open',42], ['fixture.main']]);
+});

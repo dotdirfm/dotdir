@@ -171,7 +171,7 @@ async function withProgress(options, task) {
 }
 
 let nextChannel = 0;
-const logLevels = Object.freeze({Off:0, Trace:1, Debug:2, Info:3, Warning:4, Error:5});
+const logLevels = Object.freeze(enumValues(['Off','Trace','Debug','Info','Warning','Error']));
 function createOutputChannel(name, options) {
   const owner = commandLog.getStore() ?? current?.extensionId ?? 'Extension';
   const handle = ++nextChannel;
@@ -392,6 +392,7 @@ function installPackages(packages) {
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
         registerCustomEditorProvider:scoped(registerCustomEditorProvider),
         createWebviewPanel: scoped(createWebviewPanel),
+        registerWebviewViewProvider: scoped(registerWebviewViewProvider),
         createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
         withProgress: scoped(api.window.withProgress),
@@ -431,6 +432,17 @@ function waitsFor(record, target, visited = new Set()) {
   return [...record.waiting].some(next => waitsFor(next, target, visited));
 }
 
+// A later registration can throw before subscriptions.push(a(), b()) runs.
+// Track ownership even when the extension never receives the disposable.
+function registerOwnedProvider(registry, key, provider, label) {
+  if (registry.has(key)) throw Error(label + ' already registered for ' + key);
+  const entry = {owner: commandLog.getStore(), provider};
+  registry.set(key, entry);
+  return new Disposable(() => {
+    if (registry.get(key) === entry) registry.delete(key);
+  });
+}
+
 async function activatePackage(record, caller) {
   if (record.active) return record.exports;
   if (caller?.activating && waitsFor(record, caller)) {
@@ -451,6 +463,10 @@ async function activatePackage(record, caller) {
         record.active = true;
       } catch (error) {
         for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
+        for (const entry of commandHovers) if (entry.owner === record.metadata.id) commandHovers.delete(entry);
+        for (const registry of [commandContentProviders, webviewSerializers, uriHandlers]) {
+          for (const [key, entry] of registry) if (entry.owner === record.metadata.id) registry.delete(key);
+        }
         publishCommandCatalog();
         throw error;
       }
@@ -718,13 +734,56 @@ function textEditor(job, snapshot) {
   };
 }
 
+// These optional workbench surfaces have no consumer here. Allow extensions
+// to register and dispose them without retaining unused provider objects.
+const unsupportedRegistration = () => new Disposable(() => {});
+const uriHandlers = new Map();
+const commandHovers = new Set();
+function registerCommandHover(selector, provider) {
+  const entry = {selector, provider, owner:commandLog.getStore()};
+  commandHovers.add(entry);
+  return new Disposable(() => commandHovers.delete(entry));
+}
+async function commandHoverResults(uri, position) {
+  const document = await managedOpenTextDocument(uri);
+  const source = new CancellationTokenSource();
+  try {
+    const results = [];
+    for (const {selector, provider, owner} of commandHovers) {
+      if (!documentScore(selector, document)) continue;
+      const hover = await commandLog.run(owner, () => provider.provideHover(document, position, source.token));
+      if (hover) results.push(hover);
+    }
+    return results;
+  } finally { source.dispose(); }
+}
+const inactiveEvent = () => new Disposable(() => {});
 const api = {
+  DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
+  CancellationError:class CancellationError extends Error {constructor(){super('Canceled');this.name='Canceled';}},
+  comments:{createCommentController(id,label) {
+    const threads = new Set();
+    return {id,label,createCommentThread(uri,range,comments) {
+      const thread = {uri,range,comments,canReply:true,dispose:()=>threads.delete(thread)};
+      threads.add(thread);
+      return thread;
+    },dispose:()=>threads.clear()};
+  }},
+  CommentMode:enumValues(['Editing','Preview']),
+  CommentThreadCollapsibleState:enumValues(['Collapsed','Expanded']),
+  CommentThreadState:enumValues(['Unresolved','Resolved']),
+  OverviewRulerLane:{Left:1,Center:2,Right:4,Full:7},
+  TimelineItem: class TimelineItem { constructor(label,timestamp) { Object.assign(this,{label,timestamp}); } },
   tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
   TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
-  languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
+  languages:{match:documentScore, registerCodeActionsProvider:unsupportedRegistration,
+    registerCodeLensProvider:unsupportedRegistration,
+    registerDocumentLinkProvider:unsupportedRegistration,
+    registerCompletionItemProvider:unsupportedRegistration,
+    registerHoverProvider:registerCommandHover,createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
   ProgressLocation: progressLocations,
   TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
@@ -745,6 +804,12 @@ const api = {
   Selection, TextEdit, WorkspaceEdit,
   EndOfLine: Object.freeze({ LF: 1, CRLF: 2 }),
   env: {
+    appName:'DotDir', appHost:'desktop', uriScheme:'dotdir', uiKind:1,
+    isTelemetryEnabled:false, onDidChangeTelemetryEnabled:inactiveEvent,
+    createTelemetryLogger: () => ({
+      isUsageEnabled:false, isErrorsEnabled:false, onDidChangeEnableStates:inactiveEvent,
+      logUsage() {}, logError() {}, dispose() {}
+    }),
     get language() { return localization()?.locale ?? 'en'; },
     clipboard: {
       readText: () => windowRequest({kind:'document', action:'readClipboard'}),
@@ -776,6 +841,9 @@ const api = {
   TerminalExitReason:enumValues(['Unknown','Shutdown','Process','User','Extension']),
   window: {
     createTerminal,
+    state:{focused:true,active:true}, onDidChangeWindowState:inactiveEvent,
+    onDidEndTerminalShellExecution:inactiveEvent, onDidStartTerminalShellExecution:inactiveEvent,
+    onDidChangeTerminalShellIntegration:inactiveEvent,
     get terminals(){return terminalList.slice();},
     get activeTerminal(){return activeTerminal;},
     onDidOpenTerminal:terminalOpened.event,onDidCloseTerminal:terminalClosed.event,
@@ -799,7 +867,9 @@ const api = {
     showSaveDialog: options => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
     createTextEditorDecorationType, createStatusBarItem, setStatusBarMessage, createOutputChannel,
-    createWebviewPanel,
+    createWebviewPanel, registerWebviewPanelSerializer, registerWebviewViewProvider,
+    registerFileDecorationProvider:unsupportedRegistration,
+    registerUriHandler: handler => registerOwnedProvider(uriHandlers,commandLog.getStore(),handler,'URI handler'),
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,
     onDidChangeVisibleTextEditors:editorEvents.visible.event,
@@ -815,6 +885,9 @@ const api = {
   },
   workspace: {
     get textDocuments() { return knownTextDocuments(current?.editor ? [current.editor.document] : []); },
+    registerEditSessionIdentityProvider:unsupportedRegistration,
+    onWillCreateEditSessionIdentity:inactiveEvent,
+    registerTimelineProvider:unsupportedRegistration,
     registerTextDocumentContentProvider, openTextDocument: managedOpenTextDocument,
     save: uri => managedSave(uri),
     saveAs: uri => managedSave(uri, true),
@@ -892,6 +965,11 @@ const api = {
         }
       } };
     },
+    registerDiffInformationCommand(id) {
+      return api.commands.registerCommand(id, () => {
+        throw Error('This command requires diff information, which DotDir does not provide yet');
+      });
+    },
     registerTextEditorCommand(id, callback, thisArg) {
       return api.commands.registerCommand(id, async (...args) => {
         const editor = api.window.activeTextEditor;
@@ -904,12 +982,13 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = ['setContext', 'vscode.open', ...Object.keys(providerCommands)];
+      const builtins = ['setContext', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
       if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);
       if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview});
       if(id==='vscode.openWith'){
         if(args[1]==='default')return api.window.showTextDocument(args[0],args[2]);
@@ -917,7 +996,9 @@ const api = {
       }
       if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
       if (id.startsWith('dotdir.view.')) {
-        const open=extensionTrees.get(id.slice(12));
+        const view=id.slice(12);
+        if (registered.has(view+'.focus')) return executeLocalCommand(view+'.focus', []);
+        const open=extensionTrees.get(view);
         if (!open) throw new Error('This view is unavailable in the current workspace.');
         return open();
       }
@@ -940,11 +1021,15 @@ const api = {
         if (languageSession && (id==='vscode.executeWorkspaceSymbolProvider' || languageSession.documents.has(uri?.toString()))) {
           return runProviderCommand(id,args);
         }
+        let result = emptyProviderResult(id);
         if (remoteCommands.has(id)) {
           const value=await routeCommand(id,args,uri);
-          if (value!==missingCommand) return value;
+          if (value!==missingCommand) result=value;
         }
-        return emptyProviderResult(id);
+        if (!languageSession && id==='vscode.executeHoverProvider' && uri && commandHovers.size) {
+          return [...(result ?? []), ...await commandHoverResults(uri,args[1])];
+        }
+        return result;
       }
       if (id === 'editor.action.sourceAction' && languageSession) {
         return await languageSession.sourceAction(...args);
@@ -1151,4 +1236,27 @@ if (languageSession) {
       void commandLog.run(message.extension, () => messageContext.run({command: message.id}, () => run(message)));
     }
   });
+}
+
+// Present contributed walkthrough actions in the native picker. Only offer
+// argument-free commands declared by the extension that owns the walkthrough.
+async function openWalkthrough(target) {
+  const key = typeof target === 'string' ? target : target?.category;
+  const owner = extensions.get(commandLog.getStore());
+  const contributions = owner?.metadata.packageJSON.contributes;
+  const tour = contributions?.walkthroughs?.find(item =>
+    key === item.id || key === owner.metadata.id + '#' + item.id);
+  if (!tour) throw Error('Unknown walkthrough ' + key);
+  const commands = new Set((contributions.commands ?? []).map(item => item.command));
+  const items = [];
+  for (const step of tour.steps ?? []) {
+    const text = step.description ?? '';
+    const links = [...text.matchAll(/\[([^\]]+)\]\(command:([\w.-]+)\)/g)]
+      .filter(([, , command]) => commands.has(command));
+    const detail = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__/g,'').replace(/\s+/g,' ');
+    if (!links.length) items.push({label:step.title, detail});
+    for (const [,label,command] of links) items.push({label,description:step.title,detail,command});
+  }
+  const choice = await showQuickPick(items,{title:tour.title,placeHolder:tour.description,matchOnDetail:true});
+  if (choice?.command) return api.commands.executeCommand(choice.command);
 }

@@ -22,6 +22,12 @@ cargo dist        # optimized release
 cargo dist debug  # faster build for development
 ```
 
+Debug packages use GPUI Fast. For the same backend with Cargo, run
+`cargo run -p dotdir --features fast-ui`. Set `DOTDIR_UI_BACKEND=pre` when
+building a debug package to compare with the release backend. Fast uses native
+webview composition on macOS and composited X11 desktops. Set
+`DOTDIR_WEBVIEW_COMPOSITION=0` at launch to use the dialog snapshot fallback.
+
 To pull the current branch from its upstream and build in one step, run the
 script for your platform. Both scripts require a fast-forward pull and build
 in debug mode by default. Pass `release` for an optimized build.
@@ -41,6 +47,15 @@ sh scripts/pull-and-build.sh release
 ```
 
 Extension webviews open in panel tabs on macOS, Windows and Linux/X11. Native Wayland sessions use a separate window. Windows requires the WebView2 runtime. Linux requires WebKitGTK 4.1, including its web process runtime. On Ubuntu install `libwebkit2gtk-4.1-0` to run DotDir or `libwebkit2gtk-4.1-dev` to build it.
+
+Extensions that depend on other enabled extensions share their JavaScript APIs
+in the command host, including dependencies that also contribute languages.
+Sidebar webviews open as reusable tabs. Extension walkthroughs offer their
+declared, argument-free command links in a picker. This supports GitStudio's
+getting-started and commit graph commands with Git and Git Base enabled.
+Some optional VS Code registrations allow activation without a corresponding
+DotDir UI, including CodeLens, timelines, file badges and inline review threads.
+
 
 For local files, **F1 → Open With** lists available custom editors. F4 uses default associations from enabled command extensions. Override a pattern in `workbench.editorAssociations`, for example `{"*.draw": "publisher.drawing"}`, or use `"default"` for the built-in editor. Editors registered by a language extension need its project session to be active.
 

@@ -619,7 +619,7 @@ impl DotDir {
         cx: &mut App,
     ) -> AnyElement {
         let surface = view.surface.clone();
-        let show = !self.has_dialog();
+        let show = !self.has_dialog() || surface.composed();
         if !show && let Some(frame) = surface.backdrop(window, cx) {
             return img(frame)
                 .size_full()
@@ -631,7 +631,7 @@ impl DotDir {
         canvas(
             move |bounds, window, _| {
                 if show {
-                    surface.place(webview_tabs::rect(bounds), window.scale_factor());
+                    surface.place(bounds, window);
                 }
             },
             |_, _, _, _| {},
@@ -3271,11 +3271,13 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_preview_display(window, cx);
+        let mut composed = false;
         for (pane, panel) in self.panes.iter().enumerate() {
             for (index, tab) in panel.tabs.iter().enumerate() {
                 if let Some(view) = tab.content.webview() {
                     // A modal covers the surface but the extension still sees a visible tab.
                     let visible = self.panels_visible && panel.active == index;
+                    composed |= visible && view.surface.composed();
                     view.layout(
                         visible,
                         visible && self.active == pane,
@@ -3665,6 +3667,9 @@ impl Render for DotDir {
                 .map(move |(i, (item, click))| {
                     let tip = item.tooltip.clone();
                     let markdown = item.markdown;
+                    let icons = item.icons;
+                    let commands = item.commands.clone();
+                    let follow = click.clone();
                     div()
                         .id((
                             if alignment == 1 {
@@ -3691,7 +3696,13 @@ impl Render for DotDir {
                                     .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
                             }
                             el.hoverable_tooltip(move |w, cx| {
-                                let source = tip.clone();
+                                let source = if icons {
+                                    crate::markdown_view::theme_icons(&tip)
+                                } else {
+                                    tip.clone()
+                                };
+                                let commands = commands.clone();
+                                let follow = follow.clone();
                                 Tooltip::element(move |window, _| {
                                     let size = window.viewport_size();
                                     div()
@@ -3700,16 +3711,18 @@ impl Render for DotDir {
                                         .max_h(size.height * 0.55)
                                         .overflow_y_scroll()
                                         .py_1()
-                                        .child(crate::markdown_view::extension_markdown(
-                                            "status-tooltip",
+                                        .font(crate::markdown_view::icon_font(window))
+                                        .child(crate::markdown_view::status_markdown(
                                             source.clone(),
+                                            commands.clone(),
+                                            follow.clone(),
                                         ))
                                 })
                                 .build(w, cx)
                             })
                         })
                         .when(item.clickable, |el| {
-                            el.cursor_pointer().on_click(move |_, _, _| click())
+                            el.cursor_pointer().on_click(move |_, _, _| click(None))
                         })
                 })
                 .collect::<Vec<_>>()
@@ -3879,15 +3892,31 @@ impl Render for DotDir {
                 root = root.children(self.render_hover(window, cx));
             }
         }
-        // Toasts float above editor hints and below modal backdrops.
-        root = root.child(div().absolute().inset_0().child(self.notifications.clone()));
+        // Deferred elements are painted above GPUI Fast's native surfaces.
+        let above_webviews = |element: AnyElement| {
+            if composed {
+                deferred(element).into_any_element()
+            } else {
+                element
+            }
+        };
+        root = root.child(above_webviews(
+            div()
+                .absolute()
+                .inset_0()
+                .child(self.notifications.clone())
+                .into_any_element(),
+        ));
         if self.overlay_visible() {
-            root = root.child(self.render_overlay(window, cx));
+            root = root.child(above_webviews(self.render_overlay(window, cx)));
         } else if self.modal.is_some() {
-            root = root.child(self.render_modal(window, cx));
+            root = root.child(above_webviews(self.render_modal(window, cx)));
         }
         if !self.has_dialog() || matches!(self.modal, Some(Modal::OpenVsx)) {
-            root = root.children(self.update_prompt(cx));
+            root = root.children(
+                self.update_prompt(cx)
+                    .map(|element| above_webviews(element.into_any_element())),
+            );
         }
         self.mnemonics.finish();
         root = root.children(self.render_presentation_keystroke(window));

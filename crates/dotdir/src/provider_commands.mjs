@@ -1,3 +1,17 @@
+function documentScore(selector, document) {
+  if (Array.isArray(selector)) return selector.reduce((best, item) => Math.max(best, documentScore(item, document)), 0);
+  if (typeof selector === 'string') return selector === document.languageId ? 10 : selector === '*' ? 5 : 0;
+  if (!selector) return 0;
+  let score = 0;
+  for (const [filter, actual] of [[selector.language, document.languageId], [selector.scheme, document.uri.scheme]]) {
+    if (!filter) continue;
+    if (filter !== '*' && filter !== actual) return 0;
+    score = Math.max(score, filter === '*' ? 5 : 10);
+  }
+  if (selector.pattern) return pathMatches(selector.pattern, document.uri.fsPath) ? 10 : 0;
+  return score;
+}
+
 const providerCommands = Object.fromEntries([
   ['Hover', 'hover'], ['Definition','definition'], ['Reference','references'],
   ['CompletionItem','completions'], ['CodeAction','codeActions'], ['InlayHint','inlayHints'],

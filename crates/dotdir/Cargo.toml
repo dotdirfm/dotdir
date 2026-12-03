@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
+fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
 default = ["sevenz-extension", "tar-extension", "zip-extension", "ftp-extension", "webdav-extension", "smb-extension", "s3-extension"]
 sevenz-extension = ["dep:dotdir-sevenz"]
 tar-extension = ["dep:dotdir-tar"]
@@ -109,6 +110,7 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+gdkx11 = { version = "0.19", optional = true }
 webkit2gtk = "3"
 raw-window-handle = "0.6"
 keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }

@@ -27,6 +27,10 @@ impl Locale {
     }
 
     pub fn manifest(&self, root: &Path) -> ManifestMessages {
+        // Bundle paths are canonicalized before checking containment. Normalize
+        // the package root too (e.g. macOS /var -> /private/var).
+        let canonical = root.canonicalize().ok();
+        let root = canonical.as_deref().unwrap_or(root);
         let original = read_bundle(root, &root.join("package.nls.json"))
             .map(|bundle| bundle.messages)
             .unwrap_or_default();

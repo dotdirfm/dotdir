@@ -103,6 +103,8 @@ fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
     ]);
     if release {
         cargo.arg("--release");
+    } else if env::var_os("DOTDIR_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("pre")) {
+        cargo.args(["--features", "fast-ui"]);
     }
     let mut child = cargo
         .stdout(Stdio::piped())

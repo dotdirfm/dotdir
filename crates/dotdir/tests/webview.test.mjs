@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import childProcess from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 const exe = process.env.DOTDIR_WEBVIEW_EXE;
+const env = { ...process.env, DOTDIR_TEST_HIDE_WEBVIEWS: '1' };
 test(
   'native script-disabled page rejects scripts and closes on EOF',
   { skip: !exe, timeout: 20000 },
   async (t) => {
-    const p = childProcess.spawn(exe, ['--extension-webview']);
+    const p = childProcess.spawn(exe, ['--extension-webview'], { env });
     t.after(() => p.kill());
     const lines = createInterface({ input: p.stdout });
     const messages = [];
@@ -48,42 +49,9 @@ test(
       join(dir, 'local file.js'),
       "const api=acquireVsCodeApi();window.addEventListener('message',e=>api.postMessage(e.data));api.postMessage('loaded')",
     );
-    class E {
-      handlers = [];
-      event = (f) => this.handlers.push(f);
-      fire(v) {
-        for (const f of this.handlers) f(v);
-      }
-      dispose() {}
-    }
-    const code = readFileSync(new URL('../src/extension_webviews.mjs', import.meta.url), 'utf8').replace(
-      /^import .*$/m,
-      '',
-    );
-    const { create, receive } = Function(
-      'panelUUID',
-      'childProcess',
-      'createInterface',
-      'EventEmitter',
-      'commandLog',
-      'extensions',
-      'api',
-      'Uri',
-      'windowEvent',
-      code + ';return {create:createWebviewPanel, receive:(host,event)=>webviewPanels.get(host)?.(event)}',
-    )(
-      randomUUID,
-      childProcess,
-      createInterface,
-      E,
-      { getStore: () => 1, run: (_, callback) => callback() },
-      new Map(),
-      { workspace: { isTrusted: false }, window: { showErrorMessage: console.error } },
-      { parse: (x) => x },
-      (event) => {
-        if (event.action === 'open') queueMicrotask(() => receive(event.host, { event: 'fallback' }));
-      },
-    );
+    const { create, receive } = panelHost((event) => {
+      if (event.action === 'open') queueMicrotask(() => receive(event.host, { event: 'fallback' }));
+    }, { spawn: (file, args, options) => childProcess.spawn(file, args, { ...options, env }) });
     const panel = create('fixture', 'DotDir Webview Test', 1, {
       enableScripts: true,
       localResourceRoots: [{ scheme: 'file', fsPath: dir }],
@@ -116,3 +84,95 @@ test(
     assert.equal(await w.postMessage('late'), false);
   },
 );
+
+function panelHost(send, transport, commands) {
+  class E {
+    handlers = [];
+    event = (f) => this.handlers.push(f);
+    fire(v) {
+      for (const f of this.handlers) f(v);
+    }
+    dispose() {}
+  }
+  const code = readFileSync(new URL('../src/extension_webviews.mjs', import.meta.url), 'utf8').replace(
+    /^import .*$/m,
+    '',
+  );
+  const { create, receive, register } = Function(
+    'panelUUID',
+    'childProcess',
+    'createInterface',
+    'EventEmitter',
+    'commandLog',
+    'extensions',
+    'api',
+    'Uri',
+    'windowEvent', 'Disposable', 'CancellationTokenSource',
+    code + ';return {register:registerWebviewViewProvider, create:createWebviewPanel, receive:(host,event)=>webviewPanels.get(host)?.(event)}',
+  )(
+    randomUUID,
+    transport,
+    createInterface,
+    E,
+    { getStore: () => 1, run: (_, callback) => callback() },
+    new Map([[1, {metadata:{packageJSON:{contributes:{views:{sidebar:[{id:'graph', name:'History'}]}}}}}]]),
+    { commands, workspace: { isTrusted: false }, window: { showErrorMessage: console.error } },
+    { parse: (x) => x },
+    send,
+    class { constructor(dispose) { this.dispose = dispose; } },
+    class { cancel() {} dispose() {} },
+  );
+  return { create, receive, register };
+}
+
+test('embedded tab queues messages, reveals the existing panel and disposes without a helper', async () => {
+  const events = [];
+  const { create, receive } = panelHost((event) => events.push(event), {
+    spawn: () => assert.fail('embedded tabs must not launch a separate window'),
+  });
+  const panel = create('graph', 'Graph', 1, { enableScripts: true });
+  panel.webview.html = '<main>Graph</main>';
+  await panel.webview.postMessage('queued');
+  assert.deepEqual(events.map(e => e.action), ['open']);
+  const { host, config } = events[0];
+  assert.equal(config.html, '<main>Graph</main>');
+  receive(host, { event: 'ready' });
+  assert.equal(events[1].value, 'queued');
+  panel.reveal();
+  panel.dispose();
+  assert.deepEqual(events.map(e => e.action), ['open', 'post', 'reveal', 'dispose']);
+  assert.ok(events.every(e => e.host === host));
+  assert.equal(await panel.webview.postMessage('late'), false);
+});
+
+test('sidebar views reuse their tab and resolve again after close', async () => {
+  const events = [];
+  const commands = new Map();
+  const host = panelHost(event => events.push(event), undefined, {
+    registerCommand(id, fn) {
+      commands.set(id, fn);
+      return { dispose: () => commands.delete(id) };
+    },
+  });
+  let resolves = 0;
+  const registration = host.register('graph', {
+    resolveWebviewView(view) {
+      resolves++;
+      view.webview.options = { enableScripts: true };
+      view.webview.html = '<main>History</main>';
+    },
+  });
+  const focus = commands.get('graph.focus');
+  await focus();
+  await focus();
+  assert.equal(resolves, 1);
+  assert.equal(events[0].config.title, 'History');
+  assert.equal(events[0].config.scripts, true);
+  assert.deepEqual(events.map(e => e.action), ['open', 'reveal']);
+  host.receive(events[0].host, { event: 'closed' });
+  await focus();
+  assert.equal(resolves, 2);
+  registration.dispose();
+  assert.equal(commands.size, 0);
+  assert.equal(events.at(-1).action, 'dispose');
+});

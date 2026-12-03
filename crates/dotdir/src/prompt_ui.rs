@@ -16,7 +16,7 @@ pub(crate) fn load_icon_font(cx: &App) {
         eprintln!("Could not load quick input icons: {error}");
     }
 }
-fn glyph(name: &str) -> Option<Div> {
+pub(crate) fn icon_character(name: &str) -> Option<&'static str> {
     static GLYPHS: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
         include_str!("../assets/codicons/codicon.csv")
             .lines()
@@ -28,7 +28,10 @@ fn glyph(name: &str) -> Option<Div> {
             .collect()
     });
     let name = name.split('~').next()?;
-    Some(text(*GLYPHS.get(name)?).font_family("codicon"))
+    GLYPHS.get(name).copied()
+}
+fn glyph(name: &str) -> Option<Div> {
+    Some(text(icon_character(name)?).font_family("codicon"))
 }
 pub(crate) fn icon_label(mut value: &str) -> Div {
     let mut label = div().flex().min_w_0().overflow_hidden().items_center();

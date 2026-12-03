@@ -625,9 +625,6 @@ fn read_extension(
         .filter_map(Value::as_array)
         .flatten()
     {
-        if view["type"] == "webview" {
-            continue;
-        }
         if let (Some(id), Some(name)) = (view["id"].as_str(), view["name"].as_str()) {
             manifest.contributes.commands.push(ManifestCommand {
                 command: format!("dotdir.view.{id}"),
@@ -1412,9 +1409,32 @@ impl Host {
         let all = crate::node_runtime::inventory(preferred);
         let mut groups: BTreeMap<PathBuf, Vec<CommandPackage>> = BTreeMap::new();
         self.unavailable.clear();
-        for ext in extensions.iter().filter(|e| {
-            settings.enabled(&e.id) && e.available(self.trusted) && !e.provides_language()
-        }) {
+        // A dependency may contribute languages and still export an API needed
+        // by a command extension. Those JS objects must live in the same host.
+        let eligible: BTreeMap<_, _> = extensions
+            .iter()
+            .filter(|e| settings.enabled(&e.id) && e.available(self.trusted))
+            .map(|e| (e.id.as_str(), e))
+            .collect();
+        let mut pending: Vec<_> = eligible
+            .values()
+            .copied()
+            .filter(|e| !e.provides_language())
+            .collect();
+        let mut included = std::collections::BTreeSet::new();
+        while let Some(ext) = pending.pop() {
+            if included.insert(ext.id.as_str()) {
+                pending.extend(
+                    ext.dependencies
+                        .iter()
+                        .filter_map(|id| eligible.get(id.as_str()).copied()),
+                );
+            }
+        }
+        for ext in extensions
+            .iter()
+            .filter(|e| included.contains(e.id.as_str()))
+        {
             if self.routes.contains_key(&ext.id) {
                 continue;
             }
@@ -1882,6 +1902,8 @@ pub(crate) fn node_command(node: &Path) -> Command {
     let mut command = background_command(node);
     command.env_remove("NODE_OPTIONS");
     if let Ok(exe) = std::env::current_exe() {
+        #[cfg(test)]
+        command.env("DOTDIR_TEST_HIDE_WEBVIEWS", "1");
         #[cfg(test)]
         let exe = std::env::var_os("DOTDIR_TEST_WEBVIEW_EXE")
             .map(PathBuf::from)
@@ -2860,13 +2882,34 @@ mod tests {
                 vec![],
                 r#"
                 const vscode = require('vscode');
-                exports.activate = () => vscode.commands.registerCommand('fixture.echo', x => x);
+                let previous;
+                exports.activate = ctx => {
+                    const content = vscode.workspace.registerTextDocumentContentProvider('fixture', {
+                        provideTextDocumentContent: () => 'restored'
+                    });
+                    const serializer = vscode.window.registerWebviewPanelSerializer('fixture', {
+                        deserializeWebviewPanel: async () => {}
+                    });
+                    if (!previous) {
+                        previous = content;
+                        throw Error('interrupted activation');
+                    }
+                    previous.dispose();
+                    ctx.subscriptions.push(content, serializer);
+                    return vscode.commands.registerCommand('fixture.echo', x => x);
+                };
             "#,
+            ),
+            (
+                "middle",
+                vec![],
+                vec!["fixture.api"],
+                "exports.activate = () => ({})",
             ),
             (
                 "client",
                 vec!["fixture.run"],
-                vec!["fixture.api"],
+                vec!["fixture.middle"],
                 r#"
                 const v = require('vscode');
                 const assert = require('node:assert/strict');
@@ -2882,7 +2925,10 @@ mod tests {
                         assert.equal(lazy.isActive, false);
                         assert.ok((await v.commands.getCommands()).includes('fixture.echo'));
                         const value = {};
+                        await assert.rejects(lazy.activate(), /interrupted activation/);
                         assert.equal(await v.commands.executeCommand('fixture.echo', value), value);
+                        const doc = await v.workspace.openTextDocument(v.Uri.parse('fixture:/test'));
+                        assert.equal(doc.getText(), 'restored');
                         assert.equal(lazy.isActive, true);
                         assert.equal(await api.activate(), api.exports);
                         assert.equal(api.exports.echo(value),value);
@@ -2905,7 +2951,8 @@ mod tests {
                 .collect::<Vec<_>>();
             std::fs::write(dir.join("package.json"), json!({
                 "publisher":"fixture", "name":name, "version":"1.0.0", "main":"main.js", "l10n":"./l10n",
-                "extensionDependencies": dependencies, "contributes":{"commands":commands}
+                "extensionDependencies": dependencies, "contributes":{"commands":commands,
+                    "languages": if name == "api" || name == "middle" { vec![json!({"id":name})] } else { vec![] }}
             }).to_string()).unwrap();
             std::fs::write(dir.join("main.js"), js).unwrap();
             std::fs::write(
@@ -2916,7 +2963,7 @@ mod tests {
         }
         let settings = Settings {
             locale: Some("fr".into()),
-            enabled: ["api", "client", "lazy"]
+            enabled: ["api", "middle", "client", "lazy"]
                 .map(|n| format!("fixture.{n}"))
                 .to_vec(),
             ..Default::default()

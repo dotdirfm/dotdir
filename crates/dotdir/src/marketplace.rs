@@ -53,10 +53,14 @@ impl DotDir {
 
     pub(crate) fn refresh_market_installed(&mut self) {
         self.market.installed = open_vsx::installed(&self.extensions_directory());
+        let locale = crate::vscode_nls::Locale::detect(self.settings.vscode.locale.as_deref());
+        for package in self.market.installed.values_mut() {
+            package.localize_labels(&locale);
+        }
     }
 
     pub(crate) fn open_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.market.installed = open_vsx::installed(&self.extensions_directory());
+        self.refresh_market_installed();
         self.scan_runtimes(cx);
         self.show_modal(Modal::OpenVsx, window, cx);
         let query = if self.market.installed_only {
@@ -143,7 +147,7 @@ impl DotDir {
         self.market.results_scroll.set_offset(point(px(0.), px(0.)));
         if installed {
             self.market.search_request = None;
-            self.market.installed = open_vsx::installed(&self.extensions_directory());
+            self.refresh_market_installed();
         }
         let query = if installed {
             String::new()
@@ -601,7 +605,10 @@ impl DotDir {
             Event::Installed(source, result) => {
                 self.market.installing = None;
                 match result {
-                    Ok(package) => {
+                    Ok(mut package) => {
+                        package.localize_labels(&crate::vscode_nls::Locale::detect(
+                            self.settings.vscode.locale.as_deref(),
+                        ));
                         self.status = format!(
                             "Installed {} {}",
                             package.entry.title(),

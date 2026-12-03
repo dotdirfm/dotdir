@@ -3,7 +3,7 @@ use crate::{
     extension_window::Peer,
     webview::{Interaction, Surface},
 };
-use gpui_kit::{Bounds, Context, Pixels, Window};
+use gpui_kit::{Context, Window};
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc};
 
@@ -39,8 +39,8 @@ impl Panel {
     pub fn layout(&self, visible: bool, active: bool, pane: usize, obscured: bool) {
         if !visible {
             self.surface.hide();
-        } else if !obscured {
-            self.surface.resume(active);
+        } else if !obscured || self.surface.composed() {
+            self.surface.resume(active && !obscured);
         }
         let state = (visible, active, pane);
         if self.state.replace(Some(state)) != Some(state) {
@@ -148,7 +148,7 @@ impl DotDir {
             let target = peer.clone();
             let key = host.clone();
             let surface =
-                match Surface::new(config, window, move |event| reply(&target, &key, event)) {
+                match Surface::new(config, window, cx, move |event| reply(&target, &key, event)) {
                     Ok(surface) => Rc::new(surface),
                     Err(error) => {
                         reply(&peer, &host, json!({"event":"closed"}));
@@ -232,20 +232,5 @@ impl DotDir {
             }
             _ => {}
         }
-    }
-}
-
-pub(crate) fn rect(bounds: Bounds<Pixels>) -> wry::Rect {
-    wry::Rect {
-        position: wry::dpi::LogicalPosition::new(
-            f32::from(bounds.origin.x),
-            f32::from(bounds.origin.y),
-        )
-        .into(),
-        size: wry::dpi::LogicalSize::new(
-            f32::from(bounds.size.width),
-            f32::from(bounds.size.height),
-        )
-        .into(),
     }
 }
