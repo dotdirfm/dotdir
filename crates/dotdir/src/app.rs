@@ -2443,11 +2443,45 @@ impl DotDir {
         .detach();
     }
 
+    fn virtual_typescript<'a>(
+        path: &Location,
+        extensions: &'a [vscode::Extension],
+        catalog: &crate::configuration::Catalog,
+        settings: &vscode::Settings,
+    ) -> Option<(Option<&'a vscode::Extension>, &'a str)> {
+        let external = archive_typescript::extension(path, extensions, settings);
+        let mode = catalog.runtime_value(crate::typescript::SETTING, settings, None, None, false);
+        let extension = match mode.as_ref().and_then(|v| v.as_str()) {
+            Some("disabled") => return None,
+            Some("external") if external.is_none() => return None,
+            Some("bundled") => None,
+            _ => external,
+        };
+        let Some(language) = extension
+            .map(|(_, lang)| lang)
+            .or_else(|| crate::typescript::language(path.name_path()))
+        else {
+            return None;
+        };
+        Some((extension.map(|(ext, _)| ext), language))
+    }
+
     fn refresh_typescript_modes(&mut self, cx: &mut Context<Self>) {
         let changed: Vec<_> = self
             .documents
             .values()
             .filter_map(|doc| {
+                if !doc.readonly && doc.path.archive_member().is_some() {
+                    let wanted = Self::virtual_typescript(
+                        &doc.path,
+                        &self.vscode_extensions,
+                        &self.config_catalog,
+                        &self.settings.vscode,
+                    )
+                    .map(|(ext, _)| ext.map_or(crate::typescript::ID, |e| e.id.as_str()));
+                    return (wanted != doc.services.primary().map(|b| b.extension_id()))
+                        .then_some(doc.id);
+                }
                 let selection = doc.typescript.as_ref()?;
                 (selection.configured(&self.config_catalog, &self.settings.vscode)
                     != selection.mode)
@@ -8475,25 +8509,34 @@ Selected entries will be permanently removed from the archive."
         } else if path.archive_member().is_some() {
             self.language_servers
                 .archive_text(&path, Some(text.clone()));
-            archive_typescript::extension(&path, &self.vscode_extensions, &self.settings.vscode)
-                .and_then(|(extension, language)| {
-                    match self.language_servers.attach_archive(
+            let Some((extension, language)) = Self::virtual_typescript(
+                &path,
+                &self.vscode_extensions,
+                &self.config_catalog,
+                &self.settings.vscode,
+            ) else {
+                return;
+            };
+            match std::env::current_exe()
+                .map_err(anyhow::Error::from)
+                .and_then(|exe| {
+                    self.language_servers.attach_archive(
                         id,
                         &path,
                         text,
                         extension,
+                        &exe,
                         language,
                         &self.settings.vscode,
                         self.filesystems.clone(),
-                    ) {
-                        Ok(buffer) => Some(buffer),
-                        Err(error) => {
-                            self.documents.get_mut(&id).unwrap().lsp_status =
-                                Some(format!("{error:#}"));
-                            None
-                        }
-                    }
-                })
+                    )
+                }) {
+                Ok(buffer) => Some(buffer),
+                Err(error) => {
+                    self.documents.get_mut(&id).unwrap().lsp_status = Some(format!("{error:#}"));
+                    None
+                }
+            }
         } else {
             None
         };

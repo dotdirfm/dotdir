@@ -1,3 +1,4 @@
+mod bridge;
 use std::{io, sync::Arc, time::Duration};
 use tsrs_core::context::Context;
 use tsrs_vfs::{bundled, osvfs};
@@ -137,13 +138,21 @@ pub fn preferences(
 }
 
 pub fn launch(executable: std::path::PathBuf) -> crate::lsp::Launch {
+    launch_at(executable, None)
+}
+pub fn launch_at(
+    executable: std::path::PathBuf,
+    root: Option<std::path::PathBuf>,
+) -> crate::lsp::Launch {
     crate::lsp::Launch {
         protocol: crate::lsp::Protocol::Standard,
         name: "TypeScript (bundled)".into(),
         script: None,
         command: Box::new(move || {
             let mut command = crate::vscode::background_command(&executable);
-            command.args(["--language-server", "typescript"]);
+            command
+                .args(["--language-server", "typescript"])
+                .args(root.iter());
             Ok(command)
         }),
         options: serde_json::json!({}),
@@ -157,15 +166,33 @@ pub const NOTICES: &str = concat!(
 );
 
 /// Runs in a separate process, before GPUI initializes or opens a user profile.
-pub fn serve() -> anyhow::Result<()> {
+pub fn serve(root: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let (in_, out, fs, cwd, typings_location) = if let Some(root) = root {
+        let (input, output, fs) = bridge::connect(root.clone());
+        (
+            input,
+            output,
+            fs,
+            root.to_string_lossy().replace('\\', "/"),
+            String::new(),
+        )
+    } else {
+        (
+            tsrs_lsp::to_reader(io::stdin()),
+            tsrs_lsp::to_writer(io::stdout()),
+            Arc::new(osvfs::fs()) as Arc<dyn tsrs_vfs::FS>,
+            osvfs::getwd().map_err(|error| anyhow::anyhow!("{error}"))?,
+            osvfs::get_global_typings_cache_location(),
+        )
+    };
     let server = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
-        in_: tsrs_lsp::to_reader(io::stdin()),
-        out: tsrs_lsp::to_writer(io::stdout()),
+        in_,
+        out,
         err: Box::new(io::stderr()),
-        cwd: osvfs::getwd().map_err(|error| anyhow::anyhow!("{error}"))?,
-        fs: Some(Arc::new(bundled::wrap_fs(osvfs::fs()))),
+        cwd,
+        fs: Some(Arc::new(bundled::wrap_fs(fs))),
         default_library_path: bundled::default_lib_path(),
-        typings_location: osvfs::get_global_typings_cache_location(),
+        typings_location,
         parse_cache: None,
         // Project content mappers and automatic package installation can run external code.
         npm_install: None,
