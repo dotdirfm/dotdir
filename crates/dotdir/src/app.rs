@@ -1205,45 +1205,15 @@ impl DotDir {
         cx.propagate();
     }
 
-    pub fn refresh_vscode_language_servers(&mut self, reload: bool, cx: &mut Context<Self>) {
-        if reload {
-            self.language_servers.forget_extension_sessions();
-        }
+    fn refresh_vscode_language_servers(&mut self, cx: &mut Context<Self>) {
+        self.language_servers.forget_extension_sessions();
+        // Re-evaluate eligibility even for editors with no current server (disabled,
+        // restricted, or waiting for an extension). Keep routing in one place.
         let documents = self
             .documents
             .values()
-            .filter_map(|document| {
-                if document.readonly {
-                    return None;
-                }
-                let desired = if let Some(path) = document.path.local() {
-                    if self.bundled_json_language(path).is_some() {
-                        Some(crate::json_language::ID)
-                    } else {
-                        vscode::language_extension(
-                            &self.vscode_extensions,
-                            &self.settings.vscode,
-                            path,
-                        )
-                        .map(|(extension, _)| extension.id.as_str())
-                        .or_else(|| {
-                            crate::typescript::language(path).map(|_| crate::typescript::ID)
-                        })
-                    }
-                } else {
-                    archive_typescript::extension(
-                        &document.path,
-                        &self.vscode_extensions,
-                        &self.settings.vscode,
-                    )
-                    .map(|(extension, _)| extension.id.as_str())
-                };
-                let current = document.lsp.as_ref().map(|buffer| buffer.extension_id());
-                (desired != current
-                    || document.restricted_folder.is_some()
-                    || (reload && current.is_some()))
-                .then_some(document.id)
-            })
+            .filter(|doc| !doc.readonly)
+            .map(|doc| doc.id)
             .collect::<Vec<_>>();
         if !documents.is_empty() {
             self.dismiss_hover(cx);
@@ -2233,7 +2203,39 @@ impl DotDir {
             cx.notify();
         }
     }
-    fn apply_project_settings(&mut self, root: &Path, project: &crate::configuration::Values) {
+    fn refresh_typescript_modes(&mut self, cx: &mut Context<Self>) {
+        let changed: Vec<_> = self
+            .documents
+            .values()
+            .filter_map(|doc| {
+                let selection = doc.typescript.as_ref()?;
+                (selection.configured(&self.config_catalog, &self.settings.vscode)
+                    != selection.mode)
+                    .then_some(doc.id)
+            })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        self.dismiss_hover(cx);
+        for id in changed {
+            let doc = self.documents.get_mut(&id).unwrap();
+            let previous = doc.lsp.as_ref().map(|b| b.session());
+            doc.clear_language_server(None, cx);
+            self.enable_language_server(id, cx);
+            if let Some(session) = previous {
+                self.language_servers.retire_unused(session);
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_project_settings(
+        &mut self,
+        root: &Path,
+        project: &crate::configuration::Values,
+        cx: &mut Context<Self>,
+    ) {
         let prefs = &mut self.settings.vscode;
         if prefs.project_layers.get(root) == Some(project) {
             return;
@@ -2243,6 +2245,7 @@ impl DotDir {
             .insert(root.to_owned(), project.clone());
         let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
         self.language_servers.configuration_changed(root, &values);
+        self.refresh_typescript_modes(cx);
         if self.vscode_host.workspace() == Some(root) {
             let _ = self.vscode_host.refresh_configuration(values.clone());
         }
@@ -2260,6 +2263,11 @@ impl DotDir {
             .configuration_roots()
             .cloned()
             .collect();
+        roots.extend(
+            self.documents
+                .values()
+                .filter_map(|doc| doc.typescript.as_ref().map(|s| s.root.clone())),
+        );
         roots.extend(self.vscode_host.workspace().map(Path::to_owned));
         for pane in &self.panes {
             for tab in &pane.tabs {
@@ -2745,7 +2753,7 @@ impl DotDir {
                         self.project_revisions
                             .insert(change.root.clone(), change.revision);
                         match change.values {
-                            Ok(values) => self.apply_project_settings(&change.root, &values),
+                            Ok(values) => self.apply_project_settings(&change.root, &values, cx),
                             Err(e) => self.report_error("Invalid Workspace Settings", &e, cx),
                         }
                         changed = true;
@@ -3414,6 +3422,7 @@ pub(crate) struct Document {
     last_disk_revision: Option<DiskRevision>,
     pub reload_error: Option<String>,
     pub lsp: Option<Rc<lsp::Buffer>>,
+    typescript: Option<crate::typescript::Selection>,
     pub lsp_status: Option<String>,
     pub restricted_folder: Option<PathBuf>,
     pub _subscription: Subscription,
@@ -3513,6 +3522,7 @@ impl Document {
         self.restricted_folder = None;
         self.lsp_status = status;
         self.input.update(cx, |state, cx| {
+            state.dismiss_lsp_overlays(cx);
             let lsp = state.lsp_mut();
             lsp.completion_provider = None;
             lsp.hover_provider = None;
@@ -4760,7 +4770,7 @@ impl DotDir {
             self.load_extensions(cx);
             self.refresh_provider_directories();
             self.refresh_market_installed();
-            self.refresh_vscode_language_servers(true, cx);
+            self.refresh_vscode_language_servers(cx);
         } else {
             if profiles_changed {
                 self.refresh_remote_connections();
@@ -4778,8 +4788,11 @@ impl DotDir {
                     let values = self.settings.vscode.initial_layer(root);
                     let _ = self.vscode_host.refresh_configuration(values);
                 }
-                self.refresh_vscode_language_servers(true, cx);
+                self.refresh_vscode_language_servers(cx);
             }
+        }
+        if user_settings_changed {
+            self.refresh_typescript_modes(cx);
         }
         if user_settings_changed
             && let Err(error) = self
@@ -7363,6 +7376,7 @@ Selected entries will be permanently removed from the archive."
                 last_disk_revision: disk_revision,
                 reload_error: None,
                 lsp: None,
+                typescript: None,
                 lsp_status: None,
                 restricted_folder: None,
                 _subscription: subscription,
@@ -8054,15 +8068,34 @@ Selected entries will be permanently removed from the archive."
             let Ok(target) = local.canonicalize() else {
                 return;
             };
-            let restricted_folder_for = |root: &Path| {
-                if !self.settings.trusts(root) {
+            let restricted_folder_for = |settings: &Settings, root: &Path| {
+                if !settings.trusts(root) {
                     Some(root.to_owned())
-                } else if self.settings.trust_source(&target).is_none() {
+                } else if settings.trust_source(&target).is_none() {
                     target.parent().map(Path::to_owned)
                 } else {
                     None
                 }
             };
+            use crate::typescript::{Mode, Selection};
+            let native = crate::typescript::language(local).and_then(|language| {
+                Some((
+                    language,
+                    self.language_servers.typescript_project(local, language)?,
+                ))
+            });
+            let doc = self.documents.get_mut(&id).unwrap();
+            doc.typescript = native.as_ref().map(|(language, project)| {
+                doc.restricted_folder = restricted_folder_for(&self.settings, &project.root);
+                Selection::load(
+                    &project.root,
+                    language,
+                    doc.restricted_folder.is_none(),
+                    &self.config_catalog,
+                    &mut self.settings.vscode,
+                )
+            });
+            let mode = doc.typescript.as_ref().map_or(Mode::Auto, |s| s.mode);
             let candidate = |restricted_only: bool| {
                 let (extension, language) = vscode::matching_language_extension(
                     &self.vscode_extensions,
@@ -8073,11 +8106,18 @@ Selected entries will be permanently removed from the archive."
                 let mut project = self
                     .language_servers
                     .project_for(local, extension, language)?;
-                let restricted_folder = restricted_folder_for(&project.root);
+                let restricted_folder = restricted_folder_for(&self.settings, &project.root);
                 project.trusted = restricted_folder.is_none();
                 Some((extension, language, project, restricted_folder))
             };
-            if let Some(preferred) = candidate(false) {
+            let preferred = match mode.external(|| candidate(false)) {
+                Ok(value) => value,
+                Err(status) => {
+                    self.documents.get_mut(&id).unwrap().lsp_status = Some(status.into());
+                    return;
+                }
+            };
+            if let Some(preferred) = preferred {
                 let (extension, language, project, untrusted) =
                     if preferred.0.available(preferred.2.trusted) {
                         preferred
@@ -8095,6 +8135,10 @@ Selected entries will be permanently removed from the archive."
                         self.trust_prompt = Some(root.to_owned());
                     }
                     if !extension.available(false) {
+                        doc.lsp_status = Some(format!(
+                            "{} unavailable in Restricted Mode",
+                            extension.title
+                        ));
                         return;
                     }
                 }
@@ -8108,24 +8152,27 @@ Selected entries will be permanently removed from the archive."
                     &self.settings.vscode,
                 )
             } else {
-                let Some(language) = crate::typescript::language(local) else {
+                let Some((language, mut project)) = native else {
                     return;
                 };
-                let Some(mut project) = self.language_servers.typescript_project(local, language)
-                else {
-                    return;
-                };
-                let restricted = restricted_folder_for(&project.root);
+                let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
+                    self.documents.get_mut(&id).unwrap().lsp_status =
+                        Some("Bundled TypeScript requires workspace trust".into());
                     if self.trust_prompt.is_none() && self.declined_trust.insert(root.clone()) {
                         self.trust_prompt = Some(root);
                     }
                     return;
                 }
                 project.trusted = true;
-                let Ok(executable) = std::env::current_exe() else {
-                    return;
+                let executable = match std::env::current_exe() {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.documents.get_mut(&id).unwrap().lsp_status =
+                            Some(format!("Cannot start bundled TypeScript: {error}"));
+                        return;
+                    }
                 };
                 self.language_servers
                     .attach_typescript(project, id, local, text, language, executable)

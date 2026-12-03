@@ -365,8 +365,15 @@ completion, hover and navigation work without Node.js. DotDir reuses the server
 per project for 30 seconds after the last editor closes. Run
 `dotdir --language-server typescript-notices` for attribution.
 
-For extension commands, code actions and archive projects, enable the external
-TypeScript extension. It takes precedence over the bundled server.
+In **F9 → Text Editor → TypeScript Provider** (`editor.typescriptProvider`),
+choose **auto** (prefer an enabled matching extension), **bundled** (tsrs),
+**external** (require an extension), or **disabled**. The editor status shows
+the active server. Changes apply to open editors, including unsaved buffers.
+Trusted projects can override the choice in `.vscode/settings.json`, including
+language overrides such as `[typescriptreact]`.
+
+For extension commands and code actions, use the external TypeScript extension.
+Archive projects continue to use the separate TypeScript 7 adapter.
 
 **TypeScript 7** runs the JavaScript client from an unpacked
 `TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
