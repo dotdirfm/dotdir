@@ -268,7 +268,7 @@ impl DotDir {
             return;
         }
         if matches!(self.modal, Some(Modal::NodeRuntime)) {
-            self.download_node(cx);
+            self.list_node_versions(cx);
             return;
         }
         if matches!(self.modal, Some(Modal::OpenVsx)) {
@@ -989,7 +989,7 @@ impl DotDir {
             }
         }
     }
-    pub fn load_extensions(&mut self, cx: &mut App) {
+    pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let mut filesystems = self
             .filesystems
             .rebuild_providers(self.extension_logs.clone());
@@ -1065,14 +1065,16 @@ impl DotDir {
         self.extension_errors.push(error);
     }
 
-    pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut App) {
+    pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut Context<Self>) {
         self.grammars = crate::textmate::Grammars::discover(directory, |error| {
             self.report_extension_error(error);
         });
         self.refresh_grammar_highlighters(cx);
         (self.vscode_extensions, self.config_catalog) =
             vscode::discover_with_catalog(directory, &self.settings.vscode);
-        self.reconcile_runtimes();
+        if !self.vscode_extensions.is_empty() || crate::node_runtime::has_downloads() {
+            self.scan_runtimes(cx);
+        }
         for extension in &self.vscode_extensions {
             self.extension_logs.register(&extension.id);
         }
@@ -6857,6 +6859,22 @@ impl DotDir {
                 input.update(cx, |input, cx| input.set_value("", window, cx));
             }
             Some(Modal::CreateArchive(dialog)) => dialog.clear_secrets(window, cx),
+            Some(Modal::NodeRuntime) => {
+                if let Some((market, query)) = self.node_ui.previous.take() {
+                    self.show_modal(
+                        if market {
+                            Modal::OpenVsx
+                        } else {
+                            Modal::Extensions
+                        },
+                        window,
+                        cx,
+                    );
+                    self.dialog_input
+                        .update(cx, |s, cx| s.set_value(query, window, cx));
+                    return;
+                }
+            }
             Some(Modal::OpenVsx) => self.close_market_media(cx),
             _ => {}
         }
@@ -7469,6 +7487,7 @@ Selected entries will be permanently removed from the archive."
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);
             }
+            "manage-node-runtimes" => self.manage_node(window, cx),
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
             "find-in-files" => {

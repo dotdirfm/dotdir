@@ -165,8 +165,11 @@ and UTF-16 ranges before applying it as one editor undo transaction. The host
 receives the updated document after each accepted edit. A stalled command
 times out and the next command starts a fresh process.
 
-Language extensions use the same Node runtime and API module loader in a
-workspace process. DotDir matches a local editor file against enabled
+Command extensions are grouped by compatible Node executable. Each process
+owns its message endpoints, configuration responses and save listeners.
+Language extensions select a compatible runtime for their workspace process
+and use the same API module loader. Declared executable dependencies are
+loaded alongside the provider when enabled and allowed by Workspace Trust. DotDir matches a local editor file against enabled
 extensions' contributed languages and activation events. The extension's
 JavaScript starts its own language server or implements providers directly.
 The host exposes workspace and document lifecycle events and forwards

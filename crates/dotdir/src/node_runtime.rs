@@ -24,6 +24,9 @@ pub fn config() -> PathBuf {
                 .join("dev.dotdir.native")
         })
 }
+pub fn has_downloads() -> bool {
+    root().is_dir()
+}
 fn root() -> PathBuf {
     config().join("runtimes/node")
 }
@@ -47,16 +50,42 @@ pub fn probe(path: &Path) -> Option<Version> {
     {
         return Some(v.clone());
     }
-    let out = crate::vscode::background_command(path)
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let mut child = crate::vscode::background_command(path)
         .env_remove("NODE_OPTIONS")
         .arg("--version")
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() {
-        return None;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if start.elapsed() < Duration::from_secs(4) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
+    let mut stdout = vec![];
+    child
+        .stdout
+        .take()?
+        .take(256)
+        .read_to_end(&mut stdout)
+        .ok()?;
     let v = Version::parse(
-        std::str::from_utf8(&out.stdout)
+        std::str::from_utf8(&stdout)
             .ok()?
             .trim()
             .trim_start_matches('v'),
@@ -154,11 +183,13 @@ pub fn choose<'a>(
     let mut common = Range::parse(">=22.15.0")?;
     for s in ranges {
         let range = Range::parse(s).with_context(|| format!("Invalid engines.node range {s}"))?;
-        common=common.intersect(&range).with_context(||format!("Conflicting Node.js requirements: DotDir needs >=22.15 and the extension group requires {ranges:?}"))?;
+        common=common.intersect(&range).with_context(|| {
+            format!("Conflicting Node.js requirements. DotDir needs >=22.15 and the extension group requires {ranges:?}")
+        })?;
     }
     Ok(all
         .iter()
-        .filter(|r| matches(&r.version, ranges).unwrap_or(false))
+        .filter(|r| supported(&r.version) && r.version.satisfies(&common))
         .max_by_key(|r| (Some(r.path.as_path()) == preferred, &r.version, !r.managed)))
 }
 
@@ -420,6 +451,23 @@ pub fn resolve(preferred: Option<&Path>, ranges: &[String]) -> Result<PathBuf> {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires the installed Go and Vira packages and compatible runtimes"]
+    fn installed_requirements() {
+        let settings = crate::vscode::Settings::default();
+        let packages = crate::vscode::discover(&config().join("extensions"), &settings);
+        let all = inventory(None);
+        for (id, expected) in [
+            ("golang.go", ">=22.22.0"),
+            ("vira.vsc-vira-theme", "24.18.x"),
+        ] {
+            let e = packages.iter().find(|e| e.id == id).expect(id);
+            assert_eq!(e.engine.as_deref(), Some(expected));
+            let runtime = choose(&all, None, &e.ranges).unwrap().unwrap();
+            assert!(runtime.version.satisfies(&Range::parse(expected).unwrap()));
+            println!("{id} -> {}", runtime.version);
+        }
+    }
+    #[test]
     fn npm_ranges_and_preference() {
         let all = ["20.6.0", "24.13.1", "24.18.0", "26.0.0"].map(|s| Runtime {
             version: Version::parse(s).unwrap(),
@@ -452,9 +500,10 @@ mod tests {
     #[ignore = "downloads an official release into an isolated profile"]
     fn official_install() {
         assert!(env::var_os("DOTDIR_CONFIG_DIR").is_some());
-        let list = releases(OFFICIAL, &["24.18.x".into()]).unwrap();
+        let base = env::var("DOTDIR_TEST_NODE_MIRROR").unwrap_or_else(|_| OFFICIAL.into());
+        let list = releases(&base, &["24.18.x".into()]).unwrap();
         assert!(list[0].1);
-        let path = download(OFFICIAL, &list[0].0).unwrap();
+        let path = download(&base, &list[0].0).unwrap();
         assert_eq!(probe(&path).as_ref(), Some(&list[0].0));
     }
     #[test]
