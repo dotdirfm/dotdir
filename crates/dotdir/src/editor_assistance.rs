@@ -81,7 +81,7 @@ impl DotDir {
             .active_document()
             .and_then(|id| self.documents.get(&id));
         let Some((doc, buffer)) = active
-            .and_then(|doc| Some((doc, doc.lsp.as_ref()?)))
+            .and_then(|doc| Some((doc, doc.services.primary()?)))
             .filter(|(doc, b)| {
                 !self.has_dialog()
                     && !doc.readonly
@@ -207,7 +207,7 @@ impl DotDir {
             return;
         };
         let doc = &self.documents[&document];
-        let Some(buffer) = doc.lsp.clone() else {
+        let Some(buffer) = doc.services.primary().cloned() else {
             return;
         };
         buffer.change(doc.input.read(cx).text().clone());

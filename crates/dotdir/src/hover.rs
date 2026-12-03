@@ -100,7 +100,7 @@ impl DotDir {
             return None;
         };
         let document = self.documents.get(&id)?;
-        let buffer = document.lsp.as_ref()?;
+        let buffer = document.services.primary()?;
         let editor = if pane != self.active {
             document.inactive_editor().unwrap_or(&document.input)
         } else {
@@ -122,7 +122,7 @@ impl DotDir {
         let Some(buffer) = self
             .documents
             .get(&target.document)
-            .and_then(|doc| doc.lsp.as_ref())
+            .and_then(|doc| doc.services.primary())
             .filter(|buffer| {
                 buffer.session() == target.session && buffer.revision() == target.revision
             })
@@ -200,7 +200,7 @@ impl DotDir {
             if !editor.read(cx).input_bounds().contains(&position) {
                 return None;
             }
-            let buffer = self.documents.get(&document)?.lsp.as_ref()?;
+            let buffer = self.documents.get(&document)?.services.primary()?;
             let (symbol, offset) = editor.update(cx, |editor, cx| {
                 let index = editor.character_index_for_point(position, window, cx)?;
                 let text = editor.text();
@@ -260,7 +260,7 @@ impl DotDir {
                         return None;
                     }
                     let text = this.hover_editor_for_target(&target)?.read(cx).text();
-                    let buffer = this.documents.get(&target.document)?.lsp.as_ref()?;
+                    let buffer = this.documents.get(&target.document)?.services.primary()?;
                     let request = offset.map(|offset| buffer.hover(text, offset, cx));
                     this.hover.hint = Some(Hint {
                         diagnostics: this.diagnostics_for_hover(&target),

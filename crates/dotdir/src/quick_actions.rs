@@ -59,7 +59,7 @@ impl DotDir {
             .filter(|doc| self.panels_visible && !self.has_dialog() && !doc.readonly)
             .and_then(|doc| {
                 let editor = doc.input.read(cx);
-                let buffer = doc.lsp.as_ref()?;
+                let buffer = doc.services.primary()?;
                 if editor.lsp().code_action_providers.is_empty()
                     || !editor.focus_handle(cx).is_focused(window)
                     || doc

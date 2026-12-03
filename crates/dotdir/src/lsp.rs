@@ -528,6 +528,38 @@ impl LanguageServers {
         Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
     }
 
+    pub(crate) fn attach_companions(
+        &mut self,
+        services: &mut Services,
+        id: u64,
+        path: &Path,
+        text: &Rope,
+        extensions: &[vscode::Extension],
+        settings: &vscode::Settings,
+        trusted: impl Fn(&Path) -> bool,
+    ) {
+        for ext in extensions {
+            if !settings.enabled(&ext.id) || services.extension(&ext.id).is_some() {
+                continue;
+            }
+            let Some(language) = ext.companion_language(path) else {
+                continue;
+            };
+            let Some(mut project) = self.project_for(path, ext, language) else {
+                continue;
+            };
+            project.trusted = trusted(&project.root);
+            if !ext.available(project.trusted) {
+                continue;
+            }
+            if let Some(buffer) =
+                self.attach_project(project, id, path, text.clone(), language, ext, settings)
+            {
+                services.buffers.push(buffer);
+            }
+        }
+    }
+
     pub(crate) fn typescript_project(&self, path: &Path, language: &str) -> Option<Project> {
         Project::discover(path, None, self.workspace_markers.files(language))
     }
@@ -797,7 +829,84 @@ pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
     Url::parse(uri.as_str()).ok()?.to_file_path().ok()
 }
 
+/// Ordered by preference. Session IDs identify owners independently of order.
+#[derive(Default)]
+pub struct Services {
+    pub buffers: Vec<Rc<Buffer>>,
+    pub failures: Vec<String>,
+}
+impl Services {
+    pub fn primary(&self) -> Option<&Rc<Buffer>> {
+        self.buffers.first()
+    }
+    pub fn session(&self, id: u64) -> Option<&Rc<Buffer>> {
+        self.buffers.iter().find(|b| b.session() == id)
+    }
+    pub fn extension(&self, id: &str) -> Option<&Rc<Buffer>> {
+        self.buffers.iter().find(|b| b.extension_id() == id)
+    }
+    pub fn clear(&mut self) {
+        for b in self.buffers.drain(..) {
+            b.close();
+        }
+        self.failures.clear();
+    }
+    pub fn remove(&mut self, id: u64, error: &str) {
+        if let Some(i) = self.buffers.iter().position(|b| b.session() == id) {
+            let b = self.buffers.remove(i);
+            b.close();
+            self.failures.push(format!("{} · {error}", b.server_name()));
+        }
+    }
+    pub fn status(&self) -> String {
+        self.buffers
+            .iter()
+            .map(|b| {
+                let name = b.server_name();
+                let count = b.report.borrow().len();
+                if !b.ready.get() {
+                    format!("Starting {name}…")
+                } else {
+                    match count {
+                        0 => name.into(),
+                        1 => format!("{name} · 1 diagnostic"),
+                        _ => format!("{name} · {count} diagnostics"),
+                    }
+                }
+            })
+            .chain(self.failures.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("  |  ")
+    }
+    pub fn merge_diagnostics(&self) {
+        let Some(first) = self.primary() else { return };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut items = vec![];
+        for b in &self.buffers {
+            for item in b.report.borrow().iter() {
+                if seen.insert((
+                    item.range.start,
+                    item.range.end,
+                    item.severity,
+                    item.source.clone(),
+                    item.message.clone(),
+                )) {
+                    items.push(item.clone());
+                }
+            }
+        }
+        first.set_diagnostics(items);
+    }
+}
+impl Drop for Services {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 pub struct Buffer {
+    pub ready: Cell<bool>,
+    pub report: RefCell<Vec<Diagnostic>>,
     pub language: String,
     id: u64,
     uri: String,
@@ -841,6 +950,8 @@ impl Buffer {
             id,
             uri,
             connection,
+            ready: Cell::new(false),
+            report: RefCell::default(),
             closed: Cell::new(false),
             providers: RefCell::default(),
             text: RefCell::new(text),
@@ -937,6 +1048,7 @@ impl Buffer {
         if !same_snapshot {
             let revision = self.revision.get() + 1;
             self.revision.set(revision);
+            self.report.borrow_mut().clear();
             self.diagnostics.borrow_mut().take();
             self.invalidate_code_actions();
             *previous = text.clone();
@@ -1050,7 +1162,9 @@ impl Buffer {
                 .await
                 .context("Language server disconnected")??;
             ensure!(
-                buffer.upgrade().is_some_and(|b| b.revision() == revision),
+                buffer
+                    .upgrade()
+                    .is_some_and(|b| !b.closed.get() && b.revision() == revision),
                 "Language server result is for a previous revision"
             );
             Ok(value)
@@ -3621,6 +3735,89 @@ mod tests {
             }
         }
         assert_eq!(fs::read_to_string(path).unwrap(), "// on disk\n");
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY and installed Svelte"]
+    fn bundled_typescript_with_svelte_companion() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = std::env::var_os("DOTDIR_TEST_TS_IMPORTER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                fs::write(root.join("tsconfig.json"), "{}").unwrap();
+                fs::write(root.join("api.ts"), "export interface Api {}").unwrap();
+                let path = root.join("host.ts");
+                fs::write(&path, "import type { Api } from './api';").unwrap();
+                path
+            });
+        let text = Rope::from(fs::read_to_string(&path).unwrap().as_str());
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        assert!(vscode::language_extension(&extensions, &settings, &path).is_none());
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(root, ExtensionLogs::default(), move |n| {
+            let _ = tx.send(n);
+        });
+        let mut project = servers.typescript_project(&path, "typescript").unwrap();
+        project.trusted = true;
+        let primary = servers
+            .attach_typescript(
+                project,
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                std::env::var_os("DOTDIR_TEST_BINARY").unwrap().into(),
+            )
+            .unwrap();
+        let mut services = Services::default();
+        services.buffers.push(primary.clone());
+        servers.attach_companions(
+            &mut services,
+            1,
+            &path,
+            &text,
+            &extensions,
+            &settings,
+            |_| true,
+        );
+        assert_eq!(services.buffers.len(), 2);
+        let companion = services.extension("svelte.svelte-vscode").unwrap().clone();
+        let mut ready = HashSet::new();
+        while ready.len() < 2 {
+            match rx.recv_timeout(Duration::from_secs(25)).unwrap() {
+                Notice::Ready { session, .. } => {
+                    ready.insert(session);
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => (),
+            }
+        }
+        let definition = query(&primary, "textDocument/definition", 0, 15);
+        eprintln!("Definition {definition}");
+        assert!(definition.to_string().contains("file:"));
+        for (i, b) in services.buffers.iter().enumerate() {
+            b.report.replace(vec![Diagnostic {
+                source: Some(b.server_name().into()),
+                message: format!("issue {i}"),
+                ..Default::default()
+            }]);
+        }
+        services.merge_diagnostics();
+        assert_eq!(primary.diagnostics().as_ref().unwrap().iter().count(), 2);
+        services.remove(companion.session(), "disconnected");
+        services.merge_diagnostics();
+        assert_eq!(primary.diagnostics().as_ref().unwrap().iter().count(), 1);
+        assert_eq!(
+            query(&primary, "textDocument/definition", 0, 15),
+            definition
+        );
+        services.clear();
+        assert!(primary.closed.get() && companion.closed.get());
     }
 
     #[test]

@@ -210,7 +210,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let doc = &self.documents[&id];
-        let Some(buffer) = doc.lsp.clone() else {
+        let Some(buffer) = doc.services.primary().cloned() else {
             return;
         };
         let text = doc.input.read(cx).text();
@@ -230,7 +230,10 @@ impl DotDir {
                 };
                 if this.active_document() != Some(id)
                     || this.has_dialog()
-                    || !doc.lsp.as_ref().is_some_and(|b| Rc::ptr_eq(b, &buffer))
+                    || !doc
+                        .services
+                        .primary()
+                        .is_some_and(|b| Rc::ptr_eq(b, &buffer))
                 {
                     return;
                 }
@@ -470,7 +473,7 @@ impl DotDir {
             view.language_servers
                 .collect_rename_listeners(source, destination, &mut listeners);
             for doc in view.documents.values() {
-                if let Some(buffer) = &doc.lsp {
+                for buffer in &doc.services.buffers {
                     buffer.change(doc.input.read(cx).text().clone());
                 }
             }

@@ -153,7 +153,11 @@ impl DotDir {
                 doc.typescript
                     .as_ref()
                     .map(|selection| selection.root.clone())
-                    .or_else(|| doc.lsp.as_ref().map(|b| b.workspace_root().to_owned()))
+                    .or_else(|| {
+                        doc.services
+                            .primary()
+                            .map(|b| b.workspace_root().to_owned())
+                    })
             })
             .or_else(|| {
                 let dir = self

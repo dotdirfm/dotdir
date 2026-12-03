@@ -134,7 +134,7 @@ impl DotDir {
             let TabContent::Document(id) = panel.tabs[panel.active].content else {
                 continue;
             };
-            let Some(buffer) = self.documents[&id].lsp.clone() else {
+            let Some(buffer) = self.documents[&id].services.primary().cloned() else {
                 continue;
             };
             let root = Some(buffer.workspace_root());

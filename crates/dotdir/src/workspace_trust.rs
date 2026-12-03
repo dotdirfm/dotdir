@@ -30,7 +30,7 @@ impl DotDir {
                 let local = doc.path.local()?;
                 doc.restricted_folder
                     .as_deref()
-                    .or_else(|| doc.lsp.as_ref().map(|b| b.workspace_root()))
+                    .or_else(|| doc.services.primary().map(|b| b.workspace_root()))
                     .or_else(|| local.parent())?
             }
             TabContent::Settings(page) => page.root.as_deref()?,
