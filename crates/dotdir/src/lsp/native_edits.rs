@@ -5,6 +5,7 @@ use std::time::SystemTime;
 pub(super) enum Response {
     Prepare(Rope),
     Rename(Baseline),
+    Actions(Baseline),
 }
 
 pub(super) struct Baseline {
@@ -33,13 +34,13 @@ impl Baseline {
     // again against every editor and disk target before committing any writes.
     fn digest(&self, uri: &lsp_types::Uri, version: Option<i32>) -> Result<[u8; 32]> {
         let path = uri_to_path(uri)
-            .context("Rename requires local files")?
+            .context("Workspace edit requires local files")?
             .canonicalize()?;
         let mut hash = Sha256::new();
         if let Some((revision, text)) = self.open.get(&path) {
             ensure!(
                 version.is_none_or(|v| v == *revision),
-                "Rename refers to an outdated document"
+                "Workspace edit refers to an outdated document"
             );
             for chunk in text.chunks() {
                 hash.update(chunk.as_bytes());
@@ -47,12 +48,12 @@ impl Baseline {
         } else {
             ensure!(
                 version.is_none(),
-                "Rename refers to an unknown document version"
+                "Workspace edit refers to an unknown document version"
             );
             let bytes = std::fs::read(&path)?;
             ensure!(
                 std::fs::metadata(&path)?.modified()? <= self.started,
-                "{} changed during rename",
+                "{} changed during workspace edit",
                 path.display()
             );
             hash.update(bytes);
@@ -85,7 +86,7 @@ impl Baseline {
                         .into_iter()
                         .map(|edit| match edit {
                             OneOf::Left(text) => Ok(text),
-                            OneOf::Right(_) => bail!("Annotated rename edits require review"),
+                            OneOf::Right(_) => bail!("Annotated edits require review"),
                         })
                         .collect::<Result<Vec<_>>>()?;
                     add(
@@ -95,9 +96,9 @@ impl Baseline {
                     )?;
                 }
             }
-            _ => bail!("Expected a text-only rename edit"),
+            _ => bail!("Expected a text-only workspace edit"),
         }
-        ensure!(!files.is_empty(), "No rename edits returned");
+
         Ok(Value::Array(files))
     }
 }
@@ -105,9 +106,44 @@ impl Baseline {
 impl Response {
     pub(super) fn convert(self, value: Value) -> Result<Value> {
         use lsp_types::PrepareRenameResponse as Prepare;
-        ensure!(!value.is_null(), "This symbol cannot be renamed");
+        if !matches!(self, Self::Actions(_)) {
+            ensure!(!value.is_null(), "This symbol cannot be renamed");
+        }
         match self {
-            Self::Rename(base) => base.edits(value),
+            Self::Actions(base) => {
+                let mut actions = Vec::new();
+                for mut action in
+                    serde_json::from_value::<Option<Vec<Value>>>(value)?.unwrap_or_default()
+                {
+                    // The editor must apply the checked edits once, through the owning session.
+                    // Skip disabled actions and actions requiring additional commands.
+                    if !action["disabled"].is_null() || !action["command"].is_null() {
+                        continue;
+                    }
+                    let Some(edit) = action
+                        .as_object_mut()
+                        .and_then(|a| a.remove("edit"))
+                        .filter(|e| !e.is_null())
+                    else {
+                        continue;
+                    };
+                    let files = base.edits(edit)?;
+                    if files.as_array().is_some_and(Vec::is_empty) {
+                        continue;
+                    }
+                    action["data"] = files;
+                    actions.push(action);
+                }
+                Ok(Value::Array(actions))
+            }
+            Self::Rename(base) => {
+                let files = base.edits(value)?;
+                ensure!(
+                    !files.as_array().is_some_and(Vec::is_empty),
+                    "No rename edits returned"
+                );
+                Ok(files)
+            }
             Self::Prepare(text) => match serde_json::from_value(value)? {
                 Prepare::RangeWithPlaceholder { placeholder, .. } => Ok(json!(placeholder)),
                 Prepare::DefaultBehavior {
@@ -129,6 +165,26 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_actions_hide_disabled_empty_and_command_dependent_edits() {
+        let base = Baseline::capture(&HashMap::new());
+        let actions = Response::Actions(base)
+            .convert(json!([
+                {"title":"disabled","disabled":{"reason":"unavailable"},"edit":{}},
+                {"title":"command","command":"run"},
+                {"title":"partial","command":{"title":"follow up","command":"run"},"edit":{}},
+                {"title":"empty","edit":{"changes":{}}},
+                {"title":"unresolved","data":42}
+            ]))
+            .unwrap();
+        assert_eq!(actions, json!([]));
+        assert!(kind_matches("source.sortImports.ts", "source.sortImports"));
+        assert!(!kind_matches(
+            "source.sortImportsExtra",
+            "source.sortImports"
+        ));
+    }
+
     #[test]
     fn prepare_handles_utf16_and_refusal() {
         let prepare = || Response::Prepare(Rope::from("😀 name"));
@@ -152,7 +208,7 @@ mod tests {
             base.digest(&uri, None)
                 .unwrap_err()
                 .to_string()
-                .contains("changed during rename")
+                .contains("changed during workspace edit")
         );
         assert!(
             base.digest(&"bundled:///libs/lib.es5.d.ts".parse().unwrap(), None)

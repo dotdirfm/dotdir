@@ -45,6 +45,9 @@ pub struct CommandState {
     pub implementation: bool,
     pub type_definition: bool,
     pub rename_symbol: bool,
+    pub organize_imports: bool,
+    pub sort_imports: bool,
+    pub remove_unused_imports: bool,
     pub format_document: bool,
     pub format_selection: bool,
     pub has_tab: bool,
@@ -101,6 +104,9 @@ pub enum Availability {
     Implementation,
     TypeDefinition,
     RenameSymbol,
+    OrganizeImports,
+    SortImports,
+    RemoveUnusedImports,
     FormatDocument,
     FormatSelection,
     Tab,
@@ -190,6 +196,9 @@ impl Availability {
             Self::DocumentSymbols => state.panels_visible && state.document_symbols,
             Self::WorkspaceSymbols => state.panels_visible && state.workspace_symbols,
             Self::References => state.panels_visible && state.references,
+            Self::OrganizeImports => state.panels_visible && state.organize_imports,
+            Self::SortImports => state.panels_visible && state.sort_imports,
+            Self::RemoveUnusedImports => state.panels_visible && state.remove_unused_imports,
             Self::FormatDocument => state.panels_visible && state.format_document,
             Self::FormatSelection => state.panels_visible && state.format_selection,
             Self::RenameSymbol => state.panels_visible && state.rename_symbol,
@@ -855,6 +864,27 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::TextDocument,
     },
     Command {
+        id: "source.organizeImports",
+        title: "TypeScript: Organize Imports",
+        key: "",
+        context: "TextEditor",
+        availability: Availability::OrganizeImports,
+    },
+    Command {
+        id: "source.sortImports",
+        title: "TypeScript: Sort Imports",
+        key: "",
+        context: "TextEditor",
+        availability: Availability::SortImports,
+    },
+    Command {
+        id: "source.removeUnusedImports",
+        title: "TypeScript: Remove Unused Imports",
+        key: "",
+        context: "TextEditor",
+        availability: Availability::RemoveUnusedImports,
+    },
+    Command {
         id: "format-document",
         title: "Language: Format Document",
         key: "alt-shift-f",
@@ -1223,6 +1253,20 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
             .available(state)
+    }
+
+    #[test]
+    fn import_commands_follow_individual_provider_capabilities() {
+        let mut state = CommandState {
+            panels_visible: true,
+            sort_imports: true,
+            ..Default::default()
+        };
+        assert!(available("source.sortImports", &state));
+        assert!(!available("source.organizeImports", &state));
+        assert!(!available("source.removeUnusedImports", &state));
+        state.panels_visible = false;
+        assert!(!available("source.sortImports", &state));
     }
 
     #[test]

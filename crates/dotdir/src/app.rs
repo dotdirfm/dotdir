@@ -826,6 +826,24 @@ impl DotDir {
             implementation: supports(|p| p.implementation),
             type_definition: supports(|p| p.type_definition),
             rename_symbol: supports(|p| p.rename) && document.is_some_and(|d| !d.readonly),
+            organize_imports: editable.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.supports_source("source.organizeImports"))
+            }),
+            sort_imports: editable.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.supports_source("source.sortImports"))
+            }),
+            remove_unused_imports: editable.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.supports_source("source.removeUnusedImports"))
+            }),
             format_document: editable.is_some_and(|d| self.formatter(d, false).is_some()),
             format_selection: editable.is_some_and(|d| {
                 !d.input.read(cx).selected_range().is_empty() && self.formatter(d, true).is_some()
@@ -1988,6 +2006,84 @@ impl DotDir {
             .cloned()
     }
 
+    fn run_native_source_action(
+        &mut self,
+        kind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id))
+            .filter(|doc| !doc.readonly)
+        else {
+            return;
+        };
+        let Some(buffer) = doc
+            .services
+            .buffers
+            .iter()
+            .find(|b| b.supports_source(kind))
+            .cloned()
+        else {
+            return;
+        };
+        let document = doc.id;
+        let text = doc.input.read(cx).text();
+        let range = lsp_types::Range::new(
+            lsp_types::Position::new(0, 0),
+            lsp::wire_position(text, text.len()),
+        );
+        let Some(params) = buffer.native_action_params(range, kind) else {
+            return;
+        };
+        let request = buffer.query(text, "textDocument/codeAction", params, cx);
+        let revision = buffer.revision();
+        let kind = kind.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = request.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.active_document() != Some(document) {
+                    return;
+                }
+                let result = (|| -> anyhow::Result<String> {
+                    let doc = &this.documents[&document];
+                    anyhow::ensure!(
+                        !doc.readonly
+                            && doc
+                                .services
+                                .session(buffer.session())
+                                .is_some_and(|b| Rc::ptr_eq(b, &buffer)),
+                        "Language provider changed"
+                    );
+                    buffer.change(doc.input.read(cx).text().clone());
+                    anyhow::ensure!(
+                        buffer.revision() == revision,
+                        "Document changed. Run the command again."
+                    );
+                    let actions: Vec<lsp_types::CodeAction> = serde_json::from_value(result?)?;
+                    let Some(action) = actions.into_iter().find(|a| {
+                        a.kind
+                            .as_ref()
+                            .is_some_and(|k| lsp::kind_matches(k.as_str(), &kind))
+                    }) else {
+                        return Ok("No import changes".into());
+                    };
+                    let files =
+                        serde_json::from_value(action.data.context("Missing workspace edits")?)?;
+                    this.apply_workspace_edits(files, window, cx)?;
+                    Ok(action.title)
+                })();
+                match result {
+                    Ok(status) => this.status = status,
+                    Err(error) => this.report_error("Source Action", &error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn format_active_document(
         &mut self,
         selection_only: bool,
@@ -2694,6 +2790,16 @@ impl DotDir {
                         let data = action.data.unwrap_or_default();
                         if data["revision"].as_i64() != Some(i64::from(buffer.revision())) {
                             self.error("The document changed. Open Code Actions again.", cx);
+                            continue;
+                        }
+                        if buffer.extension_id() == crate::typescript::ID {
+                            let result = serde_json::from_value(data["wire"].clone())
+                                .map_err(anyhow::Error::from)
+                                .and_then(|files| self.apply_workspace_edits(files, window, cx));
+                            match result {
+                                Ok(_) => self.status = action.title,
+                                Err(error) => self.report_error("Code Action", &error, cx),
+                            }
                             continue;
                         }
                         let range = editor.selected_range();
@@ -6754,6 +6860,9 @@ impl DotDir {
             }
             "document-symbols" | "workspace-symbols" => {
                 self.open_symbols(id == "workspace-symbols", window, cx)
+            }
+            "source.organizeImports" | "source.sortImports" | "source.removeUnusedImports" => {
+                self.run_native_source_action(id, window, cx)
             }
             "format-document" | "format-selection" => {
                 self.format_active_document(id == "format-selection", window, cx)

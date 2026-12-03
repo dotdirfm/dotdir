@@ -1290,16 +1290,36 @@ impl Buffer {
         json!({"textDocument": {"uri": self.uri}, "position": wire_position(text, offset)})
     }
 
+    pub(crate) fn supports_source(&self, kind: &str) -> bool {
+        self.extension_id() == crate::typescript::ID
+            && self
+                .providers
+                .borrow()
+                .supported_code_action
+                .split_whitespace()
+                .any(|k| kind_matches(k, kind))
+    }
+
+    pub(crate) fn native_action_params(&self, range: Range, kind: &str) -> Option<Value> {
+        let report = self.report.borrow();
+        let diagnostics: Vec<_> = report
+            .iter()
+            .filter(|d| d.range.start <= range.end && range.start <= d.range.end)
+            .collect();
+        if kind == "quickfix" && diagnostics.is_empty() {
+            return None;
+        }
+        Some(
+            json!({"textDocument":{"uri":self.uri},"range":range,"context":{"only":[kind],"diagnostics":diagnostics}}),
+        )
+    }
+
     pub(crate) fn list_code_actions(
         self: &Rc<Self>,
         text: &Rope,
         range: std::ops::Range<usize>,
         cx: &App,
     ) -> Task<Result<Vec<CodeAction>>> {
-        // Applying actions currently requires the VS Code host's action handles.
-        if self.extension_id() == crate::typescript::ID {
-            return Task::ready(Ok(Vec::new()));
-        }
         self.change(text.clone());
         if let Some(list) = self
             .code_actions
@@ -1313,16 +1333,19 @@ impl Buffer {
         let generation = self.action_generation();
         let request_id = self.next_action_request.get() + 1;
         self.next_action_request.set(request_id);
-        let request = self.query(
-            text,
-            "textDocument/codeAction",
-            json!({
-                "textDocument": {"uri": self.uri},
-                "version": revision,
-                "range": Range::new(wire_position(text, range.start), wire_position(text, range.end)),
-            }),
-            cx,
+        let wire_range = Range::new(
+            wire_position(text, range.start),
+            wire_position(text, range.end),
         );
+        let params = if self.extension_id() == crate::typescript::ID {
+            let Some(params) = self.native_action_params(wire_range, "quickfix") else {
+                return Task::ready(Ok(Vec::new()));
+            };
+            params
+        } else {
+            json!({"textDocument":{"uri":self.uri},"version":revision,"range":wire_range})
+        };
+        let request = self.query(text, "textDocument/codeAction", params, cx);
         let buffer = Rc::downgrade(self);
         cx.spawn(async move |_| {
             let mut actions: Vec<CodeAction> =
@@ -1354,6 +1377,13 @@ impl Drop for Buffer {
 }
 
 pub struct EditorProvider(pub Rc<Buffer>, pub Vec<Rc<Buffer>>);
+
+pub(crate) fn kind_matches(actual: &str, requested: &str) -> bool {
+    actual == requested
+        || actual
+            .strip_prefix(requested)
+            .is_some_and(|suffix| suffix.starts_with('.'))
+}
 
 fn location_links(response: Option<GotoDefinitionResponse>) -> Vec<LocationLink> {
     let convert = |location: lsp_types::Location| LocationLink {
@@ -2189,6 +2219,7 @@ impl Server {
                     "workspace": {"configuration": true, "workspaceFolders": true,
                         "diagnostics": {"refreshSupport": true}},
                     "textDocument": {
+                        "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
                         "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
                         "completion": {"contextSupport": true},
@@ -2227,6 +2258,14 @@ impl Server {
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
                         self.standard_providers = Some(EditorProviders {
+                            supported_code_action:
+                                capabilities["codeActionProvider"]["codeActionKinds"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(" "),
                             rename: supports("renameProvider"),
                             signature_help: signatures.is_object(),
                             signature_triggers: serde_json::from_value(
@@ -2430,6 +2469,12 @@ impl Server {
                                 )),
                             )
                         }
+                        (true, "textDocument/codeAction") => (
+                            method,
+                            Some(native_edits::Response::Actions(
+                                native_edits::Baseline::capture(&self.documents),
+                            )),
+                        ),
                         (true, "dotdir/renameSymbol") => (
                             "textDocument/rename",
                             Some(native_edits::Response::Rename(
@@ -4849,6 +4894,107 @@ mod tests {
         assert!(edited.contains("2 + 1"), "{edited}");
     }
 
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_import_actions_and_quick_fixes() {
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"types":[],"noUnusedLocals":true}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("lib.ts"),
+            "export const zebra=0, apple=1, missing=2, unused=3;",
+        )
+        .unwrap();
+        let path = root.join("main.ts");
+        fs::write(&path, "// disk").unwrap();
+        let source =
+            "import { zebra, unused, apple } from './lib';\nconsole.log(apple, zebra, missing);\n";
+        let text = Rope::from(source);
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |notice| {
+                let _ = tx.send(notice);
+            },
+        );
+        let mut project = servers.typescript_project(&path, "typescript").unwrap();
+        project.trusted = true;
+        let b = servers
+            .attach_typescript(project, 1, &path, text.clone(), "typescript", exe)
+            .unwrap();
+        let diagnostic = loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Notice::EditorProviders { providers, .. } => {
+                    b.providers.replace(providers);
+                }
+                Notice::Diagnostics { items, .. } => {
+                    let range = items
+                        .iter()
+                        .find(|d| d.message.contains("Cannot find name 'missing'"))
+                        .map(|d| d.range);
+                    b.report.replace(items);
+                    if let Some(range) = range {
+                        break range;
+                    }
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        };
+        let full = Range::new(Position::new(0, 0), wire_position(&text, text.len()));
+        for (kind, expected) in [
+            ("source.organizeImports", "apple, zebra"),
+            ("source.sortImports", "apple, unused, zebra"),
+            ("source.removeUnusedImports", "zebra, apple"),
+            ("quickfix", "missing"),
+        ] {
+            let range = if kind == "quickfix" {
+                diagnostic
+            } else {
+                assert!(b.supports_source(kind));
+                full
+            };
+            let params = b.native_action_params(range, kind).unwrap();
+            let result = b
+                .request("textDocument/codeAction", params)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap();
+            let actions: Vec<CodeAction> = serde_json::from_value(result).unwrap();
+            let action = actions
+                .into_iter()
+                .find(|a| {
+                    a.kind
+                        .as_ref()
+                        .is_some_and(|k| kind_matches(k.as_str(), kind))
+                })
+                .unwrap_or_else(|| panic!("missing {kind}"));
+            assert!(action.edit.is_none());
+            let mut changes: Vec<vscode::WorkspaceChange> =
+                serde_json::from_value(action.data.unwrap()).unwrap();
+            assert_eq!(changes.len(), 1);
+            let vscode::WorkspaceChange::Text(file) = changes.pop().unwrap() else {
+                panic!()
+            };
+            assert_eq!(file.uri.as_str(), b.uri());
+            assert!(file.prepare(&Rope::from("changed")).is_err());
+            let batch = file.prepare(&text).unwrap();
+            let mut edited = source.to_string();
+            edited.replace_range(batch.range, &batch.text);
+            assert!(
+                edited.lines().next().unwrap().contains(expected),
+                "{kind}: {edited}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), "// disk");
+        }
+    }
     fn exercise_code_action(
         buffer: &Buffer,
         notices: &mpsc::Receiver<Notice>,
@@ -4884,12 +5030,46 @@ mod tests {
             if let Ok(result) = request.try_recv() {
                 panic!("Action finished without an edit: {result:?}");
             }
+            let notice = notices.recv_timeout(Duration::from_millis(100));
+            // rust-analyzer can open and show the live editor before applying an assist.
+            if let Ok(Notice::Window(
+                peer,
+                crate::extension_window::Event::Document {
+                    id,
+                    request: operation,
+                },
+            )) = notice
+            {
+                use crate::app::extension_documents::Request;
+                let revision = || format!("{}:{}", buffer.id, buffer.revision());
+                let uri = match operation {
+                    Request::Open { uri, .. } | Request::Show { uri, .. } => uri,
+                    _ => panic!("unexpected document request"),
+                };
+                assert_eq!(uri, buffer.uri());
+                let path = uri_to_path(&uri.parse().unwrap()).unwrap();
+                let mut value = json!(vscode::Snapshot::new(
+                    &path,
+                    buffer.revision() as u64,
+                    &buffer.text.borrow(),
+                    0..0,
+                    false
+                ));
+                value["uri"] = json!(uri);
+                value["revision"] = json!(revision());
+                value["isDirty"] = json!(true);
+                value["column"] = json!(1);
+                (peer.upgrade().unwrap().0)(
+                    json!({"kind":"documentResponse","id":id,"value":value}),
+                );
+                continue;
+            }
             if let Ok(Notice::WorkspaceEdit {
                 session,
                 origin: WorkspaceEditOrigin::Command { document, revision },
                 mut files,
                 respond,
-            }) = notices.recv_timeout(Duration::from_millis(100))
+            }) = notice
             {
                 assert_eq!(
                     (session, document, revision),
