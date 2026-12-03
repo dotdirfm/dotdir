@@ -68,7 +68,7 @@ function publishCommandCatalog() {
   commandCatalogQueued = true;
   queueMicrotask(() => {
     commandCatalogQueued = false;
-    windowEvent({kind:'catalog', catalog:{
+    windowEvent({kind:'catalog', catalog:{extensions:[...extensions.keys()],
       commands:[...new Set([...registered.keys(), ...(languageSession ? Object.keys(providerCommands) : contributed.keys())])],
       documents:languageSession ? [...languageSession.documents.keys()] : [],
       root:languageSession ? languageSession.folders[0]?.uri.fsPath : workspaceDirectory,

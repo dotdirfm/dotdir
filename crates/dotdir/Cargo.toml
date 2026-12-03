@@ -99,7 +99,14 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["compre
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 libloading = "0.8"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
 objc2 = "=0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSString", "NSURL", "NSError"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "dispatch2", "AVAsset", "AVAssetResourceLoader", "AVPlayerItem"] }

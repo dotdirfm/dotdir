@@ -2116,6 +2116,7 @@ dependencies = [
  "image",
  "irosashi",
  "jsonc-parser",
+ "keyring",
  "libloading",
  "lsp-types",
  "markdown",

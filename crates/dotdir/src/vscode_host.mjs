@@ -382,6 +382,7 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
+      authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
         createOutputChannel: scoped(createOutputChannel),
@@ -1007,6 +1008,7 @@ async function loadExtension(record) {
   try {
     exports = await extension.activate?.({
       ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
+      secrets:secretStorage(request.extension),
       environmentVariableCollection:terminalEnvironment(request.extension),
       extension: metadata,
       subscriptions,
@@ -1051,6 +1053,7 @@ if (languageSession) {
   languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
+    publishCommandCatalog();
     for (const dep of request.dependencies ?? []) {
       extensions.get(dep.extension).context=languageSession.context({...request,...dep});
     }
