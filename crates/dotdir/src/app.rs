@@ -73,6 +73,8 @@ mod inlay_hints;
 mod language_interactions;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "node_ui.rs"]
+pub(crate) mod node_ui;
 #[path = "path_completion.rs"]
 mod path_completion;
 #[path = "prompt_ui.rs"]
@@ -263,6 +265,10 @@ impl DotDir {
         let value = self.dialog_input.read(cx).value().to_string();
         if matches!(self.modal, Some(Modal::CreateArchive(_))) {
             self.accept_create_archive(&value, window, cx);
+            return;
+        }
+        if matches!(self.modal, Some(Modal::NodeRuntime)) {
+            self.download_node(cx);
             return;
         }
         if matches!(self.modal, Some(Modal::OpenVsx)) {
@@ -1066,6 +1072,7 @@ impl DotDir {
         self.refresh_grammar_highlighters(cx);
         (self.vscode_extensions, self.config_catalog) =
             vscode::discover_with_catalog(directory, &self.settings.vscode);
+        self.reconcile_runtimes();
         for extension in &self.vscode_extensions {
             self.extension_logs.register(&extension.id);
         }
@@ -1324,6 +1331,9 @@ impl DotDir {
         );
         if let Err(error) = result {
             self.report_error("Could Not Update Extension Settings", &error, cx);
+        }
+        if self.settings.vscode.enabled(id) {
+            self.node_ui.pending = Some(id.to_owned());
         }
         cx.notify();
     }
@@ -3789,6 +3799,7 @@ impl DotDir {
             self.quit_pending = false;
             self.focus_pane(self.active, window, cx);
         }
+        self.check_node_prompt(window, cx);
         if let Some(pending) = self.vscode_host.expire() {
             self.report_vscode_error(
                 &pending.extension,
@@ -4414,6 +4425,7 @@ pub(crate) enum PromptKind {
     },
 }
 pub(crate) enum Modal {
+    NodeRuntime,
     WorkspaceTrust {
         folder: Option<PathBuf>,
         trust_parent: bool,
@@ -4669,6 +4681,7 @@ pub(crate) struct DotDir {
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
     pub config_catalog: Arc<crate::configuration::Catalog>,
+    pub node_ui: node_ui::State,
     pub vscode_extensions: Vec<vscode::Extension>,
     palette_editor_focus: bool,
     pub(crate) palette_bindings: HashMap<String, KeyBinding>,
@@ -4938,6 +4951,7 @@ impl DotDir {
             extension_host: None,
             grammars: Default::default(),
             config_catalog: Default::default(),
+            node_ui: Default::default(),
             vscode_extensions: vec![],
             palette_editor_focus: false,
             palette_bindings: HashMap::new(),
@@ -5766,6 +5780,7 @@ impl DotDir {
                         Modal::Palette
                         | Modal::Search
                         | Modal::OpenVsx
+                        | Modal::NodeRuntime
                         | Modal::CreateArchive(_)
                         | Modal::QuickPick { .. },
                     ) => true,
@@ -6749,6 +6764,7 @@ impl DotDir {
             Modal::Palette
                 | Modal::Search
                 | Modal::OpenVsx
+                | Modal::NodeRuntime
                 | Modal::QuickPick { .. }
                 | Modal::CreateArchive(_)
         );

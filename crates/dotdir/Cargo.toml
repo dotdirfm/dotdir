@@ -84,14 +84,16 @@ fontsan = { version = "0.7", default-features = false, features = ["libz-rs", "w
 ttf-parser = "0.25"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 rfd = "0.18"
+node-semver = { version = "2", default-features = false }
+pgp = { version = "0.19", default-features = false }
+tar = { version = "0.4.46", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [build-dependencies]
 cc = "1"
 embed-resource = "3"
 
 [dev-dependencies]
-tar = { version = "0.4.46", default-features = false }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]

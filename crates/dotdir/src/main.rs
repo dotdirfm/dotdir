@@ -35,6 +35,7 @@ mod media_native;
 mod mnemonics;
 mod model;
 mod notifications;
+mod node_runtime;
 mod open_vsx;
 mod open_vsx_features;
 mod open_vsx_media;
@@ -109,13 +110,7 @@ fn main() {
         return;
     }
     let initial = first.map(std::path::PathBuf::from);
-    let config = std::env::var_os("DOTDIR_CONFIG_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::config_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join("dev.dotdir.native")
-        });
+    let config = node_runtime::config();
     gpui_kit::application()
         .with_assets(DotDirAssets)
         .run(move |cx| {
