@@ -55,6 +55,22 @@ impl EditorProviders {
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(" "),
+            linked_editing: supports("linkedEditingRangeProvider"),
+            on_type_triggers: {
+                let format = &capabilities["documentOnTypeFormattingProvider"];
+                format["firstTriggerCharacter"]
+                    .as_str()
+                    .into_iter()
+                    .chain(
+                        format["moreTriggerCharacter"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str),
+                    )
+                    .map(str::to_owned)
+                    .collect()
+            },
             inlay_hints: supports("inlayHintProvider"),
             rename: supports("renameProvider"),
             signature_help: signatures.is_object(),

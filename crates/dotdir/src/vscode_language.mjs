@@ -117,6 +117,12 @@ function documentScore(selector, document) {
   return score;
 }
 
+function editingPattern(value) {
+  if (!(value instanceof RegExp)) return value;
+  const flags = value.flags.replace(/[^ims]/g, '');
+  return (flags ? '(?' + flags + ')' : '') + value.source;
+}
+
 function documentMatches(selector, document) { return documentScore(selector, document) > 0; }
 
 // Keep background provider work tied to the visible document and its revision.
@@ -211,6 +217,8 @@ class LanguageSession {
   documents = new Map();
   tabs = new Map();
   providers = new Map();
+  editingRules = new Set();
+  editingGeneration = 0;
   open = new EventEmitter();
   change = new EventEmitter();
   close = new EventEmitter();
@@ -402,7 +410,20 @@ class LanguageSession {
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,
       createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event,
-      setLanguageConfiguration: () => new Disposable(() => {}),
+      setLanguageConfiguration: (language, configuration) => {
+        const rules = {};
+        for (const key of ['brackets', 'autoClosingPairs', 'autoCloseBefore', 'indentationRules']) {
+          if (configuration[key] !== undefined) rules[key] = configuration[key];
+        }
+        if (rules.indentationRules) {
+          const {increaseIndentPattern, decreaseIndentPattern} = rules.indentationRules;
+          rules.indentationRules = {increaseIndentPattern: editingPattern(increaseIndentPattern), decreaseIndentPattern: editingPattern(decreaseIndentPattern)};
+        }
+        const item = {language, rules};
+        this.editingRules.add(item);
+        this.publishEditorProviders();
+        return new Disposable(() => { this.editingRules.delete(item); this.publishEditorProviders(); });
+      },
       createLanguageStatusItem
     }, {
       get: (target, key) => {
@@ -413,6 +434,9 @@ class LanguageSession {
       }
     });
     Object.assign(api, {
+      LinkedEditingRanges: class LinkedEditingRanges {
+        constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
+      },
       version: '1.105.0',
       TreeItem: class TreeItem {
         constructor(value, collapsibleState = 0) {
@@ -605,12 +629,15 @@ class LanguageSession {
     const subscription = kind === 'FoldingRange' ? provider.onDidChangeFoldingRanges?.(()=>refreshInteractions(true)) : semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
     if (kind === 'InlayHints') this.inlayGeneration++;
     if (semantic) this.semanticGeneration++;
-    const affectsCommands = semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
+    if (editing) this.editingGeneration++;
+    const affectsCommands = editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
+      if (editing) this.editingGeneration++;
       if (semantic) this.semanticGeneration++;
       if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
@@ -622,6 +649,11 @@ class LanguageSession {
     for (const [uri, document] of this.documents) {
       const supports = kind => [...(this.providers.get(kind) ?? [])].some(({ selector }) => documentMatches(selector, document));
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
+      const rules = [...this.editingRules].filter(r => r.language === document.languageId);
+      const languageConfiguration = rules.length ? Object.assign({}, ...rules.map(r => r.rules)) : null;
+      const onTypeTriggers = [...(this.providers.get('OnTypeFormattingEdit') ?? [])]
+        .filter(p => documentMatches(p.selector, document)).flatMap(p => p.triggerCharacters);
+
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
       this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition') || supports('DocumentLink'), selectionRanges:supports('SelectionRange'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
@@ -630,6 +662,7 @@ class LanguageSession {
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
         implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
+        languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
         willSave: willSave.listeners.size > 0, formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
   }
@@ -1034,6 +1067,10 @@ class LanguageSession {
           const dispatch = () => this.dispatch(message, activateExtension).catch(error => console.error(error));
           if (message.method === 'dotdir/executeCommand' || message.method === 'dotdir/performCodeAction') {
             commands = Promise.all([queue, commands]).then(dispatch);
+          } else if (message.method === 'textDocument/onTypeFormatting' || message.method === 'textDocument/linkedEditingRange') {
+            // Start after preceding document changes, but let subsequent typing
+            // invalidate a slow result while the provider is still running.
+            void queue.then(dispatch);
           } else {
             queue = queue.then(dispatch);
           }
@@ -1281,6 +1318,24 @@ class LanguageSession {
       return targets.map(item => item.targetUri
         ? { uri: item.targetUri.toString(), range: item.targetSelectionRange ?? item.targetRange }
         : { uri: item.uri.toString(), range: item.range });
+    }
+    if (method === 'textDocument/onTypeFormatting' || method === 'textDocument/linkedEditingRange') {
+      await this.activating;
+      const doc = this.documents.get(params.textDocument.uri);
+      if (!doc) return null;
+      const version = doc.version;
+      const format = method === 'textDocument/onTypeFormatting';
+      const kind = format ? 'OnTypeFormattingEdit' : 'LinkedEditingRange';
+      for (const item of this.providers.get(kind) ?? []) {
+        if (!documentMatches(item.selector, doc) || (format && !item.triggerCharacters.includes(params.ch))) continue;
+        const position = new Position(params.position.line, params.position.character);
+        const result = format
+          ? await item.provider.provideOnTypeFormattingEdits(doc, position, params.ch, params.options, token)
+          : await item.provider.provideLinkedEditingRanges(doc, position, token);
+        if (token.isCancellationRequested || doc.version !== version || this.documents.get(params.textDocument.uri) !== doc) return null;
+        if (result) return format ? result : {ranges: result.ranges, wordPattern: editingPattern(result.wordPattern)};
+      }
+      return null;
     }
     if (method === 'textDocument/formatting' || method === 'textDocument/rangeFormatting') {
       await this.activating;
