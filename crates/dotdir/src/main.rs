@@ -15,6 +15,7 @@ mod diagnostics;
 mod display_name;
 mod extension_logs;
 mod extension_progress;
+mod extension_window;
 mod filesystems;
 mod folder_sizes;
 mod hex_file;

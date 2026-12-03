@@ -220,7 +220,7 @@ class LanguageSession {
       onDidOpenTerminal: emptyEvent, onDidCloseTerminal: emptyEvent,
       onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
       tabGroups: { all: [group], activeTabGroup: group, onDidChangeTabs: this.tabsChanged.event, onDidChangeTabGroups: emptyEvent },
-      createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+
       registerTreeDataProvider: emptyEvent,
       createTreeView: () => ({
         visible: false, selection: [],
@@ -230,7 +230,7 @@ class LanguageSession {
       }),
       createTextEditorDecorationType: () => new Disposable(() => {}),
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
-      setStatusBarMessage: message => { console.error(message); return emptyEvent(); },
+
 
       withProgress: (options, task) => this.trackRenameTask(withProgress(options, task))
     });
@@ -334,7 +334,7 @@ class LanguageSession {
       match: documentScore,
       createDiagnosticCollection: name => this.diagnostics(name),
       setLanguageConfiguration: () => new Disposable(() => {}),
-      createLanguageStatusItem: id => ({ id, dispose() {} })
+      createLanguageStatusItem
     }, {
       get: (target, key) => {
         if (Object.hasOwn(target, key)) return target[key];
@@ -1089,6 +1089,7 @@ class LanguageSession {
 
         } else if (message.method === 'dotdir/promptEvent') {
           visibleQuickInput?.receive(message.params);
+        } else if (message.method === 'dotdir/window') {receiveWindow(message.params);
         } else if (message.method === 'dotdir/cancelProgress') {
           progressTasks.get(message.params.id)?.();
         } else if (message.method === 'dotdir/messageChoice') {

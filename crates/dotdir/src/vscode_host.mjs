@@ -339,11 +339,13 @@ function installPackages(packages) {
     apiModules.set(record.apiUrl, {
       ...api,
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
         withProgress: scoped(api.window.withProgress),
         showInformationMessage: scoped(api.window.showInformationMessage),
         showWarningMessage: scoped(api.window.showWarningMessage),
         showErrorMessage: scoped(api.window.showErrorMessage)
       }),
+      languages: Object.assign(Object.create(api.languages), {createLanguageStatusItem: scoped(createLanguageStatusItem)}),
       commands: {
         ...api.commands,
         registerCommand: scoped(api.commands.registerCommand),
@@ -662,6 +664,8 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
+  StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
+  languages:{createLanguageStatusItem},
   ProgressLocation: progressLocations,
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
@@ -703,7 +707,7 @@ const api = {
       })),options,token);
       return picked?.folder;
     },
-    createOutputChannel,
+    createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
     get activeTextEditor() { return current?.editor; }
   },
@@ -981,6 +985,7 @@ if (languageSession) {
       }
     } else if (message.type === 'prompt_event') {
       visibleQuickInput?.receive(message.event);
+    } else if (message.type === 'window') {receiveWindow(message.event);
     } else if (message.type === 'cancel_progress') {
       progressTasks.get(message.id)?.();
     } else if (message.type === 'message_choice') {
