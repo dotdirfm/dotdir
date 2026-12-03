@@ -67,6 +67,8 @@ mod extension_decorations;
 pub(crate) mod extension_documents;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
+#[path = "language_interactions.rs"]
+mod language_interactions;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "path_completion.rs"]
@@ -1694,6 +1696,11 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Folds {
+                uri,
+                revision,
+                ranges,
+            } => self.update_folds(peer, &uri, revision, ranges, cx),
             crate::extension_window::Event::Decorations { key, uri, data } => {
                 self.set_extension_decorations(peer, key, uri, data, cx)
             }
@@ -2686,6 +2693,7 @@ impl DotDir {
         self.command_router.refresh();
         self.publish_editors(cx);
         self.refresh_extension_decorations(cx);
+        self.prune_interactions(cx);
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
@@ -4554,6 +4562,7 @@ pub(crate) struct DotDir {
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
     extension_documents: extension_documents::Requests,
     command_router: crate::extension_commands::Router,
+    interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
@@ -4820,6 +4829,7 @@ impl DotDir {
             output_view: None,
             extension_documents: Default::default(),
             command_router: Default::default(),
+            interactions: Default::default(),
             decorations: vec![],
             extension_status: Default::default(),
             extension_progress: Default::default(),
@@ -7073,6 +7083,9 @@ impl DotDir {
             "source.organizeImports" | "source.sortImports" | "source.removeUnusedImports" => {
                 self.run_native_source_action(id, window, cx)
             }
+            "expand-selection" | "shrink-selection" => {
+                self.resize_selection(id == "expand-selection", cx)
+            }
             "format-document" | "format-selection" => {
                 self.format_active_document(id == "format-selection", window, cx)
             }
@@ -8670,6 +8683,10 @@ Selected entries will be permanently removed from the archive."
             }
             lsp.definition_provider = Some(provider);
             lsp.show_definition = Some(Rc::new(move |params, modifiers, window, cx| {
+                if let Some(url) = crate::markdown_view::external_url(params.uri.as_str()) {
+                    cx.open_url(&url);
+                    return true;
+                }
                 let Some(destination) = buffer
                     .upgrade()
                     .and_then(|buffer| buffer.source_location(&params.uri))
