@@ -178,3 +178,15 @@ if (languageSession) {
   await check.rejects(env.asExternalUri(unsupported));
   check.deepEqual(opened,[local.toString(),local.toString()]);
 }
+
+{
+  const uri=api.Uri.file('/folder/пример 1.ts').toString();
+  const editor=desktopCommandArguments([{$dotdirMenuUri:uri,selection:null}]);
+  check.equal(editor.length,1);
+  check(editor[0] instanceof api.Uri);
+  const [clicked,selected]=desktopCommandArguments([{$dotdirMenuUri:uri,selection:[api.Uri.file('/other.rs').toString(),uri]}]);
+  check.equal(clicked.toString(),uri);
+  check.equal(selected[1].toString(),uri);
+  check(selected.every(item=>item instanceof api.Uri));
+  check.deepEqual(desktopCommandArguments([{ordinary:true}]),[{ordinary:true}]);
+}

@@ -291,6 +291,16 @@ impl DotDir {
             let item =
                 self.file_drop_target(item, expected_listing, Some(index), entry.directory, cx);
             item.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let menu = this.explorer_resources(pane, expected_listing, index, window, cx);
+                    if !menu.is_empty() {
+                        cx.stop_propagation();
+                        menu.show(event.position, window, cx)
+                    }
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();

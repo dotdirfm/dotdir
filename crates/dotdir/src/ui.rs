@@ -1048,8 +1048,16 @@ impl DotDir {
                             ))
                             .child(
                                 Editor::new(&state)
-                                    .when(has_refs && !retained, |editor| {
-                                        references::editor_menu(editor, &state, readonly)
+                                    .when(!retained, |editor| {
+                                        references::editor_menu(
+                                            editor,
+                                            &state,
+                                            readonly,
+                                            has_refs,
+                                            cx.weak_entity(),
+                                            pane,
+                                            id,
+                                        )
                                     })
                                     .h(relative(1.))
                                     .appearance(false)
@@ -3205,6 +3213,7 @@ impl Render for DotDir {
             .font_family(".AppleSystemUIFont")
             .on_action(cx.listener(Self::on_command))
             .on_action(cx.listener(Self::on_extension_shortcut))
+            .on_action(cx.listener(Self::run_resource_menu))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
                     if !event.shift {

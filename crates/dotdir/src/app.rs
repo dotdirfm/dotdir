@@ -79,6 +79,8 @@ mod path_completion;
 pub(crate) mod prompt_ui;
 #[path = "references.rs"]
 pub(crate) mod references;
+#[path = "resource_menus.rs"]
+pub(crate) mod resource_menus;
 #[path = "save_participants.rs"]
 mod save_participants;
 #[path = "semantic_highlights.rs"]
@@ -1092,7 +1094,13 @@ impl DotDir {
     fn vscode_commands(
         &self,
     ) -> impl Iterator<Item = (&vscode::Extension, &vscode::ExtensionCommand)> {
-        let document = self.vscode_document();
+        self.commands_for_document(self.vscode_document())
+    }
+
+    fn commands_for_document<'a>(
+        &'a self,
+        document: Option<&'a Document>,
+    ) -> impl Iterator<Item = (&'a vscode::Extension, &'a vscode::ExtensionCommand)> {
         let idle = self.vscode_host.pending.is_none() && self.vscode_language_command.is_none();
         self.vscode_extensions
             .iter()
@@ -1121,10 +1129,20 @@ impl DotDir {
         window: &Window,
         cx: &App,
     ) -> serde_json::Map<String, serde_json::Value> {
-        let mut values = self.vscode_host.context.clone();
         let doc = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
+        self.document_context(doc, None, window, cx)
+    }
+
+    fn document_context(
+        &self,
+        doc: Option<&Document>,
+        resource: Option<&Path>,
+        window: &Window,
+        cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut values = self.vscode_host.context.clone();
         if let Some(doc) = doc {
             for buffer in doc.services.buffers.iter().rev() {
                 buffer.extend_context(&mut values);
@@ -1164,7 +1182,7 @@ impl DotDir {
         ] {
             values.insert(key.into(), value.into());
         }
-        if let Some(path) = doc.and_then(|d| d.path.local()) {
+        if let Some(path) = resource.or_else(|| doc.and_then(|d| d.path.local())) {
             let language = doc
                 .and_then(|doc| doc.services.primary())
                 .map(|b| b.language.as_str())
@@ -1173,35 +1191,27 @@ impl DotDir {
                         .map(|(_, lang)| lang)
                 })
                 .unwrap_or_else(|| vscode::language_id(path));
-            for (key, value) in [
-                ("editorLangId", language),
-                ("resourceLangId", language),
-                ("resourceScheme", "file"),
-                (
-                    "resourceFilename",
-                    path.file_name().and_then(|s| s.to_str()).unwrap_or(""),
-                ),
-                ("resourcePath", path.to_str().unwrap_or("")),
-            ] {
-                values.insert(key.into(), value.into());
+            if doc.is_some() {
+                values.insert("editorLangId".into(), json!(language));
             }
-            values.insert(
-                "resourceExtname".into(),
-                json!(
-                    path.extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| format!(".{e}"))
-                        .unwrap_or_default()
-                ),
-            );
+            resource_menus::path_context(&mut values, path, language);
         }
+        let directory = resource.and_then(|path| {
+            if path.is_dir() {
+                Some(path)
+            } else {
+                path.parent()
+            }
+        });
         let root = doc
             .and_then(|doc| doc.services.primary())
             .map(|buffer| buffer.workspace_root())
+            .or_else(|| {
+                directory.map(|dir| crate::activation::settings_workspace(dir).unwrap_or(dir))
+            })
             .or_else(|| self.vscode_host.workspace());
-        let trusted = doc.map_or(self.vscode_host.trusted, |doc| {
-            doc.restricted_folder.is_none() && self.vscode_host.trusted
-        });
+        let trusted = doc.is_none_or(|doc| doc.restricted_folder.is_none())
+            && resource.map_or(self.vscode_host.trusted, |p| self.settings.trusts(p));
         values.insert("isWorkspaceTrusted".into(), trusted.into());
         let language = values
             .get("resourceLangId")
@@ -1481,11 +1491,24 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.check_extension_workspace(cx);
-        let id = self.id();
-        let document = self.vscode_document();
+        let doc = self.vscode_document().map(|d| d.id);
         let values = self.vscode_context(window, cx);
+        self.invoke_targeted(command_id, args, doc, values, window, cx);
+    }
+
+    fn invoke_targeted(
+        &mut self,
+        command_id: &str,
+        args: Option<serde_json::Value>,
+        doc: Option<u64>,
+        values: serde_json::Map<String, serde_json::Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.id();
+        let document = doc.and_then(|id| self.documents.get(&id));
         let Some((extension, command)) = self
-            .vscode_commands()
+            .commands_for_document(document)
             .find(|(_, command)| command.id == command_id && command.enabled.test(&values))
         else {
             return;

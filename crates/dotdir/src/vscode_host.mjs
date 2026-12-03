@@ -39,6 +39,13 @@ process.stdout.write = process.stderr.write.bind(process.stderr);
 // Extensions sometimes start optional UI commands without awaiting their promises.
 process.on('unhandledRejection', reason => console.error('Unhandled extension rejection:', reason));
 
+function desktopCommandArguments(args) {
+  const item=args[0];
+  if (args.length!==1 || typeof item?.$dotdirMenuUri!=='string') return args;
+  const uri=Uri.parse(item.$dotdirMenuUri);
+  return item.selection ? [uri,item.selection.map(value=>Uri.parse(value))] : [uri];
+}
+
 class Uri {
   constructor(url) { this.url = url; }
   static parse(value) { return new Uri(new URL(value)); }
@@ -1013,7 +1020,7 @@ async function run(request) {
     const record = extensions.get(request.extension);
     if (!record) throw new Error('Extension is not enabled in this host: ' + request.extension);
     await activatePackage(record);
-    await api.commands.executeCommand(request.command, ...(Object.hasOwn(request, 'args') ? [request.args] : []));
+    await api.commands.executeCommand(request.command, ...desktopCommandArguments(Object.hasOwn(request, 'args') ? [request.args] : []));
   } catch (failure) {
     error = errorDetails(failure);
   } finally {
