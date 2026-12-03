@@ -412,6 +412,8 @@ struct PreviousListing {
 
 #[derive(Debug, Clone)]
 pub struct Directory {
+    // Resolve symlinks on the listing worker, never on each paint.
+    pub canonical_folder: Option<PathBuf>,
     pub id: u64,
     pub path: Location,
     pub entries: Arc<Vec<Entry>>,
@@ -437,6 +439,7 @@ impl Directory {
             id,
             path,
             entries: Arc::new(vec![]),
+            canonical_folder: None,
             previous_listing: None,
             show_parent: true,
             cursor: 0,
@@ -453,6 +456,11 @@ impl Directory {
             restore_top: None,
             sort: SortOrder::Name,
         }
+    }
+    pub fn is_restricted(&self, settings: &Settings) -> bool {
+        self.canonical_folder
+            .as_deref()
+            .is_some_and(|path| settings.trust_source(path).is_none())
     }
     pub fn focused(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
@@ -520,6 +528,7 @@ impl Directory {
         self.history.push(old);
         self.forward.clear();
         self.path = path;
+        self.canonical_folder = None;
         self.cursor = 0;
         self.top = 0;
         self.wheel_remainder = 0.;
@@ -1063,6 +1072,23 @@ mod tests {
         assert!(s.trust_source(&root(0)).is_some());
         s.maintain_trust(101 + 181 * 86400, &[root(0)]);
         assert!(s.trusted_folders.is_empty());
+    }
+
+    #[test]
+    fn panel_restriction_tracks_grants_and_navigation() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let mut folder = Directory::new(1, Location::Local(root.join("alias")));
+        let mut settings = Settings::default();
+        assert!(!folder.is_restricted(&settings));
+        folder.canonical_folder = Some(root.join("project/src"));
+        assert!(folder.is_restricted(&settings));
+        settings.trusted_folders.push(root.join("project"));
+        assert!(!folder.is_restricted(&settings));
+        settings.trusted_folders.clear();
+        assert!(folder.is_restricted(&settings));
+        folder.navigate(Location::Local(root));
+        assert!(!folder.is_restricted(&settings));
     }
 
     #[test]

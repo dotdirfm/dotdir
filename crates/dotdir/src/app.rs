@@ -154,7 +154,7 @@ pub(crate) enum Message {
     ProjectSettings(Vec<crate::project_settings::Change>),
     IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
     MountedRoots(Vec<PathBuf>),
-    Directory(u64, u64, bool, anyhow::Result<Vec<Entry>>),
+    Directory(u64, u64, bool, Option<PathBuf>, anyhow::Result<Vec<Entry>>),
     FolderSize(FolderSizeEvent),
     Watch(u64),
     Reloaded {
@@ -3212,7 +3212,7 @@ impl DotDir {
                         }));
                     }
                 },
-                Message::Directory(id, generation, interactive, result) => {
+                Message::Directory(id, generation, interactive, canonical_folder, result) => {
                     let active = self.directory(self.active).is_some_and(|d| d.id == id);
                     let Some(directory) = self
                         .directory_by_id(id)
@@ -3227,6 +3227,7 @@ impl DotDir {
                         .map(|error| ErrorMessage::from_error("Could Not List Folder", error));
                     let reveal =
                         directory.restore_name.is_some() && directory.restore_top.is_none();
+                    directory.canonical_folder = canonical_folder;
                     directory.apply(generation, result);
                     let local = directory.path.local().map(PathBuf::from);
                     if reveal && let Some(pane) = self.panes.iter().position(|pane| pane.tabs.iter().any(|tab|
@@ -5539,6 +5540,7 @@ impl DotDir {
                     id,
                     generation,
                     interactive,
+                    path.local().and_then(|folder| folder.canonicalize().ok()),
                     read_location(&path, &filesystems, hidden, sort),
                 ));
             });

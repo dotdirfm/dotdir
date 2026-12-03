@@ -796,7 +796,36 @@ impl DotDir {
                     .border_color(p.border)
                     .text_size(px(11.))
                     .text_color(p.muted)
-                    .child(summary),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(text(summary).flex_1().min_w_0().truncate())
+                    .when(d.is_restricted(&self.settings), |bar| {
+                        bar.child(
+                            div()
+                                .id(("folder-restricted-mode", pane))
+                                .role(Role::Button)
+                                .aria_label("Restricted Mode. Manage Workspace Trust")
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .gap_1()
+                                .px_1()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_color(p.accent)
+                                .hover(move |s| s.bg(p.secondary))
+                                .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Shield).size(px(13.)))
+                                .child("Restricted Mode")
+                                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(
+                                    "Review folder trust to enable Git and other restricted extensions."
+                                ).build(window, cx))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.focus_pane(pane, window, cx);
+                                    this.run("manage-workspace-trust", window, cx);
+                                })),
+                        )
+                    }),
             )
             .into_any_element()
     }
