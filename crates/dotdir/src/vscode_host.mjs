@@ -143,12 +143,14 @@ async function withProgress(options, task) {
   const id = ++nextProgress;
   const source = new CancellationTokenSource();
   const context = messageContext.getStore();
+  const repository = options.location === progressLocations.SourceControl && repositoryProgress(commandLog.getStore(),id);
   const notification = options.location === progressLocations.Notification;
   progressTasks.set(id, AsyncLocalStorage.bind(() => source.cancel()));
   let percent;
   let message = '';
   try {
-    sendProgress({
+    if (repository) repository(options.title || 'Working…');
+    else sendProgress({
       kind: 'begin', id, notification, cancellable: notification && options.cancellable === true,
       title: options.title || commandLog.getStore() || 'Extension task',
       command: context?.command, activating: !!context?.activating && !languageSession?.activated
@@ -157,12 +159,14 @@ async function withProgress(options, task) {
       if (!progressTasks.has(id)) return;
       if (typeof step.message === 'string') message = step.message;
       if (Number.isFinite(step.increment)) percent = Math.max(0, Math.min(100, (percent ?? 0) + step.increment));
-      sendProgress({kind: 'report', id, message, percent});
+      if (repository) repository([options.title,message,percent == null ? '' : percent+'%'].filter(Boolean).join(' · '));
+      else sendProgress({kind: 'report', id, message, percent});
     }}, source.token);
   } finally {
     progressTasks.delete(id);
     source.dispose();
-    sendProgress({kind: 'end', id});
+    if (repository) repository(undefined);
+    else sendProgress({kind: 'end', id});
   }
 }
 
@@ -378,6 +382,7 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
+      scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
         createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
