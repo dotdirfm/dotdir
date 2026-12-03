@@ -42,6 +42,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("extension_window.mjs"),
     "\n",
+    include_str!("extension_tasks.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -65,6 +67,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_trees.mjs"),
     "\n",
     include_str!("extension_window.mjs"),
+    "\n",
+    include_str!("extension_tasks.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -593,6 +597,20 @@ fn read_extension(
                 command: format!("dotdir.view.{id}"),
                 title: name.into(),
                 category: Some("View".into()),
+                enablement: None,
+            });
+        }
+    }
+    for definition in package_json["contributes"]["taskDefinitions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(kind) = definition["type"].as_str() {
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.task.{kind}"),
+                title: format!("Run {kind} Task…"),
+                category: Some("Tasks".into()),
                 enablement: None,
             });
         }

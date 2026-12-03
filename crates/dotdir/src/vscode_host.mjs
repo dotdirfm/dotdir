@@ -706,6 +706,9 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
+  tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
+  TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
+  ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...providerTypes, TabInputText, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
@@ -891,6 +894,7 @@ const api = {
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
       if (id.startsWith('dotdir.view.')) {
         const open=extensionTrees.get(id.slice(12));
         if (!open) throw new Error('This view is unavailable in the current workspace.');
@@ -1039,7 +1043,7 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
     for (const dep of request.dependencies ?? []) {

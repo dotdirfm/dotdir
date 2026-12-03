@@ -379,7 +379,7 @@ class LanguageSession {
       rootPath: { get: () => session.folders[0]?.uri.fsPath },
       textDocuments: { get: () => knownTextDocuments(session.documents.values()) }
     });
-    api.tasks = { registerTaskProvider: () => new Disposable(() => {}) };
+
     api.tests = { createTestController };
     api.TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
     // Language extensions may register debug adapters alongside their editor providers.
