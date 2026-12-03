@@ -1,3 +1,4 @@
+mod native_edits;
 use crate::{
     archive::Location,
     archive_typescript::{self, OpenFiles, Workspace},
@@ -2007,6 +2008,7 @@ enum Pending {
     Query {
         reply: Reply,
         command_document: Option<u64>,
+        native: Option<native_edits::Response>,
     },
     Diagnostic {
         document: u64,
@@ -2030,6 +2032,7 @@ struct Server {
     documents: HashMap<u64, TrackedDocument>,
     requests: HashMap<u64, (Instant, Pending)>,
     standard_providers: Option<EditorProviders>,
+    prepare_rename: bool,
     pull_diagnostics: bool,
     workspace_folders: Value,
     log: LogSource,
@@ -2134,6 +2137,7 @@ impl Server {
             documents: HashMap::new(),
             requests: HashMap::new(),
             standard_providers: None,
+            prepare_rename: false,
             pull_diagnostics: false,
             workspace_folders: Value::Null,
             settings_root: None,
@@ -2185,6 +2189,7 @@ impl Server {
                     "workspace": {"configuration": true, "workspaceFolders": true,
                         "diagnostics": {"refreshSupport": true}},
                     "textDocument": {
+                        "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
                         "completion": {"contextSupport": true},
                         "definition": {"linkSupport": true},
@@ -2219,7 +2224,10 @@ impl Server {
                         let supports =
                             |key: &str| capabilities[key].is_object() || capabilities[key] == true;
                         let signatures = &capabilities["signatureHelpProvider"];
+                        self.prepare_rename =
+                            capabilities["renameProvider"]["prepareProvider"] == true;
                         self.standard_providers = Some(EditorProviders {
+                            rename: supports("renameProvider"),
                             signature_help: signatures.is_object(),
                             signature_triggers: serde_json::from_value(
                                 signatures["triggerCharacters"].clone(),
@@ -2396,6 +2404,7 @@ impl Server {
                     if matches!(
                         method,
                         "textDocument/references"
+                            | "textDocument/prepareRename"
                             | "textDocument/codeAction"
                             | "dotdir/performCodeAction"
                             | "dotdir/executeCommand"
@@ -2408,6 +2417,27 @@ impl Server {
                     } else {
                         self.flush_document(id)?;
                     }
+                    let (method, native) = match (self.standard_providers.is_some(), method) {
+                        (true, "textDocument/prepareRename") => {
+                            if !self.prepare_rename {
+                                let _ = reply.try_send(Ok(Value::Null));
+                                return Ok(());
+                            }
+                            (
+                                method,
+                                Some(native_edits::Response::Prepare(
+                                    self.documents[&id].text.clone(),
+                                )),
+                            )
+                        }
+                        (true, "dotdir/renameSymbol") => (
+                            "textDocument/rename",
+                            Some(native_edits::Response::Rename(
+                                native_edits::Baseline::capture(&self.documents),
+                            )),
+                        ),
+                        _ => (method, None),
+                    };
                     let request = self.request(method, params)?;
                     self.requests.insert(
                         request,
@@ -2415,6 +2445,7 @@ impl Server {
                             Instant::now() + REQUEST_TIMEOUT,
                             Pending::Query {
                                 reply,
+                                native,
                                 command_document: matches!(
                                     method,
                                     "dotdir/executeCommand" | "dotdir/performCodeAction"
@@ -2769,7 +2800,12 @@ impl Server {
                         self.log.error(&format!("Import update failed: {error:#}"));
                     }
                 }
-                Pending::Query { reply, .. } => {
+                Pending::Query { reply, native, .. } => {
+                    let result = if let Some(adapter) = native {
+                        result.and_then(|value| adapter.convert(value))
+                    } else {
+                        result
+                    };
                     let _ = reply.try_send(result);
                 }
                 Pending::Diagnostic {

@@ -1,0 +1,183 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::time::SystemTime;
+
+pub(super) enum Response {
+    Prepare(Rope),
+    Rename(Baseline),
+}
+
+pub(super) struct Baseline {
+    started: SystemTime,
+    open: HashMap<PathBuf, (i32, Rope)>,
+}
+
+impl Baseline {
+    pub(super) fn capture(documents: &HashMap<u64, TrackedDocument>) -> Self {
+        Self {
+            started: SystemTime::now(),
+            open: documents
+                .values()
+                .filter_map(|doc| {
+                    let path = uri_to_path(&doc.uri.parse().ok()?)?;
+                    Some((
+                        path.canonicalize().unwrap_or(path),
+                        (doc.revision, doc.text.clone()),
+                    ))
+                })
+                .collect(),
+        }
+    }
+
+    // Use the request's unsaved text. The shared edit pipeline checks this digest
+    // again against every editor and disk target before committing any writes.
+    fn digest(&self, uri: &lsp_types::Uri, version: Option<i32>) -> Result<[u8; 32]> {
+        let path = uri_to_path(uri)
+            .context("Rename requires local files")?
+            .canonicalize()?;
+        let mut hash = Sha256::new();
+        if let Some((revision, text)) = self.open.get(&path) {
+            ensure!(
+                version.is_none_or(|v| v == *revision),
+                "Rename refers to an outdated document"
+            );
+            for chunk in text.chunks() {
+                hash.update(chunk.as_bytes());
+            }
+        } else {
+            ensure!(
+                version.is_none(),
+                "Rename refers to an unknown document version"
+            );
+            let bytes = std::fs::read(&path)?;
+            ensure!(
+                std::fs::metadata(&path)?.modified()? <= self.started,
+                "{} changed during rename",
+                path.display()
+            );
+            hash.update(bytes);
+        }
+        Ok(hash.finalize().into())
+    }
+
+    fn edits(&self, value: Value) -> Result<Value> {
+        use lsp_types::{DocumentChanges, OneOf, WorkspaceEdit};
+        let edit: WorkspaceEdit = serde_json::from_value(value)?;
+        let mut files = Vec::new();
+        let mut add =
+            |uri: lsp_types::Uri, version, edits: Vec<lsp_types::TextEdit>| -> Result<()> {
+                if !edits.is_empty() {
+                    let digest = self.digest(&uri, version)?;
+                    files.push(json!({"uri":uri,"digest":digest,"edits":edits}));
+                }
+                Ok(())
+            };
+        match (edit.changes, edit.document_changes) {
+            (Some(changes), None) => {
+                for (uri, edits) in changes {
+                    add(uri, None, edits)?;
+                }
+            }
+            (None, Some(DocumentChanges::Edits(changes))) => {
+                for change in changes {
+                    let edits = change
+                        .edits
+                        .into_iter()
+                        .map(|edit| match edit {
+                            OneOf::Left(text) => Ok(text),
+                            OneOf::Right(_) => bail!("Annotated rename edits require review"),
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    add(
+                        change.text_document.uri,
+                        change.text_document.version,
+                        edits,
+                    )?;
+                }
+            }
+            _ => bail!("Expected a text-only rename edit"),
+        }
+        ensure!(!files.is_empty(), "No rename edits returned");
+        Ok(Value::Array(files))
+    }
+}
+
+impl Response {
+    pub(super) fn convert(self, value: Value) -> Result<Value> {
+        use lsp_types::PrepareRenameResponse as Prepare;
+        ensure!(!value.is_null(), "This symbol cannot be renamed");
+        match self {
+            Self::Rename(base) => base.edits(value),
+            Self::Prepare(text) => match serde_json::from_value(value)? {
+                Prepare::RangeWithPlaceholder { placeholder, .. } => Ok(json!(placeholder)),
+                Prepare::DefaultBehavior {
+                    default_behavior: true,
+                } => Ok(Value::Null),
+                Prepare::DefaultBehavior { .. } => bail!("This symbol cannot be renamed"),
+                Prepare::Range(range) => {
+                    let start =
+                        vscode::offset_at(&text, range.start).context("Invalid rename start")?;
+                    let end = vscode::offset_at(&text, range.end).context("Invalid rename end")?;
+                    ensure!(start <= end, "Invalid rename range");
+                    Ok(json!(text.slice(start..end).to_string()))
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prepare_handles_utf16_and_refusal() {
+        let prepare = || Response::Prepare(Rope::from("😀 name"));
+        assert_eq!(
+            prepare()
+                .convert(json!({"start":{"line":0,"character":3},"end":{"line":0,"character":7}}))
+                .unwrap(),
+            "name"
+        );
+        assert!(prepare().convert(Value::Null).is_err());
+    }
+    #[test]
+    fn closed_edits_reject_changed_files_and_virtual_targets() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let uri = file_uri(tmp.path()).unwrap().parse().unwrap();
+        let base = Baseline {
+            started: SystemTime::UNIX_EPOCH,
+            open: HashMap::new(),
+        };
+        assert!(
+            base.digest(&uri, None)
+                .unwrap_err()
+                .to_string()
+                .contains("changed during rename")
+        );
+        assert!(
+            base.digest(&"bundled:///libs/lib.es5.d.ts".parse().unwrap(), None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn versioned_edits_use_unsaved_text_and_reject_stale_versions() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path = tmp.path().canonicalize().unwrap();
+        let uri = file_uri(&path).unwrap();
+        let base = Baseline {
+            started: SystemTime::now(),
+            open: HashMap::from([(path, (4, Rope::from("draft")))]),
+        };
+        let edit = |version| json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"newText":"next"}]}]});
+        assert!(base.edits(edit(3)).is_err());
+        let files: Vec<vscode::WorkspaceTextEdit> =
+            serde_json::from_value(base.edits(edit(4)).unwrap()).unwrap();
+        assert!(files[0].prepare(&Rope::from("draft")).is_ok());
+        assert!(files[0].prepare(&Rope::from("changed")).is_err());
+        assert!(
+            base.edits(json!({"documentChanges":[{"kind":"delete","uri":uri}]}))
+                .is_err()
+        );
+    }
+}

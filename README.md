@@ -396,6 +396,10 @@ Save listeners run in order. Formatting uses the first capable provider unless
 `editor.defaultFormatter` specifies an extension ID, optionally per language.
 This choice also applies to Format on Save.
 
+With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
+across local files. Open editors keep their unsaved changes and receive undoable
+edits. Closed files are updated on disk. Review the changes before committing.
+
 For extension commands and code actions, use the external TypeScript extension.
 Archive projects continue to use the separate TypeScript 7 adapter.
 
