@@ -13,6 +13,57 @@ pub(crate) struct Tokens {
     tokens: SemanticTokens,
 }
 
+// Capture the negotiated legend alongside the request. The extension host instead
+// selects a provider at request time and includes its legend with the response.
+struct Request {
+    method: &'static str,
+    params: serde_json::Value,
+    standard: Option<(String, Arc<SemanticTokensLegend>)>,
+}
+
+impl Request {
+    fn new(buffer: &lsp::Buffer, range: Range) -> Self {
+        let providers = buffer.providers.borrow();
+        let mut params = json!({"textDocument":{"uri":buffer.uri()}});
+        if let Some(legend) = &providers.semantic_legend {
+            let method = if providers.semantic_tokens == Some(lsp::SemanticMode::Range) {
+                params["range"] = json!(range);
+                "textDocument/semanticTokens/range"
+            } else {
+                "textDocument/semanticTokens/full"
+            };
+            Self {
+                method,
+                params,
+                standard: Some((buffer.language.clone(), legend.clone())),
+            }
+        } else {
+            params["range"] = json!(range);
+            params["version"] = json!(buffer.revision());
+            params["generation"] = json!(providers.semantic_generation);
+            Self {
+                method: "dotdir/semanticTokens",
+                params,
+                standard: None,
+            }
+        }
+    }
+
+    fn decode(self, value: serde_json::Value) -> serde_json::Result<Option<Tokens>> {
+        if value.is_null() {
+            return Ok(None);
+        }
+        match self.standard {
+            Some((language, legend)) => Ok(Some(Tokens {
+                language,
+                legend: (*legend).clone(),
+                tokens: serde_json::from_value(value)?,
+            })),
+            None => serde_json::from_value(value),
+        }
+    }
+}
+
 impl Tokens {
     #[cfg(test)]
     pub(crate) fn highlights(&self, text: &Rope) -> Vec<(Range, SharedString)> {
@@ -120,6 +171,16 @@ pub(super) struct View {
 }
 
 impl DotDir {
+    // Configuration changes can alter language-specific colors without changing
+    // the document, theme or provider generation. Cancel pending replies as well.
+    pub(super) fn invalidate_semantic_highlights(&mut self, cx: &mut Context<Self>) {
+        for (_, view) in self.semantic_views.drain() {
+            view.editor.update(cx, |state, cx| {
+                state.set_semantic_highlights(Vec::new(), cx)
+            });
+        }
+    }
+
     pub(super) fn update_semantic_highlights(
         &mut self,
         window: &mut Window,
@@ -202,7 +263,7 @@ impl DotDir {
                 Position::new(rows.start as u32, 0),
                 lsp::wire_position(&text, end),
             );
-            let params = json!({"textDocument":{"uri":buffer.uri()}, "version":revision, "generation":generation,"range":range});
+            let request = Request::new(&buffer, range);
             if !current {
                 editor.update(cx, |s, cx| s.set_semantic_highlights(Vec::new(), cx));
             }
@@ -253,12 +314,12 @@ impl DotDir {
                     .await;
                 let result: anyhow::Result<Option<_>> = async {
                     let reply = buffer
-                        .request("dotdir/semanticTokens", params)?
+                        .request(request.method, request.params.clone())?
                         .recv()
                         .await??;
                     cx.background_executor()
                         .spawn(async move {
-                            let tokens: Option<Tokens> = serde_json::from_value(reply)?;
+                            let tokens = request.decode(reply)?;
                             Ok(tokens.map(|tokens| tokens.styled(&text, &resolver)))
                         })
                         .await
@@ -275,7 +336,11 @@ impl DotDir {
                             state.set_styled_semantic_highlights(highlights, palette, cx)
                         });
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        let _ = target.update(cx, |state, cx| {
+                            state.set_semantic_highlights(Vec::new(), cx)
+                        });
+                    }
                     Err(error) => log.error(&format!("{error:#}")),
                 }
             });
@@ -362,6 +427,128 @@ mod tests {
             let bytes = text.position_to_offset(&range.start)..text.position_to_offset(&range.end);
             assert_eq!(text.slice(bytes).to_string(), symbol);
             assert_eq!(capture.as_ref(), kind);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_semantics_follow_unsaved_ts_and_jsx() {
+        use crate::lsp::{LanguageServers, Notice, SemanticMode};
+        use lsp_types::{Position, Range};
+        use std::{fs, path::PathBuf, sync::mpsc, time::Duration};
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"allowJs":true,"jsx":"preserve","types":[]}}"#,
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), Default::default(), move |notice| {
+                let _ = tx.send(notice);
+            });
+        for (id, file, language, body) in [
+            (
+                1,
+                "main.ts",
+                "typescript",
+                "function Widget(value: number) { return value; }\nWidget(1);",
+            ),
+            (
+                2,
+                "view.jsx",
+                "javascriptreact",
+                "function Widget() { return null; }\nconst element = <Widget value={Widget()} />;",
+            ),
+        ] {
+            let path = root.join(file);
+            fs::write(&path, "// disk").unwrap();
+            let mut project = servers.typescript_project(&path, language).unwrap();
+            project.trusted = true;
+            let b = servers
+                .attach_typescript(
+                    project,
+                    id,
+                    &path,
+                    Rope::from("// disk"),
+                    language,
+                    exe.clone(),
+                )
+                .unwrap();
+            loop {
+                match rx.recv_timeout(Duration::from_secs(15)).unwrap() {
+                    Notice::EditorProviders {
+                        document,
+                        providers,
+                        ..
+                    } if document == id => {
+                        assert_eq!(providers.semantic_tokens, Some(SemanticMode::Range));
+                        b.providers.replace(providers);
+                        break;
+                    }
+                    Notice::Failed { error, .. } => panic!("{error}"),
+                    _ => {}
+                }
+            }
+            for (symbol, mode) in [
+                ("Widget", SemanticMode::Range),
+                ("Updated", SemanticMode::Full),
+            ] {
+                let source = format!(
+                    "export {{}};\n/*😀*/ const marker = 1;\n{}",
+                    body.replace("Widget", symbol)
+                );
+                let text = Rope::from(source.as_str());
+                b.change(text.clone());
+                // Exercise both transports against the same server, including a nonzero viewport.
+                b.providers.borrow_mut().semantic_tokens = Some(mode);
+                let range = Range::new(
+                    Position::new(1, 0),
+                    crate::lsp::wire_position(&text, text.len()),
+                );
+                let request = super::Request::new(&b, range);
+                assert_eq!(
+                    request.params.get("range").is_some(),
+                    mode == SemanticMode::Range
+                );
+                let reply = b
+                    .request(request.method, request.params.clone())
+                    .unwrap()
+                    .recv_blocking()
+                    .unwrap()
+                    .unwrap();
+                let tokens = request.decode(reply).unwrap().unwrap();
+                assert_eq!(tokens.language, language);
+                let mut rules = crate::semantic_theme::ThemeRules::default();
+                rules.extend(
+                    None,
+                    &json!({
+                        format!("variable.readonly:{language}"): "#123456",
+                        format!("function:{language}"): "#654321"
+                    }),
+                );
+                let resolver = crate::semantic_theme::Resolver {
+                    rules,
+                    contributions: Default::default(),
+                    textmate: None,
+                    editor: gpui_kit::component::highlighter::HighlightTheme::default_dark(),
+                };
+                let (ranges, styles) = tokens.styled(&text, &resolver);
+                for (needle, color) in [("marker", "#123456"), (symbol, "#654321")] {
+                    let start = source.rfind(needle).unwrap();
+                    let (_, key) = ranges
+                        .iter()
+                        .find(|(r, _)| {
+                            text.position_to_offset(&r.start) == start
+                                && text.position_to_offset(&r.end) == start + needle.len()
+                        })
+                        .unwrap_or_else(|| panic!("missing {needle} in {language}: {ranges:?}"));
+                    assert_eq!(styles[key].color, crate::vscode_theme::parse_color(color));
+                }
+                assert_eq!(fs::read_to_string(&path).unwrap(), "// disk");
+            }
         }
     }
 }
