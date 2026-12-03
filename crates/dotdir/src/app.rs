@@ -1254,7 +1254,7 @@ impl DotDir {
         let documents = self
             .documents
             .values()
-            .filter(|doc| !doc.readonly)
+            .filter(|doc| self.language_document(doc))
             .map(|doc| doc.id)
             .collect::<Vec<_>>();
         if !documents.is_empty() {
@@ -2443,6 +2443,39 @@ impl DotDir {
         .detach();
     }
 
+    // A read-only remote protocol has no separate editable buffer that could
+    // be shadowed by opening the same file in the viewer.
+    fn language_document(&self, d: &Document) -> bool {
+        !d.readonly
+            || matches!(&d.path,Location::Provider(p) if self.filesystems.connected_mount(p)&&!self.filesystems.can_edit_remote(p))
+    }
+    fn virtual_workspace(&self, path: &Location) -> bool {
+        path.archive_member().is_some()
+            || matches!(path,Location::Provider(p) if self.filesystems.connected_mount(p))
+    }
+    fn reconnect_remote_editors(&mut self, cx: &mut Context<Self>) {
+        self.language_servers.disconnect_remote();
+        let ids = self
+            .documents
+            .values()
+            .filter(|d| matches!(&d.path,Location::Provider(p) if self.filesystems.is_remote(p)))
+            .map(|d| d.id)
+            .collect::<Vec<_>>();
+        for id in &ids {
+            let d = self.documents.get_mut(id).unwrap();
+            d.clear_language_server(None, cx);
+            if d.readonly
+                || !matches!(&d.path,Location::Provider(p) if self.filesystems.connected_mount(p))
+            {
+                continue;
+            }
+            self.language_servers
+                .virtual_text(&d.path, Some(d.input.read(cx).text().clone()));
+        }
+        for id in ids {
+            self.enable_language_server(id, cx);
+        }
+    }
     fn virtual_typescript<'a>(
         path: &Location,
         extensions: &'a [vscode::Extension],
@@ -2471,7 +2504,7 @@ impl DotDir {
             .documents
             .values()
             .filter_map(|doc| {
-                if !doc.readonly && doc.path.archive_member().is_some() {
+                if self.language_document(doc) && self.virtual_workspace(&doc.path) {
                     let wanted = Self::virtual_typescript(
                         &doc.path,
                         &self.vscode_extensions,
@@ -3084,9 +3117,9 @@ impl DotDir {
                                 doc.reload_error = None;
                                 if let Some(update) = update {
                                     doc.reload(update, window, cx);
-                                    if doc.path.archive_member().is_some() && !doc.readonly {
+                                    if doc.path.local().is_none() && !doc.readonly {
                                         let text = doc.input.read(cx).text().clone();
-                                        self.language_servers.archive_text(&doc.path, Some(text));
+                                        self.language_servers.virtual_text(&doc.path, Some(text));
                                     }
                                     for buffer in &doc.services.buffers {
                                         buffer.change(doc.input.read(cx).text().clone());
@@ -3280,7 +3313,7 @@ impl DotDir {
                             Ok(remote_edit) => {
                                 retargeted = d.path != target;
                                 if retargeted {
-                                    self.language_servers.archive_text(&d.path, None);
+                                    self.language_servers.virtual_text(&d.path, None);
                                     d.clear_language_server(None, cx);
                                     d.path = target.clone();
                                     d.untitled = None;
@@ -3635,6 +3668,7 @@ impl DotDir {
                 }
             }
             self.refresh_all();
+            self.reconnect_remote_editors(cx);
             if self.quit_pending && self.error_messages.is_empty() {
                 self.finish_close_window(window, cx);
                 return;
@@ -5086,6 +5120,7 @@ impl DotDir {
         } else {
             if profiles_changed {
                 self.refresh_remote_connections();
+                self.reconnect_remote_editors(cx);
             }
             if vscode_changed || trust_changed {
                 if rediscover {
@@ -6842,6 +6877,7 @@ impl DotDir {
                 }
             }
             "refresh" => {
+                self.reconnect_remote_editors(cx);
                 if let Some(d) = self.directory(self.active) {
                     self.reload(d.id);
                 }
@@ -7648,9 +7684,9 @@ Selected entries will be permanently removed from the archive."
                         });
                     }
                     let text = input.read(cx).text().clone();
-                    if doc.path.archive_member().is_some() && !doc.readonly {
+                    if doc.path.local().is_none() && !doc.readonly {
                         this.language_servers
-                            .archive_text(&doc.path, Some(text.clone()));
+                            .virtual_text(&doc.path, Some(text.clone()));
                     }
                     for buffer in &doc.services.buffers {
                         buffer.change(text.clone());
@@ -7735,8 +7771,8 @@ Selected entries will be permanently removed from the archive."
                     SavedLocation::from(&document.path),
                     CursorPosition::capture(document.input.read(cx)),
                 );
-                if !document.readonly {
-                    self.language_servers.archive_text(&document.path, None);
+                if !document.readonly || document.services.primary().is_some() {
+                    self.language_servers.virtual_text(&document.path, None);
                 }
             }
             retained
@@ -8348,7 +8384,7 @@ Selected entries will be permanently removed from the archive."
         let Some(doc) = self
             .documents
             .get(&id)
-            .filter(|doc| !doc.readonly && doc.services.primary().is_none())
+            .filter(|doc| self.language_document(doc) && doc.services.primary().is_none())
         else {
             return;
         };
@@ -8506,9 +8542,11 @@ Selected entries will be permanently removed from the archive."
                     .configure_typescript(&self.config_catalog, &self.settings.vscode);
                 buffer
             }
-        } else if path.archive_member().is_some() {
-            self.language_servers
-                .archive_text(&path, Some(text.clone()));
+        } else if self.virtual_workspace(&path) {
+            if !doc.readonly {
+                self.language_servers
+                    .virtual_text(&path, Some(text.clone()));
+            }
             let Some((extension, language)) = Self::virtual_typescript(
                 &path,
                 &self.vscode_extensions,
@@ -8520,7 +8558,7 @@ Selected entries will be permanently removed from the archive."
             match std::env::current_exe()
                 .map_err(anyhow::Error::from)
                 .and_then(|exe| {
-                    self.language_servers.attach_archive(
+                    self.language_servers.attach_virtual(
                         id,
                         &path,
                         text,

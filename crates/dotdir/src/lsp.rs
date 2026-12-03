@@ -364,8 +364,8 @@ pub struct LanguageServers {
     pub(crate) workspace_markers: WorkspaceMarkers,
     sessions: HashMap<(String, Project), Rc<Connection>>,
     active_workspaces: HashMap<String, Project>,
-    archive_sessions: HashMap<Location, Rc<Connection>>,
-    archive_files: OpenFiles,
+    virtual_sessions: HashMap<Location, Rc<Connection>>,
+    virtual_files: OpenFiles,
     next_session: u64,
     notify: Notify,
 }
@@ -382,8 +382,8 @@ impl LanguageServers {
             workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
             active_workspaces: HashMap::new(),
-            archive_sessions: HashMap::new(),
-            archive_files: OpenFiles::default(),
+            virtual_sessions: HashMap::new(),
+            virtual_files: OpenFiles::default(),
             next_session: 0,
             notify: Arc::new(notify),
         }
@@ -444,7 +444,7 @@ impl LanguageServers {
                 connection.retain_until_idle(now)
             }
         });
-        self.archive_sessions
+        self.virtual_sessions
             .retain(|_, connection| connection.retain_until_idle(now));
     }
 
@@ -463,19 +463,19 @@ impl LanguageServers {
 
     pub fn forget_extension_sessions(&mut self) {
         // Pending editor requests can outlive a session reset, including trust revocation.
-        for connection in self.sessions.values().chain(self.archive_sessions.values()) {
+        for connection in self.sessions.values().chain(self.virtual_sessions.values()) {
             connection.stop();
         }
         self.active_workspaces.clear();
         self.sessions.clear();
-        self.archive_sessions.clear();
+        self.virtual_sessions.clear();
     }
 
-    pub fn archive_text(&mut self, path: &Location, text: Option<Rope>) {
-        let Some(root) = path.archive_root() else {
+    pub fn virtual_text(&mut self, path: &Location, text: Option<Rope>) {
+        let Some(root) = archive_typescript::root(path) else {
             return;
         };
-        let mut files = self.archive_files.write().unwrap();
+        let mut files = self.virtual_files.write().unwrap();
         let changed = match text {
             Some(text) => {
                 files.insert(path.clone(), text);
@@ -485,17 +485,26 @@ impl LanguageServers {
         };
         drop(files);
         if changed
-            && let Some(connection) = self.archive_sessions.get(&root)
+            && let Some(connection) = self.virtual_sessions.get(&root)
             && let Some(file) = connection
-                .archive
+                .virtual_workspace
                 .as_ref()
                 .and_then(|workspace| workspace.file_path(path))
         {
-            let _ = connection.send(Event::ArchiveChanged(file));
+            if let Location::Provider(p) = path
+                && let Some(remote) = connection
+                    .virtual_workspace
+                    .as_ref()
+                    .and_then(|w| w.remote.as_ref())
+                && !self.virtual_files.read().unwrap().contains_key(path)
+            {
+                remote.invalidate(p.clone());
+            }
+            let _ = connection.send(Event::VirtualChanged(file));
         }
     }
 
-    pub fn attach_archive(
+    pub fn attach_virtual(
         &mut self,
         id: u64,
         path: &Location,
@@ -506,15 +515,15 @@ impl LanguageServers {
         settings: &vscode::Settings,
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
-        let root = path.archive_root().context("Expected an archive member")?;
+        let root = archive_typescript::root(path).context("Expected a virtual workspace")?;
         self.expire_idle(Instant::now());
-        self.archive_files
+        self.virtual_files
             .write()
             .unwrap()
             .insert(path.clone(), text.clone());
         let wanted = extension.map_or(crate::typescript::ID, |e| e.id.as_str());
         let connection = if let Some(active) = self
-            .archive_sessions
+            .virtual_sessions
             .get(&root)
             .filter(|c| c.extension == wanted)
             .cloned()
@@ -527,7 +536,7 @@ impl LanguageServers {
                 &self.config,
                 self.next_session,
                 filesystems,
-                self.archive_files.clone(),
+                self.virtual_files.clone(),
             )?);
             let project = Project {
                 trusted: false,
@@ -553,15 +562,15 @@ impl LanguageServers {
                 self.logs.clone(),
                 self.notify.clone(),
             );
-            self.archive_sessions.insert(root, connection.clone());
+            self.virtual_sessions.insert(root, connection.clone());
             connection
         };
         let file = connection
-            .archive
+            .virtual_workspace
             .as_ref()
             .and_then(|workspace| workspace.file_path(path))
             .and_then(|path| file_uri(&path))
-            .context("Invalid archive document URI")?;
+            .context("Invalid virtual document URI")?;
         Buffer::open(id, file, text, language, connection)
     }
 
@@ -760,7 +769,7 @@ impl LanguageServers {
     pub fn configuration_roots(&self) -> impl Iterator<Item = &PathBuf> {
         self.sessions
             .iter()
-            .filter(|((_, p), conn)| p.detached.is_none() && conn.archive.is_none())
+            .filter(|((_, p), conn)| p.detached.is_none() && conn.virtual_workspace.is_none())
             .map(|((_, p), _)| &p.root)
     }
 
@@ -778,19 +787,33 @@ impl LanguageServers {
         }
     }
 
+    pub fn disconnect_remote(&mut self) {
+        self.virtual_sessions.retain(|root, c| {
+            if matches!(root, Location::Provider(_)) {
+                c.stop();
+                false
+            } else {
+                true
+            }
+        });
+        self.virtual_files
+            .write()
+            .unwrap()
+            .retain(|p, _| !matches!(p, Location::Provider(_)));
+    }
     pub fn restart_session(&mut self, id: u64) {
-        for connection in self.sessions.values().chain(self.archive_sessions.values()) {
+        for connection in self.sessions.values().chain(self.virtual_sessions.values()) {
             if connection.id == id {
                 connection.stop();
             }
         }
-        self.archive_sessions.retain(|_, c| c.id != id);
+        self.virtual_sessions.retain(|_, c| c.id != id);
         self.sessions.retain(|_, c| c.id != id);
     }
 
     pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
         for ((_, p), conn) in &self.sessions {
-            if p.detached.is_none() && conn.archive.is_none() && p.root == root {
+            if p.detached.is_none() && conn.virtual_workspace.is_none() && p.root == root {
                 let _ = conn.send(Event::WorkspaceConfiguration(json!(values)));
             }
         }
@@ -1077,7 +1100,7 @@ impl Buffer {
                 .map(Location::Provider);
         }
         let path = uri_to_path(uri)?;
-        if let Some(workspace) = &self.connection.archive {
+        if let Some(workspace) = &self.connection.virtual_workspace {
             return workspace.location(&path);
         }
         Some(path.into())
@@ -1089,6 +1112,14 @@ impl Buffer {
             let remaining = self.connection.documents.get() - 1;
             self.connection.documents.set(remaining);
             if remaining == 0 {
+                if self
+                    .connection
+                    .virtual_workspace
+                    .as_ref()
+                    .is_some_and(|w| w.remote.is_some())
+                {
+                    self.connection.stop();
+                }
                 self.connection
                     .idle_until
                     .set(Some(Instant::now() + SESSION_IDLE_TIMEOUT));
@@ -1950,7 +1981,7 @@ struct Connection {
     events: mpsc::Sender<Event>,
     running: Arc<AtomicBool>,
     commands: Arc<RwLock<CommandState>>,
-    archive: Option<Arc<Workspace>>,
+    virtual_workspace: Option<Arc<Workspace>>,
 }
 
 impl Connection {
@@ -1959,7 +1990,7 @@ impl Connection {
         extension: String,
         launch: Launch,
         project: Project,
-        archive: Option<Arc<Workspace>>,
+        virtual_workspace: Option<Arc<Workspace>>,
         logs: ExtensionLogs,
         notify: Notify,
     ) -> Rc<Self> {
@@ -1981,7 +2012,7 @@ impl Connection {
             events: events.clone(),
             running: running.clone(),
             commands: commands.clone(),
-            archive: archive.clone(),
+            virtual_workspace: virtual_workspace.clone(),
         });
         std::thread::spawn(move || {
             log.append(&format!("Starting in {}", project.root.display()));
@@ -2010,7 +2041,7 @@ impl Connection {
                     receiver,
                     log.clone(),
                     commands,
-                    archive,
+                    virtual_workspace,
                 )?;
                 server.run(
                     &project,
@@ -2045,6 +2076,13 @@ impl Connection {
     }
 
     fn stop(&self) {
+        if let Some(remote) = self
+            .virtual_workspace
+            .as_ref()
+            .and_then(|w| w.remote.as_ref())
+        {
+            remote.cancel();
+        }
         if self.running.swap(false, Ordering::Relaxed) {
             let _ = self.send(Event::Stop);
         }
@@ -2077,7 +2115,7 @@ enum Event {
         new_uri: String,
     },
     Activate,
-    ArchiveChanged(PathBuf),
+    VirtualChanged(PathBuf),
     PerformCodeAction(u64, CodeAction),
     Open {
         id: u64,
@@ -2151,7 +2189,7 @@ struct Server {
     log: LogSource,
     commands: Arc<RwLock<CommandState>>,
     prompts: crate::prompts::Host,
-    archive: Option<Arc<Workspace>>,
+    virtual_workspace: Option<Arc<Workspace>>,
 }
 
 impl Drop for Server {
@@ -2173,10 +2211,10 @@ impl Server {
         receiver: mpsc::Receiver<Event>,
         log: LogSource,
         commands: Arc<RwLock<CommandState>>,
-        archive: Option<Arc<Workspace>>,
+        virtual_workspace: Option<Arc<Workspace>>,
     ) -> Result<Self> {
         let program = command.get_program().to_os_string();
-        if archive.is_none() {
+        if virtual_workspace.is_none() {
             command.current_dir(root);
         }
         let mut child = command
@@ -2262,7 +2300,7 @@ impl Server {
             prompts,
             messages: Default::default(),
             progress: Default::default(),
-            archive,
+            virtual_workspace,
         })
     }
 
@@ -2279,8 +2317,8 @@ impl Server {
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
-        self.settings_root =
-            (project.detached.is_none() && self.archive.is_none()).then(|| project.root.clone());
+        self.settings_root = (project.detached.is_none() && self.virtual_workspace.is_none())
+            .then(|| project.root.clone());
         self.settings_fallback = options["workspaceFallback"].as_object().cloned();
         self.excluded_settings =
             serde_json::from_value(options["excludedWorkspaceKeys"].clone()).unwrap_or_default();
@@ -2409,7 +2447,7 @@ impl Server {
                 }
             }
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
-            Event::ArchiveChanged(path) => {
+            Event::VirtualChanged(path) => {
                 if self.standard_providers.is_some() {
                     self.notify(
                         "workspace/didChangeWatchedFiles",
@@ -2758,7 +2796,10 @@ impl Server {
                     self.respond(&message,result)?;
                 }
                 "dotdir/archiveFile" if !message["id"].is_null() => {
-                    let result = self.archive.as_ref().context("No archive workspace")
+                    if let Some(remote)=self.virtual_workspace.as_ref().and_then(|w|w.remote.as_ref()){
+                        return remote.request(message,self.outgoing.clone())
+                    }
+                    let result = self.virtual_workspace.as_ref().context("No virtual workspace")
                         .and_then(|workspace| workspace.serve(&message["params"]));
                     match result {
                         Ok(value) => self.respond(&message, value)?,
@@ -4565,6 +4606,104 @@ mod tests {
         check_archive(false)
     }
     #[test]
+    #[cfg(all(feature = "s3-extension", feature = "webdav-extension"))]
+    #[ignore = "run scripts/test-native-typescript-remote.py"]
+    fn bundled_typescript_remote_mounts() {
+        let base = std::env::var("DOTDIR_TEST_TS_HTTP").unwrap();
+        assert!(base.starts_with("http://127.0.0.1:"));
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let profiles:Vec<dotdir_remote::Profile>=serde_json::from_value(json!([
+            {"name":"one","protocol":"s3","share":"bucket","endpoint":base,"user":"fixture","credentialId":"fixture","region":"us-east-1"},
+            {"name":"two","protocol":"webdav","endpoint":format!("{base}/dav")}
+        ])).unwrap();
+        let mut fs = Filesystems::new(Default::default());
+        fs.set_remote_profiles(&profiles, &temp.path().join("settings.json"));
+        fs.use_test_remote_credentials(&profiles, "fixture")
+            .unwrap();
+        let mut servers =
+            LanguageServers::new(temp.path().into(), ExtensionLogs::default(), |_| {});
+        let path = |s: &str| {
+            Location::Provider(crate::filesystems::ProviderPath::parse(s).unwrap().unwrap())
+        };
+        let main = "import { value } from './lib';\nexport const n: string = value;";
+        let mut open = vec![];
+        for (i, root) in ["s3://one", "webdav://two"].iter().enumerate() {
+            let source = path(&format!("{root}/main.ts"));
+            let dep = path(&format!("{root}/lib.ts"));
+            let b = servers
+                .attach_virtual(
+                    i as u64 + 1,
+                    &source,
+                    Rope::from(main),
+                    None,
+                    &exe,
+                    "typescript",
+                    &Default::default(),
+                    fs.clone(),
+                )
+                .unwrap();
+            let def = query(&b, "textDocument/definition", 1, 26);
+            let uri = def[0].get("targetUri").unwrap_or(&def[0]["uri"]);
+            assert_eq!(
+                b.source_location(
+                    &serde_json::from_value(uri.clone()).unwrap_or_else(|_| panic!("{def}"))
+                ),
+                Some(dep.clone())
+            );
+            open.push((b, dep));
+        }
+        let errors = |b: &Buffer| query(b, "textDocument/diagnostic", 0, 0)["items"].clone();
+        assert_ne!(open[0].0.session(), open[1].0.session());
+        assert_eq!(errors(&open[0].0)[0]["code"], 2322);
+        assert_eq!(errors(&open[1].0), json!([]));
+        servers.virtual_text(&open[0].1, Some(Rope::from("export const value='edited'")));
+        assert_eq!(errors(&open[0].0), json!([]));
+        servers.virtual_text(&open[0].1, None);
+        assert_eq!(errors(&open[0].0)[0]["code"], 2322);
+        let remote = open[0]
+            .0
+            .connection
+            .virtual_workspace
+            .as_ref()
+            .unwrap()
+            .remote
+            .as_ref()
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let read = |path: &str| {
+            remote
+                .request(
+                    json!({"id":"fixture","params":{"path":path,"operation":"readFile"}}),
+                    tx.clone(),
+                )
+                .unwrap()
+        };
+        read("lib.ts");
+        assert!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap()["result"]
+                .as_str()
+                .unwrap()
+                .contains("42")
+        );
+        read("../two/lib.ts");
+        assert!(rx.recv_timeout(Duration::from_secs(3)).unwrap()["error"].is_object());
+        read("slow.txt");
+        let started = PathBuf::from(std::env::var_os("DOTDIR_TEST_TS_STARTED").unwrap());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !started.exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        servers.disconnect_remote();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap()["error"].is_object());
+        assert!(servers.virtual_sessions.is_empty());
+        for (b, _) in open {
+            assert!(!b.connection.running.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
     #[cfg(feature = "zip-extension")]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_nested_archive() {
@@ -4639,7 +4778,7 @@ mod tests {
         let mut servers = LanguageServers::new(temp.path().into(), logs, |_| {});
         let fs = Filesystems::new(Default::default());
         let buffer = servers
-            .attach_archive(
+            .attach_virtual(
                 1,
                 &source,
                 Rope::from(main),
@@ -4679,10 +4818,10 @@ mod tests {
         );
 
         let edited = "export const count: string = 'one';";
-        servers.archive_text(&dependency, Some(Rope::from(edited)));
+        servers.virtual_text(&dependency, Some(Rope::from(edited)));
         let after = query(&buffer, "textDocument/diagnostic", 0, 0);
         assert!(after["items"].as_array().unwrap().is_empty(), "{after}");
-        servers.archive_text(&dependency, None);
+        servers.virtual_text(&dependency, None);
         assert!(
             query(&buffer, "textDocument/diagnostic", 0, 0)["items"]
                 .as_array()
@@ -4693,7 +4832,7 @@ mod tests {
         let loose = archive.resolve_archive_member("loose/main.ts").unwrap();
         let loose_lib = archive.resolve_archive_member("loose/lib.ts").unwrap();
         let loose_buffer = servers
-            .attach_archive(
+            .attach_virtual(
                 2,
                 &loose,
                 Rope::from(main),
@@ -4711,14 +4850,22 @@ mod tests {
                 .iter()
                 .any(|item| item["code"] == 2322)
         );
-        servers.archive_text(&loose_lib, Some(Rope::from(edited)));
+        servers.virtual_text(&loose_lib, Some(Rope::from(edited)));
         let loose_after = query(&loose_buffer, "textDocument/diagnostic", 0, 0);
         assert!(
             loose_after["items"].as_array().unwrap().is_empty(),
             "{loose_after}"
         );
         assert_eq!(std::fs::read(path).unwrap(), pristine);
-        assert!(!buffer.connection.archive.as_ref().unwrap().root.exists());
+        assert!(
+            !buffer
+                .connection
+                .virtual_workspace
+                .as_ref()
+                .unwrap()
+                .root
+                .exists()
+        );
     }
 
     #[test]
@@ -4735,7 +4882,7 @@ mod tests {
             idle_until: Cell::new(None),
             running: Arc::new(AtomicBool::new(true)),
             commands: Default::default(),
-            archive: None,
+            virtual_workspace: None,
         });
         let open = |id| {
             Buffer::open(

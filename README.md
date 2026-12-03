@@ -427,6 +427,18 @@ explicitly. The helper reads configs, declarations and unsaved imports through
 DotDir, including nested archives. No project files are extracted. Cross-file
 workspace edits still require local files.
 
+On remote connections the bundled server reads through the selected mount.
+S3 editors can use unsaved imports. Read-only protocols can use navigation
+in the text viewer. Each mount has its own server and in-memory cache. Refresh
+to pick up external changes. Disconnecting cancels outstanding reads.
+Remote project discovery enumerates branches containing open documents and
+follows explicit imports. Unopened, unrelated branches can be absent from
+project-wide results. Limits per mount are 4 MiB per fetched file, 32 MiB of
+cached file contents, 256 directory listings and 32,768 entries. Dependencies
+outside those limits may appear unresolved. Run
+`python3 scripts/test-native-typescript-remote.py target/debug/dotdir` after
+building to exercise both protocols on loopback.
+
 **TypeScript 7** runs the JavaScript client from an unpacked
 `TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
 `js/ts.experimental.useTsgo` to `true` in `vscode.configuration`. Use a VSIX
