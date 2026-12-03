@@ -658,6 +658,7 @@ impl DotDir {
                 rail.blend(p.bg.opacity(0.6))
             };
             let (label, tab_icon) = match &tab.content {
+                TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
                 TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::Directory(browser) => {
                     let path = &browser.current().path;
@@ -952,6 +953,11 @@ impl DotDir {
                 let id = *id;
                 let (state, readonly) = self.editor_for_pane(pane, id, window, cx);
                 let readonly = readonly || retained;
+                let has_refs = self.documents[&id]
+                    .services
+                    .buffers
+                    .iter()
+                    .any(|b| b.providers.borrow().references);
                 let doc = &self.documents[&id];
                 let scrollbar =
                     doc.diagnostics
@@ -1035,8 +1041,16 @@ impl DotDir {
                                         this.reconcile_after_history(id, cx);
                                     }))
                             })
+                            .on_action(cx.listener(
+                                move |this, action: &references::FindAt, window, cx| {
+                                    this.find_references_at(pane, id, action.offset, window, cx);
+                                },
+                            ))
                             .child(
                                 Editor::new(&state)
+                                    .when(has_refs && !retained, |editor| {
+                                        references::editor_menu(editor, &state, readonly)
+                                    })
                                     .h(relative(1.))
                                     .appearance(false)
                                     .bordered(false)
@@ -1109,6 +1123,7 @@ impl DotDir {
                     )
                     .into_any_element()
             }
+            TabContent::References(page) => self.render_references(page, cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual { uri, input, .. } => div()
                 .flex()
@@ -1407,7 +1422,8 @@ impl DotDir {
         }))
         .item(item(
             "Open in New Window",
-            !has_path && matches!(tab.content, TabContent::Pending { .. }),
+            matches!(tab.content, TabContent::References(_))
+                || (!has_path && matches!(tab.content, TabContent::Pending { .. })),
             |this, _, id, window, cx| {
                 this.open_new_window(Some(id), window, cx);
             },

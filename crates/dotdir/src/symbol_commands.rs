@@ -285,7 +285,16 @@ impl DotDir {
                         | "textDocument/implementation"
                         | "textDocument/typeDefinition" => {
                             let results: Vec<lsp_types::Location> = serde_json::from_value(value)?;
-                            this.show_symbol_locations(method, &buffer, results, window, cx);
+                            if method == "textDocument/references" {
+                                let text = this.documents[&id].input.read(cx).text();
+                                let symbol = text
+                                    .word_range(offset)
+                                    .map(|r| text.slice(r).to_string())
+                                    .unwrap_or_default();
+                                this.show_references(symbol, &buffer, results, window, cx);
+                            } else {
+                                this.show_symbol_locations(method, &buffer, results, window, cx);
+                            }
                         }
                         "textDocument/prepareRename" => {
                             let name: Option<String> = serde_json::from_value(value)?;
@@ -354,15 +363,13 @@ impl DotDir {
         let title = match method {
             "textDocument/implementation" => "Implementations",
             "textDocument/typeDefinition" => "Type definitions",
-            _ => "References",
+            _ => unreachable!(),
         };
         if locations.is_empty() {
             self.status = format!("No {} found", title.to_lowercase());
             return;
         }
-        if method != "textDocument/references"
-            && let [(path, position)] = locations.as_slice()
-        {
+        if let [(path, position)] = locations.as_slice() {
             self.open_definition_preview(self.active, path.clone(), Some(*position), window, cx);
             return;
         }

@@ -427,8 +427,12 @@ both modifiers. Highlight a completion to see its detail and
 documentation excerpt in the editor status line. Accepting an auto-import
 applies the import and the completion together so one Undo removes both.
 
-In a local project, **Shift+F12** opens **Find References**. Filter the results
-by path and press **Enter** to jump to a location. **Shift+F6** opens **Rename
+Right-click a symbol and choose **Find All References**, or press **Shift+F12**.
+The opposite panel groups matches by file. Click a match to open its source,
+or filter by path and press **Enter** for the first match. Double-click the
+italic References tab to keep the results when starting another search.
+
+**Shift+F6** opens **Rename
 Symbol** with the current name selected. Both commands also appear in **F1**
 when the language extension provides them. Rename applies text edits across the
 project. Open editors keep the edits as undoable, unsaved changes. Files
