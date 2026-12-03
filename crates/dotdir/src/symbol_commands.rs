@@ -220,9 +220,18 @@ impl DotDir {
         } else {
             None
         };
-        let task = buffer.symbol_request(text, offset, method, name, cx);
+        let task = if matches!(
+            method,
+            "textDocument/references"
+                | "textDocument/implementation"
+                | "textDocument/typeDefinition"
+        ) {
+            doc.services.locations(text, offset, method, cx)
+        } else {
+            buffer.symbol_request(text, offset, method, name, cx)
+        };
         let revision = buffer.revision();
-        cx.spawn_in(window, async move |this, cx| {
+        let navigation = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(doc) = this.documents.get(&id) else {
@@ -293,8 +302,12 @@ impl DotDir {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        if method == "dotdir/renameSymbol" {
+            navigation.detach();
+        } else {
+            self.documents.get_mut(&id).unwrap().services.navigation = Some(navigation);
+        }
     }
 
     fn show_symbol_locations(

@@ -45,14 +45,14 @@ struct HoverDiagnostic {
 
 #[derive(Default)]
 struct Hint {
-    documentation: Option<Documentation>,
+    documentation: Vec<Documentation>,
     diagnostics: Vec<HoverDiagnostic>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Hint {
     fn visible(&self) -> bool {
-        !self.diagnostics.is_empty() || self.documentation.is_some()
+        !self.diagnostics.is_empty() || !self.documentation.is_empty()
     }
 }
 
@@ -260,8 +260,14 @@ impl DotDir {
                         return None;
                     }
                     let text = this.hover_editor_for_target(&target)?.read(cx).text();
-                    let buffer = this.documents.get(&target.document)?.services.primary()?;
-                    let request = offset.map(|offset| buffer.hover(text, offset, cx));
+                    let buffers = &this.documents.get(&target.document)?.services.buffers;
+                    let request = offset.map(|offset| {
+                        buffers
+                            .iter()
+                            .filter(|b| b.providers.borrow().hover != Some(false))
+                            .map(|b| b.hover(text, offset, cx))
+                            .collect::<Vec<_>>()
+                    });
                     this.hover.hint = Some(Hint {
                         diagnostics: this.diagnostics_for_hover(&target),
                         ..Default::default()
@@ -276,28 +282,33 @@ impl DotDir {
             else {
                 return;
             };
-            let Ok(Some(hover)) = request.await else {
-                return;
-            };
-            let (markdown, contents) = hover_text(hover.contents);
-            if contents.trim().is_empty() {
-                return;
-            }
-            let code_only = markdown && is_code_only_markdown(&contents);
-            let _ = this.update(cx, |this, cx| {
-                if this.hover.target.as_ref() == Some(&target)
-                    && this.hover_editor_for_target(&target).is_some()
-                {
-                    if let Some(hint) = &mut this.hover.hint {
-                        hint.documentation = Some(Documentation {
+            for response in request {
+                let Ok(Some(hover)) = response.await else {
+                    continue;
+                };
+                let (markdown, contents) = hover_text(hover.contents);
+                if contents.trim().is_empty() {
+                    continue;
+                }
+                let code_only = markdown && is_code_only_markdown(&contents);
+                let _ = this.update(cx, |this, cx| {
+                    if this.hover.target.as_ref() == Some(&target)
+                        && this.hover_editor_for_target(&target).is_some()
+                        && let Some(hint) = &mut this.hover.hint
+                        && !hint
+                            .documentation
+                            .iter()
+                            .any(|d| d.contents.as_ref() == contents.as_str())
+                    {
+                        hint.documentation.push(Documentation {
                             contents: contents.into(),
                             markdown,
                             code_only,
                         });
                         cx.notify();
                     }
-                }
-            });
+                });
+            }
         }));
     }
 
@@ -377,16 +388,27 @@ impl DotDir {
         let view = cx.weak_entity();
         let origin = target.clone();
         let compact = hint.diagnostics.is_empty()
-            && hint.documentation.as_ref().is_some_and(|doc| doc.code_only);
-        let documentation = hint.documentation.as_ref().map(|documentation| {
-            if documentation.markdown {
-                let code_style = StyleRefinement::default().py_0().text_size(px(11.));
-                let code_style = if compact {
-                    code_style.px_0().border_0().bg(transparent_black())
-                } else {
-                    code_style.px_1()
-                };
-                markdown_view("lsp-hover-markdown", documentation.contents.clone())
+            && hint.documentation.len() == 1
+            && hint.documentation[0].code_only;
+        let documentation = hint
+            .documentation
+            .iter()
+            .enumerate()
+            .map(|(index, documentation)| {
+                let source = source.clone();
+                let view = view.clone();
+                let origin = origin.clone();
+                if documentation.markdown {
+                    let code_style = StyleRefinement::default().py_0().text_size(px(11.));
+                    let code_style = if compact {
+                        code_style.px_0().border_0().bg(transparent_black())
+                    } else {
+                        code_style.px_1()
+                    };
+                    markdown_view(
+                        ("lsp-hover-markdown", index),
+                        documentation.contents.clone(),
+                    )
                     .style(
                         TextViewStyle::default()
                             .paragraph_gap(rems(0.5))
@@ -430,13 +452,13 @@ impl DotDir {
                         });
                     })
                     .into_any_element()
-            } else {
-                div()
-                    .whitespace_normal()
-                    .child(documentation.contents.clone())
-                    .into_any_element()
-            }
-        });
+                } else {
+                    div()
+                        .whitespace_normal()
+                        .child(documentation.contents.clone())
+                        .into_any_element()
+                }
+            });
         let messages = hint
             .diagnostics
             .iter()

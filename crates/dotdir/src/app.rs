@@ -818,9 +818,24 @@ impl DotDir {
             signature_help: providers.signature_help && editable.is_some(),
             document_symbols: providers.document_symbols,
             workspace_symbols: providers.workspace_symbols,
-            references: providers.references,
-            implementation: providers.implementation,
-            type_definition: providers.type_definition,
+            references: document.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.providers.borrow().references)
+            }),
+            implementation: document.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.providers.borrow().implementation)
+            }),
+            type_definition: document.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.providers.borrow().type_definition)
+            }),
             rename_symbol: providers.rename && document.is_some_and(|d| !d.readonly),
             format_document: providers.formatting && editable.is_some(),
             format_selection: providers.range_formatting
@@ -8252,7 +8267,7 @@ Selected entries will be permanently removed from the archive."
         let Some(buffer) = doc.services.primary().cloned() else {
             return;
         };
-        let provider = Rc::new(lsp::EditorProvider(buffer));
+        let provider = Rc::new(lsp::EditorProvider(buffer, doc.services.buffers.clone()));
         let buffer = Rc::downgrade(&provider.0);
         let code_actions = doc.path.local().is_some();
         doc.input.update(cx, |state, _| {
