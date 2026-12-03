@@ -828,6 +828,12 @@ impl DotDir {
             implementation: supports(|p| p.implementation),
             type_definition: supports(|p| p.type_definition),
             rename_symbol: supports(|p| p.rename) && document.is_some_and(|d| !d.readonly),
+            native_typescript: document.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| b.extension_id() == crate::typescript::ID)
+            }),
             organize_imports: editable.is_some_and(|d| {
                 d.services
                     .buffers
@@ -2363,6 +2369,80 @@ impl DotDir {
             cx.notify();
         }
     }
+    fn native_typescript_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active_document() else {
+            return;
+        };
+        let Some(buffer) = self.documents[&id]
+            .services
+            .buffers
+            .iter()
+            .find(|b| b.extension_id() == crate::typescript::ID)
+            .cloned()
+        else {
+            return;
+        };
+        let session = buffer.session();
+        let ids: Vec<_> = self
+            .documents
+            .iter()
+            .filter_map(|(&id, d)| d.services.session(session).map(|_| id))
+            .collect();
+        if command == "typescript.restart" {
+            self.dismiss_hover(cx);
+            self.language_servers.restart_session(session);
+            for id in ids {
+                self.documents
+                    .get_mut(&id)
+                    .unwrap()
+                    .clear_language_server(None, cx);
+                self.enable_language_server(id, cx);
+            }
+            self.status = "Bundled TypeScript restart requested".into();
+            cx.notify();
+            return;
+        }
+        let request = buffer.query(
+            self.documents[&id].input.read(cx).text(),
+            "custom/projectInfo",
+            json!({"textDocument":{"uri":buffer.uri()}}),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.active_document() != Some(id)
+                    || this.documents[&id].services.session(session).is_none()
+                {
+                    return;
+                }
+                match result {
+                    Ok(value) => {
+                        let config = value["configFilePath"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Inferred project");
+                        this.status = format!(
+                            "Bundled TypeScript #{} · {} · {} open · {}",
+                            session,
+                            config,
+                            ids.len(),
+                            buffer.workspace_root().display()
+                        );
+                    }
+                    Err(error) => this.report_error("TypeScript project", &error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn refresh_typescript_modes(&mut self, cx: &mut Context<Self>) {
         let changed: Vec<_> = self
             .documents
@@ -2411,6 +2491,8 @@ impl DotDir {
         let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
         self.language_servers.configuration_changed(root, &values);
         self.invalidate_semantic_highlights(cx);
+        self.language_servers
+            .configure_typescript(&self.config_catalog, &self.settings.vscode);
         self.refresh_typescript_modes(cx);
         if self.vscode_host.workspace() == Some(root) {
             let _ = self.vscode_host.refresh_configuration(values.clone());
@@ -4988,6 +5070,8 @@ impl DotDir {
             }
         }
         if user_settings_changed {
+            self.language_servers
+                .configure_typescript(&self.config_catalog, &self.settings.vscode);
             self.refresh_typescript_modes(cx);
         }
         if user_settings_changed
@@ -6877,6 +6961,9 @@ impl DotDir {
             "document-symbols" | "workspace-symbols" => {
                 self.open_symbols(id == "workspace-symbols", window, cx)
             }
+            "typescript.projectStatus" | "typescript.restart" => {
+                self.native_typescript_command(id, window, cx)
+            }
             "source.organizeImports" | "source.sortImports" | "source.removeUnusedImports" => {
                 self.run_native_source_action(id, window, cx)
             }
@@ -8378,8 +8465,12 @@ Selected entries will be permanently removed from the archive."
                         return;
                     }
                 };
+                let buffer = self
+                    .language_servers
+                    .attach_typescript(project, id, local, text, language, executable);
                 self.language_servers
-                    .attach_typescript(project, id, local, text, language, executable)
+                    .configure_typescript(&self.config_catalog, &self.settings.vscode);
+                buffer
             }
         } else if path.archive_member().is_some() {
             self.language_servers

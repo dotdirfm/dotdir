@@ -8,9 +8,29 @@ use std::ops::Range;
 #[serde(rename_all = "camelCase")]
 struct Hint {
     position: Position,
+    #[serde(deserialize_with = "hint_label")]
     label: String,
+    #[serde(default)]
     padding_left: bool,
+    #[serde(default)]
     padding_right: bool,
+}
+
+fn hint_label<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    struct Part {
+        value: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Label {
+        Text(String),
+        Parts(Vec<Part>),
+    }
+    Ok(match Label::deserialize(d)? {
+        Label::Text(text) => text,
+        Label::Parts(parts) => parts.into_iter().map(|p| p.value).collect(),
+    })
 }
 
 impl Hint {
@@ -167,7 +187,8 @@ impl DotDir {
                                 .request("textDocument/inlayHint", params.clone())?
                                 .recv()
                                 .await??;
-                            Ok(serde_json::from_value(value)?)
+                            Ok(serde_json::from_value::<Option<Vec<Hint>>>(value)?
+                                .unwrap_or_default())
                         }
                         .await;
                         if buffer.revision() != revision

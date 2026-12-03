@@ -747,6 +747,30 @@ impl LanguageServers {
             .map(|((_, p), _)| &p.root)
     }
 
+    pub fn configure_typescript(
+        &self,
+        catalog: &crate::configuration::Catalog,
+        settings: &vscode::Settings,
+    ) {
+        for ((id, project), connection) in &self.sessions {
+            if id == crate::typescript::ID && project.trusted {
+                let _ = connection.send(Event::StandardConfiguration(
+                    crate::typescript::preferences(catalog, settings, &project.root),
+                ));
+            }
+        }
+    }
+
+    pub fn restart_session(&mut self, id: u64) {
+        self.sessions.retain(|_, connection| {
+            if connection.id != id {
+                return true;
+            }
+            connection.stop();
+            false
+        });
+    }
+
     pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
         for ((_, p), conn) in &self.sessions {
             if p.detached.is_none() && conn.archive.is_none() && p.root == root {
@@ -1289,7 +1313,8 @@ impl Buffer {
         let request = self.query(text, method, params, cx);
         let text = text.clone();
         cx.spawn(async move |_| {
-            let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(request.await?)?;
+            let edits = serde_json::from_value::<Option<Vec<lsp_types::TextEdit>>>(request.await?)?
+                .unwrap_or_default();
             if edits.is_empty() {
                 return Ok(None);
             }
@@ -2027,6 +2052,7 @@ type Reply = async_channel::Sender<Result<Value>>;
 
 enum Event {
     WorkspaceConfiguration(Value),
+    StandardConfiguration(Value),
     PrepareRename {
         files: Value,
         reply: RenameReply,
@@ -2074,7 +2100,7 @@ struct TrackedDocument {
 }
 
 enum Pending {
-    PrepareRename(RenameReply),
+    PrepareRename(RenameReply, Option<native_edits::Baseline>),
     FileRename,
     Query {
         reply: Reply,
@@ -2103,6 +2129,7 @@ struct Server {
     documents: HashMap<u64, TrackedDocument>,
     requests: HashMap<u64, (Instant, Pending)>,
     standard_providers: Option<EditorProviders>,
+    configuration: Value,
     prepare_rename: bool,
     pull_diagnostics: bool,
     workspace_folders: Value,
@@ -2208,6 +2235,7 @@ impl Server {
             documents: HashMap::new(),
             requests: HashMap::new(),
             standard_providers: None,
+            configuration: Value::Null,
             prepare_rename: false,
             pull_diagnostics: false,
             workspace_folders: Value::Null,
@@ -2258,10 +2286,10 @@ impl Server {
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-16"]},
                     "workspace": {"configuration": true, "workspaceFolders": true,
-                        "semanticTokens":{"refreshSupport":true},
+                        "semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},"fileOperations":{"willRename":true},
                         "diagnostics": {"refreshSupport": true}},
                     "textDocument": {
-                        "semanticTokens":semantic_capabilities(),
+                        "semanticTokens":semantic_capabilities(),"inlayHint":{},
                         "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
                         "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
@@ -2297,6 +2325,8 @@ impl Server {
                     if standard_lsp {
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
+                        self.commands.write().unwrap().listens_for_rename =
+                            capabilities["workspace"]["fileOperations"]["willRename"].is_object();
                         let providers = EditorProviders::standard(capabilities);
                         self.standard_providers = Some(providers);
                     }
@@ -2348,8 +2378,20 @@ impl Server {
                     action,
                 });
             }
+            Event::StandardConfiguration(values) => {
+                if self.configuration != values {
+                    self.configuration = values;
+                    self.notify(
+                        "workspace/didChangeConfiguration",
+                        json!({"settings":self.configuration}),
+                    )?;
+                    self.refresh_inlays(notify);
+                }
+            }
             Event::WorkspaceConfiguration(values) => {
-                self.notify("dotdir/configurationChanged", values)?
+                if self.standard_providers.is_none() {
+                    self.notify("dotdir/configurationChanged", values)?;
+                }
             }
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::ArchiveChanged(path) => {
@@ -2428,17 +2470,33 @@ impl Server {
             }
             Event::PrepareRename { files, reply } => {
                 self.flush_pending_documents()?;
-                let id = self.request("dotdir/prepareRename", json!({"files":files}))?;
+                let baseline = self
+                    .standard_providers
+                    .is_some()
+                    .then(|| native_edits::Baseline::capture(&self.documents));
+                let method = if baseline.is_some() {
+                    "workspace/willRenameFiles"
+                } else {
+                    "dotdir/prepareRename"
+                };
+                let id = self.request(method, json!({"files":files}))?;
                 self.requests.insert(
                     id,
                     (
                         Instant::now() + REQUEST_TIMEOUT,
-                        Pending::PrepareRename(reply),
+                        Pending::PrepareRename(reply, baseline),
                     ),
                 );
             }
             Event::FilesRenamed { old_uri, new_uri } => {
                 self.flush_pending_documents()?;
+                if self.standard_providers.is_some() {
+                    self.notify(
+                        "workspace/didChangeWatchedFiles",
+                        json!({"changes":[{"uri":old_uri,"type":3},{"uri":new_uri,"type":1}]}),
+                    )?;
+                    return Ok(());
+                }
                 let id = self.request(
                     "dotdir/didRenameFiles",
                     json!({"files":[{"oldUri":old_uri,"newUri":new_uri}]}),
@@ -2615,7 +2673,7 @@ impl Server {
         for id in expired {
             if let Some((_, pending)) = self.requests.remove(&id) {
                 match pending {
-                    Pending::PrepareRename(_) => {
+                    Pending::PrepareRename(..) => {
                         self.log.error("Timed out synchronizing before file move")
                     }
                     Pending::FileRename => self.log.error("Import update timed out"),
@@ -2650,6 +2708,21 @@ impl Server {
         (params["uri"].as_str() == Some(doc.uri.as_str())
             && params["version"].as_i64() == Some(i64::from(revision)))
         .then_some((*id, revision))
+    }
+
+    fn refresh_inlays(&mut self, notify: &Notify) {
+        if let Some(providers) = self.standard_providers.as_mut()
+            && providers.inlay_hints
+        {
+            providers.inlay_generation += 1;
+            for &document in self.documents.keys() {
+                notify(Notice::EditorProviders {
+                    session: self.id,
+                    document,
+                    providers: providers.clone(),
+                });
+            }
+        }
     }
 
     fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
@@ -2802,10 +2875,13 @@ impl Server {
                     }
                 }
                 "workspace/configuration" => {
-                    let count = message["params"]["items"].as_array().map_or(0, Vec::len);
-                    self.respond(&message, json!(vec![Value::Null; count]))?;
+                    let values=message["params"]["items"].as_array().into_iter().flatten().map(|item|{
+                        item["section"].as_str().filter(|s|!s.is_empty()).map_or(&self.configuration,|section|section.split('.').fold(&self.configuration,|v,key|&v[key])).clone()
+                    }).collect();
+                    self.respond(&message,Value::Array(values))?;
                 }
                 "workspace/workspaceFolders" => self.respond(&message, self.workspace_folders.clone())?,
+                "workspace/inlayHint/refresh"=>{self.refresh_inlays(notify);self.respond(&message,Value::Null)?;}
                 "workspace/semanticTokens/refresh" => {
                     if let Some(providers)=self.standard_providers.as_mut()
                         && providers.semantic_tokens.is_some() {
@@ -2845,8 +2921,13 @@ impl Server {
         {
             let result = response_result(message);
             match pending {
-                Pending::PrepareRename(reply) => {
+                Pending::PrepareRename(reply, baseline) => {
                     match result.and_then(|value| {
+                        let value = match baseline {
+                            Some(_) if value.is_null() || value == json!({}) => json!([]),
+                            Some(base) => base.edits(value)?,
+                            None => value,
+                        };
                         Ok(serde_json::from_value::<Vec<vscode::WorkspaceTextEdit>>(
                             value,
                         )?)
@@ -4942,6 +5023,129 @@ mod tests {
             assert_eq!(providers.semantic_tokens, expected);
             assert_eq!(providers.semantic_legend.is_some(), expected.is_some());
         }
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_settings_and_moves() {
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"types":[]}}"#,
+        )
+        .unwrap();
+        let old = root.join("lib.ts");
+        let new = root.join("renamed.ts");
+        fs::write(&old, "export function twice(n:number){return n*2}").unwrap();
+        let path = root.join("main.ts");
+        fs::write(&path, "// disk").unwrap();
+        let source = "import {twice} from './lib';\nconst result=twice(2);\n";
+        fs::write(root.join("closed.ts"), source).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |notice| {
+                let _ = tx.send(notice);
+            },
+        );
+        let mut project = servers.typescript_project(&path, "typescript").unwrap();
+        project.trusted = true;
+        let b = servers
+            .attach_typescript(
+                project.clone(),
+                1,
+                &path,
+                Rope::from(source),
+                "typescript",
+                exe.clone(),
+            )
+            .unwrap();
+        let catalog = crate::configuration::Catalog::builtin();
+        let mut settings = vscode::Settings::default();
+        servers.configure_typescript(&catalog, &settings);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Notice::EditorProviders { providers, .. } => {
+                    b.providers.replace(providers);
+                    break;
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let ask = |method: &'static str, params| {
+            b.request(method, params)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap()
+        };
+        let doc = json!({"uri":b.uri()});
+        let info = ask("custom/projectInfo", json!({"textDocument":doc}));
+        assert!(
+            info["configFilePath"]
+                .as_str()
+                .unwrap_or_default()
+                .ends_with("tsconfig.json"),
+            "{info}"
+        );
+        let hints = || {
+            ask(
+                "textDocument/inlayHint",
+                json!({"textDocument":doc,"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":0}}}),
+            )
+        };
+        assert_eq!(hints()[0]["label"][0]["value"], "n");
+        settings.configuration.insert(
+            "js/ts.inlayHints.parameterNames.enabled".into(),
+            json!("none"),
+        );
+        servers.configure_typescript(&catalog, &settings);
+        assert!(hints().as_array().is_none_or(Vec::is_empty));
+        assert!(
+            !ask(
+                "textDocument/formatting",
+                json!({"textDocument":doc,"options":{"tabSize":2,"insertSpaces":true}})
+            )
+            .as_array()
+            .unwrap()
+            .is_empty()
+        );
+        let list = ask(
+            "textDocument/completion",
+            json!({"textDocument":doc,"position":{"line":1,"character":15}}),
+        );
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["label"] == "twice")
+            .unwrap();
+        let resolved = ask("completionItem/resolve", item.clone());
+        assert!(resolved.to_string().contains("number"), "{resolved}");
+        let mut listeners = RenameListeners::default();
+        servers.collect_rename_listeners(&old, &new, &mut listeners);
+        let (tx, rx) = mpsc::channel();
+        listeners.prepare(&old, &new, tx);
+        let batch = rx
+            .into_iter()
+            .find_map(|m| match m {
+                MovePreparation::Edits(e) => Some(e),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "// disk");
+        assert_eq!(fs::read_to_string(root.join("closed.ts")).unwrap(), source);
+        fs::rename(&old, &new).unwrap();
+        assert_eq!(batch.into_files(&old, &new).unwrap().len(), 2);
+        servers.restart_session(b.session());
+        let next = servers
+            .attach_typescript(project, 1, &path, Rope::from(source), "typescript", exe)
+            .unwrap();
+        assert_ne!(next.session(), b.session());
     }
 
     #[test]

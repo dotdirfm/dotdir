@@ -405,7 +405,13 @@ With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
 across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
 
-Bundled TypeScript also provides three **F1 → TypeScript** commands:
+Local moves through F6, Shift+F6 and drag-and-drop can update imports after
+the move succeeds. Use **TypeScript: Show Project Status** to see the project
+configuration and open document count, or **TypeScript: Restart Bundled Server**
+to reconnect the editors with their current contents. Configure parameter
+and type hints under `js/ts.inlayHints` in F9.
+
+The **F1 → TypeScript** import commands are
 
 - **Organize Imports** sorts imports and removes unused ones.
 - **Sort Imports** keeps unused imports.
