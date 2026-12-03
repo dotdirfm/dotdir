@@ -226,6 +226,16 @@ impl Items {
         self.0
             .sort_by(|a, b| b.2.priority.total_cmp(&a.2.priority).then(a.1.cmp(&b.1)));
     }
+    pub fn has_repository(&self, root: &std::path::Path, sessions: &[u64]) -> bool {
+        #[cfg(windows)]
+        let normalized = repository_path(root);
+        #[cfg(windows)]
+        let root = normalized.as_path();
+        self.0.iter().any(|(_, _, s)| {
+            s.repository_root.as_deref() == Some(root)
+                && s.session.is_none_or(|id| sessions.contains(&id))
+        })
+    }
     pub fn refresh(&mut self) -> bool {
         let n = self.0.len();
         self.0.retain(|(p, _, _)| p.strong_count() > 0);
