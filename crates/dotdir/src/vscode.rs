@@ -2517,3 +2517,33 @@ mod tests {
         ));
     }
 }
+
+#[test]
+#[ignore = "requires Node.js"]
+fn editor_events_in_both_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    for (language, host) in [("0", HOST), ("1", LANGUAGE_HOST)] {
+        let (setup, _) = host
+            .split_once("\nif (languageSession) {\n  languageSession.registeredCommands")
+            .unwrap();
+        let script = dir.path().join("editor-events.mjs");
+        std::fs::write(
+            &script,
+            format!(
+                "{setup}\n{}",
+                include_str!("../tests/fixtures/editor-events.mjs")
+            ),
+        )
+        .unwrap();
+        let output = std::process::Command::new(node_path(None).unwrap())
+            .env("DOTDIR_VSCODE_LANGUAGE", language)
+            .arg(script)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

@@ -15,6 +15,18 @@ pub(crate) struct Catalog {
     trusted: bool,
 }
 impl Catalog {
+    pub fn sees_editor(&self, uri: &str, path: Option<&std::path::Path>, trusted: bool) -> bool {
+        if self.language {
+            return self.documents.contains(uri);
+        }
+        if self.trusted {
+            return trusted;
+        }
+        self.root
+            .as_deref()
+            .is_some_and(|root| !trusted && path.is_some_and(|path| path.starts_with(root)))
+    }
+
     fn score(&self, uri: Option<&str>, path: Option<&std::path::Path>) -> Option<usize> {
         if !self.language {
             return Some(0);
@@ -40,6 +52,9 @@ fn send(peer: &Peer, event: Value) {
     }
 }
 impl Router {
+    pub fn editor_peers(&self) -> impl Iterator<Item = (&Peer, &Catalog)> {
+        self.hosts.iter().map(|(peer, c)| (peer, c))
+    }
     pub fn publish(&mut self, peer: Peer, catalog: Catalog) {
         self.hosts.retain(|(p, _)| !p.ptr_eq(&peer));
         self.hosts.push((peer, catalog));

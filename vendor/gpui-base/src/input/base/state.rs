@@ -3792,6 +3792,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         (*self.selections.active()).into()
     }
 
+    /// Anchor and caret byte offsets, primary selection first.
+    pub fn selection_offsets(&self) -> Vec<(usize, usize)> {
+        let active = self.selections.active();
+        std::iter::once(active).chain(self.selections.iter().filter(|s| !std::ptr::eq(*s, active)))
+            .map(|s| if s.reversed { (s.end, s.start) } else { (s.start, s.end) }).collect()
+    }
+
     /// Whether the active selection's caret is at the start of its range.
     ///
     /// Collapsed selections are not reversed. Use this with [`Self::selected_range`]

@@ -56,12 +56,19 @@ async function managedShowTextDocument(value, options = {}, preserveFocus) {
     column:options.viewColumn ?? -1,preview:options.preview !== false,
     preserveFocus:!!options.preserveFocus,selection:options.selection});
   documentFromSnapshot(snapshot, document);
+  return liveEditors?.visible.find(e => e.document.uri.toString() === snapshot.uri && e.viewColumn === snapshot.column) ?? managedEditor(document,snapshot);
+}
+
+function managedEditor(document,snapshot) {
   return {
     document, viewColumn:snapshot.column,
     selection:new Selection(new Position(snapshot.anchor.line,snapshot.anchor.character),
       new Position(snapshot.active.line,snapshot.active.character)),
     get selections() { return [this.selection]; },
     async edit(callback) {
+      const running = languageSession?.commandRequest ? languageSession.editor : current?.editor;
+      if (running && running !== this && running.document.uri.toString() === document.uri.toString())
+        return running.edit(callback);
       const edits = collectEditorEdits(document,callback);
       if (!edits.length) return true;
       const updated = await windowRequest({kind:'document',action:'edit',uri:document.uri.toString(),
@@ -101,4 +108,86 @@ async function pickPaths(save, options = {}) {
   if (!paths?.length) return undefined;
   const uris = paths.map(path => Uri.file(path));
   return save ? uris[0] : uris;
+}
+
+class TabInputText {
+  constructor(uri) { this.uri = uri; }
+}
+
+const editorEvents = Object.fromEntries(['active','visible','selection','ranges','tabs','groups','column']
+  .map(key => [key,new EventEmitter()]));
+const liveGroups = {
+  all:[], activeTabGroup:undefined,
+  onDidChangeTabs:editorEvents.tabs.event,
+  onDidChangeTabGroups:editorEvents.groups.event
+};
+let liveEditors;
+let liveTabs = new Map();
+const asPoint = p => new Position(p.line,p.character);
+const sameItems = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
+
+function updateEditors({panes,active}) {
+  const previous = liveEditors;
+  if (!previous) liveGroups.all = [];
+  const groups = liveGroups.all;
+  const next = new Map(), visible = [], pending = [];
+  const tabs = {opened:[],closed:[],changed:[]}, changes = {opened:[],closed:[],changed:[]};
+  for (const [index,items] of panes.entries()) {
+    let group = groups[index];
+    if (!group) {
+      group = groups[index] = {viewColumn:index+1,tabs:[]};
+      changes.opened.push(group);
+    }
+    const before = group.tabs;
+    group.tabs = [];
+    for (const item of items) {
+      const old = liveTabs.get(item.id);
+      const tab = old?.tab ?? {};
+      const flags = JSON.stringify([index,group.tabs.length,item.label,item.uri,item.active,item.dirty,item.preview]);
+      if (!old) tabs.opened.push(tab);
+      else if (old.flags !== flags) tabs.changed.push(tab);
+      if (tab.input?.uri.toString() !== item.uri)
+        tab.input = item.uri ? new TabInputText(Uri.parse(item.uri)) : undefined;
+      Object.assign(tab,{label:item.label,group,isActive:item.active,isDirty:item.dirty,isPreview:item.preview,isPinned:false});
+      group.tabs.push(tab);
+      const state = {tab,flags};
+      next.set(item.id,state);
+      if (!item.selections) continue;
+      const synced = languageSession?.documents.get(item.uri);
+      const document = item.snapshot ? documentFromSnapshot(item.snapshot,synced ?? (old?.editor?.document.uri.toString() === item.uri ? old.editor.document : undefined)) : old?.editor?.document;
+      if (!document) continue;
+      document.isDirty = item.dirty;
+      const editor = state.editor = old?.editor?.document === document ? old.editor : managedEditor(document,item.snapshot);
+      const column = index+1;
+      if (editor.viewColumn !== column && old?.editor) pending.push(() => editorEvents.column.fire({textEditor:editor,viewColumn:column}));
+      editor.viewColumn = column;
+      state.selection = JSON.stringify(item.selections);
+      state.ranges = JSON.stringify(item.ranges);
+      if (state.selection !== old?.selection || editor !== old?.editor) {
+        const selections = item.selections.map(s => new Selection(asPoint(s.anchor),asPoint(s.active)));
+        editor.selection = selections[0];
+        Object.defineProperty(editor,'selections',{configurable:true,value:selections});
+        pending.push(() => editorEvents.selection.fire({textEditor:editor,selections,kind:undefined}));
+      }
+      if (state.ranges !== old?.ranges || editor !== old?.editor) {
+        const visibleRanges = editor.visibleRanges = item.ranges.map(r => new Range(asPoint(r.start),asPoint(r.end)));
+        pending.push(() => editorEvents.ranges.fire({textEditor:editor,visibleRanges}));
+      }
+      visible.push(editor);
+    }
+    const selected = group.tabs.find(t => t.isActive);
+    if (!changes.opened.includes(group) && (group.activeTab !== selected || group.isActive !== (index === active) || !sameItems(before,group.tabs)))
+      changes.changed.push(group);
+    group.activeTab = selected;
+    group.isActive = index === active;
+  }
+  for (const [id,old] of liveTabs) if (!next.has(id)) tabs.closed.push(old.tab);
+  liveTabs = next;
+  liveGroups.activeTabGroup = groups[active];
+  liveEditors = {visible,active:visible.find(e => e.viewColumn === active+1)};
+  if (changes.opened.length || changes.changed.length) editorEvents.groups.fire(changes);
+  if (tabs.opened.length || tabs.closed.length || tabs.changed.length) editorEvents.tabs.fire(tabs);
+  if (!sameItems(previous?.visible ?? [],visible)) (languageSession?.visibleEditorsChanged ?? editorEvents.visible).fire(visible);
+  if (previous?.active !== liveEditors.active) (languageSession?.active ?? editorEvents.active).fire(liveEditors.active);
+  for (const emit of pending) emit();
 }

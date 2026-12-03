@@ -70,6 +70,8 @@ impl Reply {
 
 #[derive(Default)]
 pub(super) struct Requests {
+    next_publish: Option<Instant>,
+    published: Vec<(Peer, Published)>,
     // An opened document can exist before the extension gives it a tab.
     hidden: HashMap<u64, Vec<(Peer, u64)>>,
     saves: HashMap<u64, (Reply, crate::extension_window::PathPrompt)>,
@@ -540,6 +542,125 @@ impl DotDir {
         });
         if hidden.len() != count {
             self.release_unused_documents(cx)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Published {
+    layout: Value,
+    revisions: HashMap<u64, String>,
+}
+
+impl DotDir {
+    pub(super) fn publish_editors(&mut self, cx: &App) {
+        let now = Instant::now();
+        if self
+            .extension_documents
+            .next_publish
+            .is_some_and(|next| now < next)
+        {
+            return;
+        }
+        self.extension_documents.next_publish = Some(now + Duration::from_millis(40));
+        let cache = &mut self.extension_documents.published;
+        cache.retain(|(peer, _)| peer.strong_count() > 0);
+        for (peer, catalog) in self.command_router.editor_peers() {
+            let Some(endpoint) = peer.upgrade() else {
+                continue;
+            };
+            let index = cache
+                .iter()
+                .position(|(p, _)| p.ptr_eq(peer))
+                .unwrap_or_else(|| {
+                    cache.push((peer.clone(), Published::default()));
+                    cache.len() - 1
+                });
+            let last = &mut cache[index].1;
+            let mut visible = HashMap::new();
+            let mut panes = Vec::new();
+            for pane in &self.panes {
+                let mut items = Vec::new();
+                for (index, tab) in pane.tabs.iter().enumerate() {
+                    let active = index == pane.active;
+                    let label = match &tab.content {
+                        TabContent::References(page) => page.title(),
+                        TabContent::Settings(_) => "Settings".into(),
+                        _ => match &tab.content {
+                            TabContent::Directory(d) => d.current().path.label(),
+                            TabContent::Document(id) => self
+                                .documents
+                                .get(id)
+                                .map(|d| d.path.label())
+                                .unwrap_or_default(),
+                            TabContent::Image { path, .. }
+                            | TabContent::Hex { path, .. }
+                            | TabContent::Media { path, .. } => path.label(),
+                            _ => "Loading".into(),
+                        },
+                    };
+                    let mut item = json!({"id":tab.id(),"active":active,"preview":tab.preview,"dirty":false,"label":label});
+                    if let TabContent::Document(id) = &tab.content
+                        && let Some(doc) = self.documents.get(id)
+                        && let Some(uri) = doc.extension_uri()
+                    {
+                        item["uri"] = json!(uri);
+                        item["dirty"] = json!(doc.dirty());
+                        // Tab metadata spans both panes. Only send buffers within
+                        // the receiving host's workspace and trust boundary.
+                        let trusted = doc.restricted_folder.is_none()
+                            && (doc.untitled.is_some()
+                                || doc.path.local().is_some_and(|path| {
+                                    self.settings.trust_source(path).is_some()
+                                }));
+                        if active && catalog.sees_editor(&uri, doc.path.local(), trusted) {
+                            let state = doc.input.read(cx);
+                            let revision = format!("{}:{}", doc.id, state.document_revision());
+                            item["revision"] = json!(revision);
+                            item["offsets"] = json!(state.selection_offsets());
+                            item["rows"] = json!(state.visible_row_range());
+                            visible.insert(tab.id(), (doc, revision));
+                        }
+                    }
+                    items.push(item);
+                }
+                panes.push(items);
+            }
+            let mut event = json!({"kind":"editors","active":self.active,"panes":panes});
+            if event == last.layout {
+                continue;
+            }
+            last.layout = event.clone();
+            last.revisions.retain(|id, _| visible.contains_key(id));
+            for pane in event["panes"].as_array_mut().unwrap() {
+                for item in pane.as_array_mut().unwrap() {
+                    let id = item["id"].as_u64().unwrap();
+                    let Some((doc, revision)) = visible.get(&id) else {
+                        continue;
+                    };
+                    let state = doc.input.read(cx);
+                    let text = state.text();
+                    item["selections"]=Value::Array(state.selection_offsets().into_iter().map(|(a,b)|json!({
+                        "anchor":lsp::wire_position(text,a),"active":lsp::wire_position(text,b)
+                    })).collect());
+                    let rows = state
+                        .visible_row_range()
+                        .filter(|r| !r.is_empty())
+                        .map(|r| {
+                            let last = (r.end - 1).min(text.lines_len().saturating_sub(1));
+                            lsp_types::Range::new(
+                                lsp_types::Position::new(r.start.min(last) as u32, 0),
+                                lsp::wire_position(text, text.line_end_offset(last)),
+                            )
+                        });
+                    item["ranges"] = json!(rows.into_iter().collect::<Vec<_>>());
+                    if last.revisions.get(&id) != Some(revision) {
+                        item["snapshot"] = doc.extension_snapshot(cx);
+                        last.revisions.insert(id, revision.clone());
+                    }
+                }
+            }
+            (endpoint.0)(event);
         }
     }
 }
