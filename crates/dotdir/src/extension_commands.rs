@@ -8,6 +8,8 @@ use std::{
 
 #[derive(Deserialize)]
 pub(crate) struct Catalog {
+    #[serde(default)]
+    pub extensions: BTreeSet<String>,
     commands: BTreeSet<String>,
     documents: BTreeSet<String>,
     root: Option<PathBuf>,
@@ -251,6 +253,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
     fn catalog(root: Option<&str>, commands: &[&str]) -> Catalog {
         Catalog {
+            extensions: Default::default(),
             commands: commands.iter().map(|s| s.to_string()).collect(),
             documents: Default::default(),
             root: root.map(PathBuf::from),

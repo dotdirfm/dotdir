@@ -162,14 +162,22 @@ function updateTerminals(event) {
   terminalList=event.items.map(item=>{
     const t=previous.find(t=>t.id===item.id) ?? pendingTerminals.get(item.request) ?? terminalHandle({name:item.name});
     pendingTerminals.delete(item.request);
-    t.id=item.id; t.name=item.name; t.resolvePid(item.pid ?? undefined);
+    t.id=item.id; t.nativePid=item.pid; t.name=item.name; t.resolvePid(item.pid ?? undefined);
     return t;
   });
   activeTerminal=terminalList.find(t=>t.id===event.active);
+  // A short process can exit before its first published terminal snapshot.
+  for (const item of event.ended ?? []) {
+    const t=pendingTerminals.get(item.request);
+    if (!t) continue;
+    pendingTerminals.delete(item.request);
+    t.id=item.id; t.nativePid=item.pid; t.resolvePid(item.pid);
+    previous.push(t); terminalOpened.fire(t);
+  }
   const failed=pendingTerminals.get(event.failed);
   if (failed) pendingTerminals.delete(event.failed);
   for (const t of [...previous,...(failed?[failed]:[])]) if (!terminalList.includes(t)) {
-    t.resolvePid(undefined); t.exitStatus={code:undefined,reason:0}; terminalClosed.fire(t);
+    t.resolvePid(undefined); t.exitStatus={code:event.ended?.find(item=>item.id===t.id)?.code,reason:0}; terminalClosed.fire(t);
   }
   for (const t of terminalList) if (!previous.includes(t)) terminalOpened.fire(t);
   if (activeTerminal!==oldActive) terminalActivated.fire(activeTerminal);

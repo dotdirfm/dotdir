@@ -16,6 +16,7 @@ mod display_name;
 mod extension_commands;
 mod extension_logs;
 mod extension_progress;
+mod extension_secrets;
 mod extension_window;
 mod filesystems;
 mod folder_sizes;

@@ -71,7 +71,7 @@ fn support(key: &str, section: &str) -> Support {
         {
             Partial
         }
-        "submenus" => Partial,
+        "taskDefinitions" | "views" | "viewsContainers" | "submenus" => Partial,
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
             Some(
@@ -187,7 +187,11 @@ pub(crate) fn features(manifest: &Value) -> Features {
             } else if let Some(map) = item.as_object().filter(|_| {
                 matches!(
                     key,
-                    "menus" | "views" | "viewsContainers" | "configurationDefaults"
+                    "menus"
+                        | "taskDefinitions"
+                        | "views"
+                        | "viewsContainers"
+                        | "configurationDefaults"
                 ) || !value.is_array() && !matches!(key, "keybindings" | "configuration")
             }) {
                 for (section, entries) in map {

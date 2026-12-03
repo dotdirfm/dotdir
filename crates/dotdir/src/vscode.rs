@@ -38,7 +38,15 @@ const HOST: &str = concat!(
     include_str!("extension_commands.mjs"),
     include_str!("extension_documents.mjs"),
     "\n",
+    include_str!("extension_trees.mjs"),
+    "\n",
     include_str!("extension_window.mjs"),
+    "\n",
+    include_str!("extension_tasks.mjs"),
+    "\n",
+    include_str!("extension_scm.mjs"),
+    "\n",
+    include_str!("extension_accounts.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -51,6 +59,8 @@ const LANGUAGE_HOST: &str = concat!(
     "\n",
     include_str!("vscode_memento.mjs"),
     "\n",
+    include_str!("hierarchy.mjs"),
+    "\n",
     include_str!("vscode_language.mjs"),
     "\n",
     include_str!("provider_commands.mjs"),
@@ -58,7 +68,15 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_commands.mjs"),
     include_str!("extension_documents.mjs"),
     "\n",
+    include_str!("extension_trees.mjs"),
+    "\n",
     include_str!("extension_window.mjs"),
+    "\n",
+    include_str!("extension_tasks.mjs"),
+    "\n",
+    include_str!("extension_scm.mjs"),
+    "\n",
+    include_str!("extension_accounts.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -590,7 +608,40 @@ fn read_extension(
     catalog: Arc<crate::configuration::Catalog>,
     blocked_dependency: Option<String>,
 ) -> Option<Extension> {
-    let manifest = Manifest::deserialize(&package_json).ok()?;
+    let mut manifest = Manifest::deserialize(&package_json).ok()?;
+    for view in package_json["contributes"]["views"]
+        .as_object()
+        .into_iter()
+        .flat_map(|groups| groups.values())
+        .filter_map(Value::as_array)
+        .flatten()
+    {
+        if view["type"] == "webview" {
+            continue;
+        }
+        if let (Some(id), Some(name)) = (view["id"].as_str(), view["name"].as_str()) {
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.view.{id}"),
+                title: name.into(),
+                category: Some("View".into()),
+                enablement: None,
+            });
+        }
+    }
+    for definition in package_json["contributes"]["taskDefinitions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(kind) = definition["type"].as_str() {
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.task.{kind}"),
+                title: format!("Run {kind} Task…"),
+                category: Some("Tasks".into()),
+                enablement: None,
+            });
+        }
+    }
     let main = manifest.main?;
     if main.as_os_str().is_empty()
         || main

@@ -842,6 +842,8 @@ impl DotDir {
             signature_help: supports(|p| p.signature_help) && editable.is_some(),
             document_symbols: supports(|p| p.document_symbols),
             workspace_symbols: supports(|p| p.workspace_symbols),
+            call_hierarchy: supports(|p| p.call_hierarchy),
+            type_hierarchy: supports(|p| p.type_hierarchy),
             references: supports(|p| p.references),
             implementation: supports(|p| p.implementation),
             type_definition: supports(|p| p.type_definition),
@@ -1744,6 +1746,20 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Secret {
+                id,
+                extension,
+                key,
+                action,
+                value,
+            } => {
+                let allowed = self.settings.vscode.enabled(&extension)
+                    && self
+                        .command_router
+                        .editor_peers()
+                        .any(|(p, c)| p.ptr_eq(&peer) && c.extensions.contains(&extension));
+                crate::extension_secrets::request(peer, id, extension, key, action, value, allowed);
+            }
             crate::extension_window::Event::Terminal { action, data } => {
                 self.terminal_event(peer, &action, data, window, cx)
             }
@@ -7219,6 +7235,38 @@ impl DotDir {
             }
             "format-document" | "format-selection" => {
                 self.format_active_document(id == "format-selection", window, cx)
+            }
+            "incoming-calls" | "outgoing-calls" | "supertypes" | "subtypes" => {
+                let request = self.id();
+                if let Some(origin) = self.active_document() {
+                    let doc = &self.documents[&origin];
+                    if let Some(buffer) = doc.services.buffers.iter().find(|b| {
+                        let p = b.providers.borrow();
+                        if id.ends_with("-calls") {
+                            p.call_hierarchy
+                        } else {
+                            p.type_hierarchy
+                        }
+                    }) {
+                        let editor = doc.input.read(cx);
+                        let command = format!("dotdir.hierarchy.{id}");
+                        let result = buffer.execute_command(
+                            &command,
+                            editor.text(),
+                            editor.cursor(),
+                            editor.cursor(),
+                        );
+                        self.finish_language_command(
+                            request,
+                            origin,
+                            buffer.session(),
+                            command,
+                            result,
+                            window,
+                            cx,
+                        );
+                    }
+                }
             }
             "references" | "rename-symbol" | "implementation" | "type-definition" => {
                 if let Some(document) = self.active_document() {

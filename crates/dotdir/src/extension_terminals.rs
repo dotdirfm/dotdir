@@ -168,6 +168,11 @@ impl DotDir {
         self.terminal_bridge
             .sent
             .retain(|(p, _)| p.strong_count() > 0);
+        let finished: HashMap<_, _> = self
+            .terminals
+            .iter_mut()
+            .filter_map(|t| t.exit_code().map(|code| (t.id, code)))
+            .collect();
         for (peer, catalog) in self.command_router.editor_peers() {
             let Some(endpoint) = peer.upgrade() else {
                 continue;
@@ -175,12 +180,23 @@ impl DotDir {
             let allowed = catalog
                 .trusted_root()
                 .is_some_and(|root| self.settings.trust_source(root).is_some());
-            let items:Vec<_>=self.terminals.iter().filter(|t|allowed && !t.closed.load(std::sync::atomic::Ordering::Relaxed)).map(|t|{
+            let items:Vec<_>=self.terminals.iter().filter(|t|allowed && !finished.contains_key(&t.id)).map(|t|{
                 let request=self.terminal_bridge.owners.get(&t.id).filter(|(p,_)|p.ptr_eq(peer)).map(|(_,r)|r);
                 json!({"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
             }).collect();
             let active = items.iter().find(|v| v["active"] == true).map(|v| &v["id"]);
-            let event = json!({"kind":"terminals","items":items,"active":active});
+            let ended: Vec<_> = self
+                .terminals
+                .iter()
+                .filter_map(|t| {
+                    let code = finished.get(&t.id)?;
+                    let (owner, request) = self.terminal_bridge.owners.get(&t.id)?;
+                    owner
+                        .ptr_eq(peer)
+                        .then(|| json!({"id":t.id,"request":request,"pid":t.pid(),"code":code}))
+                })
+                .collect();
+            let event = json!({"kind":"terminals","items":items,"active":active,"ended":ended});
             if let Some((_, old)) = self
                 .terminal_bridge
                 .sent

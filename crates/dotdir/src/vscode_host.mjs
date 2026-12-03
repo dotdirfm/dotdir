@@ -143,12 +143,14 @@ async function withProgress(options, task) {
   const id = ++nextProgress;
   const source = new CancellationTokenSource();
   const context = messageContext.getStore();
+  const repository = options.location === progressLocations.SourceControl && repositoryProgress(commandLog.getStore(),id);
   const notification = options.location === progressLocations.Notification;
   progressTasks.set(id, AsyncLocalStorage.bind(() => source.cancel()));
   let percent;
   let message = '';
   try {
-    sendProgress({
+    if (repository) repository(options.title || 'Working…');
+    else sendProgress({
       kind: 'begin', id, notification, cancellable: notification && options.cancellable === true,
       title: options.title || commandLog.getStore() || 'Extension task',
       command: context?.command, activating: !!context?.activating && !languageSession?.activated
@@ -157,12 +159,14 @@ async function withProgress(options, task) {
       if (!progressTasks.has(id)) return;
       if (typeof step.message === 'string') message = step.message;
       if (Number.isFinite(step.increment)) percent = Math.max(0, Math.min(100, (percent ?? 0) + step.increment));
-      sendProgress({kind: 'report', id, message, percent});
+      if (repository) repository([options.title,message,percent == null ? '' : percent+'%'].filter(Boolean).join(' · '));
+      else sendProgress({kind: 'report', id, message, percent});
     }}, source.token);
   } finally {
     progressTasks.delete(id);
     source.dispose();
-    sendProgress({kind: 'end', id});
+    if (repository) repository(undefined);
+    else sendProgress({kind: 'end', id});
   }
 }
 
@@ -378,6 +382,8 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
+      authentication: extensionAuthentication(id),
+      scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
         createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
@@ -706,11 +712,16 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
+  tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
+  TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
+  ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...providerTypes, TabInputText, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
   ProgressLocation: progressLocations,
+  TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
+  TreeItemCheckboxState:{Unchecked:0,Checked:1},
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
@@ -767,6 +778,7 @@ const api = {
     showWarningMessage: (...args) => showMessage('warning', ...args),
     showErrorMessage: (...args) => showMessage('error', ...args),
     createInputBox:()=>new ExtensionQuickInput("input"), createQuickPick:()=>new ExtensionQuickInput("pick"),
+    createTreeView, registerTreeDataProvider:(id,treeDataProvider)=>createTreeView(id,{treeDataProvider}),
     showInputBox, showQuickPick,
     async showWorkspaceFolderPick(options, token) {
       const folders = api.workspace.workspaceFolders ?? [];
@@ -888,6 +900,12 @@ const api = {
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
+      if (id.startsWith('dotdir.view.')) {
+        const open=extensionTrees.get(id.slice(12));
+        if (!open) throw new Error('This view is unavailable in the current workspace.');
+        return open();
+      }
       if (id === 'vscode.open') {
         await api.window.showTextDocument(args[0], args[1]);
         return;
@@ -990,6 +1008,7 @@ async function loadExtension(record) {
   try {
     exports = await extension.activate?.({
       ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
+      secrets:secretStorage(request.extension),
       environmentVariableCollection:terminalEnvironment(request.extension),
       extension: metadata,
       subscriptions,
@@ -1031,9 +1050,10 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys()];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
+    publishCommandCatalog();
     for (const dep of request.dependencies ?? []) {
       extensions.get(dep.extension).context=languageSession.context({...request,...dep});
     }

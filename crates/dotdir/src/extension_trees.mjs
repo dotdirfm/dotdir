@@ -1,0 +1,193 @@
+// A tree is owned by its extension host. Only display rows and opaque picker
+// handles cross the process boundary, so provider objects retain their identity.
+const extensionTrees = new Map();
+class TreeItem {
+  constructor(value, collapsibleState = 0) {
+    if (value?.scheme) this.resourceUri = value;
+    else this.label = value;
+    this.collapsibleState = collapsibleState;
+  }
+}
+function createTreeView(id, { treeDataProvider: provider, canSelectMany = false }) {
+  if (extensionTrees.has(id)) throw new Error('View already registered: ' + id);
+  const picker = api.window.createQuickPick();
+  picker.canSelectMany = canSelectMany;
+  picker.matchOnDescription = true;
+  const events = Object.fromEntries(
+    ['ExpandElement', 'CollapseElement', 'ChangeSelection', 'ChangeVisibility', 'ChangeCheckboxState'].map(
+      (k) => [k, new EventEmitter()],
+    ),
+  );
+  const expanded = new Map();
+  let generation = 0,
+    disposed = false,
+    visible = false,
+    selection = [],
+    title = id,
+    description = '',
+    message = '';
+  const key = (element, item) => item.id ?? element;
+  function select(rows) {
+    const next = rows.map((r) => r.element);
+    if (selection.length === next.length && selection.every((e, i) => e === next[i])) return;
+    selection = next;
+    events.ChangeSelection.fire({ selection });
+  }
+  function toggle(row, open) {
+    expanded.set(row.key, open);
+    events[open ? 'ExpandElement' : 'CollapseElement'].fire({ element: row.element });
+  }
+  async function refresh(target, options = {}) {
+    if (!visible || disposed) return;
+    const pass = ++generation;
+    picker.busy = true;
+    const rows = [];
+    async function visit(parent, depth, extra) {
+      for (const element of (await provider.getChildren(parent)) ?? []) {
+        if (generation !== pass) return;
+        const item = await provider.getTreeItem(element);
+        if (!item) continue;
+        const k = key(element, item);
+        const branch = !!item.collapsibleState;
+        const forced = options.parents?.has(k) || (k === target && options.expand);
+        if (branch && (forced || extra > 0) && !expanded.get(k)) toggle({ key: k, element }, true);
+        const open = branch && (expanded.get(k) ?? item.collapsibleState === 2);
+        const label = item.label?.label ?? item.label ?? item.resourceUri?.path.split('/').pop() ?? '';
+        rows.push({
+          element,
+          key: k,
+          item,
+          branch,
+          open,
+          iconPath: item.iconPath,
+          resourceUri: item.resourceUri,
+          label: '  '.repeat(depth) + (branch ? (open ? '▾ ' : '▸ ') : '  ') + label,
+          description: typeof item.description === 'string' ? item.description : undefined,
+        });
+        if (open) await visit(element, depth + 1, k === target ? Number(options.expand) - 1 : extra - 1);
+      }
+    }
+    try {
+      await visit(undefined, 0, 0);
+      if (generation !== pass) return;
+      picker.keys?.clear();
+      picker.items = rows;
+      const selected = rows.filter((r) => selection.includes(r.element));
+      const found = rows.find((r) => r.key === target);
+      if (found) picker.activeItems = [found];
+      picker.selectedItems = found && options.select !== false ? [found] : selected;
+      select(picker.selectedItems);
+    } finally {
+      if (generation === pass) picker.busy = false;
+    }
+  }
+  const report = (error) => api.window.showErrorMessage(String(error?.message ?? error));
+  function heading() {
+    picker.title = [title, description].filter(Boolean).join(' · ');
+    picker.placeholder = message?.value ?? message;
+  }
+  function show() {
+    if (disposed) throw new Error('View disposed: ' + id);
+    if (!visible) {
+      visible = true;
+      heading();
+      picker.show();
+      events.ChangeVisibility.fire({ visible });
+    }
+  }
+  picker.onDidHide(() => {
+    generation++;
+    visible = false;
+    events.ChangeVisibility.fire({ visible });
+  });
+  picker.onDidChangeSelection(select);
+  picker.onDidAccept(async () => {
+    const row = picker.selectedItems[0] ?? picker.activeItems[0];
+    if (!row) return;
+    try {
+      select([row]);
+      if (row.branch) {
+        toggle(row, !row.open);
+        await refresh(row.key);
+      } else {
+        const item =
+          (await provider.resolveTreeItem?.(row.item, row.element, new CancellationTokenSource().token)) ??
+          row.item;
+        if (item.command)
+          await api.commands.executeCommand(item.command.command, ...(item.command.arguments ?? []));
+        else if (item.resourceUri) await api.commands.executeCommand('vscode.open', item.resourceUri);
+        if (item.command || item.resourceUri) picker.hide();
+      }
+    } catch (error) {
+      report(error);
+    }
+  });
+  const change = provider.onDidChangeTreeData?.(() => refresh().catch(report));
+  const view = {
+    ...Object.fromEntries(Object.entries(events).map(([k, v]) => ['onDid' + k, v.event])),
+    get visible() {
+      return visible;
+    },
+    get selection() {
+      return selection;
+    },
+    get title() {
+      return title;
+    },
+    set title(v) {
+      title = v;
+      heading();
+    },
+    get description() {
+      return description;
+    },
+    set description(v) {
+      description = v;
+      heading();
+    },
+    get message() {
+      return message;
+    },
+    set message(v) {
+      message = v;
+      heading();
+    },
+    async reveal(element, options = {}) {
+      show();
+      const parents = new Set();
+      for (let p = await provider.getParent?.(element); p != null; p = await provider.getParent(p)) {
+        const k = key(p, await provider.getTreeItem(p));
+        if (parents.has(k)) throw new Error('Circular tree parent');
+        parents.add(k);
+      }
+      await refresh(key(element, await provider.getTreeItem(element)), { ...options, parents });
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      generation++;
+      change?.dispose();
+      picker.dispose();
+      for (const e of Object.values(events)) e.dispose();
+      extensionTrees.delete(id);
+      languageSession?.publishCommands();
+    },
+  };
+  extensionTrees.set(id, async () => {
+    const hidden = new Promise((resolve) => {
+      const sub = picker.onDidHide(() => {
+        sub.dispose();
+        resolve();
+      });
+    });
+    show();
+    try {
+      await refresh();
+      await hidden;
+    } finally {
+      picker.hide();
+    }
+  });
+  languageSession?.publishCommands();
+  return view;
+}

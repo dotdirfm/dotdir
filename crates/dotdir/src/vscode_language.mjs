@@ -296,14 +296,6 @@ class LanguageSession {
       onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
 
 
-      registerTreeDataProvider: emptyEvent,
-      createTreeView: () => ({
-        visible: false, selection: [],
-        onDidChangeVisibility: emptyEvent, onDidChangeSelection: emptyEvent,
-        onDidExpandElement: emptyEvent, onDidCollapseElement: emptyEvent,
-        reveal: async () => {}, dispose() {}
-      }),
-
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
 
 
@@ -387,7 +379,7 @@ class LanguageSession {
       rootPath: { get: () => session.folders[0]?.uri.fsPath },
       textDocuments: { get: () => knownTextDocuments(session.documents.values()) }
     });
-    api.tasks = { registerTaskProvider: () => new Disposable(() => {}) };
+
     api.tests = { createTestController };
     api.TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
     // Language extensions may register debug adapters alongside their editor providers.
@@ -438,14 +430,6 @@ class LanguageSession {
         constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
       },
       version: '1.105.0',
-      TreeItem: class TreeItem {
-        constructor(value, collapsibleState = 0) {
-          if (typeof value === 'string') this.label = value;
-          else this.resourceUri = value;
-          this.collapsibleState = collapsibleState;
-        }
-      },
-      TreeItemCollapsibleState: enumValues(['None', 'Collapsed', 'Expanded']),
       Disposable, EventEmitter, CancellationTokenSource, TabInputText,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
@@ -469,9 +453,11 @@ class LanguageSession {
     });
     // These value types are subclassed when language clients load. Providers
     // for their corresponding features are registered independently here.
-    for (const name of ['CallHierarchyItem', 'CodeLens', 'TypeHierarchyItem']) {
-      api[name] = class {};
-    }
+    api.CallHierarchyItem = class extends HierarchyItem {};
+    api.CallHierarchyIncomingCall = class { constructor(from,fromRanges){Object.assign(this,{from,fromRanges});} };
+    api.CallHierarchyOutgoingCall = class { constructor(to,fromRanges){Object.assign(this,{to,fromRanges});} };
+    api.TypeHierarchyItem = class extends HierarchyItem {};
+    api.CodeLens = class {};
   }
 
   context(request) {
@@ -631,7 +617,7 @@ class LanguageSession {
     if (semantic) this.semanticGeneration++;
     const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
     if (editing) this.editingGeneration++;
-    const affectsCommands = editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
@@ -662,7 +648,7 @@ class LanguageSession {
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
         implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
-        languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
+        callHierarchy:supports('CallHierarchy'), typeHierarchy:supports('TypeHierarchy'), languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
         willSave: willSave.listeners.size > 0, formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
   }
@@ -1255,6 +1241,8 @@ class LanguageSession {
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
+      else if (params.command.startsWith('dotdir.hierarchy.') && Object.hasOwn(hierarchyDirections,params.command.slice(17)))
+        await browseHierarchy(this,params.command.slice(17),document,selection.active,token);
       else await this.commands.executeCommand(params.command, ...desktopCommandArguments(params.arguments ?? []));
       const result = this.commandRequest.result;
       return result && { ...result, documentVersion: document.version };
