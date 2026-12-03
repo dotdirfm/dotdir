@@ -62,8 +62,21 @@ pub struct Terminal {
     pub _notifications: mpsc::Receiver<()>,
 }
 impl Terminal {
+    #[cfg(test)]
     pub fn spawn(id: u64, cwd: &Path, shell: Option<&str>) -> Result<Self> {
-        let shell = shell
+        Self::configured(id, cwd, &serde_json::json!({"shell":shell}), &[])
+    }
+    pub fn pid(&self) -> Option<u32> {
+        self.child.process_id()
+    }
+    pub fn configured(
+        id: u64,
+        cwd: &Path,
+        options: &serde_json::Value,
+        environment: &[(String, u64, String)],
+    ) -> Result<Self> {
+        let shell = options["shell"]
+            .as_str()
             .map(String::from)
             .or_else(|| std::env::var("SHELL").ok())
             .unwrap_or_else(|| {
@@ -85,15 +98,46 @@ impl Terminal {
         })?;
         let mut cmd = CommandBuilder::new(&shell);
         cmd.cwd(cwd);
-        cmd.env("TERM", "xterm-256color");
-        if !cfg!(windows) {
+        if options["strict"] == true {
+            cmd.env_clear();
+        } else {
+            cmd.env("TERM", "xterm-256color");
+        }
+        if let Some(env) = options["env"].as_object() {
+            for (key, value) in env {
+                if let Some(value) = value.as_str() {
+                    cmd.env(key, value);
+                } else if value.is_null() {
+                    cmd.env_remove(key);
+                }
+            }
+        }
+        for (key, kind, value) in environment {
+            let old = cmd.get_env(key).unwrap_or_default().to_string_lossy();
+            let next = match kind {
+                1 => value.clone(),
+                2 => format!("{old}{value}"),
+                3 => format!("{value}{old}"),
+                _ => continue,
+            };
+            cmd.env(key, next);
+        }
+        if let Some(args) = options["args"].as_array() {
+            cmd.args(args.iter().filter_map(|a| a.as_str()));
+        } else if let Some(arg) = options["args"].as_str() {
+            cmd.arg(arg);
+        } else if !cfg!(windows) && options["shell"].is_null() {
             cmd.arg("-l");
         }
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
         let writer = Arc::new(Mutex::new(pair.master.take_writer()?));
         let title = Arc::new(Mutex::new(
-            shell.rsplit('/').next().unwrap_or("shell").to_string(),
+            options["name"]
+                .as_str()
+                .or_else(|| shell.rsplit(['/', '\\']).next())
+                .unwrap_or("shell")
+                .to_string(),
         ));
         let term = Arc::new(Mutex::new(Term::new(
             Config::default(),
@@ -262,6 +306,35 @@ pub fn color(color: Color, foreground: bool) -> u32 {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn extension_shells_have_separate_directories_and_environments() {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let mut shells = vec![];
+        for (i, dir) in dirs.iter().enumerate() {
+            let mut terminal = Terminal::configured(
+                i as u64,
+                dir.path(),
+                &serde_json::json!({"shell":"/bin/sh","args":[],"env":{"DOTDIR_TEST":"middle"}}),
+                &[
+                    ("DOTDIR_TEST".into(), 3, "before-".into()),
+                    ("DOTDIR_TEST".into(), 2, format!("-{i}")),
+                ],
+            )
+            .unwrap();
+            terminal.write(b"echo $DOTDIR_TEST > result.txt\r").unwrap();
+            shells.push(terminal);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for (i, dir) in dirs.iter().enumerate() {
+            let expected = format!("before-middle-{i}\n");
+            while std::fs::read_to_string(dir.path().join("result.txt")).ok()
+                != Some(expected.clone())
+            {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
     #[test]
     fn real_pty_handles_ansi_output_and_resize() {
         let dir = tempfile::tempdir().unwrap();

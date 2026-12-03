@@ -65,6 +65,8 @@ mod editor_assistance;
 mod extension_decorations;
 #[path = "extension_documents.rs"]
 pub(crate) mod extension_documents;
+#[path = "extension_terminals.rs"]
+mod extension_terminals;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
 #[path = "language_interactions.rs"]
@@ -1696,6 +1698,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Terminal { action, data } => {
+                self.terminal_event(peer, &action, data, window, cx)
+            }
             crate::extension_window::Event::Diagnostics { uri, items } => {
                 self.command_router.diagnostics(peer, uri, items)
             }
@@ -2276,7 +2281,7 @@ impl DotDir {
     }
     pub fn new_terminal(&mut self, cx: &mut Context<Self>) {
         let id = self.id();
-        match Terminal::spawn(id, &self.cwd(self.active), None) {
+        match self.spawn_shell(id, &self.cwd(self.active), &serde_json::Value::Null) {
             Ok(t) => {
                 self.terminals.push(t);
                 self.terminal_active = self.terminals.len() - 1;
@@ -2702,6 +2707,7 @@ impl DotDir {
             })
         });
         self.publish_editors(cx);
+        self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
         changed |= self.extension_status.refresh();
@@ -4632,6 +4638,7 @@ pub(crate) struct DotDir {
     pub transfer_dropdown_open: Option<&'static str>,
     pub(crate) path_input: Option<PathInput>,
     pub terminals: Vec<Terminal>,
+    terminal_bridge: extension_terminals::Bridge,
     pub terminal_active: usize,
     pub terminal_visible: bool,
     pub panels_visible: bool,
@@ -4900,6 +4907,7 @@ impl DotDir {
             transfer_dropdown_open: None,
             path_input: None,
             terminals: vec![],
+            terminal_bridge: Default::default(),
             terminal_active: 0,
             terminal_visible: session.terminal_visible,
             panels_visible: session.panels_visible,

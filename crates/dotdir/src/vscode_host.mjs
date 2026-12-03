@@ -729,7 +729,14 @@ const api = {
     }
   },
   ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3, Four: 4, Five: 5, Six: 6, Seven: 7, Eight: 8, Nine: 9 },
+  EnvironmentVariableMutatorType:{Replace:1,Append:2,Prepend:3},
+  TerminalExitReason:enumValues(['Unknown','Shutdown','Process','User','Extension']),
   window: {
+    createTerminal,
+    get terminals(){return terminalList.slice();},
+    get activeTerminal(){return activeTerminal;},
+    onDidOpenTerminal:terminalOpened.event,onDidCloseTerminal:terminalClosed.event,
+    onDidChangeActiveTerminal:terminalActivated.event,
     withProgress,
     showInformationMessage: (...args) => showMessage('info', ...args),
     showWarningMessage: (...args) => showMessage('warning', ...args),
@@ -958,6 +965,7 @@ async function loadExtension(record) {
   try {
     exports = await extension.activate?.({
       ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
+      environmentVariableCollection:terminalEnvironment(request.extension),
       extension: metadata,
       subscriptions,
       extensionPath: root, extensionUri: metadata.extensionUri,
