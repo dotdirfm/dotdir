@@ -401,6 +401,8 @@ including expressions inside JSX and TSX. JSX tag names keep their syntax
 colors. Use `editor.semanticHighlighting.enabled` and
 `editor.semanticTokenColorCustomizations` to override theme defaults.
 
+See the [TypeScript benchmarks and package sizes](docs/release-size.md#bundled-typescript).
+
 With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
 across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
