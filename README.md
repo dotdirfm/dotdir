@@ -65,10 +65,9 @@ See the [release size measurements](docs/release-size.md) for the build comparis
 
 ### Test packages
 
-Run **Test packages** from the repository's Actions tab and download the
-artifacts from the run summary. Changes to the workflow, packaging files,
-or build configuration also trigger a run. The workflow uploads test
-artifacts and does not publish a GitHub Release.
+**Test packages** runs only when started manually from the Actions tab.
+Download the artifacts from the run summary. Version tags still trigger
+the release workflow automatically.
 
 | Platform | Download | Install |
 | --- | --- | --- |
