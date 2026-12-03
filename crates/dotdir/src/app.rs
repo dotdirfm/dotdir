@@ -61,6 +61,8 @@ use std::{
 mod appearance;
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
+#[path = "extension_documents.rs"]
+pub(crate) mod extension_documents;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
 #[path = "navigation.rs"]
@@ -1649,6 +1651,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Document { id, request } => {
+                self.extension_document_request(peer, id, request, window, cx)
+            }
             crate::extension_window::Event::Catalog { catalog } => {
                 self.command_router.publish(peer, catalog)
             }
@@ -2314,6 +2319,7 @@ impl DotDir {
                 cursor.restore(e, cx);
             });
         }
+        self.poll_extension_documents(cx);
         self.command_router.refresh();
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
@@ -2896,101 +2902,26 @@ impl DotDir {
                                 }
                                 document.id
                             } else {
-                                let id = self.id();
-                                let language = language_for(path.name_path());
-                                let cursor =
-                                    self.workspace.restore_cursor(&SavedLocation::from(&path));
-                                let input = cx.new(|cx| {
-                                    EditorState::new(window, cx)
-                                        .language(language)
-                                        .soft_wrap(false)
-                                        .line_number(false)
-                                        .default_value(text)
-                                });
-                                input.update(cx, |state, cx| {
-                                    self.grammars.configure(path.name_path(), state, cx)
-                                });
-                                if let Some(cursor) = cursor {
-                                    input.update(cx, |editor, cx| cursor.restore(editor, cx));
-                                }
-                                let subscription =
-                                    cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
-                                        if matches!(event, InputEvent::Change)
-                                            && let Some(doc) = this.documents.get_mut(&id)
-                                        {
-                                            let was_dirty = doc.dirty();
-                                            doc.version += 1;
-                                            doc.edited = true;
-                                            doc.reload_error = None;
-                                            doc.clear_diagnostic_decorations(cx);
-                                            if let Some(view) = &doc.inactive_view {
-                                                let text = input.read(cx).value();
-                                                view.input.update(cx, |editor, cx| {
-                                                    let scroll = editor.scroll_offset();
-                                                    editor.set_value(text, window, cx);
-                                                    editor.set_scroll_offset(scroll, cx);
-                                                });
-                                            }
-                                            let text = input.read(cx).text().clone();
-                                            if doc.path.archive_member().is_some() && !doc.readonly {
-                                                this.language_servers.archive_text(&doc.path, Some(text.clone()));
-                                            }
-                                            if let Some(buffer) = &doc.lsp {
-                                                buffer.change(text);
-                                            }
-                                            if this.hover.is_for_document(id) && this.hover.clear() {
-                                                cx.notify();
-                                            }
-                                            // The editor redraws itself. Rebuild the surrounding
-                                            // panes only when their modified indicator changes.
-                                            if !was_dirty && doc.dirty() {
-                                                let mut pinned = false;
-                                                for tab in this.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-                                                    if tab.preview && matches!(tab.content, TabContent::Document(doc) if doc == id) {
-                                                        tab.make_permanent();
-                                                        pinned = true;
-                                                    }
-                                                }
-                                                if pinned { this.persist(cx); }
-                                                cx.notify();
-                                            }
-                                        }
-                                    });
-                                self.documents.insert(
-                                    id,
-                                    Document {
-                                        id,
-                                        path,
-                                        input,
-                                        inactive_view: None,
-                                        diagnostics: DiagnosticDecorations::default(),
-                                        settings_draft_root: self.settings_jump[pane]
-                                            .as_ref()
-                                            .filter(|(r, _)| {
-                                                *r == request
-                                                    && disk_revision
-                                                        == Some(Err(std::io::ErrorKind::NotFound))
-                                            })
-                                            .and_then(|(_, target)| target.workspace.clone()),
-                                        forced_text,
-                                        saved: hash,
-                                        remote_edit,
-                                        version: 1,
-                                        saved_version: 1,
-                                        readonly,
-                                        line_wrap: Some(false),
-                                        line_numbers: false,
-                                        saving: false,
-                                        edited: false,
-                                        last_disk_revision: disk_revision,
-                                        reload_error: None,
-                                        lsp: None,
-                                        lsp_status: None,
-                                        restricted_folder: None,
-                                        _subscription: subscription,
-                                    },
-                                );
-                                id
+                                let settings_draft_root = self.settings_jump[pane]
+                                    .as_ref()
+                                    .filter(|(r, _)| {
+                                        *r == request
+                                            && disk_revision
+                                                == Some(Err(std::io::ErrorKind::NotFound))
+                                    })
+                                    .and_then(|(_, target)| target.workspace.clone());
+                                self.create_text_document(
+                                    path,
+                                    text,
+                                    hash,
+                                    disk_revision,
+                                    remote_edit,
+                                    readonly,
+                                    forced_text,
+                                    settings_draft_root,
+                                    window,
+                                    cx,
+                                )
                             };
                             self.enable_language_server(id, cx);
                             self.install_content(
@@ -3023,6 +2954,7 @@ impl DotDir {
                     result,
                 } => {
                     self.saving_file = None;
+                    let saved = result.is_ok();
                     let saved_settings = result.is_ok() && self.is_settings_file(&target);
                     let mut retargeted = false;
                     if let Some(d) = self.documents.get_mut(&id) {
@@ -3034,6 +2966,7 @@ impl DotDir {
                                     self.language_servers.archive_text(&d.path, None);
                                     d.clear_language_server(None, cx);
                                     d.path = target.clone();
+                                    d.untitled = None;
                                     for editor in
                                         std::iter::once(&d.input).chain(d.inactive_editor())
                                     {
@@ -3086,6 +3019,7 @@ impl DotDir {
                             Err(error) => self.report_error("Could Not Save File", &error, cx),
                         }
                     }
+                    self.finish_extension_save(id, saved, cx);
                     if saved_settings {
                         match self.workspace.reload_settings_file() {
                             Ok(()) => {
@@ -3464,6 +3398,7 @@ pub(crate) struct Document {
     pub(crate) diagnostics: DiagnosticDecorations,
     saved: ContentHash,
     settings_draft_root: Option<PathBuf>,
+    untitled: Option<(String, String)>,
     remote_edit: Option<RemoteDocument>,
     version: u64,
     saved_version: u64,
@@ -3530,7 +3465,7 @@ impl Document {
 
     fn enable_editing(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.path.editable() || self.remote_edit.is_some(),
+            self.untitled.is_some() || self.path.editable() || self.remote_edit.is_some(),
             "The S3 server did not provide a usable ETag for editing."
         );
         self.readonly = false;
@@ -4237,6 +4172,7 @@ pub(crate) struct DotDir {
     pub error_messages: VecDeque<ErrorMessage>,
     pub output_channels: Vec<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
+    extension_documents: extension_documents::Requests,
     command_router: crate::extension_commands::Router,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
@@ -4499,6 +4435,7 @@ impl DotDir {
             error_messages: VecDeque::new(),
             output_channels: Vec::new(),
             output_view: None,
+            extension_documents: Default::default(),
             command_router: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),
@@ -7320,6 +7257,116 @@ Selected entries will be permanently removed from the archive."
         .detach();
     }
 
+    fn create_text_document(
+        &mut self,
+        path: Location,
+        text: String,
+        hash: ContentHash,
+        disk_revision: Option<DiskRevision>,
+        remote_edit: Option<RemoteDocument>,
+        readonly: bool,
+        forced_text: bool,
+        settings_draft_root: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.id();
+        let language = language_for(path.name_path());
+        let cursor = self.workspace.restore_cursor(&SavedLocation::from(&path));
+        let input = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language)
+                .soft_wrap(false)
+                .line_number(false)
+                .default_value(text)
+        });
+        input.update(cx, |state, cx| {
+            self.grammars.configure(path.name_path(), state, cx)
+        });
+        if let Some(cursor) = cursor {
+            input.update(cx, |editor, cx| cursor.restore(editor, cx));
+        }
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            move |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(doc) = this.documents.get_mut(&id)
+                {
+                    let was_dirty = doc.dirty();
+                    doc.version += 1;
+                    doc.edited = true;
+                    doc.reload_error = None;
+                    doc.clear_diagnostic_decorations(cx);
+                    if let Some(view) = &doc.inactive_view {
+                        let text = input.read(cx).value();
+                        view.input.update(cx, |editor, cx| {
+                            let scroll = editor.scroll_offset();
+                            editor.set_value(text, window, cx);
+                            editor.set_scroll_offset(scroll, cx);
+                        });
+                    }
+                    let text = input.read(cx).text().clone();
+                    if doc.path.archive_member().is_some() && !doc.readonly {
+                        this.language_servers
+                            .archive_text(&doc.path, Some(text.clone()));
+                    }
+                    if let Some(buffer) = &doc.lsp {
+                        buffer.change(text);
+                    }
+                    if this.hover.is_for_document(id) && this.hover.clear() {
+                        cx.notify();
+                    }
+                    // The editor redraws itself. Rebuild the surrounding
+                    // panes only when their modified indicator changes.
+                    if !was_dirty && doc.dirty() {
+                        let mut pinned = false;
+                        for tab in this.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                            if tab.preview
+                                && matches!(tab.content, TabContent::Document(doc) if doc == id)
+                            {
+                                tab.make_permanent();
+                                pinned = true;
+                            }
+                        }
+                        if pinned {
+                            this.persist(cx);
+                        }
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        self.documents.insert(
+            id,
+            Document {
+                id,
+                path,
+                input,
+                inactive_view: None,
+                diagnostics: DiagnosticDecorations::default(),
+                settings_draft_root,
+                untitled: None,
+                forced_text,
+                saved: hash,
+                remote_edit,
+                version: 1,
+                saved_version: 1,
+                readonly,
+                line_wrap: Some(false),
+                line_numbers: false,
+                saving: false,
+                edited: false,
+                last_disk_revision: disk_revision,
+                reload_error: None,
+                lsp: None,
+                lsp_status: None,
+                restricted_folder: None,
+                _subscription: subscription,
+            },
+        );
+        id
+    }
     fn release_unused_documents(&mut self, cx: &App) {
         let used = self
             .panes
@@ -7338,7 +7385,8 @@ Selected entries will be permanently removed from the archive."
             })
             .collect::<std::collections::HashSet<_>>();
         self.documents.retain(|id, document| {
-            let retained = used.contains(id);
+            let retained =
+                used.contains(id) || self.extension_documents.retains(*id) || document.saving;
             if !retained {
                 self.navigation.remember_cursor(document, cx);
                 self.workspace.remember_cursor(
@@ -7383,6 +7431,18 @@ Selected entries will be permanently removed from the archive."
         pane: usize,
         content: TabContent,
         target: FileTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.install_content_with_focus(pane, content, target, true, window, cx);
+    }
+
+    fn install_content_with_focus(
+        &mut self,
+        pane: usize,
+        content: TabContent,
+        target: FileTab,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -7444,7 +7504,9 @@ Selected entries will be permanently removed from the archive."
         } else {
             self.panes[pane].insert_after_active(tab);
         }
-        self.focus_pane(pane, window, cx);
+        if focus {
+            self.focus_pane(pane, window, cx);
+        }
         self.persist(cx);
     }
 
@@ -8395,6 +8457,14 @@ Selected entries will be permanently removed from the archive."
     }
 
     pub fn save(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .documents
+            .get(&id)
+            .is_some_and(|doc| doc.untitled.is_some())
+        {
+            self.choose_document_destination(id, None, window, cx);
+            return;
+        }
         if let Some(doc) = self.documents.get(&id) {
             self.save_to(
                 id,
@@ -8419,7 +8489,8 @@ Selected entries will be permanently removed from the archive."
             if d.readonly || d.saving {
                 return;
             }
-            if !d.path.editable() && (d.remote_edit.is_none() || !d.dirty()) {
+            if d.untitled.is_none() && !d.path.editable() && (d.remote_edit.is_none() || !d.dirty())
+            {
                 return;
             }
             let text = d.input.read(cx).value().to_string();
@@ -8778,7 +8849,13 @@ Selected entries will be permanently removed from the archive."
                 ));
             }
 
-            TabContent::Document(id) => (self.documents.get(id)?.readonly, None),
+            TabContent::Document(id) => {
+                let doc = self.documents.get(id)?;
+                if doc.untitled.is_some() {
+                    return None;
+                }
+                (doc.readonly, None)
+            }
             TabContent::Hex { view, .. } => {
                 let view = view.read(cx);
                 (view.readonly, Some(view.mode()))

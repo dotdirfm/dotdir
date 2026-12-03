@@ -43,12 +43,45 @@ impl Channel {
 }
 
 /// The only strong reference to this endpoint belongs to the running host.
-pub(crate) struct Endpoint(pub Box<dyn Fn(Value) + Send + Sync>);
+pub(crate) struct Endpoint(
+    pub Box<dyn Fn(Value) + Send + Sync>,
+    std::sync::atomic::AtomicUsize,
+);
+impl Endpoint {
+    pub fn waiting_for_path(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+}
+pub struct PathPrompt(Peer);
+impl PathPrompt {
+    pub fn new(peer: Peer) -> Self {
+        if let Some(endpoint) = peer.upgrade() {
+            endpoint
+                .1
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Self(peer)
+    }
+}
+impl Drop for PathPrompt {
+    fn drop(&mut self) {
+        if let Some(endpoint) = self.0.upgrade() {
+            endpoint
+                .1
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 pub(crate) type Peer = Weak<Endpoint>;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Document {
+        id: u64,
+        #[serde(flatten)]
+        request: crate::app::extension_documents::Request,
+    },
     Catalog {
         catalog: crate::extension_commands::Catalog,
     },
@@ -197,5 +230,5 @@ mod tests {
     }
 }
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
-    Arc::new(Endpoint(Box::new(send)))
+    Arc::new(Endpoint(Box::new(send), Default::default()))
 }

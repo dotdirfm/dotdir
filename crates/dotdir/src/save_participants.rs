@@ -41,7 +41,9 @@ impl DotDir {
         if doc.readonly
             || self.saving_file.is_some()
             || self.documents.values().any(|doc| doc.saving)
-            || (!doc.path.editable() && (doc.remote_edit.is_none() || !doc.dirty()))
+            || (doc.untitled.is_none()
+                && !doc.path.editable()
+                && (doc.remote_edit.is_none() || !doc.dirty()))
         {
             return;
         }

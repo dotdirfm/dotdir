@@ -36,6 +36,7 @@ const HOST: &str = concat!(
     include_str!("provider_commands.mjs"),
     "\n",
     include_str!("extension_commands.mjs"),
+    include_str!("extension_documents.mjs"),
     "\n",
     include_str!("extension_window.mjs"),
     "\n",
@@ -55,6 +56,7 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("provider_commands.mjs"),
     "\n",
     include_str!("extension_commands.mjs"),
+    include_str!("extension_documents.mjs"),
     "\n",
     include_str!("extension_window.mjs"),
     "\n",
@@ -1436,7 +1438,8 @@ impl Host {
             if let Some(pending) = &mut self.pending
                 && (process.messages.waiting_on_command(pending.id)
                     || process.prompts.waiting(pending.id)
-                    || process.progress.waiting(pending.id))
+                    || process.progress.waiting(pending.id)
+                    || process.window.waiting_for_path())
             {
                 pending.deadline = Instant::now() + TIMEOUT;
             }
@@ -1930,6 +1933,99 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn cancelled_untitled_save_keeps_the_document_open() -> anyhow::Result<()> {
+        use crate::app::extension_documents::Request;
+        use crate::extension_window::Event;
+        use serde_json::json;
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let package = root.join("extension");
+        fs::create_dir(&package)?;
+        fs::write(
+            package.join("package.json"),
+            json!({
+                "name":"documents","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+                "activationEvents":["onStartupFinished"]
+            })
+            .to_string(),
+        )?;
+        fs::write(
+            package.join("main.cjs"),
+            r#"
+            const v = require('vscode');
+            const assert = require('node:assert/strict');
+            exports.activate = async () => {
+                const doc = await v.workspace.openTextDocument({language:'typescript',content:'draft'});
+                assert(v.workspace.textDocuments.includes(doc));
+                assert.equal(await doc.save(), false);
+                assert(doc.isUntitled && doc.isDirty && !doc.isClosed);
+                assert.equal(doc.getText(), 'draft');
+                console.log('cancelled');
+            };
+        "#,
+        )?;
+        let settings = Settings {
+            enabled: vec!["fixture.documents".into()],
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        let (send, recv) = mpsc::channel();
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = send.send(event);
+            },
+        );
+        host.set_workspace(Some(root.clone()), true, &settings)?;
+        host.activate(&settings, &packages, "fixture.documents")?;
+        let endpoint = host.window_peer().unwrap().upgrade().unwrap();
+        let Reply::Window {
+            event:
+                Event::Document {
+                    id,
+                    request:
+                        Request::Open {
+                            uri,
+                            content,
+                            language,
+                        },
+                },
+        } = next_command_event(&recv)?.reply?
+        else {
+            panic!("expected open")
+        };
+        assert!(uri.starts_with("untitled:"));
+        (endpoint.0)(json!({"kind":"documentResponse","id":id,"value":{
+            "uri":uri,"fileName":"Untitled","text":content,"languageId":language,"version":1,"revision":"1:0","isDirty":true
+        }}));
+        let Reply::Window {
+            event:
+                Event::Document {
+                    id,
+                    request:
+                        Request::Save {
+                            uri: target,
+                            save_as: false,
+                        },
+                },
+        } = next_command_event(&recv)?.reply?
+        else {
+            panic!("expected save")
+        };
+        assert_eq!(uri, target);
+        (endpoint.0)(json!({"kind":"documentResponse","id":id,"value":null}));
+        assert!(
+            matches!(next_command_event(&recv)?.reply?,Reply::Log{message,..} if message.trim()=="cancelled")
+        );
+        Ok(())
     }
 
     #[test]

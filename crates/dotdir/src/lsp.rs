@@ -2369,7 +2369,11 @@ impl Server {
     }
 
     fn finish_messages(&mut self) -> Result<()> {
-        if self.messages.is_empty() && !self.prompts.is_open() && self.progress.is_empty() {
+        if !self.window.waiting_for_path()
+            && self.messages.is_empty()
+            && !self.prompts.is_open()
+            && self.progress.is_empty()
+        {
             return Ok(());
         }
         let now = Instant::now();
@@ -2379,6 +2383,7 @@ impl Server {
         for (&id, (deadline, _)) in &mut self.requests {
             if self.messages.waiting_on_command(id)
                 || self.prompts.waiting(id)
+                || self.window.waiting_for_path()
                 || self.progress.waiting(id)
             {
                 *deadline = now + REQUEST_TIMEOUT;
