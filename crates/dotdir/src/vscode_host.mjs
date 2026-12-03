@@ -717,7 +717,7 @@ const api = {
   tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
   TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
-  ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
+  ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,

@@ -11,6 +11,10 @@ updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:'file:///drawin
 const [folder,drawing]=w.tabGroups.all[0].tabs;
 check(!(folder.input instanceof api.TabInputTextDiff));
 check(!(folder.input instanceof api.TabInputCustom));
+check(!(folder.input instanceof api.TabInputNotebook));
+const notebook=new api.TabInputNotebook(drawing.input.uri,'fixture.notebook');
+check.equal(notebook.uri,drawing.input.uri);
+check.equal(notebook.notebookType,'fixture.notebook');
 check(drawing.input instanceof api.TabInputCustom);
 check.equal(drawing.input.viewType,'fixture.draw');
 const diff=new api.TabInputTextDiff(drawing.input.uri,api.Uri.file('/modified'));

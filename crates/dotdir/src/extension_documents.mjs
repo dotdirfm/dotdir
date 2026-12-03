@@ -122,6 +122,11 @@ class TabInputTextDiff {
   constructor(original, modified) { this.original = original; this.modified = modified; }
 }
 
+// Language clients test every tab against this constructor, including folder tabs.
+class TabInputNotebook {
+  constructor(uri, notebookType) { this.uri = uri; this.notebookType = notebookType; }
+}
+
 class TabInputCustom {
   constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; }
 }

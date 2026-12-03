@@ -6836,6 +6836,75 @@ exports.activate = () => {
     }
 
     #[test]
+    #[ignore = "requires Oxc, Node.js and DOTDIR_TEST_OXC_FILE in a project with oxlint"]
+    fn installed_oxc_lints_with_directory_tabs() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = PathBuf::from(std::env::var_os("DOTDIR_TEST_OXC_FILE").unwrap());
+        let original = fs::read(&path).unwrap();
+        let settings = vscode::Settings {
+            enabled: vec!["oxc.oxc-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let extension = extensions
+            .iter()
+            .find(|e| e.id == "oxc.oxc-vscode")
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let logs = ExtensionLogs::default();
+        let mut servers = LanguageServers::new(temp.path().into(), logs.clone(), move |event| {
+            let _ = tx.send(event);
+        });
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from("export const example = { repeated: 1, repeated: 2 };"),
+                "typescript",
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let mut published = false;
+        let mut warned = false;
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Notice::Window(peer, _)) if !published => {
+                    (peer.upgrade().unwrap().0)(json!({"kind":"editors","active":0,"panes":[[
+                        {"id":10,"label":"folder"},
+                        {"id":11,"label":"source","uri":buffer.uri(),"active":true}
+                    ],[]]}));
+                    published = true;
+                }
+                Ok(Notice::Diagnostics {
+                    document: 1,
+                    revision: 1,
+                    items,
+                    ..
+                }) if !warned && items.iter().any(|item| item.message.contains("repeated")) => {
+                    warned = true;
+                    buffer.change(Rope::from("export const example = { repeated: 1 };"));
+                }
+                Ok(Notice::Diagnostics {
+                    document: 1,
+                    revision: 2,
+                    items,
+                    ..
+                }) if warned && items.is_empty() => break,
+                Ok(Notice::Failed { error, .. }) => panic!("{error}\n{}", logs.snapshot()),
+                Ok(_) => {}
+                Err(error) => panic!(
+                    "Oxc diagnostics (warned={warned}): {error}\n{}",
+                    logs.snapshot()
+                ),
+            }
+        }
+        assert!(published);
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
     #[ignore = "requires the installed Svelte extension and Node.js"]
     fn installed_svelte_with_directory_tabs() {
         let temp = tempfile::tempdir().unwrap();
