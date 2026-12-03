@@ -2,6 +2,46 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub(crate) enum OutputAction {
+    Create {
+        name: String,
+        owner: String,
+    },
+    Append {
+        text: String,
+    },
+    Replace {
+        text: String,
+    },
+    Show {
+        #[serde(rename = "preserveFocus")]
+        preserve_focus: bool,
+    },
+    Hide,
+    Dispose,
+}
+
+pub(crate) struct Channel {
+    pub peer: Peer,
+    pub handle: u64,
+    pub name: String,
+    pub owner: String,
+    pub dirty: bool,
+    pub text: String,
+}
+impl Channel {
+    pub fn append(&mut self, value: &str) {
+        self.text.push_str(value);
+        const LIMIT: usize = 4 * 1024 * 1024;
+        if self.text.len() > LIMIT {
+            let start = self.text.ceil_char_boundary(self.text.len() - LIMIT);
+            self.text.drain(..start);
+        }
+    }
+}
+
 /// The only strong reference to this endpoint belongs to the running host.
 pub(crate) struct Endpoint(pub Box<dyn Fn(Value) + Send + Sync>);
 pub(crate) type Peer = Weak<Endpoint>;
@@ -9,7 +49,15 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
-    Status { handle: u64, value: Option<Status> },
+    Output {
+        handle: u64,
+        #[serde(flatten)]
+        action: OutputAction,
+    },
+    Status {
+        handle: u64,
+        value: Option<Status>,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
