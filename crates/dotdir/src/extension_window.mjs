@@ -12,7 +12,7 @@ function statusLinkTrust(tip) {
   const ids = tip.isTrusted?.enabledCommands;
   return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [];
 }
-function makeStatusItem(id, alignment, priority, selector) {
+function makeStatusItem(id, alignment, priority, selector, repositoryRoot) {
   const handle = ++nextStatusItem;
   const extension = commandLog.getStore() ?? current?.extensionId ?? '';
   let revision = 0;
@@ -39,7 +39,7 @@ function makeStatusItem(id, alignment, priority, selector) {
         revision: ++revision, icons: tip?.supportThemeIcons === true,
         commands: statusLinkTrust(tip),
         markdown: typeof tip?.value === 'string', alignment, priority,
-        selector: item.selector, severity: item.severity, busy: !!item.busy, clickable: !!item.command
+        repositoryRoot, selector: item.selector, severity: item.severity, busy: !!item.busy, clickable: !!item.command
       } : undefined;
       windowEvent({kind:'status', handle, value});
     });

@@ -3660,9 +3660,14 @@ impl Render for DotDir {
             .into_iter()
             .flat_map(|doc| doc.services.buffers.iter().map(|buffer| buffer.session()))
             .collect();
+        let location = self.pane_location(self.active);
+        let folder = self
+            .directory(self.active)
+            .and_then(|dir| dir.canonical_folder.as_deref())
+            .or_else(|| location.local());
         let status_items = |alignment| {
             self.extension_status
-                .visible(alignment, &sessions, filter)
+                .visible(alignment, &sessions, filter, folder)
                 .enumerate()
                 .map(move |(i, (item, click))| {
                     let tip = item.tooltip.clone();

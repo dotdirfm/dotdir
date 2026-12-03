@@ -149,7 +149,7 @@ pub(crate) enum Event {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
-    // Assigned by the native language server connection. Command-host items are global.
+    repository_root: Option<std::path::PathBuf>,
     #[serde(skip)]
     pub session: Option<u64>,
     pub text: String,
@@ -202,11 +202,24 @@ fn matches(selector: &Value, language: &str, scheme: &str, path: &str) -> bool {
         _ => false,
     }
 }
+// Git and canonical Win32 paths can differ in drive case and verbatim prefix.
+#[cfg(windows)]
+fn repository_path(path: &std::path::Path) -> std::path::PathBuf {
+    crate::archive::display_local_path(path)
+        .to_lowercase()
+        .into()
+}
+
 #[derive(Default)]
 pub(crate) struct Items(Vec<(Peer, u64, Status)>);
 impl Items {
     pub fn status(&mut self, peer: Peer, handle: u64, value: Option<Status>) {
         self.0.retain(|(p, h, _)| !p.ptr_eq(&peer) || *h != handle);
+        #[cfg(windows)]
+        let value = value.map(|mut item| {
+            item.repository_root = item.repository_root.as_deref().map(repository_path);
+            item
+        });
         if let Some(value) = value {
             self.0.push((peer, handle, value));
         }
@@ -223,16 +236,31 @@ impl Items {
         alignment: u8,
         active_sessions: &[u64],
         doc: Option<(&str, &str, &str)>,
+        folder: Option<&std::path::Path>,
     ) -> impl Iterator<
         Item = (
             &Status,
             impl Fn(Option<String>) + Clone + Send + Sync + 'static,
         ),
     > {
+        #[cfg(windows)]
+        let normalized = folder.map(repository_path);
+        #[cfg(windows)]
+        let folder = normalized.as_deref();
+        let active = move |s: &Status| s.session.is_none_or(|id| active_sessions.contains(&id));
+        // A nested repository owns its subtree even while its parent stays open.
+        let repository = self
+            .0
+            .iter()
+            .filter(|(_, _, s)| active(s))
+            .filter_map(|(_, _, s)| s.repository_root.as_deref())
+            .filter(|root| folder.is_some_and(|dir| dir.starts_with(root)))
+            .max_by_key(|root| root.components().count());
         self.0
             .iter()
             .filter(move |(_, _, s)| {
-                s.session.is_none_or(|id| active_sessions.contains(&id))
+                active(s)
+                    && (s.repository_root.is_none() || s.repository_root.as_deref() == repository)
                     && s.alignment == alignment
                     && s.selector.as_ref().is_none_or(|sel| {
                         doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
@@ -254,6 +282,38 @@ impl Items {
 mod tests {
     use super::*;
     #[test]
+    fn repository_status_follows_the_active_folder() {
+        let host = endpoint(|event| assert_eq!(event["handle"], 2));
+        let mut items = Items::default();
+        for (handle, root) in [
+            (1, Some("repo")),
+            (2, Some("repo/nested")),
+            (3, Some("other")),
+            (4, None),
+        ] {
+            let item = serde_json::from_value(json!({"text":handle.to_string(),"repositoryRoot":root,
+                "alignment":1,"priority":0,"tooltip":"","busy":false,"severity":0,"clickable":true})).unwrap();
+            items.status(Arc::downgrade(&host), handle, Some(item));
+        }
+        let labels = |dir: Option<&str>| {
+            items
+                .visible(1, &[], None, dir.map(std::path::Path::new))
+                .map(|(item, _)| item.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(Some("repo/src")), ["1", "4"]);
+        assert_eq!(labels(Some("repo/nested/src")), ["2", "4"]);
+        assert_eq!(labels(Some("other")), ["3", "4"]);
+        assert_eq!(labels(Some("repo-copy")), ["4"]);
+        assert_eq!(labels(None), ["4"]);
+        items
+            .visible(1, &[], None, Some("repo/nested".as_ref()))
+            .next()
+            .unwrap()
+            .1(None);
+    }
+
+    #[test]
     fn switching_projects_only_shows_the_active_language_session() {
         let first = endpoint(|_| panic!("inactive project received click"));
         let second = endpoint(|event| assert_eq!(event["handle"], 1));
@@ -263,6 +323,7 @@ mod tests {
                 Arc::downgrade(host),
                 1,
                 Some(Status {
+                    repository_root: None,
                     session: Some(session),
                     text: "local".into(),
                     tooltip: session.to_string(),
@@ -280,14 +341,14 @@ mod tests {
             );
         }
         let doc = Some(("typescript", "file", "index.ts"));
-        assert_eq!(items.visible(2, &[11], doc).count(), 1);
-        assert_eq!(items.visible(2, &[11, 22], doc).count(), 2);
-        let mut visible = items.visible(2, &[22], doc);
+        assert_eq!(items.visible(2, &[11], doc, None).count(), 1);
+        assert_eq!(items.visible(2, &[11, 22], doc, None).count(), 2);
+        let mut visible = items.visible(2, &[22], doc, None);
         let (item, click) = visible.next().unwrap();
         assert_eq!(item.tooltip, "22");
         click(None);
         assert!(visible.next().is_none());
-        assert_eq!(items.visible(2, &[], doc).count(), 0);
+        assert_eq!(items.visible(2, &[], doc, None).count(), 0);
     }
 
     #[test]
@@ -309,18 +370,18 @@ mod tests {
         let doc = Some(("go", "file", "/tmp/main.go"));
         assert_eq!(
             items
-                .visible(1, &[], doc)
+                .visible(1, &[], doc, None)
                 .map(|(item, _)| item.text.as_str())
                 .collect::<Vec<_>>(),
             ["1", "2"]
         );
-        items.visible(1, &[], doc).next().unwrap().1(None);
-        assert_eq!(items.visible(1, &[], None).count(), 1);
-        assert_eq!(items.visible(2, &[], doc).count(), 0);
+        items.visible(1, &[], doc, None).next().unwrap().1(None);
+        assert_eq!(items.visible(1, &[], None, None).count(), 1);
+        assert_eq!(items.visible(2, &[], doc, None).count(), 0);
         items.status(peer, 2, None);
         drop(host);
         assert!(items.refresh());
-        assert_eq!(items.visible(1, &[], doc).count(), 0);
+        assert_eq!(items.visible(1, &[], doc, None).count(), 0);
     }
 }
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {

@@ -175,8 +175,8 @@ JavaScript starts its own language server or implements providers directly.
 The host exposes workspace and document lifecycle events and forwards
 registered diagnostics, hover, completion, and definition through DotDir's
 existing LSP client. Red Hat YAML, TypeScript 7, and rust-analyzer exercise
-this path with their published JavaScript clients. Enabled Node extensions
-receive `onStartupFinished` after the window opens. The same host used for
+this path with their published JavaScript clients. Enabled Node extensions declaring `*` or
+`onStartupFinished` activate after the window opens, subject to Workspace Trust. The same host used for
 commands or language features handles eager activation, even with no open editor.
 For `workspaceContains`, DotDir looks for the outermost ancestor owning a
 marker within the nearest repository. Recursive glob searches run in the

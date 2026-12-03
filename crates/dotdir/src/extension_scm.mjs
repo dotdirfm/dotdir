@@ -8,7 +8,9 @@ function createSourceControl(id, label, rootUri) {
   const groups = new Set(),
     changed = new EventEmitter(),
     selected = new EventEmitter();
-  const status = createStatusBarItem(key, 1, 0);
+  const status = makeStatusItem(key, 1, 0, undefined, rootUri?.fsPath);
+  const commandItems = [];
+  let statusBarCommands;
   const subscriptions = [];
   const progress = new Map();
   let disposed = false,
@@ -101,6 +103,24 @@ function createSourceControl(id, label, rootUri) {
       return view.visible;
     },
     onDidChangeSelection: selected.event,
+    get statusBarCommands() {
+      return statusBarCommands;
+    },
+    set statusBarCommands(commands) {
+      if (disposed) return;
+      statusBarCommands = commands;
+      const entries = commands ?? [];
+      while (commandItems.length > entries.length) commandItems.pop().dispose();
+      entries.forEach((entry, index) => {
+        const item = commandItems[index] ??= makeStatusItem(
+          key + '.status.' + index, 1, -1 - index, undefined, rootUri?.fsPath,
+        );
+        item.text = entry.title;
+        item.tooltip = entry.tooltip;
+        item.command = entry.command ? entry : undefined;
+        item.show();
+      });
+    },
     get count() {
       return count;
     },
@@ -149,6 +169,7 @@ function createSourceControl(id, label, rootUri) {
       disposed = true;
       repositories.delete(record);
       status.dispose();
+      for (const item of commandItems.splice(0)) item.dispose();
       view.dispose();
       groups.clear();
       changed.dispose();

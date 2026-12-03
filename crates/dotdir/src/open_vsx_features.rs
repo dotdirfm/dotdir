@@ -76,7 +76,7 @@ fn support(key: &str, section: &str) -> Support {
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
             Some(
-                "onCommand" | "onFileSystem" | "onLanguage" | "onStartupFinished"
+                "*" | "onCommand" | "onFileSystem" | "onLanguage" | "onStartupFinished"
                 | "workspaceContains",
             ) => Supported,
             _ => Unsupported,

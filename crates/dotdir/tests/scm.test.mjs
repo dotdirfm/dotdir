@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const source = readFileSync(new URL('../src/extension_scm.mjs', import.meta.url), 'utf8');
+const source = ['extension_window', 'extension_scm']
+  .map(name => readFileSync(new URL(`../src/${name}.mjs`, import.meta.url), 'utf8'))
+  .join('\n');
 test('repositories isolate drafts, resources, progress and disposal', async () => {
-  const views = [],
+  const events = [],
+    views = [],
     commands = new Map(),
     calls = [];
   const api = {
@@ -19,18 +22,19 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
     fire() {}
     dispose() {}
   }
-  const [create, progress] = Function(
+  const [create, progress, clicks] = Function(
     'api',
     'EventEmitter',
     'commandLog',
     'createTreeView',
-    'createStatusBarItem',
+    'languageSession',
+    'send',
     'showInputBox',
-    source + ';return [createSourceControl,repositoryProgress]',
+    source + ';return [createSourceControl,repositoryProgress,statusClicks]',
   )(
     api,
     Event,
-    { getStore: () => 'fixture' },
+    { getStore: () => 'fixture', run: (_, fn) => fn() },
     (_, options) => {
       const view = {
         ...options,
@@ -42,10 +46,13 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
       views.push(view);
       return view;
     },
-    () => ({ show() {}, dispose() {} }),
+    null,
+    ({ event }) => events.push(event),
     async () => 'draft',
   );
   const repos = ['a', 'b'].map((fsPath) => create('git', 'Git', { fsPath }));
+  await Promise.resolve();
+  assert.deepEqual(events.map(event => event.value.repositoryRoot), ['a', 'b']);
   const groups = repos.map((r) => r.createResourceGroup('changes', 'Changes'));
   groups.forEach(
     (g, i) =>
@@ -69,7 +76,25 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
   update('Fetching');
   assert.equal(views[1].description, 'Fetching');
   update(undefined);
+  repos[0].statusBarCommands = [
+    { title: '$(git-branch) main', command: 'checkout', arguments: ['a'], tooltip: 'Switch branch' },
+    { title: '$(sync)', command: 'sync' },
+  ];
+  await Promise.resolve();
+  const [branch, sync] = events.slice(-2);
+  assert.equal(branch.value.repositoryRoot, 'a');
+  assert.equal(branch.value.tooltip, 'Switch branch');
+  assert.equal(branch.value.clickable, true);
+  await clicks.get(branch.handle)({});
+  assert.deepEqual(calls.at(-1), ['checkout', 'a']);
+  repos[0].statusBarCommands = [{ title: '$(git-branch) next', command: '' }];
+  await Promise.resolve();
+  assert.equal(clicks.has(sync.handle), false);
+  assert.equal(events.at(-1).handle, branch.handle);
+  assert.equal(events.at(-1).value.clickable, false);
+  assert.equal(events.at(-1).value.text, '$(git-branch) next');
   repos[0].dispose();
+  assert.equal(clicks.has(branch.handle), false);
   assert.ok(views[0].closed);
   await commands.get(submit.command)();
   assert.deepEqual(calls.at(-1), ['commit']);

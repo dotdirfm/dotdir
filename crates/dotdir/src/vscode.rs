@@ -816,7 +816,7 @@ impl Extension {
     pub fn on_startup(&self) -> bool {
         self.activation_events
             .iter()
-            .any(|e| e == "onStartupFinished")
+            .any(|e| e == "*" || e == "onStartupFinished")
     }
 
     pub fn provides_language(&self) -> bool {
@@ -2620,7 +2620,7 @@ mod tests {
             package.join("package.json"),
             json!({
                 "name":"startup","publisher":"fixture","version":"1.0.0","main":"main.cjs",
-                "activationEvents":["onStartupFinished"]
+                "activationEvents":["*"]
             })
             .to_string(),
         )?;
