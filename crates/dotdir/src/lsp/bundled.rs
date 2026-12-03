@@ -55,6 +55,7 @@ impl EditorProviders {
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(" "),
+            inlay_hints: supports("inlayHintProvider"),
             rename: supports("renameProvider"),
             signature_help: signatures.is_object(),
             signature_triggers: serde_json::from_value(signatures["triggerCharacters"].clone())

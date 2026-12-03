@@ -94,6 +94,48 @@ pub fn language(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
+// tsrs requests one nested configuration per project, without a document URI.
+pub fn preferences(
+    catalog: &crate::configuration::Catalog,
+    settings: &crate::vscode::Settings,
+    root: &std::path::Path,
+) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let workspace = settings.workspace_layer(root);
+    let keys = catalog
+        .defaults
+        .keys()
+        .chain(settings.configuration.keys())
+        .chain(workspace.iter().flat_map(|m| m.keys()))
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut result = json!({});
+    for key in keys {
+        if !["js/ts.", "typescript.", "javascript."]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+            && !matches!(key.as_str(), "editor.tabSize" | "editor.insertSpaces")
+        {
+            continue;
+        }
+        let Some(value) = catalog.runtime_value(key, settings, Some(root), None, true) else {
+            continue;
+        };
+        let mut target = &mut result;
+        for part in key.split('.') {
+            if !target.is_object() {
+                *target = json!({});
+            }
+            target = target
+                .as_object_mut()
+                .unwrap()
+                .entry(part)
+                .or_insert(Value::Null);
+        }
+        *target = value;
+    }
+    result
+}
+
 pub fn launch(executable: std::path::PathBuf) -> crate::lsp::Launch {
     crate::lsp::Launch {
         protocol: crate::lsp::Protocol::Standard,

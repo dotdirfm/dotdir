@@ -112,6 +112,13 @@ impl Catalog {
             "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or dotdir.typescript for bundled TypeScript. Leave unset to use the first available formatter."},
             "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
             "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
+            "js/ts.inlayHints.variableTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred variable types."},
+            "js/ts.inlayHints.parameterTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred parameter types."},
+            "js/ts.inlayHints.functionLikeReturnTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred return types."},
+            "js/ts.inlayHints.propertyDeclarationTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred property types."},
+            "js/ts.inlayHints.enumMemberValues.enabled":{"type":"boolean","default":false,"description":"Show inferred enum member values."},
+            "js/ts.inlayHints.variableTypes.suppressWhenTypeMatchesName":{"type":"boolean","default":true,"description":"Hide redundant variable type hints."},
+            "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName":{"type":"boolean","default":true,"description":"Hide redundant parameter names."},
             "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}
         }}));
         for prop in catalog.properties.values_mut() {

@@ -61,7 +61,7 @@ impl Baseline {
         Ok(hash.finalize().into())
     }
 
-    fn edits(&self, value: Value) -> Result<Value> {
+    pub(super) fn edits(&self, value: Value) -> Result<Value> {
         use lsp_types::{DocumentChanges, OneOf, WorkspaceEdit};
         let edit: WorkspaceEdit = serde_json::from_value(value)?;
         let mut files = Vec::new();
