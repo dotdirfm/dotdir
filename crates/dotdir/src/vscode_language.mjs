@@ -286,8 +286,10 @@ class LanguageSession {
       },
       openTextDocument: async value => {
         const uri = typeof value === 'string' ? Uri.file(value) : value;
+        if (!uri?.scheme || uri.scheme === 'untitled') return managedOpenTextDocument(value);
         const existing = session.documents.get(uri.toString());
         if (existing) return existing;
+        if (uri.scheme === 'file') return managedOpenTextDocument(uri);
         const provider = session.contentProviders.get(uri.scheme);
         const text = provider
           ? await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token)
@@ -299,7 +301,7 @@ class LanguageSession {
     Object.defineProperties(api.workspace, {
       workspaceFolders: { get: () => session.folders },
       rootPath: { get: () => session.folders[0]?.uri.fsPath },
-      textDocuments: { get: () => [...session.documents.values()] }
+      textDocuments: { get: () => knownTextDocuments(session.documents.values()) }
     });
     api.tasks = { registerTaskProvider: () => new Disposable(() => {}) };
     api.tests = { createTestController };
@@ -389,6 +391,8 @@ class LanguageSession {
 
   async showTextDocument(value, options = {}, preserveFocus) {
     const uri = value.uri ?? value;
+    if (uri.scheme === 'file' || uri.scheme === 'untitled')
+      return managedShowTextDocument(value, options, preserveFocus);
     if (this.editor?.document.uri.toString() === uri.toString()) return this.editor;
     const provider = this.contentProviders.get(uri.scheme);
     if (!provider) throw new Error('No virtual document provider for ' + uri.scheme);
@@ -1009,6 +1013,7 @@ class LanguageSession {
     let bytes = Buffer.alloc(0);
     let size;
     let queue = Promise.resolve();
+    let commands = Promise.resolve();
     process.stdin.on('data', chunk => {
       bytes = Buffer.concat([bytes, chunk]);
       while (true) {
@@ -1046,7 +1051,14 @@ class LanguageSession {
         } else if (message.method === 'exit') {
           process.exit();
         } else {
-          queue = queue.then(() => this.dispatch(message, activateExtension)).catch(error => console.error(error));
+          // Commands may await a native save, which calls back into this host for
+          // document sync, willSave and formatting. Only serialize commands with each other.
+          const dispatch = () => this.dispatch(message, activateExtension).catch(error => console.error(error));
+          if (message.method === 'dotdir/executeCommand' || message.method === 'dotdir/performCodeAction') {
+            commands = Promise.all([queue, commands]).then(dispatch);
+          } else {
+            queue = queue.then(dispatch);
+          }
         }
       }
     });

@@ -60,6 +60,12 @@ function setStatusBarMessage(text, timeout) {
 function receiveWindow(event) {
   if (event.kind === 'remoteCommands') remoteCommands = new Set(event.names);
   if (event.kind === 'invokeCommand') void invokeRemote(event);
+  if (event.kind === 'documentResponse') {
+    const request = windowRequests.get(event.id);
+    windowRequests.delete(event.id);
+    if (event.error) request?.reject(new Error(event.error));
+    else request?.resolve(event.value);
+  }
   if (event.kind === 'commandResponse') commandResponse(event);
   if (event.kind === 'statusClick') void statusClicks.get(event.handle)?.();
 }

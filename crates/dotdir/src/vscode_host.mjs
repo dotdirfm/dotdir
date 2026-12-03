@@ -277,6 +277,10 @@ class TextDocument {
     for (const newline of this.text.matchAll(/\n/g)) this.offsets.push(newline.index + 1);
   }
 
+  async save() {
+    return !!await managedSave(this.uri, false, this);
+  }
+
   get lineCount() { return this.lines.length; }
 
   offsetAt(position) {
@@ -740,11 +744,17 @@ const api = {
       })),options,token);
       return picked?.folder;
     },
+    showTextDocument: managedShowTextDocument,
     createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
     get activeTextEditor() { return current?.editor; }
   },
   workspace: {
+    get textDocuments() { return knownTextDocuments(current?.editor ? [current.editor.document] : []); },
+    openTextDocument: managedOpenTextDocument,
+    save: uri => managedSave(uri),
+    saveAs: uri => managedSave(uri, true),
+    saveAll: managedSaveAll,
     onWillSaveTextDocument: onWillSave,
     fs: workspaceFs, registerFileSystemProvider,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },

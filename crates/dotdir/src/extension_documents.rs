@@ -1,0 +1,474 @@
+use super::*;
+use crate::extension_window::Peer;
+use serde_json::Value;
+use url::Url;
+
+#[derive(serde::Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum Request {
+    Open {
+        uri: String,
+        content: Option<String>,
+        language: Option<String>,
+    },
+    Show {
+        uri: String,
+        column: i32,
+        preview: bool,
+        preserve_focus: bool,
+        selection: Option<lsp_types::Range>,
+    },
+    Edit {
+        uri: String,
+        revision: String,
+        edits: Vec<vscode::Edit>,
+    },
+    Save {
+        uri: String,
+        save_as: bool,
+    },
+    Release {
+        lease: u64,
+    },
+    Dirty {
+        include_untitled: bool,
+    },
+}
+
+pub(super) struct Reply {
+    peer: Peer,
+    id: u64,
+}
+impl Reply {
+    fn send(self, value: Value) {
+        if let Some(endpoint) = self.peer.upgrade() {
+            (endpoint.0)(json!({"kind":"documentResponse","id":self.id,"value":value}));
+        }
+    }
+    fn error(self, message: impl std::fmt::Display) {
+        if let Some(endpoint) = self.peer.upgrade() {
+            (endpoint.0)(
+                json!({"kind":"documentResponse","id":self.id,"error":message.to_string()}),
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Requests {
+    // An opened document can exist before the extension gives it a tab.
+    hidden: HashMap<u64, Vec<(Peer, u64)>>,
+    saves: HashMap<u64, (Reply, crate::extension_window::PathPrompt)>,
+}
+impl Requests {
+    pub(super) fn retains(&self, id: u64) -> bool {
+        self.hidden.contains_key(&id)
+    }
+}
+
+impl Document {
+    fn extension_uri(&self) -> Option<String> {
+        if let Some((uri, _)) = &self.untitled {
+            return Some(uri.clone());
+        }
+        Url::from_file_path(self.path.local()?).ok().map(Into::into)
+    }
+
+    fn extension_snapshot(&self, cx: &App) -> Value {
+        let editor = self.input.read(cx);
+        let mut value = json!(vscode::Snapshot::new(
+            self.path.name_path(),
+            self.version,
+            editor.text(),
+            editor.selected_range(),
+            editor.is_selection_reversed()
+        ));
+        value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));
+        value["uri"] = json!(self.extension_uri());
+        value["isDirty"] = json!(self.dirty());
+        if let Some((_, language)) = &self.untitled {
+            value["languageId"] = json!(language);
+        }
+        value
+    }
+}
+
+impl DotDir {
+    fn extension_document_id(&self, uri: &str) -> Option<u64> {
+        let local = Url::parse(uri).ok()?.to_file_path().ok();
+        self.documents
+            .values()
+            .find(|doc| {
+                !doc.readonly
+                    && match &local {
+                        Some(path) => doc.path.local() == Some(path.as_path()),
+                        None => doc.untitled.as_ref().is_some_and(|(key, _)| key == uri),
+                    }
+            })
+            .map(|doc| doc.id)
+    }
+
+    fn opened_for_extension(&mut self, id: u64, reply: Reply, cx: &App) {
+        let mut value = self.documents[&id].extension_snapshot(cx);
+        if let Some(owners) = self.extension_documents.hidden.get_mut(&id) {
+            owners.retain(|(owner, _)| !owner.ptr_eq(&reply.peer));
+            owners.push((reply.peer.clone(), reply.id));
+            value["lease"] = json!(reply.id);
+        }
+        reply.send(value);
+    }
+
+    pub(super) fn extension_document_request(
+        &mut self,
+        peer: Peer,
+        id: u64,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reply = Reply { peer, id };
+        if reply.peer.strong_count() == 0 {
+            return;
+        }
+        let uri = match &request {
+            Request::Release { lease } => {
+                for owners in self.extension_documents.hidden.values_mut() {
+                    owners.retain(|(peer, token)| *token != *lease || !peer.ptr_eq(&reply.peer));
+                }
+                self.poll_extension_documents(cx);
+                return;
+            }
+            Request::Dirty { include_untitled } => {
+                reply.send(json!(
+                    self.documents
+                        .values()
+                        .filter(|d| d.dirty() && (*include_untitled || d.untitled.is_none()))
+                        .filter_map(Document::extension_uri)
+                        .collect::<Vec<_>>()
+                ));
+                return;
+            }
+            Request::Open { uri, .. }
+            | Request::Show { uri, .. }
+            | Request::Edit { uri, .. }
+            | Request::Save { uri, .. } => uri,
+        };
+        let Some(id) = self.extension_document_id(uri) else {
+            match request {
+                Request::Open {
+                    uri,
+                    content,
+                    language,
+                } => self.open_extension_document(uri, content, language, reply, window, cx),
+                Request::Edit { .. } | Request::Save { .. } => reply.send(Value::Null),
+                _ => reply.error("Document is no longer open"),
+            }
+            return;
+        };
+        match request {
+            Request::Open { .. } => self.opened_for_extension(id, reply, cx),
+            Request::Show {
+                column,
+                preview,
+                preserve_focus,
+                selection,
+                ..
+            } => {
+                let pane = match column {
+                    -2 => 1 - self.active,
+                    1 => 0,
+                    2 => 1,
+                    _ => self.active,
+                };
+                if let Some(range) = selection {
+                    self.documents[&id].input.update(cx, |editor, cx| {
+                        let text = editor.text();
+                        let offset = |p| text.position_to_offset(&lsp::editor_position(text, p));
+                        let start = offset(range.start);
+                        editor.set_selected_range(start..offset(range.end).max(start), cx);
+                    });
+                }
+                let target = if preview {
+                    FileTab::Preview {
+                        after: self.preview_origin(pane),
+                    }
+                } else {
+                    FileTab::Permanent
+                };
+                self.extension_documents.hidden.remove(&id);
+                self.enable_language_server(id, cx);
+                self.install_content_with_focus(
+                    pane,
+                    TabContent::Document(id),
+                    target,
+                    !preserve_focus,
+                    window,
+                    cx,
+                );
+                let mut value = self.documents[&id].extension_snapshot(cx);
+                value["column"] = json!(pane + 1);
+                reply.send(value);
+            }
+            Request::Edit {
+                revision, edits, ..
+            } => {
+                let input = self.documents[&id].input.clone();
+                let applied = input.update(cx, |editor, cx| {
+                    format!("{id}:{}", editor.document_revision()) == revision
+                        && vscode::EditBatch::prepare(editor.text(), edits)
+                            .is_some_and(|batch| batch.apply(editor, window, cx))
+                });
+                if applied {
+                    // InputEvent::Change updates dirty state at the end of this effect cycle.
+                    let entity = cx.entity();
+                    cx.defer(move |cx| {
+                        let this = entity.read(cx);
+                        reply.send(
+                            this.documents
+                                .get(&id)
+                                .map_or(Value::Null, |d| d.extension_snapshot(cx)),
+                        )
+                    });
+                } else {
+                    reply.send(Value::Null)
+                }
+            }
+            Request::Save { save_as, .. } => {
+                let doc = &self.documents[&id];
+                if doc.saving || self.extension_documents.saves.contains_key(&id) {
+                    reply.send(Value::Null)
+                } else if save_as || doc.untitled.is_some() {
+                    self.choose_document_destination(id, Some(reply), window, cx)
+                } else if !doc.dirty() {
+                    reply.send(doc.extension_snapshot(cx))
+                } else {
+                    self.save(id, window, cx);
+                    self.await_extension_save(id, reply)
+                }
+            }
+            Request::Release { .. } | Request::Dirty { .. } => unreachable!(),
+        }
+    }
+
+    fn open_extension_document(
+        &mut self,
+        uri: String,
+        content: Option<String>,
+        language: Option<String>,
+        reply: Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(url) = Url::parse(&uri) else {
+            return reply.error("Invalid document URI");
+        };
+        if url.scheme() == "untitled" {
+            let name = url
+                .path()
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled");
+            let Ok(path) = ProviderPath::root("untitled")
+                .checked_child(&self.id().to_string())
+                .and_then(|p| p.checked_child(name))
+            else {
+                return reply.error("Invalid untitled document name");
+            };
+            let text = content.unwrap_or_default();
+            let dirty = !text.is_empty();
+            let id = self.create_text_document(
+                Location::Provider(path),
+                text,
+                ContentHash::new(b""),
+                None,
+                None,
+                false,
+                false,
+                None,
+                window,
+                cx,
+            );
+            let doc = self.documents.get_mut(&id).unwrap();
+            doc.untitled = Some((uri, language.unwrap_or_else(|| "plaintext".into())));
+            if dirty {
+                doc.saved_version = 0;
+                doc.edited = true;
+            }
+            self.extension_documents.hidden.insert(id, Vec::new());
+            return self.opened_for_extension(id, reply, cx);
+        }
+        let Ok(path) = url.to_file_path() else {
+            return reply.error("Expected a local file or untitled URI");
+        };
+        let fs = self.filesystems.clone();
+        let read = cx.background_executor().spawn(async move {
+            let path = Location::Local(path.canonicalize()?);
+            let file = hex_file::open(&path, false, ViewerPresentation::Auto, &fs)?;
+            Ok::<_, anyhow::Error>((path, file))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if reply.peer.strong_count() == 0 {
+                    return;
+                }
+                let (path, file) = match result {
+                    Ok(pair) => pair,
+                    Err(error) => return reply.error(error),
+                };
+                let id = if let Some(doc) = this
+                    .documents
+                    .values()
+                    .find(|d| !d.readonly && d.path == path)
+                {
+                    doc.id
+                } else {
+                    let OpenedFile::Text {
+                        text,
+                        hash,
+                        disk_revision,
+                        remote_edit,
+                        forced_text,
+                    } = file
+                    else {
+                        return reply.error("Expected a text file");
+                    };
+                    let id = this.create_text_document(
+                        path,
+                        text,
+                        hash,
+                        disk_revision,
+                        remote_edit,
+                        false,
+                        forced_text,
+                        None,
+                        window,
+                        cx,
+                    );
+                    this.extension_documents.hidden.insert(id, Vec::new());
+                    id
+                };
+                this.opened_for_extension(id, reply, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_document_destination(
+        &mut self,
+        id: u64,
+        reply: Option<Reply>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = &self.documents[&id];
+        let directory = doc
+            .path
+            .local()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .unwrap_or_else(|| self.cwd(self.active));
+        let waiting = reply
+            .as_ref()
+            .map(|r| crate::extension_window::PathPrompt::new(r.peer.clone()));
+        let picker = cx.prompt_for_new_path(
+            &directory,
+            doc.path.name_path().file_name().and_then(|s| s.to_str()),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = picker.await;
+            drop(waiting);
+            if reply.as_ref().is_some_and(|r| r.peer.strong_count() == 0) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let path = match choice {
+                    Ok(Ok(Some(path))) => path,
+                    other => {
+                        if let Ok(Err(error)) = other {
+                            this.report_error("Save As", &error, cx)
+                        }
+                        if let Some(reply) = reply {
+                            reply.send(Value::Null)
+                        }
+                        return;
+                    }
+                };
+                let target = Location::Local(path.canonicalize().unwrap_or(path));
+                let occupied = this
+                    .documents
+                    .values()
+                    .any(|d| d.id != id && !d.readonly && d.path == target);
+                if occupied {
+                    this.status = "That file is already open for editing.".into();
+                }
+                if occupied || this.documents.get(&id).is_none_or(|d| d.saving) {
+                    if let Some(reply) = reply {
+                        reply.send(Value::Null)
+                    }
+                    return;
+                }
+                let doc = &this.documents[&id];
+                let expected = (target == doc.path).then_some(doc.saved);
+                this.save_to(id, target, expected, window, cx);
+                if let Some(reply) = reply {
+                    this.await_extension_save(id, reply)
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn await_extension_save(&mut self, id: u64, reply: Reply) {
+        if self.documents.get(&id).is_some_and(|d| d.saving) {
+            let waiting = crate::extension_window::PathPrompt::new(reply.peer.clone());
+            self.extension_documents.saves.insert(id, (reply, waiting));
+        } else {
+            reply.send(Value::Null)
+        }
+    }
+
+    fn awaiting_save_choice(&self, id: u64) -> bool {
+        matches!(&self.modal, Some(Modal::ExternalChange{id:pending,..} | Modal::Prompt{kind:PromptKind::SaveAs(pending),..}) if *pending==id)
+    }
+
+    pub(super) fn finish_extension_save(&mut self, id: u64, saved: bool, cx: &App) {
+        if self.awaiting_save_choice(id) {
+            return;
+        }
+        if let Some((reply, _waiting)) = self.extension_documents.saves.remove(&id) {
+            reply.send(
+                self.documents
+                    .get(&id)
+                    .filter(|_| saved)
+                    .map_or(Value::Null, |doc| doc.extension_snapshot(cx)),
+            );
+        }
+    }
+
+    pub(super) fn poll_extension_documents(&mut self, cx: &App) {
+        if let Some(id) = self
+            .extension_documents
+            .saves
+            .keys()
+            .copied()
+            .find(|id| self.documents.get(id).is_none_or(|doc| !doc.saving))
+        {
+            self.finish_extension_save(id, false, cx);
+        }
+        let hidden = &mut self.extension_documents.hidden;
+        let count = hidden.len();
+        hidden.retain(|_, owners| {
+            owners.retain(|(p, _)| p.strong_count() > 0);
+            !owners.is_empty()
+        });
+        if hidden.len() != count {
+            self.release_unused_documents(cx)
+        }
+    }
+}

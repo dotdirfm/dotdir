@@ -1,0 +1,93 @@
+// Both hosts use the native window as the authority for editable text and save results.
+let nextUntitledDocument = 0;
+const managedDocuments = new Map();
+const documentRevisions = new WeakMap();
+const collectedDocuments = new FinalizationRegistry(({ key, ref }) => {
+  if (ref.lease) windowEvent({kind:'document', action:'release', id:0, lease:ref.lease});
+  if (managedDocuments.get(key) === ref) managedDocuments.delete(key);
+});
+
+function documentFromSnapshot(snapshot, existing) {
+  const uri = Uri.parse(snapshot.uri);
+  const key = uri.toString();
+  const document = existing ?? managedDocuments.get(key)?.deref() ?? new TextDocument({ ...snapshot, uri });
+  documentRevisions.set(document, snapshot.revision);
+  // LanguageSession applies incremental changes against its own synchronized version.
+  if (languageSession?.documents.get(key) === document) return document;
+  if (document.version !== snapshot.version || document.text !== snapshot.text)
+    document.update(snapshot.text, snapshot.version);
+  Object.assign(document, { uri, fileName: snapshot.fileName, languageId: snapshot.languageId,
+    isUntitled: uri.scheme === 'untitled', isDirty: snapshot.isDirty });
+  if (managedDocuments.get(key)?.deref() !== document) {
+    const ref = new WeakRef(document);
+    managedDocuments.set(key, ref);
+    collectedDocuments.register(document, {key, ref});
+  }
+  if (snapshot.lease) managedDocuments.get(key).lease = snapshot.lease;
+  return document;
+}
+
+function knownTextDocuments(documents) {
+  const result = new Map();
+  for (const [key, ref] of managedDocuments) {
+    const document = ref.deref();
+    if (document && !document.isClosed) result.set(key, document);
+  }
+  for (const document of documents) result.set(document.uri.toString(), document);
+  return [...result.values()];
+}
+
+async function managedOpenTextDocument(value = {}) {
+  let uri, content, language;
+  if (typeof value === 'string') uri = Uri.file(value);
+  else if (value instanceof Uri) uri = value;
+  else {
+    uri = Uri.from({scheme:'untitled',path:'Untitled-' + (++nextUntitledDocument),query:String(process.pid)});
+    ({ content, language } = value);
+  }
+  const snapshot = await windowRequest({kind:'document',action:'open',uri:uri.toString(),content,language});
+  return documentFromSnapshot(snapshot);
+}
+
+async function managedShowTextDocument(value, options = {}, preserveFocus) {
+  const document = value instanceof TextDocument ? value : await managedOpenTextDocument(value);
+  if (typeof options === 'number') options = {viewColumn:options,preserveFocus};
+  const snapshot = await windowRequest({kind:'document',action:'show',uri:document.uri.toString(),
+    column:options.viewColumn ?? -1,preview:options.preview !== false,
+    preserveFocus:!!options.preserveFocus,selection:options.selection});
+  documentFromSnapshot(snapshot, document);
+  return {
+    document, viewColumn:snapshot.column,
+    selection:new Selection(new Position(snapshot.anchor.line,snapshot.anchor.character),
+      new Position(snapshot.active.line,snapshot.active.character)),
+    get selections() { return [this.selection]; },
+    async edit(callback) {
+      const edits = collectEditorEdits(document,callback);
+      if (!edits.length) return true;
+      const updated = await windowRequest({kind:'document',action:'edit',uri:document.uri.toString(),
+        revision:documentRevisions.get(document),edits});
+      if (updated) documentFromSnapshot(updated,document);
+      return !!updated;
+    }
+  };
+}
+
+async function managedSave(uri, saveAs = false, source) {
+  if (uri.scheme !== 'file' && uri.scheme !== 'untitled') return undefined;
+  const target = await windowRequest({kind:'document',action:'save',uri:uri.toString(),saveAs});
+  if (!target) return undefined;
+  const original = source ?? managedDocuments.get(uri.toString())?.deref();
+  if (target.uri !== uri.toString()) {
+    if (original) Object.assign(original, {isClosed:true, isDirty:false});
+    managedDocuments.delete(uri.toString());
+    return documentFromSnapshot(target).uri;
+  }
+  return documentFromSnapshot(target, original).uri;
+}
+
+async function managedSaveAll(includeUntitled = false) {
+  const uris = await windowRequest({kind:'document',action:'dirty',includeUntitled});
+  let saved = true;
+  for (const uri of uris) if (!await managedSave(Uri.parse(uri))) saved = false;
+  return saved;
+}
