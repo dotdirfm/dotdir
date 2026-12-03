@@ -888,6 +888,13 @@ impl DotDir {
                 .any(|command| command.id == id && command.viewer.is_none())
         })
     }
+    pub fn search_root(&self) -> PathBuf {
+        self.active_document()
+            .and_then(|id| self.documents.get(&id))
+            .and_then(|doc| doc.services.primary())
+            .map(|buffer| buffer.workspace_root().to_owned())
+            .unwrap_or_else(|| self.cwd(self.active))
+    }
     pub fn begin_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = &self.search {
             s.token.cancel();
@@ -895,7 +902,7 @@ impl DotDir {
         let id = self.id();
         let token = CancelToken::new();
         let request = FileSearchRequest {
-            start_path: self.cwd(self.active).display().to_string(),
+            start_path: self.search_root().display().to_string(),
             ignore_dirs_enabled: true,
             ignore_dirs: vec![".git".into(), "node_modules".into(), "target".into()],
             file_pattern: self.dialog_input.read(cx).value().to_string(),
@@ -911,6 +918,11 @@ impl DotDir {
             first_hit: false,
             skip_hidden: !self.settings.show_hidden,
         };
+        if !request.content_pattern.is_empty() {
+            self.search = None;
+            self.show_text_results(request, window, cx);
+            return;
+        }
         let cancel = token.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -7346,6 +7358,10 @@ Selected entries will be permanently removed from the archive."
             }
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
+            "find-in-files" => {
+                self.show_modal(Modal::Search, window, cx);
+                self.search_content.update(cx, |s, cx| s.focus(window, cx));
+            }
             "find" => self.show_modal(Modal::Search, window, cx),
             "terminal" => {
                 self.terminal_visible = !self.terminal_visible;

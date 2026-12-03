@@ -122,6 +122,14 @@ modifier combination's F-key commands in the bottom bar (for example, Alt+F7
 shows Find Files). The labels and clicks follow the active keyboard context
 and custom bindings. Unbound slots are empty; unavailable commands are dimmed.
 
+Use **Find in Files** (Cmd+Shift+F on macOS or Ctrl+Shift+F elsewhere) to
+search local text. The dialog shows the search root and accepts a filename
+pattern such as `*.rs`. Matches open in a preview across from the source,
+grouped by file. Click a match to jump to it or double-click the results tab
+to keep it. Search uses ripgrep’s Rust libraries, respects ignore files,
+and reads open buffers including unsaved edits. Results are a snapshot
+limited to 10,000 matches. Leave the text empty for filename-only search.
+
 DotDir stores window layouts, editor and viewer cursors, destination history, and
 VS Code extension global and workspace state in `state.sqlite3` in the profile.
 Extensions can still keep their own files in `vscode-storage/`. Dragging the

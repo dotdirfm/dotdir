@@ -803,6 +803,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "find-in-files",
+        title: "Find in Files",
+        key: primary!("shift-f"),
+        context: "DotDir",
+        availability: Availability::LocalLocation,
+    },
+    Command {
         id: "find",
         title: "Find Files",
         key: "alt-f7",

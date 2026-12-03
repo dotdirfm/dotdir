@@ -1,4 +1,6 @@
 use super::*;
+#[path = "text_search.rs"]
+mod text_search;
 use crate::icon_theme::IconKind;
 use gpui_kit::{
     component::input::{Input, Rope},
@@ -30,6 +32,7 @@ impl Group {
 pub(crate) struct Page {
     pub id: u64,
     symbol: String,
+    text_search: Option<Rc<text_search::Status>>,
     pub search: Entity<InputState>,
     groups: Rc<OnceCell<Vec<Group>>>,
     collapsed: HashSet<usize>,
@@ -37,6 +40,9 @@ pub(crate) struct Page {
 }
 impl Page {
     pub fn title(&self) -> String {
+        if self.text_search.is_some() {
+            return format!("Search · {}", self.symbol);
+        }
         if self.symbol.is_empty() {
             "References".into()
         } else {
@@ -59,7 +65,7 @@ impl Page {
     ) -> Entity<InputState> {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Filter references by path")
+                .placeholder("Filter results by path")
                 .default_value(query)
         });
         cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
@@ -214,20 +220,12 @@ impl DotDir {
             id,
             search: Page::filter(id, String::new(), window, cx),
             symbol,
+            text_search: None,
             groups: groups.clone(),
             collapsed: HashSet::new(),
             selected: None,
         };
-        let pane = 1 - self.active;
-        self.open_request[pane] += 1;
-        self.panes[pane].show_file_preview(
-            Tab::new(TabContent::References(Box::new(page))),
-            None,
-            false,
-            None,
-        );
-        self.release_unused_documents(cx);
-        self.persist(cx);
+        self.install_results(page, cx);
         let load = cx.background_executor().spawn(async move {
             let mut paths: Vec<_> = paths.into_iter().collect();
             paths.sort_by_cached_key(|(path, _)| path.display());
@@ -268,6 +266,19 @@ impl DotDir {
         cx.notify();
     }
 
+    fn install_results(&mut self, page: Page, cx: &mut Context<Self>) {
+        let pane = 1 - self.active;
+        self.open_request[pane] += 1;
+        self.panes[pane].show_file_preview(
+            Tab::new(TabContent::References(Box::new(page))),
+            None,
+            false,
+            None,
+        );
+        self.release_unused_documents(cx);
+        self.persist(cx);
+    }
+
     pub(crate) fn render_references(&self, page: &Page, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let id = page.id;
@@ -280,7 +291,14 @@ impl DotDir {
             .text_color(p.fg)
             .text_size(px(13.));
         let Some(groups) = page.groups.get() else {
-            return body.p_3().child("Loading references…").into_any_element();
+            return body
+                .p_3()
+                .child(if page.text_search.is_some() {
+                    "Searching…"
+                } else {
+                    "Loading references…"
+                })
+                .into_any_element();
         };
         let query = page.search.read(cx).value().to_lowercase();
         let visible: Vec<_> = groups
@@ -296,6 +314,15 @@ impl DotDir {
             visible.len(),
             if visible.len() == 1 { "" } else { "s" }
         );
+        let body = body.when_some(page.text_search.as_ref(), |body, status| {
+            body.child(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .text_color(p.secondary)
+                    .child(status.summary.borrow().clone()),
+            )
+        });
         // Index only file headers. Large searches can have thousands of hits per file.
         let mut headers = Vec::with_capacity(visible.len());
         let mut row_count = 0;
