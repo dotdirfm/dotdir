@@ -1226,6 +1226,9 @@ impl DotDir {
                             path,
                         )
                         .map(|(extension, _)| extension.id.as_str())
+                        .or_else(|| {
+                            crate::typescript::language(path).map(|_| crate::typescript::ID)
+                        })
                     }
                 } else {
                     archive_typescript::extension(
@@ -8051,6 +8054,15 @@ Selected entries will be permanently removed from the archive."
             let Ok(target) = local.canonicalize() else {
                 return;
             };
+            let restricted_folder_for = |root: &Path| {
+                if !self.settings.trusts(root) {
+                    Some(root.to_owned())
+                } else if self.settings.trust_source(&target).is_none() {
+                    target.parent().map(Path::to_owned)
+                } else {
+                    None
+                }
+            };
             let candidate = |restricted_only: bool| {
                 let (extension, language) = vscode::matching_language_extension(
                     &self.vscode_extensions,
@@ -8061,48 +8073,63 @@ Selected entries will be permanently removed from the archive."
                 let mut project = self
                     .language_servers
                     .project_for(local, extension, language)?;
-                let restricted_folder = if !self.settings.trusts(&project.root) {
-                    Some(project.root.clone())
-                } else if self.settings.trust_source(&target).is_none() {
-                    target.parent().map(Path::to_owned)
-                } else {
-                    None
-                };
+                let restricted_folder = restricted_folder_for(&project.root);
                 project.trusted = restricted_folder.is_none();
                 Some((extension, language, project, restricted_folder))
             };
-            let Some(preferred) = candidate(false) else {
-                return;
-            };
-            let (extension, language, project, untrusted) =
-                if preferred.0.available(preferred.2.trusted) {
-                    preferred
-                } else {
-                    candidate(true).unwrap_or(preferred)
-                };
-            self.documents.get_mut(&id).unwrap().restricted_folder = untrusted.clone();
-            if let Some(root) = untrusted {
-                let doc = self.documents.get_mut(&id).unwrap();
-                doc.lsp_status = None;
-                if extension.restricted_support() != vscode::RestrictedSupport::Full
-                    && self.trust_prompt.is_none()
-                    && self.declined_trust.insert(root.to_owned())
-                {
-                    self.trust_prompt = Some(root.to_owned());
+            if let Some(preferred) = candidate(false) {
+                let (extension, language, project, untrusted) =
+                    if preferred.0.available(preferred.2.trusted) {
+                        preferred
+                    } else {
+                        candidate(true).unwrap_or(preferred)
+                    };
+                self.documents.get_mut(&id).unwrap().restricted_folder = untrusted.clone();
+                if let Some(root) = untrusted {
+                    let doc = self.documents.get_mut(&id).unwrap();
+                    doc.lsp_status = None;
+                    if extension.restricted_support() != vscode::RestrictedSupport::Full
+                        && self.trust_prompt.is_none()
+                        && self.declined_trust.insert(root.to_owned())
+                    {
+                        self.trust_prompt = Some(root.to_owned());
+                    }
+                    if !extension.available(false) {
+                        return;
+                    }
                 }
-                if !extension.available(false) {
+                self.language_servers.attach_project(
+                    project,
+                    id,
+                    local,
+                    text,
+                    language,
+                    extension,
+                    &self.settings.vscode,
+                )
+            } else {
+                let Some(language) = crate::typescript::language(local) else {
+                    return;
+                };
+                let Some(mut project) = self.language_servers.typescript_project(local, language)
+                else {
+                    return;
+                };
+                let restricted = restricted_folder_for(&project.root);
+                self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
+                if let Some(root) = restricted {
+                    if self.trust_prompt.is_none() && self.declined_trust.insert(root.clone()) {
+                        self.trust_prompt = Some(root);
+                    }
                     return;
                 }
+                project.trusted = true;
+                let Ok(executable) = std::env::current_exe() else {
+                    return;
+                };
+                self.language_servers
+                    .attach_typescript(project, id, local, text, language, executable)
             }
-            self.language_servers.attach_project(
-                project,
-                id,
-                local,
-                text,
-                language,
-                extension,
-                &self.settings.vscode,
-            )
         } else if path.archive_member().is_some() {
             self.language_servers
                 .archive_text(&path, Some(text.clone()));

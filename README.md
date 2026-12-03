@@ -358,6 +358,16 @@ For **Go**, enable `golang.go` in **F11 → Installed**. With Go and `gopls`
 installed, the extension provides diagnostics for unsaved edits, hover,
 completion, and Go to Definition across files.
 
+For **JavaScript and TypeScript**, including JSX and TSX, DotDir bundles
+[tsrs](https://github.com/oxc-project/tsrs). It runs automatically when editing
+trusted local files without an enabled matching language extension. Diagnostics,
+completion, hover and navigation work without Node.js. DotDir reuses the server
+per project for 30 seconds after the last editor closes. Run
+`dotdir --language-server typescript-notices` for attribution.
+
+For extension commands, code actions and archive projects, enable the external
+TypeScript extension. It takes precedence over the bundled server.
+
 **TypeScript 7** runs the JavaScript client from an unpacked
 `TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
 `js/ts.experimental.useTsgo` to `true` in `vscode.configuration`. Use a VSIX

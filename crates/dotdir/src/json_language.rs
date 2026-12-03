@@ -190,7 +190,9 @@ pub fn launch(
     };
     Launch {
         name: "JSON Language Service".into(),
-        script: include_str!("../../../extensions/json-language/server.bundle.mjs"),
+        script: Some(include_str!(
+            "../../../extensions/json-language/server.bundle.mjs"
+        )),
         command: Box::new(move || {
             let node = vscode::node_path(node.as_deref())
                 .context("JSON language support requires Node.js 22.15 or newer")?;
