@@ -71,6 +71,8 @@ mod navigation;
 mod path_completion;
 #[path = "prompt_ui.rs"]
 pub(crate) mod prompt_ui;
+#[path = "references.rs"]
+pub(crate) mod references;
 #[path = "save_participants.rs"]
 mod save_participants;
 #[path = "semantic_highlights.rs"]
@@ -3729,6 +3731,7 @@ impl Document {
     }
 }
 pub(crate) enum TabContent {
+    References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
     Pending {
         id: u64,
@@ -3776,6 +3779,7 @@ pub(crate) enum TabContent {
 impl TabContent {
     pub fn id(&self) -> u64 {
         match self {
+            Self::References(page) => page.id,
             Self::Settings(page) => page.id,
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
@@ -5390,6 +5394,7 @@ impl DotDir {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
+            TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
                 input.update(cx, |state, cx| state.focus(window, cx))
@@ -5684,6 +5689,10 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
+            TabContent::References(page) => (
+                TabContent::References(Box::new(page.duplicate(id, window, cx))),
+                None,
+            ),
             TabContent::Settings(page) => {
                 let mut duplicate = settings_page::Page::new(id, page.root.clone(), window, cx);
                 duplicate.category = page.category.clone();

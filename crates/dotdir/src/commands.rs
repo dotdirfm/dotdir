@@ -942,7 +942,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "references",
-        title: "Language: Find References",
+        title: "Language: Find All References",
         key: "shift-f12",
         context: "TextEditor",
         availability: Availability::References,
