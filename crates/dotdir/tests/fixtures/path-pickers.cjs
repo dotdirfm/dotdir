@@ -1,0 +1,20 @@
+const v = require('vscode');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+exports.activate = context => context.subscriptions.push(v.commands.registerCommand('fixture.messages', async () => {
+  const root = v.Uri.joinPath(v.window.activeTextEditor.document.uri, '..');
+  const filters = {TypeScript:['ts','tsx']};
+  const files = await v.window.showOpenDialog({defaultUri:root, filters, canSelectMany:true});
+  assert.equal(files.length,2);
+  assert(files.every(file => file instanceof v.Uri));
+  assert.equal(files[1].fsPath, v.Uri.joinPath(root,'two #.tsx').fsPath);
+  const folders = await v.window.showOpenDialog({canSelectFolders:true,canSelectFiles:false});
+  assert.equal(folders[0].fsPath,root.fsPath);
+  const target = v.Uri.joinPath(root,'new.ts');
+  const save = await v.window.showSaveDialog({defaultUri:target,filters});
+  assert(save instanceof v.Uri);
+  assert.equal(save.fsPath,target.fsPath);
+  assert.equal(fs.existsSync(save.fsPath),false);
+  assert.equal(await v.window.showOpenDialog(),undefined);
+  assert.equal(await v.window.showSaveDialog(),undefined);
+}));

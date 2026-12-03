@@ -91,3 +91,14 @@ async function managedSaveAll(includeUntitled = false) {
   for (const uri of uris) if (!await managedSave(Uri.parse(uri))) saved = false;
   return saved;
 }
+
+async function pickPaths(save, options = {}) {
+  const {defaultUri, filters, title, openLabel, saveLabel, canSelectFiles, canSelectFolders, canSelectMany} = options;
+  if (defaultUri && defaultUri.scheme !== 'file') throw new Error('Native pickers require a local defaultUri');
+  const paths = await windowRequest({kind:'document', action:'pickPaths', save,
+    directory:defaultUri?.fsPath, filters:filters ?? {}, title:title ?? (save ? saveLabel : openLabel),
+    files:canSelectFiles ?? !canSelectFolders, folders:!!canSelectFolders, multiple:!!canSelectMany});
+  if (!paths?.length) return undefined;
+  const uris = paths.map(path => Uri.file(path));
+  return save ? uris[0] : uris;
+}
