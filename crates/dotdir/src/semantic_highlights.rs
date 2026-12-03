@@ -134,7 +134,13 @@ impl DotDir {
             let TabContent::Document(id) = panel.tabs[panel.active].content else {
                 continue;
             };
-            let Some(buffer) = self.documents[&id].services.primary().cloned() else {
+            let Some(buffer) = self.documents[&id]
+                .services
+                .buffers
+                .iter()
+                .find(|b| b.providers.borrow().semantic_tokens.is_some())
+                .cloned()
+            else {
                 continue;
             };
             let root = Some(buffer.workspace_root());

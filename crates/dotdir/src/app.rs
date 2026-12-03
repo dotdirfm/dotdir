@@ -318,7 +318,7 @@ impl DotDir {
                     let doc = self.documents.get(&id).context("Editor closed")?;
                     let buffer = doc
                         .services
-                        .primary()
+                        .session(session)
                         .context("Language server disconnected")?;
                     buffer.change(doc.input.read(cx).text().clone());
                     anyhow::ensure!(
@@ -330,6 +330,7 @@ impl DotDir {
                         offset,
                         "dotdir/renameSymbol",
                         Some(&value),
+                        Some(session),
                         window,
                         cx,
                     );
@@ -765,11 +766,14 @@ impl DotDir {
         let document = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
-        let providers = document
-            .and_then(|d| d.services.primary())
-            .map(|b| b.providers.borrow());
-        let defaults = lsp::EditorProviders::default();
-        let providers = providers.as_deref().unwrap_or(&defaults);
+        let supports = |test: fn(&lsp::EditorProviders) -> bool| {
+            document.is_some_and(|d| {
+                d.services
+                    .buffers
+                    .iter()
+                    .any(|b| test(&b.providers.borrow()))
+            })
+        };
         let editable = document.filter(|d| !d.readonly && !d.saving);
         let location = self.pane_location(self.active);
         CommandState {
@@ -814,32 +818,18 @@ impl DotDir {
             navigate_forward: document.is_some() && self.navigation.can_go(false),
             line_wrap: document.and_then(|doc| doc.line_wrap),
             show_keystrokes: self.keystrokes.enabled,
-            inlay_hints: providers.inlay_hints,
-            signature_help: providers.signature_help && editable.is_some(),
-            document_symbols: providers.document_symbols,
-            workspace_symbols: providers.workspace_symbols,
-            references: document.is_some_and(|d| {
-                d.services
-                    .buffers
-                    .iter()
-                    .any(|b| b.providers.borrow().references)
+            inlay_hints: supports(|p| p.inlay_hints),
+            signature_help: supports(|p| p.signature_help) && editable.is_some(),
+            document_symbols: supports(|p| p.document_symbols),
+            workspace_symbols: supports(|p| p.workspace_symbols),
+            references: supports(|p| p.references),
+            implementation: supports(|p| p.implementation),
+            type_definition: supports(|p| p.type_definition),
+            rename_symbol: supports(|p| p.rename) && document.is_some_and(|d| !d.readonly),
+            format_document: editable.is_some_and(|d| self.formatter(d, false).is_some()),
+            format_selection: editable.is_some_and(|d| {
+                !d.input.read(cx).selected_range().is_empty() && self.formatter(d, true).is_some()
             }),
-            implementation: document.is_some_and(|d| {
-                d.services
-                    .buffers
-                    .iter()
-                    .any(|b| b.providers.borrow().implementation)
-            }),
-            type_definition: document.is_some_and(|d| {
-                d.services
-                    .buffers
-                    .iter()
-                    .any(|b| b.providers.borrow().type_definition)
-            }),
-            rename_symbol: providers.rename && document.is_some_and(|d| !d.readonly),
-            format_document: providers.formatting && editable.is_some(),
-            format_selection: providers.range_formatting
-                && editable.is_some_and(|d| !d.input.read(cx).selected_range().is_empty()),
             language_server: document.is_some_and(|d| d.services.primary().is_some()),
             has_tab: self.panels_visible && tab.is_some(),
             multiple_tabs: self.panels_visible && self.panes[self.active].tabs.len() > 1,
@@ -1964,6 +1954,34 @@ impl DotDir {
         }
     }
 
+    fn formatter(&self, doc: &Document, selection: bool) -> Option<Rc<lsp::Buffer>> {
+        let primary = doc.services.primary()?;
+        let preferred = self.config_catalog.runtime_value(
+            "editor.defaultFormatter",
+            &self.settings.vscode,
+            Some(primary.workspace_root()),
+            Some(&primary.language),
+            doc.restricted_folder.is_none(),
+        );
+        let preferred = preferred
+            .as_ref()
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty());
+        doc.services
+            .buffers
+            .iter()
+            .find(|b| {
+                let p = b.providers.borrow();
+                preferred.is_none_or(|id| b.extension_id().eq_ignore_ascii_case(id))
+                    && if selection {
+                        p.range_formatting
+                    } else {
+                        p.formatting
+                    }
+            })
+            .cloned()
+    }
+
     fn format_active_document(
         &mut self,
         selection_only: bool,
@@ -1973,7 +1991,7 @@ impl DotDir {
         if let Some(doc) = self
             .active_document()
             .and_then(|id| self.documents.get(&id))
-            && let Some(buffer) = doc.services.primary().cloned()
+            && let Some(buffer) = self.formatter(doc, selection_only)
         {
             let input = doc.input.clone();
             let document = doc.id;
@@ -1989,7 +2007,7 @@ impl DotDir {
                     };
                     if !doc
                         .services
-                        .primary()
+                        .session(buffer.session())
                         .is_some_and(|b| Rc::ptr_eq(b, &buffer))
                     {
                         return;
@@ -6722,7 +6740,7 @@ impl DotDir {
                         "references" => "textDocument/references",
                         _ => "textDocument/prepareRename",
                     };
-                    self.request_symbol(document, offset, method, None, window, cx);
+                    self.request_symbol(document, offset, method, None, None, window, cx);
                 }
             }
             "definition" | "completions" => {

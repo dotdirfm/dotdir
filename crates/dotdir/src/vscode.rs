@@ -726,8 +726,18 @@ impl Extension {
         {
             // Some clients also activate on their host language to install plugins.
             // Prefer a dedicated client over one contributing other file types.
-            let dedicated =
-                self.languages.is_empty() || self.languages.iter().any(|l| l.id == language);
+            let broad_activation = crate::typescript::language(path).is_some()
+                && self.activation_events.iter().any(|event| {
+                    event == "onLanguage"
+                        || event.strip_prefix("onLanguage:").is_some_and(|id| {
+                            !matches!(
+                                id,
+                                "typescript" | "typescriptreact" | "javascript" | "javascriptreact"
+                            )
+                        })
+                });
+            let dedicated = (self.languages.is_empty() && !broad_activation)
+                || self.languages.iter().any(|l| l.id == language);
             return Some((if dedicated { 2 } else { 1 }, language));
         }
         self.activation_events
@@ -1878,6 +1888,13 @@ mod tests {
                 .companion_language(ts),
             Some("typescript")
         );
+        let mut fresh = discover(dir.path(), &settings);
+        let broad = fresh
+            .iter_mut()
+            .find(|e| e.id == "test.typescript")
+            .unwrap();
+        broad.activation_events.push("onLanguage:python".into());
+        assert_eq!(broad.companion_language(ts), Some("typescript"));
         for (file, expected) in [
             ("file.ts", "test.typescript"),
             ("file.component", "test.components"),

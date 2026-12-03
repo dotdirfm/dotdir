@@ -361,16 +361,28 @@ completion, and Go to Definition across files.
 For **JavaScript and TypeScript**, including JSX and TSX, DotDir bundles
 [tsrs](https://github.com/oxc-project/tsrs). It runs automatically when editing
 trusted local files without an enabled matching language extension. Diagnostics,
-completion, hover and navigation work without Node.js. DotDir reuses the server
+completion, signature help, hover and navigation work without Node.js. DotDir reuses the server
 per project for 30 seconds after the last editor closes. Run
 `dotdir --language-server typescript-notices` for attribution.
 
 In **F9 → Text Editor → TypeScript Provider** (`editor.typescriptProvider`),
 choose **auto** (prefer an enabled matching extension), **bundled** (tsrs),
 **external** (require an extension), or **disabled**. The editor status shows
-the active server. Changes apply to open editors, including unsaved buffers.
+the active providers. Changes apply to open editors, including unsaved buffers.
 Trusted projects can override the choice in `.vscode/settings.json`, including
 language overrides such as `[typescriptreact]`.
+
+Several providers can serve the same document. For example, Svelte can listen
+to changes in a TypeScript file while bundled TypeScript handles navigation.
+Auto uses file associations and language activation events to distinguish
+dedicated TypeScript clients from companion extensions.
+
+DotDir combines diagnostics, navigation results, hover, completions, code actions
+and inlay hints. Completion resolution and actions return to their provider.
+Rename uses one session and semantic highlighting uses one token provider.
+Save listeners run in order. Formatting uses the first capable provider unless
+`editor.defaultFormatter` specifies an extension ID, optionally per language.
+This choice also applies to Format on Save.
 
 For extension commands and code actions, use the external TypeScript extension.
 Archive projects continue to use the separate TypeScript 7 adapter.

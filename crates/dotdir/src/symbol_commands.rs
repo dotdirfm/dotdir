@@ -206,11 +206,21 @@ impl DotDir {
         offset: usize,
         method: &'static str,
         name: Option<&str>,
+        owner: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let doc = &self.documents[&id];
-        let Some(buffer) = doc.services.primary().cloned() else {
+        let selected = match owner {
+            Some(session) => doc.services.session(session),
+            None if method == "textDocument/prepareRename" => doc
+                .services
+                .buffers
+                .iter()
+                .find(|b| b.providers.borrow().rename),
+            None => doc.services.primary(),
+        };
+        let Some(buffer) = selected.cloned() else {
             return;
         };
         let text = doc.input.read(cx).text();
@@ -230,9 +240,26 @@ impl DotDir {
         } else {
             buffer.symbol_request(text, offset, method, name, cx)
         };
-        let revision = buffer.revision();
+        // Only preparation is speculative. Send the actual edit to the winning session once.
+        let mut requests = vec![(buffer.clone(), buffer.revision(), task)];
+        if method == "textDocument/prepareRename" {
+            for candidate in &doc.services.buffers {
+                if candidate.session() == buffer.session() || !candidate.providers.borrow().rename {
+                    continue;
+                }
+                let task = candidate.symbol_request(text, offset, method, None, cx);
+                requests.push((candidate.clone(), candidate.revision(), task));
+            }
+        }
         let navigation = cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
+            let mut requests = requests.into_iter();
+            let (buffer, revision, result) = loop {
+                let (buffer, revision, task) = requests.next().unwrap();
+                let result = task.await;
+                if result.is_ok() || requests.len() == 0 {
+                    break (buffer, revision, result);
+                }
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(doc) = this.documents.get(&id) else {
                     return;
@@ -241,7 +268,7 @@ impl DotDir {
                     || this.has_dialog()
                     || !doc
                         .services
-                        .primary()
+                        .session(buffer.session())
                         .is_some_and(|b| Rc::ptr_eq(b, &buffer))
                 {
                     return;

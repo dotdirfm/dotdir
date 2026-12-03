@@ -2150,6 +2150,7 @@ impl Server {
                     "workspace": {"configuration": true, "workspaceFolders": true,
                         "diagnostics": {"refreshSupport": true}},
                     "textDocument": {
+                        "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
                         "completion": {"contextSupport": true},
                         "definition": {"linkSupport": true},
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
@@ -2182,7 +2183,17 @@ impl Server {
                     if standard_lsp {
                         let supports =
                             |key: &str| capabilities[key].is_object() || capabilities[key] == true;
+                        let signatures = &capabilities["signatureHelpProvider"];
                         self.standard_providers = Some(EditorProviders {
+                            signature_help: signatures.is_object(),
+                            signature_triggers: serde_json::from_value(
+                                signatures["triggerCharacters"].clone(),
+                            )
+                            .unwrap_or_default(),
+                            signature_retriggers: serde_json::from_value(
+                                signatures["retriggerCharacters"].clone(),
+                            )
+                            .unwrap_or_default(),
                             hover: Some(supports("hoverProvider")),
                             definition: Some(supports("definitionProvider")),
                             completion: Some(supports("completionProvider")),
@@ -3977,6 +3988,16 @@ mod tests {
         assert_eq!(
             query(&primary, "textDocument/definition", 0, 15),
             definition
+        );
+        primary.change(Rope::from(
+            "function greet(name: string, count: number) {}\ngreet('Ada', 2);",
+        ));
+        let sig = query(&primary, "textDocument/signatureHelp", 1, 13);
+        assert!(
+            sig["signatures"][0]["label"]
+                .as_str()
+                .unwrap()
+                .contains("count")
         );
         services.clear();
         assert!(primary.closed.get() && companion.closed.get());
