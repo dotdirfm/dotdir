@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-profile=${1-release}
+profile=${1-debug}
 if [ "$#" -gt 1 ] || { [ "$profile" != release ] && [ "$profile" != debug ]; }; then
     printf 'Usage: sh %s [release|debug]\n' "$0" >&2
     exit 2

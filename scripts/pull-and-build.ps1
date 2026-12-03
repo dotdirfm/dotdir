@@ -2,7 +2,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('release', 'debug')]
-    [string]$Profile = 'release'
+    [string]$Profile = 'debug'
 )
 
 $ErrorActionPreference = 'Stop'
