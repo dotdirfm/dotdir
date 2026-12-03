@@ -88,6 +88,7 @@ pub fn run() -> Result<()> {
     } else {
         format!("dotdir://{host}/index.html")
     };
+    let custom = first["custom"] == true;
     let scripts = first["scripts"] == true;
     let roots = serde_json::from_value::<Vec<PathBuf>>(first["roots"].clone())?
         .into_iter()
@@ -152,22 +153,37 @@ pub fn run() -> Result<()> {
         let _ = proxy.send_event(json!({"kind":"close"}));
     });
     let mut revision = 0u64;
-    events.run(move|event,_,flow|{
- *flow=ControlFlow::Wait;
- match event{
- Event::WindowEvent{event:WindowEvent::CloseRequested,..}=>*flow=ControlFlow::Exit,
- Event::WindowEvent{event:WindowEvent::Focused(active),..}=>println!("{}",json!({"event":"focus","active":active})),
- Event::UserEvent(v)=>match v["kind"].as_str(){
- Some("close")=>*flow=ControlFlow::Exit,
- Some("title")=>window.set_title(v["value"].as_str().unwrap_or("DotDir")),
- Some("reveal")=>{window.set_visible(true);window.set_minimized(false);if v["preserveFocus"]!=true{window.set_focus();}},
- Some("html")=>{content.write().unwrap().html=v["value"].as_str().unwrap_or("").into();revision+=1;let _=webview.load_url(&format!("{url}?v={revision}"));},
- Some("post") if scripts=>{let data=serde_json::to_string(&v["value"].to_string()).unwrap();let _=webview.evaluate_script(&format!("window.dispatchEvent(new MessageEvent('message',{{data:JSON.parse({data})}}))"));},
- _=>{}
- },
- _=>{}
- }
- })
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if custom { println!("{}",json!({"event":"requestClose"})); }
+                else { *flow=ControlFlow::Exit; }
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(active), .. } =>
+                println!("{}",json!({"event":"focus","active":active})),
+            Event::UserEvent(v) => match v["kind"].as_str() {
+                Some("close") => *flow=ControlFlow::Exit,
+                Some("title") => window.set_title(v["value"].as_str().unwrap_or("DotDir")),
+                Some("reveal") => {
+                    window.set_visible(true);
+                    window.set_minimized(false);
+                    if v["preserveFocus"]!=true { window.set_focus(); }
+                }
+                Some("html") => {
+                    content.write().unwrap().html=v["value"].as_str().unwrap_or("").into();
+                    revision+=1;
+                    let _=webview.load_url(&format!("{url}?v={revision}"));
+                }
+                Some("post") if scripts => {
+                    let data=serde_json::to_string(&v["value"].to_string()).unwrap();
+                    let _=webview.evaluate_script(&format!("window.dispatchEvent(new MessageEvent('message',{{data:JSON.parse({data})}}))"));
+                }
+                _=>{}
+            },
+            _=>{}
+        }
+    })
 }
 
 #[cfg(test)]

@@ -97,7 +97,7 @@ impl Document {
         Url::from_file_path(self.path.local()?).ok().map(Into::into)
     }
 
-    fn extension_snapshot(&self, cx: &App) -> Value {
+    pub(super) fn extension_snapshot(&self, cx: &App) -> Value {
         let editor = self.input.read(cx);
         let mut value = json!(vscode::Snapshot::new(
             self.path.name_path(),

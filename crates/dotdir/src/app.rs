@@ -59,6 +59,8 @@ use std::{
 
 #[path = "appearance.rs"]
 mod appearance;
+#[path = "custom_editors.rs"]
+pub(crate) mod custom_editors;
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
 #[path = "extension_decorations.rs"]
@@ -827,7 +829,8 @@ impl DotDir {
             file_tab: self.active_file_path().is_some(),
             parent: directory.is_some_and(|d| d.path.parent().is_some()),
             can_save: self.panels_visible
-                && (document.is_some_and(|d| !d.readonly && !d.saving)
+                && (matches!(self.panes[self.active].tabs.get(self.panes[self.active].active).map(|t| &t.content),Some(TabContent::Custom(v)) if v.editable)
+                    || document.is_some_and(|d| !d.readonly && !d.saving)
                     || self.active_hex().is_some_and(|(_, view)| {
                         let view = view.read(cx);
                         !view.readonly && !view.buffer.read(cx).saving
@@ -1514,6 +1517,21 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.check_extension_workspace(cx);
+        let args = if args.is_none() && command_id.contains(":dotdir.custom.") {
+            let Some(path) = self
+                .directory(self.active)
+                .and_then(Directory::focused)
+                .filter(|e| !e.directory)
+                .and_then(|e| e.path.local())
+                .or_else(|| self.active_file_path().and_then(Location::local))
+            else {
+                self.error("Select a local file first", cx);
+                return;
+            };
+            Some(json!({"path":path,"column":self.active+1,"preview":true}))
+        } else {
+            args
+        };
         let doc = self.vscode_document().map(|d| d.id);
         let values = self.vscode_context(window, cx);
         self.invoke_targeted(command_id, args, doc, values, window, cx);
@@ -1744,6 +1762,11 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Custom {
+                handle,
+                action,
+                data,
+            } => self.custom_event(peer, handle, &action, data, window, cx),
             crate::extension_window::Event::Secret {
                 id,
                 extension,
@@ -2762,6 +2785,7 @@ impl DotDir {
             })
         });
         self.publish_editors(cx);
+        self.sync_custom(window, cx);
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
@@ -4045,6 +4069,7 @@ impl Document {
     }
 }
 pub(crate) enum TabContent {
+    Custom(Box<custom_editors::View>),
     References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
     Pending {
@@ -4093,6 +4118,7 @@ pub(crate) enum TabContent {
 impl TabContent {
     pub fn id(&self) -> u64 {
         match self {
+            Self::Custom(v) => v.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
             Self::Directory(d) => d.id,
@@ -5379,6 +5405,7 @@ impl DotDir {
             .get(self.panes[pane].active)
             .map(|tab| &tab.content)
         {
+            Some(TabContent::Custom(v)) => v.path.parent().unwrap_or_else(|| PathBuf::new().into()),
             Some(TabContent::Settings(page)) if page.root.is_some() => {
                 page.root.clone().unwrap().into()
             }
@@ -5434,6 +5461,7 @@ impl DotDir {
     fn active_file_path(&self) -> Option<&Location> {
         let pane = &self.panes[self.active];
         match &pane.tabs.get(pane.active)?.content {
+            TabContent::Custom(v) => Some(&v.path),
             TabContent::Document(id) => self.documents.get(id).map(|doc| &doc.path),
             TabContent::Image { path, .. }
             | TabContent::Hex { path, .. }
@@ -5459,6 +5487,7 @@ impl DotDir {
         cx: &App,
     ) -> Option<(&'a Location, bool, bool)> {
         match content {
+            TabContent::Custom(v) => Some((&v.path, false, v.dirty)),
             TabContent::Document(id) => self
                 .documents
                 .get(id)
@@ -5726,6 +5755,7 @@ impl DotDir {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
+            TabContent::Custom(ref v) => v.send("show"),
             TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
@@ -5934,6 +5964,10 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let TabContent::Custom(v) = &self.panes[source].tabs[index].content {
+            v.send("another");
+            return;
+        }
         let (tab, load) = self.duplicate_tab(source, index, window, cx);
         let tab_id = tab.id();
         let directories = match &tab.content {
@@ -6022,6 +6056,7 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
+            TabContent::Custom(_) => unreachable!("custom views are duplicated by their provider"),
             TabContent::References(page) => (
                 TabContent::References(Box::new(page.duplicate(id, window, cx))),
                 None,
@@ -7181,7 +7216,13 @@ impl DotDir {
                 }
             }
             "rename" | "save" => {
-                if let Some(id) = self.active_document() {
+                if let Some(TabContent::Custom(v)) = self.panes[self.active]
+                    .tabs
+                    .get(self.panes[self.active].active)
+                    .map(|t| &t.content)
+                {
+                    v.send("save");
+                } else if let Some(id) = self.active_document() {
                     self.save(id, window, cx);
                 } else if let Some((path, view)) = self.active_hex()
                     && let Some(local) = path.local().map(Path::to_path_buf)
@@ -7351,6 +7392,19 @@ impl DotDir {
                     };
                     if id == "quick-view" {
                         self.start_preview(self.active, window, cx);
+                        return;
+                    }
+                    self.check_extension_workspace(cx);
+                    if matches!(id, "edit" | "quick-edit")
+                        && let Some(path) = e.path.local()
+                        && let Some(command) = self.associated_editor(path)
+                    {
+                        self.invoke_vscode(
+                            &command,
+                            Some(json!({"path":path,"column":pane+1,"preview":true})),
+                            window,
+                            cx,
+                        );
                         return;
                     }
                     if id == "view" && ARCHIVE_FORMATS.for_path(e.path.name_path()).is_some() {
@@ -9296,6 +9350,15 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(TabContent::Custom(v)) = self.panes[pane]
+            .tabs
+            .iter()
+            .find(|t| t.id() == id)
+            .map(|t| &t.content)
+        {
+            v.send("close");
+            return;
+        }
         let document = self.panes[pane]
             .tabs
             .iter()
@@ -9557,6 +9620,7 @@ Selected entries will be permanently removed from the archive."
     pub(crate) fn tab_location<'a>(&'a self, content: &'a TabContent) -> Option<&'a Location> {
         match content {
             TabContent::Directory(browser) => Some(&browser.current().path),
+            TabContent::Custom(v) => Some(&v.path),
             TabContent::Document(id) => self.documents.get(id).map(|doc| &doc.path),
             TabContent::Image { path, .. }
             | TabContent::Hex { path, .. }

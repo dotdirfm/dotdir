@@ -35,6 +35,10 @@ building.
 
 Extension webviews open in separate native windows. Windows requires the WebView2 runtime. Linux requires WebKitGTK 4.1, including its web process runtime. On Ubuntu install `libwebkit2gtk-4.1-0` to run DotDir or `libwebkit2gtk-4.1-dev` to build it.
 
+For local files, **F1 → Open With** lists available custom editors. F4 uses default associations from enabled command extensions. Override a pattern in `workbench.editorAssociations`, for example `{"*.draw": "publisher.drawing"}`, or use `"default"` for the built-in editor. Editors registered by a language extension need its project session to be active.
+
+The DotDir tab controls the companion window. **New View** shares the same document when the provider allows it. Text editors use a pinned text tab for ordinary editing and undo. Custom documents use provider actions for save, undo, redo and revert. **Save a Copy** leaves the original open. Recovery across host restarts requires provider backup support. Save before changing workspace trust or disabling an extension, as either can stop its host.
+
 **macOS or Linux**
 
 ```sh

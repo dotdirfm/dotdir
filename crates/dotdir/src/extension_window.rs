@@ -77,6 +77,12 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Custom {
+        handle: u64,
+        action: String,
+        #[serde(flatten)]
+        data: Value,
+    },
     Secret {
         id: u64,
         extension: String,

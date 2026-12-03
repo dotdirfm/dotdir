@@ -50,6 +50,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("extension_webviews.mjs"),
     "\n",
+    include_str!("extension_custom.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -81,6 +83,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_accounts.mjs"),
     "\n",
     include_str!("extension_webviews.mjs"),
+    "\n",
+    include_str!("extension_custom.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -427,6 +431,7 @@ impl TrustDeclaration {
 }
 
 pub(crate) struct Extension {
+    pub custom_editors: Vec<Value>,
     trust: TrustDeclaration,
     blocked_dependency: Option<String>,
     pub id: String,
@@ -627,6 +632,22 @@ fn read_extension(
             });
         }
     }
+    let custom_editors = package_json["contributes"]["customEditors"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for editor in &custom_editors {
+        if let (Some(kind), Some(name)) =
+            (editor["viewType"].as_str(), editor["displayName"].as_str())
+        {
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.custom.{kind}"),
+                title: name.into(),
+                category: Some("Open With".into()),
+                enablement: None,
+            });
+        }
+    }
     let main = manifest.main?;
     if main.as_os_str().is_empty()
         || main
@@ -708,6 +729,7 @@ fn read_extension(
     }
     messages.localize(&mut package_json);
     let extension = Extension {
+        custom_editors,
         ranges: vec![],
         dependency_packages: vec![],
         engine: package_json["engines"]["node"].as_str().map(String::from),
@@ -2248,6 +2270,195 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    fn custom_fixture(
+        source: &str,
+    ) -> anyhow::Result<(
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Host,
+        mpsc::Receiver<super::Event>,
+    )> {
+        use serde_json::json;
+        use std::fs;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let path = root.join("document.fixture");
+        fs::write(&path, "before")?;
+        let package = root.join("extension");
+        fs::create_dir(&package)?;
+        fs::write(package.join("package.json"),json!({"name":"custom","publisher":"fixture","version":"1.0.0","main":"main.cjs","contributes":{"customEditors":[{"viewType":"fixture.edit","displayName":"Fixture","selector":[{"filenamePattern":"*.fixture"}]}]}}).to_string())?;
+        fs::write(package.join("main.cjs"), source)?;
+        let settings = Settings {
+            enabled: vec!["fixture.custom".into()],
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        let (send, recv) = mpsc::channel();
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
+        host.set_workspace(Some(root.clone()), true, &settings)?;
+        host.run(
+            &settings,
+            &packages,
+            super::Invocation {
+                id: 1,
+                extension: "fixture.custom".into(),
+                command: packages[0].commands[0].command.clone(),
+                args: Some(json!({"path":path,"column":1})),
+                editor: None,
+            },
+            None,
+            Default::default(),
+        )?;
+        Ok((temp, path, host, recv))
+    }
+    #[test]
+    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE pointing at the desktop binary"]
+    fn custom_editor_text_changes() -> anyhow::Result<()> {
+        use crate::{app::extension_documents::Request, extension_window::Event};
+        use serde_json::json;
+        let (_temp, _, host, recv) = custom_fixture(
+            r#"
+          const v=require('vscode');
+          exports.activate=()=>v.window.registerCustomEditorProvider('fixture.edit',{
+            async resolveCustomTextEditor(doc,panel){
+              v.workspace.onDidChangeTextDocument(e=>{if(e.document===doc)console.log(doc.getText())});
+              const edit=new v.WorkspaceEdit();
+              edit.replace(doc.uri,new v.Range(0,0,0,6),'after');
+              if(!await v.workspace.applyEdit(edit))throw Error('edit rejected');
+            }
+          });
+        "#,
+        )?;
+        let endpoint = host.window_peer().unwrap().upgrade().unwrap();
+        let mut snapshot = json!({"column":1,"anchor":{"line":0,"character":0},"active":{"line":0,"character":0},"fileName":"document.fixture","languageId":"plaintext","text":"before","version":1,"revision":"1:0","isDirty":false});
+        let mut observed = false;
+        loop {
+            match next_command_event(&recv)?.reply? {
+                Reply::Window {
+                    event: Event::Document { id, request },
+                } => {
+                    match request {
+                        Request::Open { uri, .. } => snapshot["uri"] = json!(uri),
+                        Request::Show { preview: false, .. } => {}
+                        Request::Edit {
+                            revision, edits, ..
+                        } => {
+                            assert_eq!(revision, "1:0");
+                            assert_eq!(edits[0].text, "after");
+                            snapshot["text"] = json!("after");
+                            snapshot["revision"] = json!("1:1");
+                            snapshot["version"] = json!(2);
+                            snapshot["isDirty"] = json!(true);
+                        }
+                        _ => panic!("unexpected document request"),
+                    }
+                    (endpoint.0)(json!({"kind":"documentResponse","id":id,"value":snapshot}));
+                }
+                Reply::Log { message, .. } => observed |= message.trim() == "after",
+                Reply::Window {
+                    event: Event::Custom { action, data, .. },
+                } if action == "open" => {
+                    assert!(observed);
+                    assert_eq!(data["dirty"], true);
+                    break;
+                }
+                Reply::Done { error: Some(e), .. } => return Err(e.into()),
+                Reply::ShowMessage { request } => anyhow::bail!("{}", request.message),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE pointing at the desktop binary"]
+    fn custom_editor_two_native_views() -> anyhow::Result<()> {
+        use crate::extension_window::Event;
+        use serde_json::json;
+        use std::fs;
+        let (_temp, path, host, recv) = custom_fixture(
+            r#"
+        const v=require('vscode'),fs=require('node:fs');
+        exports.activate=()=>{
+          const changes=new v.EventEmitter(), panels=new Set();
+          v.window.registerCustomEditorProvider('fixture.edit',{
+            onDidChangeCustomDocument:changes.event,
+            openCustomDocument(uri){return {uri,value:'before',dispose(){console.log('disposed')}}},
+            resolveCustomEditor(d,p){
+              panels.add(p);p.onDidDispose(()=>panels.delete(p));
+              p.webview.options={enableScripts:true};
+              const set=value=>{d.value=value;for(const panel of panels)panel.webview.postMessage(value)};
+              p.webview.onDidReceiveMessage(msg=>{
+                if(msg==='edit'){set('after');changes.fire({document:d,undo:()=>set('before'),redo:()=>set('after')})}
+                else console.log('seen '+p.viewColumn+' '+msg)
+              });
+              p.webview.html='<script>const api=acquireVsCodeApi();window.addEventListener("message",e=>api.postMessage(e.data));'+(p.viewColumn===2?'api.postMessage("edit")':'')+'</script>';
+            },
+            backupCustomDocument(d,{destination}){fs.writeFileSync(destination.fsPath,d.value);console.log('backup');return {id:destination.fsPath,delete(){fs.unlinkSync(destination.fsPath)}}},
+            saveCustomDocument(d){fs.writeFileSync(d.uri.fsPath,d.value)}
+          },{supportsMultipleEditorsPerDocument:true});
+        }"#,
+        )?;
+        let endpoint = host.window_peer().unwrap().upgrade().unwrap();
+        let send = |handle: u64, action: &str| {
+            (endpoint.0)(json!({"kind":"custom","handle":handle,"action":action}))
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut wait = |wanted: &[&str]| -> anyhow::Result<()> {
+            while !wanted.iter().all(|s| seen.contains(*s)) {
+                match next_command_event(&recv)?.reply? {
+                    Reply::Window {
+                        event:
+                            Event::Custom {
+                                handle,
+                                action,
+                                data,
+                            },
+                    } => {
+                        seen.insert(format!("{action} {handle} {}", data["dirty"]));
+                    }
+                    Reply::Log { message, .. } => {
+                        seen.insert(message.trim().to_owned());
+                    }
+                    Reply::Done { error: Some(e), .. } => return Err(e.into()),
+                    Reply::ShowMessage { request } => anyhow::bail!("{}", request.message),
+                    _ => {}
+                }
+            }
+            for s in wanted {
+                seen.remove(*s);
+            }
+            Ok(())
+        };
+        wait(&["open 1 false"])?;
+        send(1, "another");
+        wait(&[
+            "seen 1 after",
+            "seen 2 after",
+            "backup",
+            "update 1 true",
+            "update 2 true",
+        ])?;
+        send(1, "save");
+        wait(&["update 1 false", "update 2 false"])?;
+        assert_eq!(fs::read_to_string(path)?, "after");
+        send(1, "close");
+        wait(&["closed 1 null"])?;
+        send(2, "undo");
+        wait(&["seen 2 before", "update 2 true", "backup"])?;
+        send(2, "redo");
+        wait(&["seen 2 after", "update 2 false"])?;
+        send(2, "close");
+        wait(&["closed 2 null", "disposed"])?;
+        Ok(())
     }
 
     #[test]
