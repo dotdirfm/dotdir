@@ -33,9 +33,18 @@ impl InputBaseState<EditorMode> {
             return;
         }
 
-        let Some(provider) = self.extras.lsp.hover_provider.clone() else {
+        let provider = self.extras.lsp.hover_provider.clone();
+        let notes = self
+            .extras
+            .decorations
+            .intersecting(&[offset..offset.saturating_add(1)])
+            .into_iter()
+            .filter_map(|d| d.hover.as_ref())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        if provider.is_none() && notes.is_empty() {
             return;
-        };
+        }
 
         if let Some(hover_popover) = self.extras.hover_popover.as_ref() {
             if hover_popover.symbol_range.contains(&offset) {
@@ -56,10 +65,28 @@ impl InputBaseState<EditorMode> {
                     .await;
             }
 
-            let task = this.update_in(cx, |_, window, cx| {
-                provider.hover(&text, offset, window, cx)
-            })?;
-            let result = task.await?;
+            let mut result = if let Some(provider) = provider {
+                this.update_in(cx, |_, window, cx| {
+                    provider.hover(&text, offset, window, cx)
+                })?
+                .await?
+            } else {
+                None
+            };
+            if !notes.is_empty() {
+                use lsp_types::{Hover, HoverContents, MarkedString};
+                let hover = result.get_or_insert_with(|| Hover {
+                    range: None,
+                    contents: HoverContents::Array(vec![]),
+                });
+                let mut parts = match hover.contents.clone() {
+                    HoverContents::Array(parts) => parts,
+                    HoverContents::Scalar(part) => vec![part],
+                    HoverContents::Markup(markup) => vec![MarkedString::String(markup.value)],
+                };
+                parts.extend(notes.into_iter().map(MarkedString::String));
+                hover.contents = HoverContents::Array(parts);
+            }
 
             _ = editor.update(cx, |editor, cx| {
                 match result {

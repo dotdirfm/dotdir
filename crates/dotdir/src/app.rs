@@ -61,6 +61,8 @@ use std::{
 mod appearance;
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
+#[path = "extension_decorations.rs"]
+mod extension_decorations;
 #[path = "extension_documents.rs"]
 pub(crate) mod extension_documents;
 #[path = "inlay_hints.rs"]
@@ -1692,6 +1694,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Decorations { key, uri, data } => {
+                self.set_extension_decorations(peer, key, uri, data, cx)
+            }
             crate::extension_window::Event::Document { id, request } => {
                 self.extension_document_request(peer, id, request, window, cx)
             }
@@ -2680,6 +2685,7 @@ impl DotDir {
         self.poll_extension_documents(cx);
         self.command_router.refresh();
         self.publish_editors(cx);
+        self.refresh_extension_decorations(cx);
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
@@ -4548,6 +4554,7 @@ pub(crate) struct DotDir {
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
     extension_documents: extension_documents::Requests,
     command_router: crate::extension_commands::Router,
+    decorations: Vec<extension_decorations::Layer>,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
@@ -4813,6 +4820,7 @@ impl DotDir {
             output_view: None,
             extension_documents: Default::default(),
             command_router: Default::default(),
+            decorations: vec![],
             extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx

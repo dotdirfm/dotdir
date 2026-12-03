@@ -77,6 +77,12 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Decorations {
+        key: String,
+        uri: Option<String>,
+        #[serde(default)]
+        data: Value,
+    },
     Document {
         id: u64,
         #[serde(flatten)]

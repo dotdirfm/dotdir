@@ -83,7 +83,7 @@ impl Requests {
 }
 
 impl Document {
-    fn extension_uri(&self) -> Option<String> {
+    pub(super) fn extension_uri(&self) -> Option<String> {
         if let Some((uri, _)) = &self.untitled {
             return Some(uri.clone());
         }

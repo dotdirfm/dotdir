@@ -678,7 +678,7 @@ function collectEditorEdits(document, callback) {
 
 function textEditor(job, snapshot) {
   return {
-    ...editorState(snapshot),
+    ...editorState(snapshot), setDecorations,
     get selections() { return [this.selection]; },
     async edit(callback) {
       if (current !== job) return false;
@@ -747,7 +747,7 @@ const api = {
     showOpenDialog: options => pickPaths(false, options),
     showSaveDialog: options => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
-    createStatusBarItem, setStatusBarMessage, createOutputChannel,
+    createTextEditorDecorationType, createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,
