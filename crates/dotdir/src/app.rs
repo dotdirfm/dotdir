@@ -1696,6 +1696,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Diagnostics { uri, items } => {
+                self.command_router.diagnostics(peer, uri, items)
+            }
             crate::extension_window::Event::Folds {
                 uri,
                 revision,
@@ -2691,6 +2694,13 @@ impl DotDir {
         }
         self.poll_extension_documents(cx);
         self.command_router.refresh();
+        self.command_router.retain_native(|session, uri, revision| {
+            self.documents.values().any(|doc| {
+                doc.services
+                    .session(session)
+                    .is_some_and(|b| b.uri() == uri && b.revision() == revision)
+            })
+        });
         self.publish_editors(cx);
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
@@ -2921,6 +2931,38 @@ impl DotDir {
                                 .session(session)
                                 .filter(|b| b.revision() == revision)
                         {
+                            if buffer.standard_lsp() {
+                                let text = doc.input.read(cx).text();
+                                let reports = items
+                                    .iter()
+                                    .cloned()
+                                    .map(|mut item| {
+                                        item.range.start = lsp::wire_position(
+                                            text,
+                                            text.position_to_offset(&item.range.start),
+                                        );
+                                        item.range.end = lsp::wire_position(
+                                            text,
+                                            text.position_to_offset(&item.range.end),
+                                        );
+                                        let mut value = json!(item);
+                                        value["severity"] = json!(
+                                            value["severity"]
+                                                .as_u64()
+                                                .unwrap_or(1)
+                                                .saturating_sub(1)
+                                        );
+                                        value
+                                    })
+                                    .collect();
+                                self.command_router.native_report(
+                                    session,
+                                    buffer.uri().to_owned(),
+                                    revision,
+                                    doc.restricted_folder.is_none(),
+                                    reports,
+                                );
+                            }
                             buffer.report.replace(items);
                             buffer.invalidate_code_actions();
                             doc.services.merge_diagnostics();

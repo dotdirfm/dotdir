@@ -101,3 +101,32 @@ if (languageSession) {
   const hits=events.filter(e=>e.data?.style.backgroundColor && e.data.ranges.length);
   check.deepEqual(hits.map(e=>e.data.ranges[0].range.end.character),[3]);
 }
+
+{
+  const uri=api.Uri.parse('file:///closed.ts');
+  const a=api.languages.createDiagnosticCollection('one'), b=api.languages.createDiagnosticCollection('two');
+  const changes=[];
+  const subscription=api.languages.onDidChangeDiagnostics(({uris})=>changes.push(uris.map(u=>u.path)));
+  const error=new api.Diagnostic(new api.Range(0,0,0,1),'error',0);
+  error.source='one';
+  const warning=new api.Diagnostic(error.range,'warning',1);
+  warning.source='two';
+  windowEvent=()=>{};
+  a.set(uri,[error]);
+  b.set([[uri,[warning]]]);
+  check.deepEqual(api.languages.getDiagnostics(uri).map(d=>[d.source,d.severity]),[['one',0],['two',1]]);
+  check.equal(api.languages.getDiagnostics().length,1);
+  a.clear();
+  check.deepEqual(api.languages.getDiagnostics(uri),[warning]);
+  b.set(uri,[error]);
+  b.delete(uri);
+  b.set(uri,[warning]);
+  b.dispose();
+  check.deepEqual(api.languages.getDiagnostics(),[]);
+  check.deepEqual(changes,Array(7).fill(['/closed.ts']));
+  receiveWindow({kind:'diagnostics',uri:uri.toString(),items:[warning]});
+  check(api.languages.getDiagnostics(uri)[0].range instanceof api.Range);
+  subscription.dispose();
+  receiveWindow({kind:'diagnostics',uri:uri.toString(),items:[]});
+  check.equal(changes.length,8);
+}

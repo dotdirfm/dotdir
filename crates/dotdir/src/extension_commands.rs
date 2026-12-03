@@ -42,6 +42,9 @@ impl Catalog {
 }
 #[derive(Default)]
 pub(crate) struct Router {
+    reports: Vec<(Peer, String, Vec<Value>)>,
+    native: HashMap<(u64, String), (i32, bool, Vec<Value>)>,
+    delivered: Vec<(Peer, HashMap<String, Vec<Value>>)>,
     hosts: Vec<(Peer, Catalog)>,
     pending: HashMap<u64, (Peer, u64, Peer)>,
     next: u64,
@@ -52,6 +55,97 @@ fn send(peer: &Peer, event: Value) {
     }
 }
 impl Router {
+    pub fn diagnostics(&mut self, peer: Peer, uri: String, items: Vec<Value>) {
+        self.reports
+            .retain(|(p, key, _)| !p.ptr_eq(&peer) || *key != uri);
+        if !items.is_empty() {
+            self.reports.push((peer, uri, items));
+        }
+        self.relay_diagnostics();
+    }
+
+    pub fn native_report(
+        &mut self,
+        session: u64,
+        uri: String,
+        revision: i32,
+        trusted: bool,
+        items: Vec<Value>,
+    ) {
+        self.native.remove(&(session, uri.clone()));
+        if !items.is_empty() {
+            self.native
+                .insert((session, uri), (revision, trusted, items));
+        }
+        self.relay_diagnostics();
+    }
+    pub fn retain_native(&mut self, mut live: impl FnMut(u64, &str, i32) -> bool) {
+        let n = self.native.len();
+        self.native
+            .retain(|(session, uri), (revision, _, _)| live(*session, uri, *revision));
+        if n != self.native.len() {
+            self.relay_diagnostics();
+        }
+    }
+
+    fn relay_diagnostics(&mut self) {
+        self.reports.retain(|(peer, _, _)| peer.strong_count() > 0);
+        self.delivered.retain(|(peer, _)| peer.strong_count() > 0);
+        for (peer, host) in &self.hosts {
+            let accepts = |uri: &str, trusted: bool| {
+                if host.trusted != trusted {
+                    return false;
+                }
+                let path = url::Url::parse(uri)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok());
+                (!host.language && trusted)
+                    || host.documents.contains(uri)
+                    || host
+                        .root
+                        .as_ref()
+                        .is_some_and(|root| path.is_some_and(|p| p.starts_with(root)))
+            };
+            let mut next: HashMap<String, Vec<Value>> = HashMap::new();
+            for (owner, uri, items) in &self.reports {
+                if owner.ptr_eq(peer) {
+                    continue;
+                }
+                if self
+                    .hosts
+                    .iter()
+                    .any(|(p, c)| p.ptr_eq(owner) && accepts(uri, c.trusted))
+                {
+                    next.entry(uri.clone())
+                        .or_default()
+                        .extend_from_slice(items);
+                }
+            }
+            for ((_, uri), (_, trusted, items)) in &self.native {
+                if accepts(uri, *trusted) {
+                    next.entry(uri.clone())
+                        .or_default()
+                        .extend_from_slice(items);
+                }
+            }
+            let mut prior = self
+                .delivered
+                .iter()
+                .position(|(p, _)| p.ptr_eq(peer))
+                .map(|i| self.delivered.swap_remove(i).1)
+                .unwrap_or_default();
+            for (uri, items) in &next {
+                if prior.remove(uri).as_ref() != Some(items) {
+                    send(peer, json!({"kind":"diagnostics","uri":uri,"items":items}));
+                }
+            }
+            for uri in prior.keys() {
+                send(peer, json!({"kind":"diagnostics","uri":uri,"items":[]}));
+            }
+            self.delivered.push((peer.clone(), next));
+        }
+    }
+
     pub fn editor_peers(&self) -> impl Iterator<Item = (&Peer, &Catalog)> {
         self.hosts.iter().map(|(peer, c)| (peer, c))
     }
@@ -59,6 +153,7 @@ impl Router {
         self.hosts.retain(|(p, _)| !p.ptr_eq(&peer));
         self.hosts.push((peer, catalog));
         self.broadcast();
+        self.relay_diagnostics();
     }
     fn broadcast(&self) {
         for (peer, own) in &self.hosts {
@@ -131,6 +226,7 @@ impl Router {
         self.hosts.retain(|(p, _)| p.strong_count() > 0);
         if before != self.hosts.len() {
             self.broadcast();
+            self.relay_diagnostics();
         }
         self.pending.retain(|_, (origin, id, target)| {
             if target.strong_count() == 0 {
@@ -159,6 +255,37 @@ mod tests {
             trusted: true,
         }
     }
+    #[test]
+    fn diagnostics_merge_without_echo_and_clear_on_disconnect() {
+        let mut router = Router::default();
+        let (tx, rx) = mpsc::channel();
+        let receiver = endpoint(move |event| {
+            if event["kind"] == "diagnostics" {
+                tx.send(event).unwrap();
+            }
+        });
+        let owner = endpoint(|_| {});
+        let uri = "file:///project/a.ts";
+        router.publish(Arc::downgrade(&receiver), catalog(None, &[]));
+        router.publish(Arc::downgrade(&owner), catalog(Some("/project"), &[]));
+        router.diagnostics(
+            Arc::downgrade(&owner),
+            uri.into(),
+            vec![json!({"source":"extension"})],
+        );
+        assert_eq!(rx.try_recv().unwrap()["items"][0]["source"], "extension");
+        router.native_report(1, uri.into(), 1, true, vec![json!({"source":"native"})]);
+        assert_eq!(rx.try_recv().unwrap()["items"].as_array().unwrap().len(), 2);
+        drop(owner);
+        router.refresh();
+        assert_eq!(
+            rx.try_recv().unwrap()["items"],
+            json!([{"source":"native"}])
+        );
+        router.retain_native(|_, _, _| false);
+        assert_eq!(rx.try_recv().unwrap()["items"], json!([]));
+    }
+
     #[test]
     fn routes_by_workspace_and_settles_calls_when_the_recipient_exits() {
         let mut router = Router::default();
