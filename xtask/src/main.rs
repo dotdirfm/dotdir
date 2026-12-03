@@ -42,6 +42,19 @@ impl Platform {
     }
 }
 
+// Cargo can reuse this binary across worktrees sharing a target directory.
+fn workspace_root(start: &Path) -> Result<&Path> {
+    start
+        .ancestors()
+        .find(|dir| dir.join("xtask/Cargo.toml").is_file() && dir.join("Cargo.toml").is_file())
+        .with_context(|| {
+            format!(
+                "Could not locate the DotDir workspace from {}",
+                start.display()
+            )
+        })
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let mode = args.next();
@@ -51,7 +64,8 @@ fn main() -> Result<()> {
         "Usage: cargo dist [debug|release]"
     );
     let platform = Platform::native()?;
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let cwd = env::current_dir()?;
+    let workspace = workspace_root(&cwd)?;
     let executable = build(workspace, mode.as_deref() != Some("debug"))?;
 
     let dist = workspace.join("dist");
@@ -77,7 +91,7 @@ fn main() -> Result<()> {
 }
 
 fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
-    let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into()));
+    let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
         "--locked",
@@ -93,7 +107,7 @@ fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
     let mut child = cargo
         .stdout(Stdio::piped())
         .spawn()
-        .context("Could not start Cargo")?;
+        .with_context(|| format!("Could not start Cargo in {}", workspace.display()))?;
     let mut executable = None;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let line = line?;
@@ -171,9 +185,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resolves_the_current_checkout_from_nested_directories() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir(root.join("xtask"))?;
+        fs::write(root.join("Cargo.toml"), "")?;
+        fs::write(root.join("xtask/Cargo.toml"), "")?;
+        assert_eq!(workspace_root(&root.join("scripts"))?, root);
+        assert_eq!(workspace_root(&root.join("xtask"))?, root);
+        assert_eq!(workspace_root(root)?, root);
+        Ok(())
+    }
+
+    #[test]
     fn stages_each_platform_without_extension_sidecars() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let cwd = env::current_dir()?;
+        let workspace = workspace_root(&cwd)?;
         let binary = temp.path().join("fake-binary");
         fs::write(&binary, b"binary")?;
         for (platform, executable) in [
