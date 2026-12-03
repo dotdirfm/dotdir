@@ -44,9 +44,7 @@ impl Hint {
 
 #[derive(PartialEq)]
 struct Snapshot {
-    session: u64,
-    revision: i32,
-    generation: u64,
+    providers: Vec<(u64, i32, u64)>,
     color: Hsla,
 }
 
@@ -54,7 +52,7 @@ pub(super) struct View {
     editor: Entity<EditorState>,
     snapshot: Snapshot,
     rows: Range<usize>,
-    _task: Task<()>,
+    _tasks: Vec<Task<()>>,
 }
 
 impl DotDir {
@@ -83,17 +81,29 @@ impl DotDir {
             if setting.as_ref().is_some_and(|v| v == false || v == "off") {
                 continue;
             }
-            let providers = buffer.providers.borrow();
-            if !providers.inlay_hints {
+            let buffers: Vec<_> = doc
+                .services
+                .buffers
+                .iter()
+                .filter(|b| b.providers.borrow().inlay_hints)
+                .cloned()
+                .collect();
+            if buffers.is_empty() {
                 continue;
             }
             let snapshot = Snapshot {
-                session: buffer.session(),
-                revision: buffer.revision(),
-                generation: providers.inlay_generation,
+                providers: buffers
+                    .iter()
+                    .map(|b| {
+                        (
+                            b.session(),
+                            b.revision(),
+                            b.providers.borrow().inlay_generation,
+                        )
+                    })
+                    .collect(),
                 color,
             };
-            drop(providers);
             let (editor, _) = self.editor_for_pane(pane, id, window, cx);
             let Some(rows) = editor
                 .read(cx)
@@ -123,68 +133,76 @@ impl DotDir {
                 },
             );
             let params = json!({"textDocument":{"uri":buffer.uri()}, "range":{"start":Position::new(rows.start as u32,0),"end":end}});
-            let revision = snapshot.revision;
-            let generation = snapshot.generation;
-            let target = editor.clone();
-            let log = self
-                .extension_logs
-                .source(buffer.extension_id(), "Inlay hints");
-            let task = cx.spawn(async move |_, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(120))
-                    .await;
-                // An extension may register before its project index is ready.
-                for attempt in 0..3 {
-                    if attempt > 0 {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(500 * attempt))
-                            .await;
-                    }
-                    if buffer.revision() != revision
-                        || buffer.providers.borrow().inlay_generation != generation
-                    {
-                        return;
-                    }
-                    let result: anyhow::Result<Vec<Hint>> = async {
-                        let value = buffer
-                            .request("textDocument/inlayHint", params.clone())?
-                            .recv()
-                            .await??;
-                        Ok(serde_json::from_value(value)?)
-                    }
-                    .await;
-                    if buffer.revision() != revision
-                        || buffer.providers.borrow().inlay_generation != generation
-                    {
-                        return;
-                    }
-                    match result {
-                        Ok(hints) => {
-                            if hints.is_empty() && attempt < 2 {
-                                continue;
-                            }
-                            let labels = hints
-                                .into_iter()
-                                .filter_map(|hint| hint.into_label(&text))
-                                .collect();
-                            let _ = target
-                                .update(cx, |state, cx| state.set_inlay_hints(labels, color, cx));
+            let results =
+                std::rc::Rc::new(std::cell::RefCell::new(vec![Vec::new(); buffers.len()]));
+            let mut tasks = Vec::new();
+            for (index, buffer) in buffers.into_iter().enumerate() {
+                let results = results.clone();
+                let params = params.clone();
+                let text = text.clone();
+                let revision = buffer.revision();
+                let generation = buffer.providers.borrow().inlay_generation;
+                let target = editor.clone();
+                let log = self
+                    .extension_logs
+                    .source(buffer.extension_id(), "Inlay hints");
+                let task = cx.spawn(async move |_, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(120))
+                        .await;
+                    // An extension may register before its project index is ready.
+                    for attempt in 0..3 {
+                        if attempt > 0 {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(500 * attempt))
+                                .await;
+                        }
+                        if buffer.revision() != revision
+                            || buffer.providers.borrow().inlay_generation != generation
+                        {
                             return;
                         }
-                        Err(error) if attempt == 2 => {
-                            log.error(&format!("{error:#}"));
+                        let result: anyhow::Result<Vec<Hint>> = async {
+                            let value = buffer
+                                .request("textDocument/inlayHint", params.clone())?
+                                .recv()
+                                .await??;
+                            Ok(serde_json::from_value(value)?)
                         }
-                        Err(_) => {}
+                        .await;
+                        if buffer.revision() != revision
+                            || buffer.providers.borrow().inlay_generation != generation
+                        {
+                            return;
+                        }
+                        let hints = match result {
+                            Ok(h) if h.is_empty() && attempt < 2 => continue,
+                            Ok(h) => h,
+                            Err(_) if attempt < 2 => continue,
+                            Err(error) => {
+                                log.error(&format!("{error:#}"));
+                                Vec::new()
+                            }
+                        };
+                        results.borrow_mut()[index] = hints
+                            .into_iter()
+                            .filter_map(|h| h.into_label(&text))
+                            .collect();
+                        let labels = merge_labels(&results.borrow());
+                        let _ =
+                            target.update(cx, |state, cx| state.set_inlay_hints(labels, color, cx));
+                        return;
                     }
-                }
-            });
+                });
+                tasks.push(task);
+            }
             self.inlay_views.insert(
                 key,
                 View {
                     editor,
                     snapshot,
                     rows,
-                    _task: task,
+                    _tasks: tasks,
                 },
             );
         }
@@ -197,4 +215,27 @@ impl DotDir {
             false
         });
     }
+}
+
+fn merge_labels(groups: &[Vec<(usize, SharedString)>]) -> Vec<(usize, SharedString)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut labels: Vec<_> = groups
+        .iter()
+        .flatten()
+        .filter(|item| seen.insert(*item))
+        .cloned()
+        .collect();
+    labels.sort_by_key(|item| item.0);
+    labels
+}
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn hints_keep_provider_order_at_equal_offsets() {
+    let a = (2, "a".into());
+    let b = (2, "b".into());
+    let c = (1, "c".into());
+    assert_eq!(
+        merge_labels(&[vec![a.clone()], vec![b.clone(), c.clone(), a.clone()]]),
+        vec![c, a, b]
+    );
 }

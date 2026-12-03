@@ -15,6 +15,62 @@ struct SignatureHint {
     highlight: Option<[usize; 2]>,
 }
 
+fn signature_hint(value: serde_json::Value) -> anyhow::Result<Option<SignatureHint>> {
+    if value.get("signatures").is_none() {
+        return Ok(serde_json::from_value(value)?);
+    }
+    let help: lsp_types::SignatureHelp = serde_json::from_value(value)?;
+    let Some(signature) = help
+        .signatures
+        .get(help.active_signature.unwrap_or_default() as usize)
+        .or_else(|| help.signatures.first())
+    else {
+        return Ok(None);
+    };
+    let index = signature
+        .active_parameter
+        .or(help.active_parameter)
+        .unwrap_or_default() as usize;
+    let label = &signature.label;
+    let highlight = signature
+        .parameters
+        .as_ref()
+        .and_then(|p| p.get(index))
+        .and_then(|p| match &p.label {
+            lsp_types::ParameterLabel::Simple(name) => {
+                let base = label.find('(').map_or(0, |i| i + 1);
+                let start = base + label[base..].find(name)?;
+                Some([start, start + name.len()])
+            }
+            lsp_types::ParameterLabel::LabelOffsets([start, end]) => {
+                let byte = |offset: u32| {
+                    let mut units = 0;
+                    for (i, c) in label.char_indices() {
+                        if units == offset as usize {
+                            return Some(i);
+                        }
+                        units += c.len_utf16();
+                    }
+                    (units == offset as usize).then_some(label.len())
+                };
+                (start <= end).then_some([byte(*start)?, byte(*end)?])
+            }
+        });
+    Ok(Some(SignatureHint {
+        label: label.clone(),
+        highlight,
+    }))
+}
+
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn native_signature_uses_active_overload_and_utf16_parameter() {
+    let hint=signature_hint(json!({"activeSignature":1,"activeParameter":0,"signatures":[{"label":"other()"},{"label":"f(😀, value)","activeParameter":1,"parameters":[{"label":"😀"},{"label":[6,11]}]}]})).unwrap().unwrap();
+    let [a, b] = hint.highlight.unwrap();
+    assert_eq!(&hint.label[a..b], "value");
+    assert!(signature_hint(json!(null)).unwrap().is_none());
+}
+
 #[derive(Default)]
 pub(super) struct SignatureState {
     observed: Option<SignatureTarget>,
@@ -81,7 +137,15 @@ impl DotDir {
             .active_document()
             .and_then(|id| self.documents.get(&id));
         let Some((doc, buffer)) = active
-            .and_then(|doc| Some((doc, doc.services.primary()?)))
+            .and_then(|doc| {
+                Some((
+                    doc,
+                    doc.services
+                        .buffers
+                        .iter()
+                        .find(|b| b.providers.borrow().signature_help)?,
+                ))
+            })
             .filter(|(doc, b)| {
                 !self.has_dialog()
                     && !doc.readonly
@@ -119,9 +183,11 @@ impl DotDir {
             .and_then(|_| text.chars_at(offset).reversed().next())
             .map(|ch| ch.to_string())
             .filter(|ch| {
-                let p = buffer.providers.borrow();
-                p.signature_triggers.contains(ch)
-                    || retrigger && p.signature_retriggers.contains(ch)
+                doc.services.buffers.iter().any(|b| {
+                    let p = b.providers.borrow();
+                    p.signature_triggers.contains(ch)
+                        || retrigger && p.signature_retriggers.contains(ch)
+                })
             });
         if !manual && trigger.is_none() && !retrigger {
             return cleared;
@@ -138,11 +204,21 @@ impl DotDir {
         if !manual && let Some(ch) = trigger {
             params["context"]["triggerCharacter"] = json!(ch);
         }
-        let query = buffer.query(text, "textDocument/signatureHelp", params, cx);
+        let queries = doc
+            .services
+            .buffers
+            .iter()
+            .filter(|b| b.providers.borrow().signature_help)
+            .map(|b| b.query(text, "textDocument/signatureHelp", params.clone(), cx))
+            .collect::<Vec<_>>();
         self.signature.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let reply = query
-                .await
-                .and_then(|value| Ok(serde_json::from_value(value)?));
+            let mut reply = Ok(None);
+            for query in queries {
+                reply = query.await.and_then(signature_hint);
+                if matches!(reply, Ok(Some(_))) {
+                    break;
+                }
+            }
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.signature.observed != Some(target) {
                     return;
@@ -207,7 +283,19 @@ impl DotDir {
             return;
         };
         let doc = &self.documents[&document];
-        let Some(buffer) = doc.services.primary().cloned() else {
+        let Some(buffer) = doc
+            .services
+            .buffers
+            .iter()
+            .find(|b| {
+                if workspace {
+                    b.providers.borrow().workspace_symbols
+                } else {
+                    b.providers.borrow().document_symbols
+                }
+            })
+            .cloned()
+        else {
             return;
         };
         buffer.change(doc.input.read(cx).text().clone());

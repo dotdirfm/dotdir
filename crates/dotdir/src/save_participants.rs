@@ -4,7 +4,7 @@ use gpui_kit::component::input::Rope;
 #[derive(Clone, Copy)]
 enum Participant {
     Commands,
-    Language,
+    Language(usize),
     Formatter,
     Write,
 }
@@ -63,13 +63,18 @@ impl DotDir {
         let doc = &self.documents[&id];
         let input = doc.input.clone();
         let text = input.read(cx).text().clone();
-        let buffer = doc.services.primary().cloned();
+        let sessions = doc
+            .services
+            .buffers
+            .iter()
+            .map(|b| b.session())
+            .collect::<Vec<_>>();
         let command_root = self.vscode_host.workspace().map(Path::to_owned);
         let trusted = doc.restricted_folder.is_none();
         let (request, next, timeout) = loop {
             match participant {
                 Participant::Commands => {
-                    participant = Participant::Language;
+                    participant = Participant::Language(0);
                     if let Some(local) = doc.path.local()
                         && self.vscode_host.has_save_listeners
                         && command_root
@@ -99,11 +104,13 @@ impl DotDir {
                         break (request, participant, Duration::from_secs(2));
                     }
                 }
-                Participant::Language => {
-                    participant = Participant::Formatter;
-                    if let Some(buffer) = &buffer
-                        && buffer.providers.borrow().will_save
-                    {
+                Participant::Language(index) => {
+                    let Some(buffer) = doc.services.buffers.get(index) else {
+                        participant = Participant::Formatter;
+                        continue;
+                    };
+                    participant = Participant::Language(index + 1);
+                    if buffer.providers.borrow().will_save {
                         buffer.change(text.clone());
                         let request = buffer.query(&text, "dotdir/willSave",
                             json!({"textDocument":{"uri":buffer.uri(),"version":buffer.revision()}}), cx);
@@ -116,8 +123,7 @@ impl DotDir {
                 }
                 Participant::Formatter => {
                     participant = Participant::Write;
-                    if let Some(buffer) = &buffer
-                        && buffer.providers.borrow().formatting
+                    if let Some(buffer) = self.formatter(doc, false)
                         && self.config_catalog.runtime_value(
                             "editor.formatOnSave",
                             &self.settings.vscode,
@@ -151,12 +157,8 @@ impl DotDir {
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(doc) = this.documents.get_mut(&id) else { return };
-                let same_session = match (&buffer, doc.services.primary()) {
-                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                };
-                let command_host_changed = matches!(next, Participant::Language)
+                let same_session=doc.services.buffers.iter().map(|b|b.session()).eq(sessions);
+                let command_host_changed=matches!(next,Participant::Language(0))
                     && (this.vscode_host.workspace() != command_root.as_deref()
                         || this.vscode_host.process_id() != process);
                 if input.read(cx).document_revision() != revision || !same_session
