@@ -5285,6 +5285,31 @@ mod tests {
         assert_eq!(fs::read_to_string(file).unwrap(), source);
 
         let text = buffer.text.borrow().clone();
+        let view = buffer
+            .execute_command("dotdir.view.rustDependencies", &text, 0, 0)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match notices
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::Prompt(update)
+                    if update
+                        .request
+                        .state
+                        .as_ref()
+                        .and_then(|s| s.rows.as_ref())
+                        .is_some_and(|r| !r.is_empty()) =>
+                {
+                    update.route.event(json!({"kind":"hide"}));
+                    break;
+                }
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        view.recv_blocking().unwrap().unwrap();
         let at = source.find("example").unwrap();
         let reply = buffer
             .execute_command("dotdir.hierarchy.outgoing-calls", &text, at, at)
