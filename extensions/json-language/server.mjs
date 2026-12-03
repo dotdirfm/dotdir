@@ -75,7 +75,6 @@ function track(document) {
 }
 rpc.onNotification('textDocument/didOpen', ({ textDocument: d }) => {
   track(TextDocument.create(d.uri, d.languageId, d.version, d.text));
-  rpc.sendNotification('dotdir/documentReady', { uri: d.uri });
 });
 rpc.onNotification('textDocument/didChange', ({ textDocument: d, contentChanges }) => {
   const entry = documents.get(d.uri);

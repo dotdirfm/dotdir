@@ -1,3 +1,4 @@
+mod bundled;
 mod native_edits;
 use crate::{
     archive::Location,
@@ -8,6 +9,7 @@ use crate::{
     vscode,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+pub(crate) use bundled::Registration;
 use gpui_kit::{
     App, Entity, SharedString, Task, Window,
     base::input::DiagnosticSet,
@@ -47,6 +49,8 @@ pub struct EditorProviders {
     pub hover: Option<bool>,
     pub definition: Option<bool>,
     pub completion: Option<bool>,
+    #[serde(skip)]
+    pub completion_resolve: bool,
     #[serde(default)]
     pub supported_code_action: String,
     pub semantic_tokens: Option<SemanticMode>,
@@ -340,7 +344,14 @@ impl Project {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Standard,
+    ExtensionHost,
+}
+
 pub(crate) struct Launch {
+    pub protocol: Protocol,
     pub name: String,
     pub script: Option<&'static str>,
     pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
@@ -557,29 +568,16 @@ impl LanguageServers {
         let profile = path == profile_path
             || (path.file_name() == profile_path.file_name()
                 && profile_path.canonicalize().is_ok_and(|p| p == path));
-        let key = (
-            if profile {
-                "dotdir.profile-json"
-            } else {
-                crate::json_language::ID
-            }
-            .to_owned(),
+        self.attach_bundled(
+            crate::json_language::PROVIDER,
+            profile.then_some("dotdir.profile-json"),
             project,
-        );
-        self.expire_idle(Instant::now());
-        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
-            self.next_session += 1;
-            Connection::start(
-                self.next_session,
-                crate::json_language::ID.to_owned(),
-                crate::json_language::launch(catalog, settings, trusted, profile),
-                key.1,
-                None,
-                self.logs.clone(),
-                self.notify.clone(),
-            )
-        });
-        Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
+            id,
+            path,
+            text,
+            language,
+            || crate::json_language::launch(catalog, settings, trusted, profile),
+        )
     }
 
     pub(crate) fn attach_companions(
@@ -627,24 +625,16 @@ impl LanguageServers {
         language: &str,
         executable: PathBuf,
     ) -> Option<Rc<Buffer>> {
-        if !project.trusted {
-            return None;
-        }
-        self.expire_idle(Instant::now());
-        let key = (crate::typescript::ID.to_owned(), project);
-        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
-            self.next_session += 1;
-            Connection::start(
-                self.next_session,
-                key.0,
-                crate::typescript::launch(executable),
-                key.1,
-                None,
-                self.logs.clone(),
-                self.notify.clone(),
-            )
-        });
-        Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
+        self.attach_bundled(
+            crate::typescript::PROVIDER,
+            None,
+            project,
+            id,
+            path,
+            text,
+            language,
+            || crate::typescript::launch(executable),
+        )
     }
 
     pub(crate) fn marked_root(
@@ -1079,6 +1069,10 @@ impl Buffer {
         &self.connection.name
     }
 
+    pub(crate) fn standard_lsp(&self) -> bool {
+        self.connection.protocol == Protocol::Standard
+    }
+
     pub fn extension_id(&self) -> &str {
         &self.connection.extension
     }
@@ -1328,7 +1322,7 @@ impl Buffer {
     }
 
     pub(crate) fn supports_source(&self, kind: &str) -> bool {
-        self.extension_id() == crate::typescript::ID
+        self.standard_lsp()
             && self
                 .providers
                 .borrow()
@@ -1374,7 +1368,7 @@ impl Buffer {
             wire_position(text, range.start),
             wire_position(text, range.end),
         );
-        let params = if self.extension_id() == crate::typescript::ID {
+        let params = if self.standard_lsp() {
             let Some(params) = self.native_action_params(wire_range, "quickfix") else {
                 return Task::ready(Ok(Vec::new()));
             };
@@ -1653,9 +1647,12 @@ impl CompletionProvider for EditorProvider {
             return None;
         }
         let original = data.get("original")?;
-        if owner.extension_id() != crate::typescript::ID
-            && original["data"]["list"].as_u64().is_none()
-        {
+        let can_resolve = if owner.standard_lsp() {
+            owner.providers.borrow().completion_resolve
+        } else {
+            original["data"]["list"].as_u64().is_some()
+        };
+        if !can_resolve {
             return None;
         }
         let request = owner.query(text, "completionItem/resolve", original.clone(), cx);
@@ -1903,6 +1900,7 @@ struct CommandState {
 }
 
 struct Connection {
+    protocol: Protocol,
     root: PathBuf,
     documents: Cell<usize>,
     idle_until: Cell<Option<Instant>>,
@@ -1930,6 +1928,7 @@ impl Connection {
         let commands = Arc::new(RwLock::new(CommandState::default()));
         let log = logs.source(&extension, &format!("{} #{id}", launch.name));
         let connection = Rc::new(Self {
+            protocol: launch.protocol,
             root: project
                 .root
                 .canonicalize()
@@ -1973,7 +1972,12 @@ impl Connection {
                     commands,
                     archive,
                 )?;
-                server.run(&project, launch.options, launch.script.is_none(), &notify)
+                server.run(
+                    &project,
+                    launch.options,
+                    launch.protocol == Protocol::Standard,
+                    &notify,
+                )
             });
             running.store(false, Ordering::Relaxed);
             if let Err(error) = result {
@@ -2291,41 +2295,9 @@ impl Server {
                     );
                     self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
                     if standard_lsp {
-                        let supports =
-                            |key: &str| capabilities[key].is_object() || capabilities[key] == true;
-                        let signatures = &capabilities["signatureHelpProvider"];
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
-                        let mut providers = EditorProviders {
-                            supported_code_action:
-                                capabilities["codeActionProvider"]["codeActionKinds"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(Value::as_str)
-                                    .collect::<Vec<_>>()
-                                    .join(" "),
-                            rename: supports("renameProvider"),
-                            signature_help: signatures.is_object(),
-                            signature_triggers: serde_json::from_value(
-                                signatures["triggerCharacters"].clone(),
-                            )
-                            .unwrap_or_default(),
-                            signature_retriggers: serde_json::from_value(
-                                signatures["retriggerCharacters"].clone(),
-                            )
-                            .unwrap_or_default(),
-                            hover: Some(supports("hoverProvider")),
-                            definition: Some(supports("definitionProvider")),
-                            completion: Some(supports("completionProvider")),
-                            references: supports("referencesProvider"),
-                            implementation: supports("implementationProvider"),
-                            type_definition: supports("typeDefinitionProvider"),
-                            formatting: supports("documentFormattingProvider"),
-                            range_formatting: supports("documentRangeFormattingProvider"),
-                            ..Default::default()
-                        };
-                        providers.negotiate_semantics(&capabilities["semanticTokensProvider"]);
+                        let providers = EditorProviders::standard(capabilities);
                         self.standard_providers = Some(providers);
                     }
                     break;
@@ -4608,6 +4580,7 @@ mod tests {
     fn closing_the_last_buffer_starts_a_cancelable_shutdown_deadline() {
         let (events, receiver) = mpsc::channel();
         let connection = Rc::new(Connection {
+            protocol: Protocol::ExtensionHost,
             id: 1,
             root: PathBuf::new(),
             extension: "fixture".into(),

@@ -277,3 +277,16 @@ hex editor tracks changes by byte offset and saves changed ranges to local
 files. Search retains the first 10,000 matching paths. User keybinding changes apply on restart. Platform-specific
 validation in this checkout is on macOS; Windows/Linux backends are dependency
 supported but have not been runtime-tested here.
+
+### Bundled language servers
+
+Register a built-in provider with `lsp::Registration` and route matching
+documents through `LanguageServers::attach_bundled`. Supply a stable provider
+ID, an explicit Restricted Mode policy, a project and a lazy launcher. Use a
+separate session partition when initialization options differ within a project
+(as for DotDir profile JSON). The shared connection owns stdio, capability
+negotiation, document synchronization and idle shutdown.
+
+TypeScript launches the native helper. JSON launches a bundled Node script.
+Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
+`Protocol::ExtensionHost` for their extra messages and per-document capabilities.

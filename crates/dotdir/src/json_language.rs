@@ -5,6 +5,10 @@ use globset::{GlobBuilder, GlobMatcher};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, path::Path};
 
+pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
+    id: ID,
+    restricted_mode: true,
+};
 pub const ID: &str = "dotdir.json-language";
 
 #[derive(Default)]
@@ -189,6 +193,7 @@ pub fn launch(
         schemas
     };
     Launch {
+        protocol: crate::lsp::Protocol::Standard,
         name: "JSON Language Service".into(),
         script: Some(include_str!(
             "../../../extensions/json-language/server.bundle.mjs"

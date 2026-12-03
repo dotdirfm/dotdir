@@ -775,6 +775,7 @@ impl Extension {
             .join("dev.dotdir.native/node");
         let configured_node = settings.node.clone();
         crate::lsp::Launch {
+            protocol: crate::lsp::Protocol::ExtensionHost,
             name: self.title.clone(),
             script: Some(LANGUAGE_HOST),
             command: Box::new(move || {
