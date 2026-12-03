@@ -2,13 +2,6 @@ import { existsSync, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { matchesGlob } from 'node:path';
 
-class MarkdownString {
-  constructor(value = '') { this.value = value; }
-  appendMarkdown(value) { this.value += value; return this; }
-  appendText(value) { return this.appendMarkdown(value.replace(/[\\`*_{}\[\]()#+.!<>~-]/g, '\\$&')); }
-  appendCodeblock(value, language = '') { return this.appendMarkdown('\n```' + language + '\n' + value + '\n```\n'); }
-}
-
 class SemanticTokensLegend {
   constructor(tokenTypes, tokenModifiers = []) { Object.assign(this, { tokenTypes, tokenModifiers }); }
 }
@@ -55,9 +48,7 @@ class TabInputText {
   constructor(uri) { this.uri = uri; }
 }
 
-function enumValues(names, first = 0) {
-  return Object.fromEntries(names.flatMap((name, i) => [[name, first + i], [first + i, name]]));
-}
+
 
 const emptyEvent = () => new Disposable(() => {});
 
@@ -345,13 +336,6 @@ class LanguageSession {
     });
     Object.assign(api, {
       version: '1.105.0',
-      CodeActionKind: class CodeActionKind {
-        constructor(value) { this.value = value; }
-        append(value) { return new this.constructor([this.value, value].filter(Boolean).join('.')); }
-        contains(kind) { return !this.value || kind.value === this.value || kind.value.startsWith(this.value + '.'); }
-        intersects(kind) { return this.contains(kind) || kind.contains(this); }
-      },
-
       TreeItem: class TreeItem {
         constructor(value, collapsibleState = 0) {
           if (typeof value === 'string') this.label = value;
@@ -360,38 +344,9 @@ class LanguageSession {
         }
       },
       TreeItemCollapsibleState: enumValues(['None', 'Collapsed', 'Expanded']),
-      Disposable, EventEmitter, CancellationTokenSource, MarkdownString, TabInputText,
+      Disposable, EventEmitter, CancellationTokenSource, TabInputText,
       SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
       CancellationError: class CancellationError extends Error {},
-      Diagnostic: class Diagnostic { constructor(range, message, severity = 0) { Object.assign(this, { range, message, severity }); } },
-      DiagnosticRelatedInformation: class DiagnosticRelatedInformation { constructor(location, message) { Object.assign(this, { location, message }); } },
-      CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
-      CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
-      InlayHint: class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } },
-      InlayHintLabelPart: class InlayHintLabelPart { constructor(value) { this.value = value; } },
-      InlayHintKind: enumValues(['Type', 'Parameter'], 1),
-      SignatureHelp: class SignatureHelp { signatures = []; activeSignature = 0; activeParameter = 0; },
-      SignatureInformation: class SignatureInformation { parameters = []; constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
-      ParameterInformation: class ParameterInformation { constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
-      SignatureHelpTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'ContentChange'], 1),
-      DocumentSymbol: class DocumentSymbol { children = []; constructor(name, detail, kind, range, selectionRange) { Object.assign(this, { name, detail, kind, range, selectionRange }); } },
-      SymbolInformation: class SymbolInformation {
-        constructor(name, kind, container, location, containerName) {
-          if (container instanceof Range) { this.containerName = containerName; this.location = new api.Location(location, container); }
-          else { this.containerName = container; this.location = location; }
-          Object.assign(this, { name, kind });
-        }
-      },
-      SymbolKind: enumValues(['File','Module','Namespace','Package','Class','Method','Property','Field','Constructor','Enum','Interface','Function','Variable','Constant','String','Number','Boolean','Array','Object','Key','Null','EnumMember','Struct','Event','Operator','TypeParameter']),
-      SymbolTag: { Deprecated: 1 },
-      CompletionItem: class CompletionItem { constructor(label, kind) { Object.assign(this, { label, kind }); } },
-      CompletionList: class CompletionList { constructor(items = [], isIncomplete = false) { Object.assign(this, { items, isIncomplete }); } },
-      SnippetTextEdit: class SnippetTextEdit {
-        constructor(range, snippet) { Object.assign(this, {range, snippet}); }
-      },
-      SnippetString: class SnippetString { constructor(value = '') { this.value = value; } },
-      Hover: class Hover { constructor(contents, range) { Object.assign(this, { contents, range }); } },
-      Location: class Location { constructor(uri, range) { Object.assign(this, { uri, range: range instanceof Position ? new Range(range, range) : range }); } },
       RelativePattern: class RelativePattern {
         constructor(base, pattern) {
           this.baseUri = typeof base === 'string' ? Uri.file(base) : base.uri ?? base;
@@ -399,11 +354,6 @@ class LanguageSession {
           this.pattern = pattern;
         }
       },
-      DiagnosticSeverity: enumValues(['Error', 'Warning', 'Information', 'Hint']),
-      DiagnosticTag: enumValues(['Unnecessary', 'Deprecated'], 1),
-      CompletionTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'TriggerForIncompleteCompletions']),
-      CompletionItemKind: enumValues(['Text','Method','Function','Constructor','Field','Variable','Class','Interface','Module','Property','Unit','Value','Enum','Keyword','Snippet','Color','File','Reference','Folder','EnumMember','Constant','Struct','Event','Operator','TypeParameter']),
-      CompletionItemTag: enumValues(['Deprecated'], 1),
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
       ExtensionMode: { Production: 1, Development: 2, Test: 3 },
@@ -416,11 +366,6 @@ class LanguageSession {
       ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
       QuickPickItemKind: { Separator: -1, Default: 0 }
     });
-    for (const [name, value] of Object.entries({
-      Empty: '', QuickFix: 'quickfix', Refactor: 'refactor', RefactorExtract: 'refactor.extract',
-      RefactorInline: 'refactor.inline', RefactorRewrite: 'refactor.rewrite', Source: 'source',
-      SourceOrganizeImports: 'source.organizeImports', SourceFixAll: 'source.fixAll', Notebook: 'notebook'
-    })) api.CodeActionKind[name] = new api.CodeActionKind(value);
     // These value types are subclassed when language clients load. Providers
     // for their corresponding features are registered independently here.
     for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'TypeHierarchyItem']) {

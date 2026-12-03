@@ -695,6 +695,7 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
+  ...providerTypes,
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem},
   LogLevel: logLevels,
@@ -819,7 +820,8 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = languageSession ? ['setContext', 'editor.action.sourceAction'] : ['setContext'];
+      const builtins = ['setContext', ...Object.keys(providerCommands)];
+      if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
@@ -834,34 +836,16 @@ const api = {
         }
         return;
       }
-      if (languageSession && ['vscode.executeInlayHintProvider', 'vscode.executeSignatureHelpProvider', 'vscode.executeDocumentSymbolProvider', 'vscode.executeWorkspaceSymbolProvider'].includes(id)) {
-        const cancellation = new CancellationTokenSource();
-        try {
-          if (id === 'vscode.executeInlayHintProvider') return await languageSession.inlayHints(args[0], args[1], cancellation.token);
-          if (id === 'vscode.executeSignatureHelpProvider') return await languageSession.signatureHelp(args[0], args[1], cancellation.token,
-            { triggerKind: args[2] ? 2 : 1, triggerCharacter: args[2], isRetrigger: false });
-          const workspace = id === 'vscode.executeWorkspaceSymbolProvider';
-          const groups = await languageSession.symbols(workspace ? undefined : args[0], workspace ? args[0] : undefined, cancellation.token);
-          return groups.flatMap(group => group.symbols);
-        } finally { cancellation.dispose(); }
-      }
-      if (languageSession && (id === 'vscode.executeImplementationProvider' || id === 'vscode.executeTypeDefinitionProvider')) {
-        const method = id === 'vscode.executeImplementationProvider' ? 'textDocument/implementation' : 'textDocument/typeDefinition';
-        const cancellation = new CancellationTokenSource();
-        try {
-          return await languageSession.navigationTargets(method, args[0], args[1], cancellation.token);
-        } finally {
-          cancellation.dispose();
+      if (Object.hasOwn(providerCommands,id)) {
+        const uri=args[0] instanceof Uri ? args[0] : api.window.activeTextEditor?.document.uri;
+        if (languageSession && (id==='vscode.executeWorkspaceSymbolProvider' || languageSession.documents.has(uri?.toString()))) {
+          return runProviderCommand(id,args);
         }
-      }
-      if (languageSession && (id === 'vscode.executeFormatDocumentProvider' || id === 'vscode.executeFormatRangeProvider')) {
-        const [uri, range, options] = id === 'vscode.executeFormatRangeProvider' ? args : [args[0], undefined, args[1]];
-        const cancellation = new CancellationTokenSource();
-        try {
-          return await languageSession.formatDocument(uri, range, options, cancellation.token);
-        } finally {
-          cancellation.dispose();
+        if (remoteCommands.has(id)) {
+          const value=await routeCommand(id,args,uri);
+          if (value!==missingCommand) return value;
         }
+        return emptyProviderResult(id);
       }
       if (id === 'editor.action.sourceAction' && languageSession) {
         return await languageSession.sourceAction(...args);

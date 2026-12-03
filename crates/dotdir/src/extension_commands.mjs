@@ -1,3 +1,62 @@
+class MarkdownString {
+  constructor(value = '') { this.value = value; }
+  appendMarkdown(value) { this.value += value; return this; }
+  appendText(value) { return this.appendMarkdown(value.replace(/[\\`*_{}\[\]()#+.!<>~-]/g, '\\$&')); }
+  appendCodeblock(value, language = '') { return this.appendMarkdown('\n```' + language + '\n' + value + '\n```\n'); }
+}
+
+function enumValues(names, first = 0) {
+  return Object.fromEntries(names.flatMap((name, i) => [[name, first + i], [first + i, name]]));
+}
+const providerTypes = {
+  MarkdownString,
+  CodeActionKind: class CodeActionKind {
+    constructor(value) { this.value = value; }
+    append(value) { return new this.constructor([this.value, value].filter(Boolean).join('.')); }
+    contains(kind) { return !this.value || kind.value === this.value || kind.value.startsWith(this.value + '.'); }
+    intersects(kind) { return this.contains(kind) || kind.contains(this); }
+  },
+
+  Diagnostic: class Diagnostic { constructor(range, message, severity = 0) { Object.assign(this, { range, message, severity }); } },
+  DiagnosticRelatedInformation: class DiagnosticRelatedInformation { constructor(location, message) { Object.assign(this, { location, message }); } },
+  CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
+  CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
+  InlayHint: class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } },
+  InlayHintLabelPart: class InlayHintLabelPart { constructor(value) { this.value = value; } },
+  InlayHintKind: enumValues(['Type', 'Parameter'], 1),
+  SignatureHelp: class SignatureHelp { signatures = []; activeSignature = 0; activeParameter = 0; },
+  SignatureInformation: class SignatureInformation { parameters = []; constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
+  ParameterInformation: class ParameterInformation { constructor(label, documentation) { Object.assign(this, { label, documentation }); } },
+  SignatureHelpTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'ContentChange'], 1),
+  DocumentSymbol: class DocumentSymbol { children = []; constructor(name, detail, kind, range, selectionRange) { Object.assign(this, { name, detail, kind, range, selectionRange }); } },
+  SymbolInformation: class SymbolInformation {
+    constructor(name, kind, container, location, containerName) {
+      if (container instanceof Range) { this.containerName = containerName; this.location = new api.Location(location, container); }
+      else { this.containerName = container; this.location = location; }
+      Object.assign(this, { name, kind });
+    }
+  },
+  SymbolKind: enumValues(['File','Module','Namespace','Package','Class','Method','Property','Field','Constructor','Enum','Interface','Function','Variable','Constant','String','Number','Boolean','Array','Object','Key','Null','EnumMember','Struct','Event','Operator','TypeParameter']),
+  SymbolTag: { Deprecated: 1 },
+  CompletionItem: class CompletionItem { constructor(label, kind) { Object.assign(this, { label, kind }); } },
+  CompletionList: class CompletionList { constructor(items = [], isIncomplete = false) { Object.assign(this, { items, isIncomplete }); } },
+  SnippetTextEdit: class SnippetTextEdit {
+    constructor(range, snippet) { Object.assign(this, {range, snippet}); }
+  },
+  SnippetString: class SnippetString { constructor(value = '') { this.value = value; } },
+  Hover: class Hover { constructor(contents, range) { Object.assign(this, { contents, range }); } },
+  Location: class Location { constructor(uri, range) { Object.assign(this, { uri, range: range instanceof Position ? new Range(range, range) : range }); } },
+  DiagnosticSeverity: enumValues(['Error', 'Warning', 'Information', 'Hint']),
+  DiagnosticTag: enumValues(['Unnecessary', 'Deprecated'], 1),
+  CompletionTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'TriggerForIncompleteCompletions']),
+  CompletionItemKind: enumValues(['Text','Method','Function','Constructor','Field','Variable','Class','Interface','Module','Property','Unit','Value','Enum','Keyword','Snippet','Color','File','Reference','Folder','EnumMember','Constant','Struct','Event','Operator','TypeParameter']),
+  CompletionItemTag: enumValues(['Deprecated'], 1),
+};
+for (const [name, value] of Object.entries({
+      Empty: '', QuickFix: 'quickfix', Refactor: 'refactor', RefactorExtract: 'refactor.extract',
+      RefactorInline: 'refactor.inline', RefactorRewrite: 'refactor.rewrite', Source: 'source',
+      SourceOrganizeImports: 'source.organizeImports', SourceFixAll: 'source.fixAll', Notebook: 'notebook'
+    })) providerTypes.CodeActionKind[name] = new providerTypes.CodeActionKind(value);
 let remoteCommands = new Set();
 let commandCatalogQueued = false;
 let nextWindowRequest = 0;
@@ -10,7 +69,7 @@ function publishCommandCatalog() {
   queueMicrotask(() => {
     commandCatalogQueued = false;
     windowEvent({kind:'catalog', catalog:{
-      commands:[...new Set([...registered.keys(), ...(languageSession ? [] : contributed.keys())])],
+      commands:[...new Set([...registered.keys(), ...(languageSession ? Object.keys(providerCommands) : contributed.keys())])],
       documents:languageSession ? [...languageSession.documents.keys()] : [],
       root:languageSession ? languageSession.folders[0]?.uri.fsPath : workspaceDirectory,
       language:!!languageSession, trusted:api.workspace.isTrusted
@@ -30,7 +89,9 @@ function pack(value) {
   if (value instanceof Uint8Array) return {type:'bytes',value:Buffer.from(value).toString('base64')};
   if (Array.isArray(value)) return value.map(pack);
   if (typeof value !== 'object') throw new TypeError('Unsupported extension command argument');
-  return {type:'object',value:Object.entries(value).map(([k,v])=>[k,pack(v)])};
+  if (value instanceof WorkspaceEdit) return {type:'workspaceEdit',value:pack(value.operations.map(op=>op.text ? {entries:[...op.text.values()]} : op))};
+  const name = Object.keys(providerTypes).find(k=>typeof providerTypes[k] === 'function' && value instanceof providerTypes[k]);
+  return {type:'object',name:name ?? (value instanceof TextEdit ? 'TextEdit' : undefined),value:Object.entries(value).map(([k,v])=>[k,pack(v)])};
 }
 function unpack(data) {
   if (data === null || typeof data !== 'object') return data;
@@ -43,7 +104,20 @@ function unpack(data) {
     case 'range': return new Range(...v.map(unpack));
     case 'selection': return new Selection(...v.map(unpack));
     case 'bytes': return Uint8Array.from(Buffer.from(v,'base64'));
-    case 'object': return Object.fromEntries(v.map(([k,x])=>[k,unpack(x)]));
+    case 'workspaceEdit': {
+      const edit=new WorkspaceEdit();
+      for (const op of unpack(v)) {
+        if (op.entries) for (const [uri,edits] of op.entries) edit.set(uri,edits);
+        else edit.operations.push(op);
+      }
+      return edit;
+    }
+    case 'object': {
+      const obj=Object.fromEntries(v.map(([k,x])=>[k,unpack(x)]));
+      const ctor=data.name==='TextEdit' ? TextEdit : Object.hasOwn(providerTypes,data.name) && providerTypes[data.name];
+      if (typeof ctor==='function') Object.setPrototypeOf(obj,ctor.prototype);
+      return obj;
+    }
     default: throw new Error('Unsupported extension command result');
   }
 }
@@ -66,6 +140,7 @@ async function invokeRemote(event) {
   }
 }
 async function executeLocalCommand(id,args) {
+  if (languageSession && Object.hasOwn(providerCommands,id)) return runProviderCommand(id,args);
   let entry=registered.get(id);
   if (!entry && contributed.has(id)) {
     await activatePackage(contributed.get(id),extensions.get(commandLog.getStore()));
