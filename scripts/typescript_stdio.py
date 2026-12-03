@@ -1,4 +1,5 @@
 """Small synchronous LSP client for the TypeScript smoke test and benchmark."""
+
 import json
 
 
@@ -12,7 +13,9 @@ class Client:
         self.server.stdin.flush()
 
     def request(self, method, params):
-        self.send(id=1, method=method, **({} if params is None else dict(params=params)))
+        self.send(
+            id=1, method=method, **({} if params is None else dict(params=params))
+        )
         while True:
             headers = {}
             while (line := self.server.stdout.readline()) != b"\r\n":

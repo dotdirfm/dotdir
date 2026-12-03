@@ -1,10 +1,10 @@
 """Exercise DotDir's bundled server over stdio without a Node installation."""
+
 from typescript_stdio import Client
 import os
 from pathlib import Path
 import threading
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
+from urllib.parse import unquote, urlsplit
 import subprocess
 import sys
 import tempfile
@@ -39,7 +39,13 @@ def check(root, client):
     assert request("textDocument/hover", params)["contents"]
     links = request("textDocument/definition", params)
     uri = links[0].get("targetUri") or links[0]["uri"]
-    assert Path(url2pathname(urlsplit(uri).path)) == lib, links
+    # tsrs can return file:///c%3A/... for a file:///C:/... input.
+    def file_key(value):
+        parts = urlsplit(value)
+        assert parts.scheme == "file" and not parts.netloc, value
+        return os.path.normcase(unquote(parts.path))
+
+    assert file_key(uri) == file_key(lib.as_uri()), links
     errors = request("textDocument/diagnostic", dict(textDocument=doc))["items"]
     assert [str(item["code"]) for item in errors if item["severity"] == 1] == [
         "2322"
