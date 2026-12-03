@@ -74,6 +74,14 @@ fn valid_component(name: &str) -> bool {
 }
 
 impl ProviderPath {
+    pub(crate) fn mount_root(&self) -> Option<Self> {
+        Some(Self::root(&self.scheme).child(self.parts.first()?.clone()))
+    }
+    pub(crate) fn relative_to(&self, root: &Self) -> Option<&[String]> {
+        (self.scheme == root.scheme)
+            .then(|| self.parts.strip_prefix(root.parts.as_slice()))
+            .flatten()
+    }
     pub fn parse(uri: &str) -> Result<Option<Self>> {
         let Some((scheme, rest)) = uri.split_once("://") else {
             return Ok(None);
@@ -434,6 +442,12 @@ impl Filesystems {
                 Some(profile.connect_with_secret(secret, &cancel)?);
         }
         Ok(())
+    }
+
+    pub fn connected_mount(&self, path: &ProviderPath) -> bool {
+        self.remote
+            .get(&path.scheme)
+            .is_some_and(|provider| provider.mount(path).is_ok())
     }
 
     pub fn is_remote(&self, path: &ProviderPath) -> bool {
