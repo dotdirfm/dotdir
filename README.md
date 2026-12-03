@@ -33,6 +33,8 @@ building.
 .\scripts\pull-and-build.ps1 debug
 ```
 
+Extension webviews open in separate native windows. Windows requires the WebView2 runtime. Linux requires WebKitGTK 4.1, including its web process runtime. On Ubuntu install `libwebkit2gtk-4.1-0` to run DotDir or `libwebkit2gtk-4.1-dev` to build it.
+
 **macOS or Linux**
 
 ```sh

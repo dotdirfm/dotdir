@@ -385,6 +385,7 @@ function installPackages(packages) {
       authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        createWebviewPanel: scoped(createWebviewPanel),
         createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
         withProgress: scoped(api.window.withProgress),
@@ -792,7 +793,7 @@ const api = {
     showSaveDialog: options => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
     createTextEditorDecorationType, createStatusBarItem, setStatusBarMessage, createOutputChannel,
-    createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
+    createWebviewPanel,
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,
     onDidChangeVisibleTextEditors:editorEvents.visible.event,

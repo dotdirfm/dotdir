@@ -48,6 +48,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("extension_accounts.mjs"),
     "\n",
+    include_str!("extension_webviews.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -77,6 +79,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_scm.mjs"),
     "\n",
     include_str!("extension_accounts.mjs"),
+    "\n",
+    include_str!("extension_webviews.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -1741,7 +1745,17 @@ impl Process {
     ) -> Result<Self> {
         // A file manager can be launched from any directory, including an untrusted project.
         std::fs::create_dir_all(cache).context("Preparing the extension host directory")?;
-        let mut child = host_command(node, cache, HOST)
+        // Like the language host, the shared command host exceeds OS argument limits.
+        let mut script = tempfile::Builder::new()
+            .prefix("dotdir-")
+            .suffix(".mjs")
+            .tempfile()?;
+        script.write_all(HOST.as_bytes())?;
+        let script = script.into_temp_path();
+        let mut child = node_command(node)
+            .env_remove("DOTDIR_VSCODE_LANGUAGE")
+            .env("NODE_COMPILE_CACHE", cache)
+            .arg(&*script)
             .current_dir(cache)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1785,6 +1799,7 @@ impl Process {
         let fs_replies = Arc::downgrade(&filesystem);
         let notify = notify.clone();
         std::thread::spawn(move || {
+            let _script = script;
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
             loop {
@@ -1825,6 +1840,13 @@ impl Process {
 pub(crate) fn node_command(node: &Path) -> Command {
     let mut command = background_command(node);
     command.env_remove("NODE_OPTIONS");
+    if let Ok(exe) = std::env::current_exe() {
+        #[cfg(test)]
+        let exe = std::env::var_os("DOTDIR_TEST_WEBVIEW_EXE")
+            .map(PathBuf::from)
+            .unwrap_or(exe);
+        command.env("DOTDIR_WEBVIEW_EXE", exe);
+    }
     command
 }
 
