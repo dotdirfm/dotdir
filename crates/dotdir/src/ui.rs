@@ -3732,6 +3732,33 @@ impl Render for DotDir {
                 })
                 .collect::<Vec<_>>()
         };
+        if let Some(repo) = location
+            .local()
+            .and_then(|dir| self.native_git.repository(dir))
+            && !self.extension_status.has_repository(&repo.root, &sessions)
+        {
+            use gpui_kit::component::tooltip::Tooltip;
+            let tracking = repo
+                .tracking
+                .map(|(ahead, behind)| format!("  ↑{ahead} ↓{behind}"))
+                .unwrap_or_default();
+            let tip = format!("Bundled Git · {}", repo.root.display());
+            terminal_tabs = terminal_tabs.child(
+                div()
+                    .id("native-git-status")
+                    .flex()
+                    .items_center()
+                    .text_size(px(11.))
+                    .max_w(px(280.))
+                    .overflow_hidden()
+                    .child(prompt_ui::icon_label(&format!(
+                        "$(source-control) Git {}  $(git-branch) ",
+                        repo.count
+                    )))
+                    .child(text(format!("{}{tracking}", repo.branch)).truncate())
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+            );
+        }
         let left_status = status_items(1);
         let right_status = status_items(2);
         terminal_tabs = terminal_tabs

@@ -48,6 +48,18 @@ sh scripts/pull-and-build.sh release
 
 Extension webviews open in panel tabs on macOS, Windows and Linux/X11. Native Wayland sessions use a separate window. Windows requires the WebView2 runtime. Linux requires WebKitGTK 4.1, including its web process runtime. On Ubuntu install `libwebkit2gtk-4.1-0` to run DotDir or `libwebkit2gtk-4.1-dev` to build it.
 
+The bundled Git extension shows the active local branch, change count and
+ahead/behind counts in trusted repositories. It uses libgit2 and works without
+Node.js or a Git executable. File panels mark untracked (U), added (A), modified
+(M), deleted (D), renamed (R) and conflicted (!) entries. Folders summarize
+their descendants, with a dot for mixed changes. Status refreshes periodically
+and uses locally known upstream refs without fetching. Disable **Bundled Git
+Status** in F9 to turn it off.
+
+This first stage is read-only. If an enabled extension supplies repository
+controls, DotDir keeps its clickable status items alongside native file badges.
+Keep Git and Git Base enabled if another extension needs their JavaScript APIs.
+
 Extensions that depend on other enabled extensions share their JavaScript APIs
 in the command host, including dependencies that also contribute languages.
 Sidebar webviews open as reusable tabs. Extension walkthroughs offer their

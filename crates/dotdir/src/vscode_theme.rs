@@ -207,6 +207,28 @@ impl ImportedTheme {
             &["errorForeground", "editorError.foreground"],
             palette.error,
         );
+        palette.git.added = imported(
+            &["gitDecoration.addedResourceForeground"],
+            palette.git.added,
+        );
+        palette.git.untracked = imported(
+            &["gitDecoration.untrackedResourceForeground"],
+            palette.git.added,
+        );
+        palette.git.modified = imported(
+            &["gitDecoration.modifiedResourceForeground"],
+            palette.accent,
+        );
+        palette.git.renamed = imported(
+            &["gitDecoration.renamedResourceForeground"],
+            palette.git.modified,
+        );
+        palette.git.deleted = imported(&["gitDecoration.deletedResourceForeground"], palette.error);
+        palette.git.conflict = imported(
+            &["gitDecoration.conflictingResourceForeground"],
+            palette.error,
+        );
+
         let mut editor = if mode.is_dark() {
             HighlightTheme::default_dark()
         } else {

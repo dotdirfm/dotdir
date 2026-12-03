@@ -30,6 +30,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core = { path = "../dotdir-core" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
+dotdir-git = { path = "../../extensions/git" }
 dotdir-remote = { path = "../../extensions/remote" }
 dotdir-sevenz = { path = "../../extensions/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/tar", optional = true }

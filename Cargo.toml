@@ -4,6 +4,7 @@ members = [
     "crates/dotdir-archive-api",
     "crates/dotdir-core",
     "crates/dotdir-extension-host",
+    "extensions/git",
     "extensions/remote",
     "extensions/sevenz",
     "extensions/tar",

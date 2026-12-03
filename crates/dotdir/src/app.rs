@@ -75,6 +75,8 @@ mod inlay_hints;
 mod language_editing;
 #[path = "language_interactions.rs"]
 mod language_interactions;
+#[path = "native_git.rs"]
+mod native_git;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "node_ui.rs"]
@@ -2798,6 +2800,7 @@ impl DotDir {
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
         changed |= self.extension_status.refresh();
+        changed |= self.poll_native_git(cx);
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
         if self.modal.is_none()
@@ -4724,6 +4727,7 @@ pub(crate) struct DotDir {
     command_router: crate::extension_commands::Router,
     interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
+    pub native_git: native_git::NativeGit,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
@@ -4993,6 +4997,7 @@ impl DotDir {
             command_router: Default::default(),
             interactions: Default::default(),
             decorations: vec![],
+            native_git: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx

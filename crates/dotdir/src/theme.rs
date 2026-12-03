@@ -2,7 +2,18 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Rgba, black, rgb, white};
 
 #[derive(Clone, Copy, PartialEq)]
+pub struct GitColors {
+    pub added: Hsla,
+    pub untracked: Hsla,
+    pub modified: Hsla,
+    pub renamed: Hsla,
+    pub deleted: Hsla,
+    pub conflict: Hsla,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
+    pub git: GitColors,
     pub mode: ThemeMode,
     pub bg: Hsla,
     pub fg: Hsla,
@@ -76,7 +87,16 @@ impl Palette {
             folder,
             error,
         ] = colors.map(|v| rgb(v).into());
+        let added = rgb(if name == "light" { 0x28763c } else { 0xa6da95 }).into();
         Self {
+            git: GitColors {
+                added,
+                untracked: added,
+                modified: accent,
+                renamed: accent,
+                deleted: error,
+                conflict: error,
+            },
             mode: if name == "light" {
                 ThemeMode::Light
             } else {
