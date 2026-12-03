@@ -59,3 +59,45 @@ check.equal(counts.Selection,3);
 show(0,[],[]);
 check.equal(w.activeTextEditor,undefined);
 check.equal(w.visibleTextEditors.length,0);
+
+if (languageSession) {
+  const events=[];
+  windowEvent=e=>events.push(e);
+  languageSession.send=()=>{};
+  const tab=item(3), doc=new TextDocument({...tab.snapshot,uri:Uri.parse(tab.uri),languageId:'typescript'});
+  languageSession.documents.set(tab.uri,doc);
+  const range=new api.Range(0,0,0,3);
+  let resolved=0,release;
+  const delayed=new Promise(done=>{release=done;});
+  api.languages.registerDocumentLinkProvider('typescript',{
+    provideDocumentLinks:()=>[new api.DocumentLink(range)],
+    resolveDocumentLink:link=>{resolved++;link.target=Uri.parse('https://example.org/');return link;}
+  });
+  api.languages.registerFoldingRangeProvider('typescript',{provideFoldingRanges:()=>[new api.FoldingRange(1,4)]});
+  api.languages.registerSelectionRangeProvider('typescript',{provideSelectionRanges:()=>[
+    new api.SelectionRange(new api.Range(0,0,0,2),new api.SelectionRange(range))]});
+  api.languages.registerDocumentHighlightProvider('typescript',{provideDocumentHighlights:async(d,p,t)=>{
+    if (p.character===2) {await delayed;check(t.isCancellationRequested);}
+    return [new api.DocumentHighlight(new api.Range(0,0,0,p.character))];
+  }});
+  show(0,[tab],[]);
+  const wait=()=>new Promise(done=>setTimeout(done,150));
+  await wait();
+  check(events.some(e=>e.kind==='folds' && e.ranges[0]?.[1]===4));
+  check.equal(resolved,0);
+  const params={textDocument:{uri:tab.uri},position:point(1)};
+  const token=new CancellationTokenSource().token;
+  const links=await languageSession.handle('textDocument/definition',params,token);
+  check.equal(links[0].targetUri,'https://example.org/');
+  check.equal(resolved,1);
+  const chain=await languageSession.handle('dotdir/selectionRanges',params,token);
+  check.deepEqual(chain.map(r=>r.end.character),[2,3]);
+  doc.update('😀xy',2);
+  tab.selections=[{anchor:point(3),active:point(3)}];
+  delete tab.snapshot;
+  show(0,[tab],[]);
+  release();
+  await wait();
+  const hits=events.filter(e=>e.data?.style.backgroundColor && e.data.ranges.length);
+  check.deepEqual(hits.map(e=>e.data.ranges[0].range.end.character),[3]);
+}

@@ -119,6 +119,89 @@ function documentScore(selector, document) {
 
 function documentMatches(selector, document) { return documentScore(selector, document) > 0; }
 
+// Keep background provider work tied to the visible document and its revision.
+const interactions = new Map();
+let highlightStyle;
+let linkStyle;
+function matchingProviders(kind,doc) {
+  return [...(languageSession.providers.get(kind) ?? [])].filter(p=>documentMatches(p.selector,doc)).map(p=>p.provider);
+}
+function refreshInteractions(force=false) {
+  if (!liveEditors) return;
+  highlightStyle ??= createTextEditorDecorationType({backgroundColor:{id:'editor.selectionBackground'}});
+  linkStyle ??= createTextEditorDecorationType({textDecoration:'underline',color:{id:'textLink.foreground'}});
+  const visible = new Set();
+  for (const editor of liveEditors.visible) {
+    const doc=editor.document, uri=doc.uri.toString();
+    if (languageSession.documents.get(uri)!==doc) continue;
+    if (!interactions.has(uri) && !['DocumentLink','DocumentHighlight','FoldingRange'].some(kind=>matchingProviders(kind,doc).length)) continue;
+    visible.add(uri);
+    const revision=documentRevisions.get(doc);
+    const key=JSON.stringify([revision,doc.version]);
+    let state=interactions.get(uri);
+    if (force || state?.key!==key) {
+      state?.source.cancel();
+      state?.cursor?.cancel();
+      state={key,editor,source:new CancellationTokenSource(),links:[]};
+      interactions.set(uri,state);
+      const token=state.source.token;
+      const run=async(kind,provide,apply)=>{
+        await new Promise(done=>setTimeout(done,50));
+        if (token.isCancellationRequested) return;
+        const values=[];
+        for (const provider of matchingProviders(kind,doc)) {
+          if (token.isCancellationRequested) return;
+          try { values.push(...await provide(provider,token)); } catch(error) { if (!token.isCancellationRequested) console.error(error); }
+        }
+        if (!token.isCancellationRequested && doc.version===version) apply(values);
+      };
+      const version=doc.version;
+      void run('DocumentLink',async(p,t)=>(await p.provideDocumentLinks(doc,t) ?? []).map(link=>({p,link})),links=>{
+        state.links=links;
+        editor.setDecorations(linkStyle,links.map(({link})=>({range:link.range,hoverMessage:link.tooltip})));
+      });
+      void run('FoldingRange',async(p,t)=>await p.provideFoldingRanges(doc,{},t) ?? [],ranges=>{
+        windowEvent({kind:'folds',uri,revision,ranges:ranges.map(r=>[r.start,r.end])});
+      });
+    }
+    const position=editor.selection.active;
+    if (state.position?.isEqual(position)) continue;
+    state.position=position;
+    state.cursor?.cancel();
+    const token=(state.cursor=new CancellationTokenSource()).token;
+    const version=doc.version;
+    setTimeout(async()=>{
+      if (token.isCancellationRequested) return;
+      let hits=[];
+      for (const provider of matchingProviders('DocumentHighlight',doc)) {
+        try { hits=await provider.provideDocumentHighlights(doc,position,token) ?? []; }
+        catch(error) { if (!token.isCancellationRequested) console.error(error); }
+        if (token.isCancellationRequested || hits.length) break;
+      }
+      if (!token.isCancellationRequested && doc.version===version) editor.setDecorations(highlightStyle,hits.map(h=>h.range));
+    },100);
+  }
+  for (const [uri,state] of interactions) if (!visible.has(uri)) {
+    state.source.cancel(); state.cursor?.cancel();
+    state.editor.setDecorations(highlightStyle,[]);
+    state.editor.setDecorations(linkStyle,[]);
+    windowEvent({kind:'folds',uri,ranges:[]});
+    interactions.delete(uri);
+  }
+}
+
+async function linkedDefinition(document,position,token) {
+  const state=interactions.get(document.uri.toString());
+  const version=document.version;
+  for (const {p,link} of state?.links ?? []) {
+    if (!makeRange(link.range).contains(position) || position.isEqual(link.range.end)) continue;
+    const resolved=link.target ? link : await p.resolveDocumentLink?.(link,token) ?? link;
+    if (!resolved.target || token.isCancellationRequested || version!==document.version || state.source.token.isCancellationRequested) return;
+    const targetRange=new Range(0,0,0,0);
+    return [{originSelectionRange:link.range,targetUri:resolved.target.toString(),targetRange,targetSelectionRange:targetRange}];
+  }
+}
+
 class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
@@ -340,6 +423,12 @@ class LanguageSession {
       },
       TreeItemCollapsibleState: enumValues(['None', 'Collapsed', 'Expanded']),
       Disposable, EventEmitter, CancellationTokenSource, TabInputText,
+      DocumentHighlightKind:enumValues(['Text','Read','Write']),
+      DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
+      DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},
+      FoldingRangeKind:enumValues(['Comment','Imports','Region'],1),
+      FoldingRange:class {constructor(start,end,kind){Object.assign(this,{start,end,kind});}},
+      SelectionRange:class {constructor(range,parent){Object.assign(this,{range,parent});}},
       SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
       CancellationError: class CancellationError extends Error {},
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
@@ -356,7 +445,7 @@ class LanguageSession {
     });
     // These value types are subclassed when language clients load. Providers
     // for their corresponding features are registered independently here.
-    for (const name of ['CallHierarchyItem', 'CodeLens', 'DocumentLink', 'TypeHierarchyItem']) {
+    for (const name of ['CallHierarchyItem', 'CodeLens', 'TypeHierarchyItem']) {
       api[name] = class {};
     }
   }
@@ -513,17 +602,19 @@ class LanguageSession {
     providers.add(item);
     const refreshTokens = () => { this.semanticGeneration++; this.publishEditorProviders(); };
     const refreshHints = () => { this.inlayGeneration++; this.publishEditorProviders(); };
-    const subscription = semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
+    const subscription = kind === 'FoldingRange' ? provider.onDidChangeFoldingRanges?.(()=>refreshInteractions(true)) : semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
     if (kind === 'InlayHints') this.inlayGeneration++;
     if (semantic) this.semanticGeneration++;
-    const affectsCommands = semantic || ['Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
+    if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
       if (semantic) this.semanticGeneration++;
       if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
+      if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     });
   }
 
@@ -532,7 +623,7 @@ class LanguageSession {
       const supports = kind => [...(this.providers.get(kind) ?? [])].some(({ selector }) => documentMatches(selector, document));
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
-      this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
+      this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition') || supports('DocumentLink'), selectionRanges:supports('SelectionRange'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
@@ -1109,6 +1200,7 @@ class LanguageSession {
       });
       document.isDirty = true;
       this.change.fire({ document, contentChanges });
+      refreshInteractions();
       return;
     }
     if (method === 'textDocument/didSave') {
@@ -1239,6 +1331,21 @@ class LanguageSession {
       const resolved = await batch.resolved.get(index);
       return this.completionLists.get(uri) === batch && !token.isCancellationRequested ? resolved : null;
     }
+    if (method==='dotdir/selectionRanges') {
+      const doc=this.documents.get(params.textDocument.uri);
+      if (!doc) return [];
+      const version=doc.version;
+      for (const p of matchingProviders('SelectionRange',doc)) {
+        const result=await p.provideSelectionRanges(doc,[asPoint(params.position)],token);
+        if (token.isCancellationRequested || doc.version!==version) return [];
+        const ranges=[],seen=new Set();
+        for(let node=result?.[0];node && !seen.has(node) && ranges.length<256;node=node.parent){
+          seen.add(node); ranges.push(node.range);
+        }
+        if (ranges.length) return ranges;
+      }
+      return [];
+    }
     const selected = providerKinds.get(method);
     if (!selected) return;
     await this.activating;
@@ -1246,6 +1353,7 @@ class LanguageSession {
     if (!document) return;
     const [kind, action] = selected;
     const position = new Position(params.position.line, params.position.character);
+    if (kind === 'Definition') { const link=await linkedDefinition(document,position,token); if(link)return link; }
     if (kind === 'CompletionItem') this.completionLists.delete(params.textDocument.uri);
     for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
       if (!documentMatches(selector, document)) continue;

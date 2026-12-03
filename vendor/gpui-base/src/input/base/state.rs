@@ -1243,6 +1243,26 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.scrollbar_renderer = renderer;
     }
 
+    /// Merge language provider ranges with the current syntax folds.
+    pub fn apply_provider_folds(
+        &mut self,
+        ranges: Vec<crate::input::FoldRange>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.mode.is_folding() {
+            return;
+        }
+        self.display_map.set_provider_folds(ranges);
+        let mut ranges = Vec::new();
+        if let Some(highlighter) = self.mode.highlighter()
+            && let Some(h) = highlighter.borrow().as_ref()
+        {
+            ranges.extend(h.fold_ranges(&self.text));
+        }
+        self.display_map.set_fold_candidates(ranges);
+        cx.notify();
+    }
+
     pub fn apply_highlighter_fold_candidates(
         &mut self,
         candidates: Vec<crate::input::FoldRange>,
@@ -3795,8 +3815,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Anchor and caret byte offsets, primary selection first.
     pub fn selection_offsets(&self) -> Vec<(usize, usize)> {
         let active = self.selections.active();
-        std::iter::once(active).chain(self.selections.iter().filter(|s| !std::ptr::eq(*s, active)))
-            .map(|s| if s.reversed { (s.end, s.start) } else { (s.start, s.end) }).collect()
+        std::iter::once(active)
+            .chain(self.selections.iter().filter(|s| !std::ptr::eq(*s, active)))
+            .map(|s| {
+                if s.reversed {
+                    (s.end, s.start)
+                } else {
+                    (s.start, s.end)
+                }
+            })
+            .collect()
     }
 
     /// Whether the active selection's caret is at the start of its range.

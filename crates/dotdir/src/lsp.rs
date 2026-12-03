@@ -64,6 +64,8 @@ pub struct EditorProviders {
     pub signature_help: bool,
     pub signature_triggers: Vec<String>,
     pub signature_retriggers: Vec<String>,
+    #[serde(default)]
+    pub selection_ranges: bool,
     pub document_symbols: bool,
     pub workspace_symbols: bool,
     pub references: bool,

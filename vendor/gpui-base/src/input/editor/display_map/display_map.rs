@@ -30,6 +30,7 @@ use crate::input::rope_ext::RopeExt as _;
 pub struct DisplayMap {
     wrap_map: WrapMap,
     fold_map: FoldMap,
+    provider_folds: Vec<FoldRange>,
 }
 
 impl DisplayMap {
@@ -37,6 +38,7 @@ impl DisplayMap {
         Self {
             wrap_map: WrapMap::new(font, font_size, wrap_width),
             fold_map: FoldMap::new(),
+            provider_folds: Vec::new(),
         }
     }
 
@@ -130,7 +132,16 @@ impl DisplayMap {
     }
 
     /// Set fold candidates (from tree-sitter/LSP)
-    pub fn set_fold_candidates(&mut self, candidates: Vec<FoldRange>) {
+    pub(crate) fn set_provider_folds(&mut self, ranges: Vec<FoldRange>) {
+        self.provider_folds = ranges;
+    }
+
+    pub fn set_fold_candidates(&mut self, mut candidates: Vec<FoldRange>) {
+        if !self.provider_folds.is_empty() {
+            candidates.splice(0..0, self.provider_folds.iter().cloned());
+            candidates.sort_by_key(|r| r.start_line);
+            candidates.dedup_by_key(|r| r.start_line);
+        }
         self.fold_map.set_candidates(candidates);
         self.rebuild_fold_projection();
     }

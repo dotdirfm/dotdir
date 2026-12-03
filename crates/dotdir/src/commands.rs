@@ -909,6 +909,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::RemoveUnusedImports,
     },
     Command {
+        id: "expand-selection",
+        title: "Expand Selection",
+        key: "alt-shift-right",
+        context: "TextEditor",
+        availability: Availability::TextDocument,
+    },
+    Command {
+        id: "shrink-selection",
+        title: "Shrink Selection",
+        key: "alt-shift-left",
+        context: "TextEditor",
+        availability: Availability::TextDocument,
+    },
+    Command {
         id: "format-document",
         title: "Language: Format Document",
         key: "alt-shift-f",
