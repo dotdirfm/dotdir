@@ -70,7 +70,7 @@ impl DotDir {
                 continue;
             };
             let doc = &self.documents[&id];
-            let Some(buffer) = doc.lsp.clone() else {
+            let Some(buffer) = doc.services.primary().cloned() else {
                 continue;
             };
             let setting = self.config_catalog.runtime_value(

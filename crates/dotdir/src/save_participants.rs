@@ -63,7 +63,7 @@ impl DotDir {
         let doc = &self.documents[&id];
         let input = doc.input.clone();
         let text = input.read(cx).text().clone();
-        let buffer = doc.lsp.clone();
+        let buffer = doc.services.primary().cloned();
         let command_root = self.vscode_host.workspace().map(Path::to_owned);
         let trusted = doc.restricted_folder.is_none();
         let (request, next, timeout) = loop {
@@ -151,7 +151,7 @@ impl DotDir {
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(doc) = this.documents.get_mut(&id) else { return };
-                let same_session = match (&buffer, &doc.lsp) {
+                let same_session = match (&buffer, doc.services.primary()) {
                     (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                     (None, None) => true,
                     _ => false,

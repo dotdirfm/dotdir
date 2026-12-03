@@ -957,7 +957,8 @@ impl DotDir {
                     doc.diagnostics
                         .scrollbar_renderer(&state, pane, id, cx.weak_entity());
                 state.update(cx, |editor, _| editor.set_scrollbar_renderer(scrollbar));
-                let code_action_gutter = doc.path.local().is_some() && doc.lsp.is_some();
+                let code_action_gutter =
+                    doc.path.local().is_some() && doc.services.primary().is_some();
                 let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, cx);
                 let status = if doc.saving {
                     "Saving…"
@@ -1042,8 +1043,8 @@ impl DotDir {
                                     .readonly(readonly),
                             )
                             .children(
-                                doc.lsp
-                                    .as_ref()
+                                doc.services
+                                    .primary()
                                     .filter(|_| active && !readonly && self.show_quick_action(id))
                                     .map(|buffer| {
                                         quick_actions::button(&state, buffer, p.accent, p.selected)
@@ -3501,7 +3502,7 @@ impl Render for DotDir {
         let path = document.and_then(|doc| doc.path.local());
         let filter = path.map(|path| {
             let language = document
-                .and_then(|d| d.lsp.as_ref())
+                .and_then(|d| d.services.primary())
                 .map(|b| b.language.as_str())
                 .or_else(|| {
                     crate::vscode::language_extension(

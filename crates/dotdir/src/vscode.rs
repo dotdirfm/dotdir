@@ -229,6 +229,11 @@ pub(crate) fn matching_language_extension<'a>(
         .filter(|extension| settings.enabled(&extension.id) && eligible(extension))
         .filter_map(|extension| {
             let (score, language) = extension.language_match(path)?;
+            // Incidental activation is useful alongside a language server, but
+            // must never displace the bundled JS/TS implementation.
+            if score < 2 && crate::typescript::language(path).is_some() {
+                return None;
+            }
             Some((score, extension, language))
         })
         .max_by_key(|(score, _, _)| *score)
@@ -693,6 +698,12 @@ impl Extension {
 
     pub fn language_for<'a>(&'a self, path: &Path) -> Option<&'a str> {
         self.language_match(path).map(|(_, language)| language)
+    }
+
+    pub(crate) fn companion_language(&self, path: &Path) -> Option<&str> {
+        let (score, language) = self.language_match(path)?;
+        // A dedicated JS/TS implementation is selected by the provider setting.
+        (score < 2 || crate::typescript::language(path).is_none()).then_some(language)
     }
 
     fn language_match(&self, path: &Path) -> Option<(u8, &str)> {
@@ -1853,6 +1864,20 @@ mod tests {
             ..Default::default()
         };
         let packages = discover(dir.path(), &settings);
+        let companion_only = Settings {
+            enabled: vec!["test.components".into()],
+            ..Default::default()
+        };
+        let ts = std::path::Path::new("host.ts");
+        assert!(super::language_extension(&packages, &companion_only, ts).is_none());
+        assert_eq!(
+            packages
+                .iter()
+                .find(|e| e.id == "test.components")
+                .unwrap()
+                .companion_language(ts),
+            Some("typescript")
+        );
         for (file, expected) in [
             ("file.ts", "test.typescript"),
             ("file.component", "test.components"),

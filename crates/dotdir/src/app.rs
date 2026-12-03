@@ -316,7 +316,10 @@ impl DotDir {
                 } => {
                     anyhow::ensure!(!value.trim().is_empty(), "Enter a symbol name");
                     let doc = self.documents.get(&id).context("Editor closed")?;
-                    let buffer = doc.lsp.as_ref().context("Language server disconnected")?;
+                    let buffer = doc
+                        .services
+                        .primary()
+                        .context("Language server disconnected")?;
                     buffer.change(doc.input.read(cx).text().clone());
                     anyhow::ensure!(
                         buffer.session() == session && buffer.revision() == revision,
@@ -763,7 +766,7 @@ impl DotDir {
             .active_document()
             .and_then(|id| self.documents.get(&id));
         let providers = document
-            .and_then(|d| d.lsp.as_ref())
+            .and_then(|d| d.services.primary())
             .map(|b| b.providers.borrow());
         let defaults = lsp::EditorProviders::default();
         let providers = providers.as_deref().unwrap_or(&defaults);
@@ -822,7 +825,7 @@ impl DotDir {
             format_document: providers.formatting && editable.is_some(),
             format_selection: providers.range_formatting
                 && editable.is_some_and(|d| !d.input.read(cx).selected_range().is_empty()),
-            language_server: document.is_some_and(|d| d.lsp.is_some()),
+            language_server: document.is_some_and(|d| d.services.primary().is_some()),
             has_tab: self.panels_visible && tab.is_some(),
             multiple_tabs: self.panels_visible && self.panes[self.active].tabs.len() > 1,
             preview: self.preview_target().is_some(),
@@ -1050,9 +1053,8 @@ impl DotDir {
                         || extension.available(self.vscode_host.trusted))
             })
             .flat_map(move |extension| {
-                let language_session = document
-                    .and_then(|document| document.lsp.as_deref())
-                    .filter(|buffer| buffer.extension_id() == extension.id);
+                let language_session =
+                    document.and_then(|document| document.services.extension(&extension.id));
                 extension
                     .commands
                     .iter()
@@ -1074,11 +1076,20 @@ impl DotDir {
         let doc = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
-        if let Some(buffer) = doc.and_then(|d| d.lsp.as_ref()) {
-            buffer.extend_context(&mut values);
+        if let Some(doc) = doc {
+            for buffer in doc.services.buffers.iter().rev() {
+                buffer.extend_context(&mut values);
+            }
             values.insert(
                 "supportedCodeAction".into(),
-                json!(buffer.providers.borrow().supported_code_action),
+                json!(
+                    doc.services
+                        .buffers
+                        .iter()
+                        .map(|b| b.providers.borrow().supported_code_action.clone())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
             );
         }
         let focused = if matches!(self.modal, Some(Modal::Palette)) {
@@ -1106,7 +1117,7 @@ impl DotDir {
         }
         if let Some(path) = doc.and_then(|d| d.path.local()) {
             let language = doc
-                .and_then(|doc| doc.lsp.as_ref())
+                .and_then(|doc| doc.services.primary())
                 .map(|b| b.language.as_str())
                 .or_else(|| {
                     vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
@@ -1136,7 +1147,7 @@ impl DotDir {
             );
         }
         let root = doc
-            .and_then(|doc| doc.lsp.as_ref())
+            .and_then(|doc| doc.services.primary())
             .map(|buffer| buffer.workspace_root())
             .or_else(|| self.vscode_host.workspace());
         let trusted = doc.map_or(self.vscode_host.trusted, |doc| {
@@ -1300,7 +1311,7 @@ impl DotDir {
         let root = self
             .active_document()
             .and_then(|id| self.documents.get(&id))
-            .and_then(|doc| doc.path.local().and(doc.lsp.as_ref()))
+            .and_then(|doc| doc.path.local().and(doc.services.primary()))
             .map(|buffer| buffer.workspace_root().to_owned())
             .or_else(|| {
                 directory
@@ -1451,7 +1462,7 @@ impl DotDir {
             let text = editor.text().clone();
             let selection = editor.selected_range();
             let reversed = editor.is_selection_reversed();
-            let Some(buffer) = &document.lsp else {
+            let Some(buffer) = document.services.extension(&extension.id) else {
                 return;
             };
             let (anchor, active) = if reversed {
@@ -1514,7 +1525,10 @@ impl DotDir {
     ) {
         let pane = self.active;
         let doc = &self.documents[&origin];
-        let buffer = doc.lsp.as_ref().expect("active language command");
+        let buffer = doc
+            .services
+            .session(session)
+            .expect("active language command");
         let revision = i64::from(buffer.revision());
         let extension_id = buffer.extension_id().to_owned();
         let invocation = (id, session);
@@ -1540,8 +1554,10 @@ impl DotDir {
                             return;
                         }
                         this.vscode_language_command = None;
-                        if let Some(buffer) =
-                            this.documents.get(&origin).and_then(|doc| doc.lsp.as_ref())
+                        if let Some(buffer) = this
+                            .documents
+                            .get(&origin)
+                            .and_then(|doc| doc.services.session(session))
                         {
                             buffer.invalidate_code_actions();
                         }
@@ -1556,10 +1572,13 @@ impl DotDir {
                                 if !this.has_dialog()
                                     && this.active == pane
                                     && this.active_document() == Some(origin)
-                                    && this.documents[&origin].lsp.as_ref().is_some_and(|b| {
-                                        b.session() == session
-                                            && i64::from(b.revision()) == revision
-                                    }) =>
+                                    && this.documents[&origin]
+                                        .services
+                                        .session(session)
+                                        .is_some_and(|b| {
+                                            b.session() == session
+                                                && i64::from(b.revision()) == revision
+                                        }) =>
                             {
                                 match action {
                                     vscode::LanguageCommandResult::GoToLocation { location } => {
@@ -1939,7 +1958,7 @@ impl DotDir {
         if let Some(doc) = self
             .active_document()
             .and_then(|id| self.documents.get(&id))
-            && let Some(buffer) = doc.lsp.clone()
+            && let Some(buffer) = doc.services.primary().cloned()
         {
             let input = doc.input.clone();
             let document = doc.id;
@@ -1953,7 +1972,11 @@ impl DotDir {
                     let Some(doc) = this.documents.get(&document) else {
                         return;
                     };
-                    if !doc.lsp.as_ref().is_some_and(|b| Rc::ptr_eq(b, &buffer)) {
+                    if !doc
+                        .services
+                        .primary()
+                        .is_some_and(|b| Rc::ptr_eq(b, &buffer))
+                    {
                         return;
                     }
                     buffer.change(input.read(cx).text().clone());
@@ -2220,10 +2243,15 @@ impl DotDir {
         self.dismiss_hover(cx);
         for id in changed {
             let doc = self.documents.get_mut(&id).unwrap();
-            let previous = doc.lsp.as_ref().map(|b| b.session());
+            let previous = doc
+                .services
+                .buffers
+                .iter()
+                .map(|b| b.session())
+                .collect::<Vec<_>>();
             doc.clear_language_server(None, cx);
             self.enable_language_server(id, cx);
-            if let Some(session) = previous {
+            for session in previous {
                 self.language_servers.retire_unused(session);
             }
         }
@@ -2493,9 +2521,7 @@ impl DotDir {
                                 .vscode_language_command
                                 .is_some_and(|(_, owner)| owner == session)
                             && self.documents.get(&document).is_some_and(|doc| {
-                                let Some(buffer) =
-                                    doc.lsp.as_ref().filter(|b| b.session() == session)
-                                else {
+                                let Some(buffer) = doc.services.session(session) else {
                                     return false;
                                 };
                                 if doc.readonly {
@@ -2536,24 +2562,17 @@ impl DotDir {
                         if let Some(buffer) = self
                             .documents
                             .get(&document)
-                            .and_then(|doc| doc.lsp.as_ref())
-                            .filter(|b| b.session() == session)
+                            .and_then(|doc| doc.services.session(session))
                         {
                             buffer.providers.replace(providers);
                         }
                     }
                     lsp::Notice::Ready { session, document } => {
                         if let Some(doc) = self.documents.get_mut(&document)
-                            && let Some(buffer) = doc
-                                .lsp
-                                .as_ref()
-                                .filter(|buffer| buffer.session() == session)
-                            && doc
-                                .lsp_status
-                                .as_deref()
-                                .is_some_and(|status| status.starts_with("Starting "))
+                            && let Some(buffer) = doc.services.session(session)
                         {
-                            doc.lsp_status = Some(buffer.server_name().into());
+                            buffer.ready.set(true);
+                            doc.lsp_status = Some(doc.services.status());
                         }
                     }
                     lsp::Notice::Diagnostics {
@@ -2563,28 +2582,33 @@ impl DotDir {
                         items,
                     } => {
                         if let Some(doc) = self.documents.get_mut(&document)
-                            && let Some(buffer) = doc.lsp.as_ref().filter(|buffer| {
-                                buffer.session() == session && buffer.revision() == revision
-                            })
+                            && let Some(buffer) = doc
+                                .services
+                                .session(session)
+                                .filter(|b| b.revision() == revision)
                         {
-                            let name = buffer.server_name();
-                            doc.lsp_status = Some(match items.len() {
-                                0 => name.into(),
-                                1 => format!("{name} · 1 diagnostic"),
-                                count => format!("{name} · {count} diagnostics"),
-                            });
-                            buffer.set_diagnostics(items);
+                            buffer.report.replace(items);
+                            buffer.invalidate_code_actions();
+                            doc.services.merge_diagnostics();
+                            doc.lsp_status = Some(doc.services.status());
                             doc.refresh_diagnostic_decorations(cx);
                             self.refresh_hover_diagnostics(document);
                         }
                     }
                     lsp::Notice::Failed { session, error } => {
-                        for doc in self.documents.values_mut().filter(|doc| {
-                            doc.lsp
-                                .as_ref()
-                                .is_some_and(|buffer| buffer.session() == session)
-                        }) {
-                            doc.clear_language_server(Some(error.clone()), cx);
+                        let ids = self
+                            .documents
+                            .values()
+                            .filter(|d| d.services.session(session).is_some())
+                            .map(|d| d.id)
+                            .collect::<Vec<_>>();
+                        for id in ids {
+                            let doc = self.documents.get_mut(&id).unwrap();
+                            doc.services.remove(session, &error);
+                            doc.services.merge_diagnostics();
+                            doc.refresh_diagnostic_decorations(cx);
+                            self.bind_language_services(id, cx);
+                            self.refresh_hover_diagnostics(id);
                         }
                     }
                     lsp::Notice::PerformCodeAction {
@@ -2603,8 +2627,7 @@ impl DotDir {
                         else {
                             continue;
                         };
-                        let Some(buffer) = doc.lsp.as_ref().filter(|b| b.session() == session)
-                        else {
+                        let Some(buffer) = doc.services.session(session) else {
                             continue;
                         };
                         let editor = doc.input.read(cx);
@@ -2655,9 +2678,8 @@ impl DotDir {
                                     let doc =
                                         self.documents.get(&document).context("Editor closed")?;
                                     let buffer = doc
-                                        .lsp
-                                        .as_ref()
-                                        .filter(|b| b.session() == session)
+                                        .services
+                                        .session(session)
                                         .context("Language server changed")?;
                                     buffer.change(doc.input.read(cx).text().clone());
                                     anyhow::ensure!(
@@ -2679,9 +2701,9 @@ impl DotDir {
                             let mut updated = Vec::new();
                             for doc in self.documents.values() {
                                 if let Some(buffer) = doc
-                                    .lsp
-                                    .as_ref()
-                                    .filter(|b| b.session() == session && uris.contains(b.uri()))
+                                    .services
+                                    .session(session)
+                                    .filter(|b| uris.contains(b.uri()))
                                 {
                                     let text = doc.input.read(cx).text();
                                     updated.push(buffer.acknowledge_workspace_text(text)?);
@@ -2782,7 +2804,7 @@ impl DotDir {
                                         let text = doc.input.read(cx).text().clone();
                                         self.language_servers.archive_text(&doc.path, Some(text));
                                     }
-                                    if let Some(buffer) = &doc.lsp {
+                                    for buffer in &doc.services.buffers {
                                         buffer.change(doc.input.read(cx).text().clone());
                                     }
                                     if self.hover.is_for_document(id) {
@@ -2986,7 +3008,7 @@ impl DotDir {
                                         });
                                     }
                                 }
-                                if let Some(buffer) = &d.lsp {
+                                for buffer in &d.services.buffers {
                                     buffer.save();
                                 }
                                 d.settings_draft_root = None;
@@ -3139,9 +3161,10 @@ impl DotDir {
                             if !detached.is_empty() {
                                 let mut reopen = Vec::new();
                                 for doc in self.documents.values_mut().filter(|doc| {
-                                    doc.lsp
-                                        .as_ref()
-                                        .is_some_and(|buffer| detached.contains(&buffer.session()))
+                                    doc.services
+                                        .buffers
+                                        .iter()
+                                        .any(|buffer| detached.contains(&buffer.session()))
                                 }) {
                                     doc.clear_language_server(None, cx);
                                     reopen.push(doc.id);
@@ -3421,19 +3444,11 @@ pub(crate) struct Document {
     edited: bool,
     last_disk_revision: Option<DiskRevision>,
     pub reload_error: Option<String>,
-    pub lsp: Option<Rc<lsp::Buffer>>,
+    pub services: lsp::Services,
     typescript: Option<crate::typescript::Selection>,
     pub lsp_status: Option<String>,
     pub restricted_folder: Option<PathBuf>,
     pub _subscription: Subscription,
-}
-
-impl Drop for Document {
-    fn drop(&mut self) {
-        if let Some(buffer) = &self.lsp {
-            buffer.close();
-        }
-    }
 }
 
 impl Document {
@@ -3489,8 +3504,8 @@ impl Document {
     }
 
     fn diagnostic_styles(&self, cx: &App) -> DiagnosticStyles {
-        self.lsp
-            .as_ref()
+        self.services
+            .primary()
             .and_then(|buffer| {
                 let diagnostics = buffer.diagnostics();
                 diagnostics
@@ -3516,9 +3531,7 @@ impl Document {
     }
 
     fn clear_language_server(&mut self, status: Option<String>, cx: &mut App) {
-        if let Some(buffer) = self.lsp.take() {
-            buffer.close();
-        }
+        self.services.clear();
         self.restricted_folder = None;
         self.lsp_status = status;
         self.input.update(cx, |state, cx| {
@@ -7327,8 +7340,8 @@ Selected entries will be permanently removed from the archive."
                         this.language_servers
                             .archive_text(&doc.path, Some(text.clone()));
                     }
-                    if let Some(buffer) = &doc.lsp {
-                        buffer.change(text);
+                    for buffer in &doc.services.buffers {
+                        buffer.change(text.clone());
                     }
                     if this.hover.is_for_document(id) && this.hover.clear() {
                         cx.notify();
@@ -7375,7 +7388,7 @@ Selected entries will be permanently removed from the archive."
                 edited: false,
                 last_disk_revision: disk_revision,
                 reload_error: None,
-                lsp: None,
+                services: Default::default(),
                 typescript: None,
                 lsp_status: None,
                 restricted_folder: None,
@@ -8020,16 +8033,16 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn enable_language_server(&mut self, id: u64, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
         let Some(doc) = self
             .documents
             .get(&id)
-            .filter(|doc| !doc.readonly && doc.lsp.is_none())
+            .filter(|doc| !doc.readonly && doc.services.primary().is_none())
         else {
             return;
         };
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
+        let snapshot = text.clone();
         let buffer = if let Some((local, language)) = path
             .local()
             .and_then(|p| self.bundled_json_language(p).map(|language| (p, language)))
@@ -8206,8 +8219,39 @@ Selected entries will be permanently removed from the archive."
             return;
         };
         let doc = self.documents.get_mut(&id).unwrap();
-        doc.lsp_status = Some(format!("Starting {}…", buffer.server_name()));
-        doc.lsp = Some(buffer.clone());
+        doc.services.buffers.push(buffer);
+        if let Some(local) = path.local()
+            && let Ok(target) = local.canonicalize()
+        {
+            self.language_servers.attach_companions(
+                &mut doc.services,
+                id,
+                local,
+                &snapshot,
+                &self.vscode_extensions,
+                &self.settings.vscode,
+                |root| self.settings.trusts(root) && self.settings.trust_source(&target).is_some(),
+            );
+        }
+        self.bind_language_services(id, cx);
+    }
+
+    fn bind_language_services(&mut self, id: u64, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        let doc = self.documents.get_mut(&id).unwrap();
+        let path = doc.path.clone();
+        doc.lsp_status = Some(doc.services.status());
+        doc.input.update(cx, |state, cx| {
+            state.dismiss_lsp_overlays(cx);
+            let lsp = state.lsp_mut();
+            lsp.completion_provider = None;
+            lsp.definition_provider = None;
+            lsp.show_definition = None;
+            lsp.code_action_providers.clear();
+        });
+        let Some(buffer) = doc.services.primary().cloned() else {
+            return;
+        };
         let provider = Rc::new(lsp::EditorProvider(buffer));
         let buffer = Rc::downgrade(&provider.0);
         let code_actions = doc.path.local().is_some();
@@ -8288,7 +8332,13 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
-        if self.documents.get(&source)?.lsp.as_ref()?.session() != subscription.session {
+        if self
+            .documents
+            .get(&source)?
+            .services
+            .session(subscription.session)
+            .is_none()
+        {
             return None;
         }
         let source_pane = [self.active, 1 - self.active].into_iter().find(|&p| {
