@@ -1727,6 +1727,12 @@ impl DotDir {
                     self.extension_prompt(update, window, cx);
                 }
             }
+            vscode::Reply::Progress { request } => {
+                if let Some(task) = self.vscode_host.progress(request) {
+                    self.extension_progress
+                        .open(task, &self.notifications, window, cx);
+                }
+            }
             vscode::Reply::ShowMessage { request } => {
                 if let Some(toast) = self.vscode_host.notification(request) {
                     toast.present(&self.notifications, window, cx);
@@ -2169,6 +2175,7 @@ impl DotDir {
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.sync_workspace(cx);
+        changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
         if self.modal.is_none()
             && let Some(folder) = self.trust_prompt.take()
@@ -2351,6 +2358,10 @@ impl DotDir {
                                 })
                             });
                         respond(accepted);
+                    }
+                    lsp::Notice::Progress(task) => {
+                        self.extension_progress
+                            .open(task, &self.notifications, window, cx)
                     }
                     lsp::Notice::Notification(toast) => {
                         toast.present(&self.notifications, window, cx)
@@ -4080,6 +4091,7 @@ pub(crate) struct DotDir {
     pub search_content: Entity<InputState>,
     pub modal: Option<Modal>,
     pub error_messages: VecDeque<ErrorMessage>,
+    pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
     theme_preview_task: Option<Task<()>>,
@@ -4337,6 +4349,7 @@ impl DotDir {
             search_content,
             modal: None,
             error_messages: VecDeque::new(),
+            extension_progress: Default::default(),
             notifications: cx
                 .new(|cx| gpui_kit::component::notification::NotificationList::new(window, cx)),
             palette_cursor: 0,

@@ -425,6 +425,12 @@ Clicking a button returns its original string or `MessageItem` object.
 Closing the toast returns `undefined`. Messages with actions stay open until
 answered or dismissed. Messages without actions close automatically.
 
+Both extension hosts support `window.withProgress`. Window progress appears beside
+the terminal tabs. Notification progress appears in a bottom-right toast with a
+progress bar and, when requested by the extension, a **Cancel** button.
+Cancel signals the extension. The indicator clears when the task settles or its
+host exits.
+
 **Ctrl+F12** runs **Go to Implementation**. To jump from a variable to its
 type declaration, use **F1 → Language: Go to Type Definition**. A single
 destination opens in a preview tab. Multiple destinations appear in a

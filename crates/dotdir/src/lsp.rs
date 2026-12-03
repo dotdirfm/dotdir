@@ -109,6 +109,7 @@ pub enum WorkspaceEditOrigin {
 
 pub enum Notice {
     Notification(Toast),
+    Progress(crate::extension_progress::Task),
     Filesystem {
         endpoint: Arc<Endpoint>,
         message: Value,
@@ -1643,6 +1644,7 @@ struct Server {
     settings_fallback: Option<crate::configuration::Values>,
     excluded_settings: Vec<String>,
     messages: MessageRequests,
+    progress: crate::extension_progress::Host,
     filesystem: Arc<Endpoint>,
     id: u64,
     child: Child,
@@ -1756,6 +1758,7 @@ impl Server {
             commands,
             prompts,
             messages: Default::default(),
+            progress: Default::default(),
             archive,
         })
     }
@@ -2199,6 +2202,14 @@ impl Server {
                         notify(Notice::VirtualDocumentChanged { session: self.id, view, text: text.into() });
                     }
                 }
+                "dotdir/progress" => {
+                    let outgoing = self.outgoing.clone();
+                    if let Some(task) = self.progress.receive(serde_json::from_value(message["params"].clone())?, move |id| {
+                        let _ = outgoing.send(json!({"jsonrpc":"2.0","method":"dotdir/cancelProgress","params":{"id":id}}));
+                    }) {
+                        notify(Notice::Progress(task));
+                    }
+                }
                 "dotdir/showMessage" => {
                     let request: MessageRequest = serde_json::from_value(message["params"].clone())?;
                     request.log_to(&self.log);
@@ -2345,13 +2356,18 @@ impl Server {
     }
 
     fn finish_messages(&mut self) -> Result<()> {
-        if self.messages.is_empty() && !self.prompts.is_open() {
+        if self.messages.is_empty() && !self.prompts.is_open() && self.progress.is_empty() {
             return Ok(());
         }
         let now = Instant::now();
-        let mut blocked = self.messages.waiting_on_activation() || self.prompts.activating();
+        let mut blocked = self.messages.waiting_on_activation()
+            || self.prompts.activating()
+            || self.progress.activating();
         for (&id, (deadline, _)) in &mut self.requests {
-            if self.messages.waiting_on_command(id) || self.prompts.waiting(id) {
+            if self.messages.waiting_on_command(id)
+                || self.prompts.waiting(id)
+                || self.progress.waiting(id)
+            {
                 *deadline = now + REQUEST_TIMEOUT;
                 blocked = true;
             }
@@ -5337,24 +5353,40 @@ mod tests {
             let result = buffer
                 .execute_command(command, &Rope::from(source.as_str()), 0, 0)
                 .unwrap();
+            let mut compiling = None;
             let subscription = loop {
-                if let Notice::ShowVirtualDocument {
-                    source,
-                    document,
-                    subscription,
-                    respond,
-                } = next(deadline)
-                {
-                    assert_eq!(source, 1);
-                    assert_eq!(document.uri, format!("svelte-compiled:///{name}"));
-                    assert!(document.preview && document.preserve_focus);
-                    assert_eq!(document.column, -2);
-                    assert!(document.text.contains(before), "{}", document.text);
-                    respond(Some(2));
-                    break subscription;
+                match next(deadline) {
+                    Notice::Progress(task) if task.title == "Compiling..." => {
+                        assert!(!task.notification && task.cancel.is_none());
+                        compiling = Some(task.reports);
+                    }
+                    Notice::ShowVirtualDocument {
+                        source,
+                        document,
+                        subscription,
+                        respond,
+                    } => {
+                        assert_eq!(source, 1);
+                        assert_eq!(document.uri, format!("svelte-compiled:///{name}"));
+                        assert!(document.preview && document.preserve_focus);
+                        assert_eq!(document.column, -2);
+                        assert!(document.text.contains(before), "{}", document.text);
+                        respond(Some(2));
+                        break subscription;
+                    }
+                    _ => {}
                 }
             };
             result.recv_blocking().unwrap().unwrap();
+            // Svelte starts withProgress without returning it from the command.
+            let compiling = compiling.expect("Svelte requested window progress");
+            while !compiling.is_closed() {
+                assert!(
+                    Instant::now() < deadline,
+                    "Compiling status remained active"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
             source = source.replace(before, after);
             buffer.change(Rope::from(source.as_str()));
             loop {

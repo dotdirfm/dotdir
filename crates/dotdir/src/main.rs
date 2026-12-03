@@ -14,6 +14,7 @@ mod cursor_history;
 mod diagnostics;
 mod display_name;
 mod extension_logs;
+mod extension_progress;
 mod filesystems;
 mod folder_sizes;
 mod hex_file;

@@ -122,6 +122,42 @@ async function showMessage(severity, message, ...items) {
   }
 }
 
+const progressLocations = Object.freeze({ SourceControl: 1, Window: 10, Notification: 15 });
+const progressTasks = new Map();
+let nextProgress = 0;
+
+function sendProgress(request) {
+  if (languageSession) languageSession.send({method: 'dotdir/progress', params: request});
+  else send({type: 'progress', request});
+}
+
+async function withProgress(options, task) {
+  const id = ++nextProgress;
+  const source = new CancellationTokenSource();
+  const context = messageContext.getStore();
+  const notification = options.location === progressLocations.Notification;
+  progressTasks.set(id, AsyncLocalStorage.bind(() => source.cancel()));
+  let percent;
+  let message = '';
+  try {
+    sendProgress({
+      kind: 'begin', id, notification, cancellable: notification && options.cancellable === true,
+      title: options.title || commandLog.getStore() || 'Extension task',
+      command: context?.command, activating: !!context?.activating && !languageSession?.activated
+    });
+    return await task({report(step) {
+      if (!progressTasks.has(id)) return;
+      if (typeof step.message === 'string') message = step.message;
+      if (Number.isFinite(step.increment)) percent = Math.max(0, Math.min(100, (percent ?? 0) + step.increment));
+      sendProgress({kind: 'report', id, message, percent});
+    }}, source.token);
+  } finally {
+    progressTasks.delete(id);
+    source.dispose();
+    sendProgress({kind: 'end', id});
+  }
+}
+
 function createOutputChannel(name) {
   const log = (message, ...args) => console.error('[' + name + ']', message, ...args);
   return {
@@ -303,6 +339,7 @@ function installPackages(packages) {
     apiModules.set(record.apiUrl, {
       ...api,
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        withProgress: scoped(api.window.withProgress),
         showInformationMessage: scoped(api.window.showInformationMessage),
         showWarningMessage: scoped(api.window.showWarningMessage),
         showErrorMessage: scoped(api.window.showErrorMessage)
@@ -625,6 +662,7 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
+  ProgressLocation: progressLocations,
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
@@ -651,6 +689,7 @@ const api = {
   },
   ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3, Four: 4, Five: 5, Six: 6, Seven: 7, Eight: 8, Nine: 9 },
   window: {
+    withProgress,
     showInformationMessage: (...args) => showMessage('info', ...args),
     showWarningMessage: (...args) => showMessage('warning', ...args),
     showErrorMessage: (...args) => showMessage('error', ...args),
@@ -942,6 +981,8 @@ if (languageSession) {
       }
     } else if (message.type === 'prompt_event') {
       visibleQuickInput?.receive(message.event);
+    } else if (message.type === 'cancel_progress') {
+      progressTasks.get(message.id)?.();
     } else if (message.type === 'message_choice') {
       messageReplies.get(message.id)?.(message.choice);
     } else if (message.type === 'filesystem') {

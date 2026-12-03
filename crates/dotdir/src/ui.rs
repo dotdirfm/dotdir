@@ -3445,7 +3445,11 @@ impl Render for DotDir {
         }
         terminal_tabs = terminal_tabs
             .child(
-                text(self.status.clone())
+                div()
+                    .child(match self.extension_progress.status(cx) {
+                        Some(progress) => progress.into_any_element(),
+                        None => text(self.status.clone()).into_any_element(),
+                    })
                     .flex_1()
                     .min_w_0()
                     .text_size(px(11.))

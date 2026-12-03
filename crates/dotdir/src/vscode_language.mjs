@@ -232,7 +232,7 @@ class LanguageSession {
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
       setStatusBarMessage: message => { console.error(message); return emptyEvent(); },
 
-      withProgress: (_options, task) => this.trackRenameTask(task({ report() {} }, new CancellationTokenSource().token))
+      withProgress: (options, task) => this.trackRenameTask(withProgress(options, task))
     });
     Object.defineProperties(api.window, {
       activeTextEditor: { get: () => session.editor },
@@ -413,7 +413,6 @@ class LanguageSession {
       LanguageStatusSeverity: enumValues(['Information', 'Warning', 'Error']),
       IndentAction: enumValues(['None', 'Indent', 'IndentOutdent', 'Outdent']),
       TextDocumentChangeReason: enumValues(['Undo', 'Redo'], 1),
-      ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
       ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
       QuickPickItemKind: { Separator: -1, Default: 0 }
     });
@@ -1090,6 +1089,8 @@ class LanguageSession {
 
         } else if (message.method === 'dotdir/promptEvent') {
           visibleQuickInput?.receive(message.params);
+        } else if (message.method === 'dotdir/cancelProgress') {
+          progressTasks.get(message.params.id)?.();
         } else if (message.method === 'dotdir/messageChoice') {
           messageReplies.get(message.params.id)?.(message.params.choice);
         } else if (message.method === 'dotdir/filesystem') {

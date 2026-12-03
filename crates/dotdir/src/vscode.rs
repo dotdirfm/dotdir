@@ -1029,6 +1029,9 @@ enum Request {
     PromptEvent {
         event: Value,
     },
+    CancelProgress {
+        id: u64,
+    },
     MessageChoice {
         id: u64,
         choice: Option<usize>,
@@ -1090,6 +1093,9 @@ pub(crate) enum Reply {
     },
     Prompt {
         request: crate::prompts::Request,
+    },
+    Progress {
+        request: crate::extension_progress::Request,
     },
     ShowMessage {
         request: MessageRequest,
@@ -1388,6 +1394,17 @@ impl Host {
         self.process.as_mut()?.prompts.receive(request)
     }
 
+    pub fn progress(
+        &mut self,
+        request: crate::extension_progress::Request,
+    ) -> Option<crate::extension_progress::Task> {
+        let process = self.process.as_mut()?;
+        let input = process.input.clone();
+        process.progress.receive(request, move |id| {
+            let _ = input.send(Request::CancelProgress { id });
+        })
+    }
+
     pub fn notification(&mut self, request: MessageRequest) -> Option<Toast> {
         request.log_to(&self.logs.source(&request.extension, "VS Code commands"));
         Some(self.process.as_mut()?.messages.open(request))
@@ -1397,7 +1414,8 @@ impl Host {
         if let Some(process) = &mut self.process {
             if let Some(pending) = &mut self.pending
                 && (process.messages.waiting_on_command(pending.id)
-                    || process.prompts.waiting(pending.id))
+                    || process.prompts.waiting(pending.id)
+                    || process.progress.waiting(pending.id))
             {
                 pending.deadline = Instant::now() + TIMEOUT;
             }
@@ -1464,6 +1482,7 @@ impl Host {
 
 struct Process {
     messages: MessageRequests,
+    progress: crate::extension_progress::Host,
     prompts: crate::prompts::Host,
     filesystem: Arc<Endpoint>,
     id: u64,
@@ -1550,6 +1569,7 @@ impl Process {
             filesystem,
             prompts,
             messages: Default::default(),
+            progress: Default::default(),
         })
     }
 }
