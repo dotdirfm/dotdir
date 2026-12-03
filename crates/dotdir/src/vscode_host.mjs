@@ -711,6 +711,8 @@ const api = {
   languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
   ProgressLocation: progressLocations,
+  TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
+  TreeItemCheckboxState:{Unchecked:0,Checked:1},
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
@@ -767,6 +769,7 @@ const api = {
     showWarningMessage: (...args) => showMessage('warning', ...args),
     showErrorMessage: (...args) => showMessage('error', ...args),
     createInputBox:()=>new ExtensionQuickInput("input"), createQuickPick:()=>new ExtensionQuickInput("pick"),
+    createTreeView, registerTreeDataProvider:(id,treeDataProvider)=>createTreeView(id,{treeDataProvider}),
     showInputBox, showQuickPick,
     async showWorkspaceFolderPick(options, token) {
       const folders = api.workspace.workspaceFolders ?? [];
@@ -888,6 +891,11 @@ const api = {
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id.startsWith('dotdir.view.')) {
+        const open=extensionTrees.get(id.slice(12));
+        if (!open) throw new Error('This view is unavailable in the current workspace.');
+        return open();
+      }
       if (id === 'vscode.open') {
         await api.window.showTextDocument(args[0], args[1]);
         return;
@@ -1031,7 +1039,7 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys(), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
     for (const dep of request.dependencies ?? []) {

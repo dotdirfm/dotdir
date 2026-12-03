@@ -296,14 +296,6 @@ class LanguageSession {
       onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
 
 
-      registerTreeDataProvider: emptyEvent,
-      createTreeView: () => ({
-        visible: false, selection: [],
-        onDidChangeVisibility: emptyEvent, onDidChangeSelection: emptyEvent,
-        onDidExpandElement: emptyEvent, onDidCollapseElement: emptyEvent,
-        reveal: async () => {}, dispose() {}
-      }),
-
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
 
 
@@ -438,14 +430,6 @@ class LanguageSession {
         constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
       },
       version: '1.105.0',
-      TreeItem: class TreeItem {
-        constructor(value, collapsibleState = 0) {
-          if (typeof value === 'string') this.label = value;
-          else this.resourceUri = value;
-          this.collapsibleState = collapsibleState;
-        }
-      },
-      TreeItemCollapsibleState: enumValues(['None', 'Collapsed', 'Expanded']),
       Disposable, EventEmitter, CancellationTokenSource, TabInputText,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
