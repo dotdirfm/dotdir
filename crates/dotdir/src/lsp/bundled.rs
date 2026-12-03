@@ -1,0 +1,122 @@
+//! Bundled providers choose their language, project and launcher. The session
+//! owns the standard LSP handshake regardless of how the executable is packaged.
+use super::*;
+
+pub(crate) struct Registration {
+    pub id: &'static str,
+    pub restricted_mode: bool,
+}
+
+impl LanguageServers {
+    pub(super) fn attach_bundled(
+        &mut self,
+        provider: Registration,
+        partition: Option<&str>,
+        project: Project,
+        id: u64,
+        path: &Path,
+        text: Rope,
+        language: &str,
+        launch: impl FnOnce() -> Launch,
+    ) -> Option<Rc<Buffer>> {
+        if !project.trusted && !provider.restricted_mode {
+            return None;
+        }
+        let uri = file_uri(path)?;
+        self.expire_idle(Instant::now());
+        // A profile schema has different initialization options from project JSON.
+        let key = (partition.unwrap_or(provider.id).to_owned(), project);
+        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
+            self.next_session += 1;
+            Connection::start(
+                self.next_session,
+                provider.id.into(),
+                launch(),
+                key.1,
+                None,
+                self.logs.clone(),
+                self.notify.clone(),
+            )
+        });
+        Buffer::open(id, uri, text, language, connection.clone()).ok()
+    }
+}
+
+impl EditorProviders {
+    pub(super) fn standard(capabilities: &Value) -> Self {
+        let supports = |key: &str| capabilities[key].is_object() || capabilities[key] == true;
+        let signatures = &capabilities["signatureHelpProvider"];
+
+        let mut providers = EditorProviders {
+            supported_code_action: capabilities["codeActionProvider"]["codeActionKinds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+            rename: supports("renameProvider"),
+            signature_help: signatures.is_object(),
+            signature_triggers: serde_json::from_value(signatures["triggerCharacters"].clone())
+                .unwrap_or_default(),
+            signature_retriggers: serde_json::from_value(signatures["retriggerCharacters"].clone())
+                .unwrap_or_default(),
+            hover: Some(supports("hoverProvider")),
+            definition: Some(supports("definitionProvider")),
+            completion: Some(supports("completionProvider")),
+            completion_resolve: capabilities["completionProvider"]["resolveProvider"] == true,
+            references: supports("referencesProvider"),
+            implementation: supports("implementationProvider"),
+            type_definition: supports("typeDefinitionProvider"),
+            formatting: supports("documentFormattingProvider"),
+            range_formatting: supports("documentRangeFormattingProvider"),
+            ..Default::default()
+        };
+        providers.negotiate_semantics(&capabilities["semanticTokensProvider"]);
+        providers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EditorProviders, LanguageServers, Project, Registration, Rope};
+    use serde_json::json;
+    #[test]
+    fn restricted_projects_never_construct_trusted_launchers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut servers = LanguageServers::new(root.path().into(), Default::default(), |_| {});
+        let project = Project {
+            root: root.path().into(),
+            trusted: false,
+            detached: None,
+        };
+        assert!(
+            servers
+                .attach_bundled(
+                    Registration {
+                        id: "fixture",
+                        restricted_mode: false
+                    },
+                    None,
+                    project,
+                    1,
+                    &root.path().join("test"),
+                    Rope::from(""),
+                    "fixture",
+                    || panic!("restricted launch")
+                )
+                .is_none()
+        );
+    }
+    #[test]
+    fn completion_resolution_requires_server_support() {
+        for enabled in [true, false] {
+            let p = EditorProviders::standard(
+                &json!({"completionProvider":{"resolveProvider":enabled}}),
+            );
+            assert_eq!(p.completion, Some(true));
+            assert_eq!(p.completion_resolve, enabled);
+            assert_eq!(p.definition, Some(false));
+        }
+    }
+}

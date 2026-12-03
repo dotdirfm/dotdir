@@ -28,6 +28,7 @@ pub(crate) fn extension<'a>(
 pub(crate) fn launch(extension: &vscode::Extension, settings: &vscode::Settings) -> Launch {
     let configured_node = settings.node.clone();
     Launch {
+        protocol: crate::lsp::Protocol::ExtensionHost,
         name: "TypeScript 7 (Archive)".into(),
         script: Some(HOST),
         command: Box::new(move || {

@@ -2795,7 +2795,7 @@ impl DotDir {
                             self.error("The document changed. Open Code Actions again.", cx);
                             continue;
                         }
-                        if buffer.extension_id() == crate::typescript::ID {
+                        if buffer.standard_lsp() {
                             let result = serde_json::from_value(data["wire"].clone())
                                 .map_err(anyhow::Error::from)
                                 .and_then(|files| self.apply_workspace_edits(files, window, cx));

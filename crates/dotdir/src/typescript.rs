@@ -2,6 +2,10 @@ use std::{io, sync::Arc, time::Duration};
 use tsrs_core::context::Context;
 use tsrs_vfs::{bundled, osvfs};
 
+pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
+    id: ID,
+    restricted_mode: false,
+};
 pub const ID: &str = "dotdir.typescript";
 
 pub const SETTING: &str = "editor.typescriptProvider";
@@ -92,6 +96,7 @@ pub fn language(path: &std::path::Path) -> Option<&'static str> {
 
 pub fn launch(executable: std::path::PathBuf) -> crate::lsp::Launch {
     crate::lsp::Launch {
+        protocol: crate::lsp::Protocol::Standard,
         name: "TypeScript (bundled)".into(),
         script: None,
         command: Box::new(move || {
