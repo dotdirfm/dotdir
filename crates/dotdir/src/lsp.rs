@@ -4497,6 +4497,33 @@ mod tests {
         buffer.change(unsaved.clone());
         diagnostic(1, 2, &|items| items.is_empty());
 
+        let output = "typescript.native-preview.output.focus";
+        assert!(buffer.command_available(output));
+        buffer
+            .execute_command(output, &unsaved, 0, 0)
+            .unwrap()
+            .recv_blocking()
+            .unwrap()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let notice = notices
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .expect("TypeScript should show its output channel");
+            if matches!(
+                notice,
+                Notice::Window(
+                    _,
+                    crate::extension_window::Event::Output {
+                        action: crate::extension_window::OutputAction::Show { .. },
+                        ..
+                    }
+                )
+            ) {
+                break;
+            }
+        }
+
         let restart = "typescript.native-preview.restart";
         assert!(buffer.command_available(restart));
         buffer

@@ -1,3 +1,4 @@
+import { format as formatLog } from 'node:util';
 import { createHash } from 'node:crypto';
 import { readFile, stat, lstat } from 'node:fs/promises';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -158,13 +159,40 @@ async function withProgress(options, task) {
   }
 }
 
-function createOutputChannel(name) {
-  const log = (message, ...args) => console.error('[' + name + ']', message, ...args);
-  return {
-    name, logLevel: 2, onDidChangeLogLevel: () => ({ dispose() {} }),
-    append: log, appendLine: log, trace: log, debug: log, info: log, warn: log, error: log,
-    clear() {}, replace: log, show() {}, hide() {}, dispose() {}
+let nextChannel = 0;
+const logLevels = Object.freeze({Off:0, Trace:1, Debug:2, Info:3, Warning:4, Error:5});
+function createOutputChannel(name, options) {
+  const owner = commandLog.getStore() ?? current?.extensionId ?? 'Extension';
+  const handle = ++nextChannel;
+  let disposed = false;
+  function emit(action, fields = {}) {
+    if (!disposed) windowEvent({kind:'output', handle, action, ...fields});
+  }
+  emit('create', {name, owner});
+  function append(text) {
+    if (disposed || !text) return;
+    emit('append', {text});
+    commandLog.run(owner, () => console.error('[' + name + ']', text.trimEnd()));
+  }
+  const channel = {
+    name, append, appendLine: value => append(value + '\n'),
+    clear: () => emit('replace', {text:''}),
+    replace: text => emit('replace', {text}),
+    show(columnOrPreserveFocus, preserveFocus = false) {
+      emit('show', {preserveFocus:typeof columnOrPreserveFocus === 'boolean' ? columnOrPreserveFocus : preserveFocus});
+    },
+    hide: () => emit('hide'),
+    dispose() { emit('dispose'); disposed = true; }
   };
+  if (options?.log) {
+    Object.assign(channel, {logLevel:logLevels.Info, onDidChangeLogLevel:() => new Disposable(() => {})});
+    for (const [level, severity] of Object.entries({trace:1, debug:2, info:3, warn:4, error:5})) {
+      channel[level] = (...args) => {
+        if (severity >= channel.logLevel) channel.appendLine('[' + level + '] ' + formatLog(...args));
+      };
+    }
+  }
+  return channel;
 }
 
 class Position {
@@ -339,6 +367,7 @@ function installPackages(packages) {
     apiModules.set(record.apiUrl, {
       ...api,
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
         withProgress: scoped(api.window.withProgress),
         showInformationMessage: scoped(api.window.showInformationMessage),
@@ -666,6 +695,7 @@ function textEditor(job, snapshot) {
 const api = {
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem},
+  LogLevel: logLevels,
   ProgressLocation: progressLocations,
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},

@@ -3379,6 +3379,58 @@ impl Render for DotDir {
                     ),
                 ),
         );
+        if let Some((owner, handle, editor)) = &self.output_view {
+            let mut tabs = div().flex().min_w_0().flex_1().overflow_hidden();
+            for (i, c) in self.output_channels.iter().enumerate() {
+                let id = c.handle;
+                let peer = c.peer.clone();
+                let selected = peer.ptr_eq(owner) && id == *handle;
+                tabs = tabs.child(
+                    self.button(
+                        ("output-channel", i),
+                        c.name.clone(),
+                        move |this, w, cx| {
+                            this.handle_output(
+                                peer.clone(),
+                                id,
+                                crate::extension_window::OutputAction::Show {
+                                    preserve_focus: false,
+                                },
+                                w,
+                                cx,
+                            );
+                            cx.notify();
+                        },
+                        cx,
+                    )
+                    .aria_description(c.owner.clone())
+                    .when(selected, |s| s.border_color(p.accent)),
+                );
+            }
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .h(px(160.))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(div().flex().child(tabs).child(self.button(
+                        "hide-output",
+                        "×",
+                        |this, w, cx| this.hide_output(w, cx),
+                        cx,
+                    )))
+                    .child(
+                        div().flex_1().min_h_0().font_family("Menlo").child(
+                            Editor::new(editor)
+                                .h_full()
+                                .readonly(true)
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                    ),
+            );
+        }
         let mut terminal_tabs = div()
             .h(px(30.))
             .flex_shrink_0()

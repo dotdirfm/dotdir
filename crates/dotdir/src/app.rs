@@ -1645,15 +1645,98 @@ impl DotDir {
         &mut self,
         peer: crate::extension_window::Peer,
         event: crate::extension_window::Event,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Output { handle, action } => {
+                self.handle_output(peer, handle, action, window, cx)
+            }
             crate::extension_window::Event::Status { handle, value } => {
                 self.extension_status.status(peer, handle, value)
             }
         }
         cx.notify();
+    }
+
+    pub fn hide_output(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, _, editor)) = self.output_view.take()
+            && editor
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+        {
+            self.focus_active_content(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn handle_output(
+        &mut self,
+        peer: crate::extension_window::Peer,
+        handle: u64,
+        action: crate::extension_window::OutputAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::extension_window::{Channel, OutputAction::*};
+        if let Create { name, owner } = action {
+            self.output_channels.push(Channel {
+                peer,
+                handle,
+                name,
+                owner,
+                dirty: false,
+                text: String::new(),
+            });
+            return;
+        }
+        let Some(index) = self
+            .output_channels
+            .iter()
+            .position(|c| c.peer.ptr_eq(&peer) && c.handle == handle)
+        else {
+            return;
+        };
+        let visible = self
+            .output_view
+            .as_ref()
+            .filter(|(p, h, _)| p.ptr_eq(&peer) && *h == handle)
+            .map(|(_, _, e)| e.clone());
+        let channel = &mut self.output_channels[index];
+        let replace = matches!(action, Replace { .. });
+        match action {
+            Show { preserve_focus } => {
+                let editor = visible.unwrap_or_else(|| {
+                    self.virtual_editor(
+                        "output.log",
+                        self.output_channels[index].text.clone().into(),
+                        window,
+                        cx,
+                    )
+                });
+                if !preserve_focus {
+                    editor.update(cx, |e, cx| e.focus(window, cx));
+                }
+                self.output_view = Some((peer, handle, editor));
+            }
+            Append { text } | Replace { text } => {
+                if replace {
+                    channel.text.clear();
+                }
+                channel.append(&text);
+                channel.dirty = true;
+            }
+            Hide | Dispose => {
+                if matches!(action, Dispose) {
+                    self.output_channels.remove(index);
+                }
+                if visible.is_some() {
+                    self.hide_output(window, cx);
+                }
+            }
+            Create { .. } => unreachable!(),
+        }
     }
 
     fn handle_vscode_fs(
@@ -2195,6 +2278,27 @@ impl DotDir {
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.sync_workspace(cx);
+        self.output_channels.retain(|c| c.peer.strong_count() > 0);
+        if self
+            .output_view
+            .as_ref()
+            .is_some_and(|(p, _, _)| p.strong_count() == 0)
+        {
+            self.hide_output(window, cx);
+        }
+        if let Some((peer, handle, editor)) = &self.output_view
+            && let Some(channel) = self
+                .output_channels
+                .iter_mut()
+                .find(|c| c.dirty && c.peer.ptr_eq(peer) && c.handle == *handle)
+        {
+            channel.dirty = false;
+            editor.update(cx, |e, cx| {
+                let cursor = CursorPosition::capture(e);
+                e.set_value(channel.text.clone(), window, cx);
+                cursor.restore(e, cx);
+            });
+        }
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
@@ -4115,6 +4219,8 @@ pub(crate) struct DotDir {
     pub search_content: Entity<InputState>,
     pub modal: Option<Modal>,
     pub error_messages: VecDeque<ErrorMessage>,
+    pub output_channels: Vec<crate::extension_window::Channel>,
+    pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
@@ -4374,6 +4480,8 @@ impl DotDir {
             search_content,
             modal: None,
             error_messages: VecDeque::new(),
+            output_channels: Vec::new(),
+            output_view: None,
             extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx
