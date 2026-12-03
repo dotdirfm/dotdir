@@ -77,6 +77,10 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Diagnostics {
+        uri: String,
+        items: Vec<Value>,
+    },
     Folds {
         uri: String,
         revision: Option<String>,

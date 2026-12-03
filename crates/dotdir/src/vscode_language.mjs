@@ -231,7 +231,7 @@ class LanguageSession {
   nextVirtualView = 0;
   virtualShowQueue = Promise.resolve();
   readers = new Set();
-  diagnosticCollections = new Set();
+
   folders = [];
   requests = new Map();
   codeActions = new Map();
@@ -401,7 +401,7 @@ class LanguageSession {
     api.languages = new Proxy({
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,
-      createDiagnosticCollection: name => this.diagnostics(name),
+      createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event,
       setLanguageConfiguration: () => new Disposable(() => {}),
       createLanguageStatusItem
     }, {
@@ -772,34 +772,10 @@ class LanguageSession {
     throw new Error(references ? 'No references provider for this symbol' : 'This symbol cannot be renamed');
   }
 
-  diagnostics(name) {
-    const values = new Map();
-    this.diagnosticCollections.add(values);
-    const publish = (uri, diagnostics = []) => {
-      const key = uri.toString();
-      values.set(key, diagnostics);
-      this.publish(key);
-    };
-    const clear = () => {
-      const uris = [...values.keys()];
-      values.clear();
-      for (const uri of uris) this.publish(uri);
-    };
-    return {
-      name,
-      set: (uri, diagnostics) => Array.isArray(uri) ? uri.forEach(([key, items]) => publish(key, items)) : publish(uri, diagnostics),
-      get: uri => values.get(uri.toString()),
-      has: uri => values.has(uri.toString()),
-      delete: uri => { values.delete(uri.toString()); this.publish(uri.toString()); },
-      clear,
-      dispose: () => { this.diagnosticCollections.delete(values); clear(); }
-    };
-  }
-
   publish(uri) {
     const document = this.documents.get(uri);
     if (!document) return;
-    const diagnostics = [...this.diagnosticCollections].flatMap(items => items.get(uri) ?? [])
+    const diagnostics = ownDiagnostics(uri)
       .map(({ range, message, severity, code, source, tags, relatedInformation }) => ({
         range, message, severity: severity === undefined ? undefined : severity + 1,
         code: typeof code === 'object' ? code?.value : code, source, tags,
@@ -813,8 +789,7 @@ class LanguageSession {
   async collectCodeActions(document, range, token, only) {
     const uri = document.uri.toString();
     const version = document.version;
-    const diagnostics = [...this.diagnosticCollections]
-      .flatMap(items => items.get(uri) ?? [])
+    const diagnostics = getDiagnostics(uri)
       .filter(item => !item.range.end.isBefore(range.start) && !item.range.start.isAfter(range.end));
     const baseline = workspaceBaseline(this.documents);
     const result = [];
@@ -1173,6 +1148,7 @@ class LanguageSession {
         get isDirty() { return document.isDirty; }
       };
       this.documents.set(item.uri, document);
+      if (ownDiagnostics(item.uri).length) this.publish(item.uri);
       publishCommandCatalog();
       this.tabs.set(item.uri, tab);
       this.editor = this.textEditor(document, new Selection(0, 0, 0, 0));
