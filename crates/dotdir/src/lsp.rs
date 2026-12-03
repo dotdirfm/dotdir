@@ -73,6 +73,10 @@ pub struct EditorProviders {
     pub type_definition: bool,
     pub rename: bool,
     #[serde(default)]
+    pub call_hierarchy: bool,
+    #[serde(default)]
+    pub type_hierarchy: bool,
+    #[serde(default)]
     pub language_configuration: Option<Value>,
     #[serde(default)]
     pub on_type_triggers: Vec<String>,
@@ -5281,6 +5285,47 @@ mod tests {
         assert_eq!(fs::read_to_string(file).unwrap(), source);
 
         let text = buffer.text.borrow().clone();
+        let at = source.find("example").unwrap();
+        let reply = buffer
+            .execute_command("dotdir.hierarchy.outgoing-calls", &text, at, at)
+            .unwrap();
+        for label in ["answer", "Open answer"] {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                if let Ok(result) = reply.try_recv() {
+                    panic!("expected hierarchy picker for {label}, got {result:?}")
+                }
+                match notices.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Notice::Prompt(update)) => {
+                        if let Some(row) = update
+                            .request
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.rows.as_ref())
+                            .and_then(|rows| rows.iter().find(|r| r.label == label))
+                        {
+                            update
+                                .route
+                                .event(json!({"kind":"selection","ids":[row.id]}));
+                            update.route.event(json!({"kind":"accept"}));
+                            break;
+                        }
+                    }
+                    Ok(Notice::Failed { error, .. }) => panic!("{error}"),
+                    _ => {}
+                }
+                assert!(Instant::now() < deadline, "missing hierarchy item {label}");
+            }
+        }
+        let result = reply.recv_blocking().unwrap().unwrap();
+        assert!(
+            result["location"]["uri"]
+                .as_str()
+                .unwrap()
+                .ends_with("/helper.rs"),
+            "{result}"
+        );
+        assert_eq!(result["location"]["range"]["start"]["line"], 1);
         let error = buffer
             .execute_command("rust-analyzer.viewCrateGraph", &text, 0, 0)
             .unwrap()
