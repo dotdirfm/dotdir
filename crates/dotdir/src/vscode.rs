@@ -2385,7 +2385,7 @@ mod tests {
                 Reply::Log { message, .. } => observed |= message.trim() == "after",
                 Reply::Window {
                     event: Event::Custom { action, data, .. },
-                } if action == "open" => {
+                } if action == "update" => {
                     assert!(observed);
                     assert_eq!(data["dirty"], true);
                     break;
@@ -2433,7 +2433,19 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         let mut wait = |wanted: &[&str]| -> anyhow::Result<()> {
             while !wanted.iter().all(|s| seen.contains(*s)) {
-                match next_command_event(&recv)?.reply? {
+                match next_command_event(&recv)
+                    .map_err(|e| anyhow::anyhow!("{e}, waiting for {wanted:?}, saw {seen:?}"))?
+                    .reply?
+                {
+                    // This headless host has no GPUI parent. Exercise the standalone
+                    // transport used on platforms without child webview support.
+                    Reply::Window {
+                        event: Event::Webview { host, action, .. },
+                    } if action == "open" => {
+                        (endpoint.0)(
+                            json!({"kind":"webview","host":host,"data":{"event":"fallback"}}),
+                        );
+                    }
                     Reply::Window {
                         event:
                             Event::Custom {

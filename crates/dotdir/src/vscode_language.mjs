@@ -430,7 +430,7 @@ class LanguageSession {
         constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
       },
       version: '1.105.0',
-      Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook,
+      Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
       DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},
@@ -461,17 +461,8 @@ class LanguageSession {
   }
 
   context(request) {
-    const hash = value => createHash('sha256').update(value).digest('hex');
-    const storage = resolve(request.storage, hash(request.extension));
-    const root = this.folders[0]?.uri.fsPath;
-    const workspace = resolve(storage, 'workspace', hash(root ?? ''));
-    return {
-      extensionMode: 1,
-      globalStorageUri: Uri.file(storage), storageUri: Uri.file(workspace),
-      logUri: Uri.file(resolve(storage, 'logs')),
-      ...extensionMementos(request.stateDatabase, request.extension, () => root),
-
-    };
+    return extensionStorageContext(request.stateDatabase, request.storage, request.extension,
+      () => this.folders[0]?.uri.fsPath);
   }
 
   async showTextDocument(value, options = {}, preserveFocus) {

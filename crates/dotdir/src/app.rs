@@ -97,6 +97,8 @@ pub(crate) mod settings_page;
 mod symbol_commands;
 #[path = "update_ui.rs"]
 mod update_ui;
+#[path = "webview_tabs.rs"]
+pub(crate) mod webview_tabs;
 #[path = "workspace_trust.rs"]
 mod workspace_trust;
 
@@ -1764,6 +1766,9 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Webview { host, action, data } => {
+                self.webview_event(peer, host, action, data, window, cx)
+            }
             crate::extension_window::Event::Custom {
                 handle,
                 action,
@@ -2788,6 +2793,7 @@ impl DotDir {
         });
         self.publish_editors(cx);
         self.sync_custom(window, cx);
+        self.poll_webview_tabs(window, cx);
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
@@ -4072,6 +4078,7 @@ impl Document {
     }
 }
 pub(crate) enum TabContent {
+    Webview(Box<webview_tabs::View>),
     Custom(Box<custom_editors::View>),
     References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
@@ -4121,6 +4128,7 @@ pub(crate) enum TabContent {
 impl TabContent {
     pub fn id(&self) -> u64 {
         match self {
+            Self::Webview(v) => v.id,
             Self::Custom(v) => v.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
@@ -5408,6 +5416,7 @@ impl DotDir {
             .get(self.panes[pane].active)
             .map(|tab| &tab.content)
         {
+            Some(TabContent::Webview(view)) => view.location.clone(),
             Some(TabContent::Custom(v)) => v.path.parent().unwrap_or_else(|| PathBuf::new().into()),
             Some(TabContent::Settings(page)) if page.root.is_some() => {
                 page.root.clone().unwrap().into()
@@ -5758,7 +5767,7 @@ impl DotDir {
                     d.input.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
-            TabContent::Custom(ref v) => v.send("show"),
+            TabContent::Custom(ref v) if v.webview.is_none() => v.send("show"),
             TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
@@ -5967,6 +5976,13 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            self.panes[source].tabs[index].content,
+            TabContent::Webview(_)
+        ) {
+            self.set_tab(source, index, window, cx);
+            return;
+        }
         if let TabContent::Custom(v) = &self.panes[source].tabs[index].content {
             v.send("another");
             return;
@@ -6059,7 +6075,9 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
-            TabContent::Custom(_) => unreachable!("custom views are duplicated by their provider"),
+            TabContent::Webview(_) | TabContent::Custom(_) => {
+                unreachable!("custom views are duplicated by their provider")
+            }
             TabContent::References(page) => (
                 TabContent::References(Box::new(page.duplicate(id, window, cx))),
                 None,

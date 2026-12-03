@@ -192,6 +192,7 @@ if (languageSession) {
   check.equal(await env.openExternal(unsupported),false);
   await check.rejects(env.asExternalUri(unsupported));
   check.deepEqual(opened,[local.toString(),local.toString()]);
+  windowEvent=originalWindowEvent;
 }
 
 {
@@ -204,4 +205,76 @@ if (languageSession) {
   check.equal(selected[1].toString(),uri);
   check(selected.every(item=>item instanceof api.Uri));
   check.deepEqual(desktopCommandArguments([{ordinary:true}]),[{ordinary:true}]);
+}
+
+// Neo Git Graph reads the legacy path and subscribes to workspace and document
+// events during activation, before creating its webview.
+{
+  const base=dirname(fileURLToPath(import.meta.url));
+  let root;
+  const context=extensionStorageContext(resolve(base,'state.sqlite3'),base,'fixture.graph',()=>root);
+  check.equal(context.globalStoragePath,context.globalStorageUri.fsPath);
+  check.equal(context.logPath,context.logUri.fsPath);
+  check(existsSync(context.logPath));
+  check.equal(context.storageUri,undefined);
+  root=resolve(base,'one');
+  const first=context.storagePath;
+  check.equal(first,context.storageUri.fsPath);
+  root=resolve(base,'two');
+  check.notEqual(first,context.storagePath);
+  if (!languageSession) {
+    const changes=[];
+    api.workspace.onDidChangeWorkspaceFolders(e=>changes.push(e));
+    setCommandWorkspace(root,{});
+    setCommandWorkspace(root,{});
+    setCommandWorkspace(undefined,{});
+    check.equal(changes.length,2);
+    check.equal(changes[0].added[0].uri.fsPath,root);
+    check.equal(changes[1].removed[0].uri.fsPath,root);
+    show(0,[],[]);
+    const opened=[],closedDocs=[];
+    api.workspace.onDidOpenTextDocument(d=>opened.push(d));
+    api.workspace.onDidCloseTextDocument(d=>closedDocs.push(d));
+    const tab=item(40),duplicate={...tab,id:41};
+    show(0,[tab],[duplicate]);
+    show(1,[],[duplicate]);
+    check.equal(opened.length,1);
+    check.equal(closedDocs.length,0);
+    show(0,[],[]);
+    check.deepEqual(closedDocs,opened);
+    check(closedDocs[0].isClosed);
+    const registration=api.workspace.registerTextDocumentContentProvider('graph',{
+      provideTextDocumentContent:uri=>'revision '+uri.path
+    });
+    const doc=await api.workspace.openTextDocument(api.Uri.parse('graph:/file'));
+    check.equal(doc.getText(),'revision /file');
+    registration.dispose();
+  }
+}
+
+// A provider such as Git Graph keeps its panel and calls reveal after the user
+// switches tabs. Both hosts must route that call back to the original tab.
+{
+  const events=[];
+  windowEvent=event=>events.push(event);
+  const panel=createWebviewPanel('fixture.graph','Graph',1,{enableScripts:true});
+  panel.webview.html='<main>History</main>';
+  await Promise.resolve();
+  const {host,config}=events[0];
+  check.equal(config.html,panel.webview.html);
+  const receive=data=>receiveWindow({kind:'webview',host,data});
+  receive({event:'state',column:2,visible:false,active:false});
+  check.equal(panel.visible,false);
+  panel.reveal(1);
+  check.deepEqual(events.map(e=>[e.action,e.host]),[['open',host],['reveal',host]]);
+  receive({event:'state',column:2,visible:true,active:true});
+  check.equal(panel.active,true);
+  check.equal(panel.viewColumn,2);
+  let disposals=0;
+  panel.onDidDispose(()=>disposals++);
+  receive({event:'closed'});
+  panel.reveal();
+  check.equal(disposals,1);
+  check.equal(webviewPanels.has(host),false);
+  windowEvent=originalWindowEvent;
 }

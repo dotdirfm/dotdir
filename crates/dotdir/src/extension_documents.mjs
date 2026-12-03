@@ -1,6 +1,15 @@
 // Both hosts use the native window as the authority for editable text and save results.
 let nextUntitledDocument = 0;
 const managedDocuments = new Map();
+const documentOpened = new EventEmitter(), documentClosed = new EventEmitter();
+let tabDocuments = new Set();
+
+function closeManagedDocument(key, document = managedDocuments.get(key)?.deref()) {
+  managedDocuments.delete(key);
+  if (!document || document.isClosed) return;
+  Object.assign(document, {isClosed:true, isDirty:false});
+  documentClosed.fire(document);
+}
 const documentRevisions = new WeakMap();
 const collectedDocuments = new FinalizationRegistry(({ key, ref }) => {
   if (ref.lease) windowEvent({kind:'document', action:'release', id:0, lease:ref.lease});
@@ -26,6 +35,7 @@ function documentFromSnapshot(snapshot, existing) {
     const ref = new WeakRef(document);
     managedDocuments.set(key, ref);
     collectedDocuments.register(document, {key, ref});
+    documentOpened.fire(document);
   }
   if (snapshot.lease) managedDocuments.get(key).lease = snapshot.lease;
   return document;
@@ -41,6 +51,13 @@ function knownTextDocuments(documents) {
   return [...result.values()];
 }
 
+const commandContentProviders = new Map();
+function registerTextDocumentContentProvider(scheme, provider) {
+  if (commandContentProviders.has(scheme)) throw Error('Content provider already registered for ' + scheme);
+  commandContentProviders.set(scheme, provider);
+  return new Disposable(() => commandContentProviders.delete(scheme));
+}
+
 async function managedOpenTextDocument(value = {}) {
   let uri, content, language;
   if (typeof value === 'string') uri = Uri.file(value);
@@ -48,6 +65,11 @@ async function managedOpenTextDocument(value = {}) {
   else {
     uri = Uri.from({scheme:'untitled',path:'Untitled-' + (++nextUntitledDocument),query:String(process.pid)});
     ({ content, language } = value);
+  }
+  const provider = commandContentProviders.get(uri.scheme);
+  if (provider) {
+    const text = await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token);
+    return new TextDocument({fileName:uri.fsPath, uri, text, version:1, languageId:'plaintext'});
   }
   const snapshot = await windowRequest({kind:'document',action:'open',uri:uri.toString(),content,language});
   return documentFromSnapshot(snapshot);
@@ -89,8 +111,7 @@ async function managedSave(uri, saveAs = false, source) {
   if (!target) return undefined;
   const original = source ?? managedDocuments.get(uri.toString())?.deref();
   if (target.uri !== uri.toString()) {
-    if (original) Object.assign(original, {isClosed:true, isDirty:false});
-    managedDocuments.delete(uri.toString());
+    closeManagedDocument(uri.toString(), original);
     return documentFromSnapshot(target).uri;
   }
   return documentFromSnapshot(target, original).uri;
@@ -127,6 +148,10 @@ class TabInputNotebook {
   constructor(uri, notebookType) { this.uri = uri; this.notebookType = notebookType; }
 }
 
+class TabInputWebview {
+  constructor(viewType) { this.viewType = viewType; }
+}
+
 class TabInputCustom {
   constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; }
 }
@@ -160,10 +185,13 @@ function updateEditors({panes,active}) {
     for (const item of items) {
       const old = liveTabs.get(item.id);
       const tab = old?.tab ?? {};
-      const flags = JSON.stringify([index,group.tabs.length,item.label,item.uri,item.viewType,item.active,item.dirty,item.preview]);
+      const flags = JSON.stringify([index,group.tabs.length,item.label,item.uri,item.viewType,item.webviewType,item.active,item.dirty,item.preview]);
       if (!old) tabs.opened.push(tab);
       else if (old.flags !== flags) tabs.changed.push(tab);
-      if (tab.input?.uri?.toString() !== item.uri || tab.input?.viewType !== item.viewType) {
+      if (item.webviewType) {
+        if (!(tab.input instanceof TabInputWebview) || tab.input.viewType !== item.webviewType)
+          tab.input = new TabInputWebview(item.webviewType);
+      } else if (tab.input?.uri?.toString() !== item.uri || tab.input?.viewType !== item.viewType) {
         const uri = item.uri && Uri.parse(item.uri);
         tab.input = !uri ? undefined : item.viewType ? new TabInputCustom(uri, item.viewType) : new TabInputText(uri);
       }
@@ -202,6 +230,10 @@ function updateEditors({panes,active}) {
   }
   for (const [id,old] of liveTabs) if (!next.has(id)) tabs.closed.push(old.tab);
   liveTabs = next;
+  // Hidden tabs and duplicate editors still own the same document.
+  const previousDocuments = tabDocuments;
+  tabDocuments = new Set([...next.values()].map(({tab}) => tab.input?.uri?.toString()).filter(Boolean));
+  for (const key of previousDocuments) if (!tabDocuments.has(key)) closeManagedDocument(key);
   liveGroups.activeTabGroup = groups[active];
   liveEditors = {visible,active:visible.find(e => e.viewColumn === active+1)};
   if (changes.opened.length || changes.changed.length) editorEvents.groups.fire(changes);

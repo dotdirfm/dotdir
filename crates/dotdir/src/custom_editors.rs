@@ -10,8 +10,9 @@ pub(crate) struct View {
     pub editable: bool,
     pub multiple: bool,
     pub backup: bool,
-    peer: Peer,
-    handle: u64,
+    pub(super) peer: Peer,
+    pub(super) handle: u64,
+    pub webview: Option<Box<webview_tabs::Panel>>,
     last: Option<(u64, u64, bool)>,
 }
 impl View {
@@ -82,6 +83,7 @@ impl DotDir {
             backup: data["backup"] == true,
             peer,
             handle,
+            webview: None,
             last: None,
         })));
         if data["preview"] == true {

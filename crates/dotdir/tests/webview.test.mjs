@@ -60,7 +60,7 @@ test(
       /^import .*$/m,
       '',
     );
-    const create = Function(
+    const { create, receive } = Function(
       'panelUUID',
       'childProcess',
       'createInterface',
@@ -69,16 +69,20 @@ test(
       'extensions',
       'api',
       'Uri',
-      code + ';return createWebviewPanel',
+      'windowEvent',
+      code + ';return {create:createWebviewPanel, receive:(host,event)=>webviewPanels.get(host)?.(event)}',
     )(
       randomUUID,
       childProcess,
       createInterface,
       E,
-      { getStore: () => 1 },
+      { getStore: () => 1, run: (_, callback) => callback() },
       new Map(),
       { workspace: { isTrusted: false }, window: { showErrorMessage: console.error } },
       { parse: (x) => x },
+      (event) => {
+        if (event.action === 'open') queueMicrotask(() => receive(event.host, { event: 'fallback' }));
+      },
     );
     const panel = create('fixture', 'DotDir Webview Test', 1, {
       enableScripts: true,

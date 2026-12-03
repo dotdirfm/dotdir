@@ -9,6 +9,7 @@ mod archive_passwords;
 mod archive_typescript;
 mod column_scroll;
 mod commands;
+mod completion_popup;
 mod configuration;
 mod cursor_history;
 mod diagnostics;
@@ -22,7 +23,6 @@ mod filesystems;
 mod folder_sizes;
 mod hex_file;
 mod hex_view;
-mod completion_popup;
 mod hover;
 mod icon_theme;
 mod json_language;
@@ -119,6 +119,12 @@ fn main() {
             }
         }
         return;
+    }
+    // GPUI's HWND swap chain supports Wry child windows. Respect explicit renderer overrides.
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("GPUI_DISABLE_DIRECT_COMPOSITION").is_none() {
+        // Set the process default before starting GPUI or any worker threads.
+        unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true") };
     }
     let initial = first.map(std::path::PathBuf::from);
     let config = node_runtime::config();

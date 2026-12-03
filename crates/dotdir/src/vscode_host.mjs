@@ -336,14 +336,19 @@ const registered = new Map();
 const contributed = new Map();
 let commandConfiguration = {};
 let commandWorkspaceValues = {};
+const commandFoldersChanged = new EventEmitter();
 const commandConfigurationChanged = new EventEmitter();
 const configurationReplies = new Map();
 
 function setCommandWorkspace(directory, values) {
   const previous = commandWorkspaceValues;
+  const oldFolder = commandWorkspace();
   workspaceDirectory = directory;
   publishCommandCatalog();
   commandWorkspaceValues = values;
+  const folder = commandWorkspace();
+  if (oldFolder?.uri.toString() !== folder?.uri.toString())
+    commandFoldersChanged.fire({added:folder ? [folder] : [], removed:oldFolder ? [oldFolder] : []});
   changedWorkspaceSettings(previous, values, commandConfigurationChanged,
     commandConfiguration.configuration, commandConfiguration.overrides, commandConfiguration.restrictedConfigurations);
 }
@@ -717,7 +722,7 @@ const api = {
   tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
   TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
-  ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
+  ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
@@ -810,16 +815,18 @@ const api = {
   },
   workspace: {
     get textDocuments() { return knownTextDocuments(current?.editor ? [current.editor.document] : []); },
-    openTextDocument: managedOpenTextDocument,
+    registerTextDocumentContentProvider, openTextDocument: managedOpenTextDocument,
     save: uri => managedSave(uri),
     saveAs: uri => managedSave(uri, true),
     saveAll: managedSaveAll,
+    onDidOpenTextDocument:documentOpened.event,onDidCloseTextDocument:documentClosed.event,
     onDidChangeTextDocument:customChanges.event,onDidSaveTextDocument:customSaves.event,
     onWillSaveTextDocument: onWillSave,
     fs: workspaceFs, registerFileSystemProvider, findFiles, createFileSystemWatcher,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
     // DotDir starts a fresh host when trust changes.
     onDidGrantWorkspaceTrust: () => new Disposable(() => {}),
+    onDidChangeWorkspaceFolders:commandFoldersChanged.event,
     get workspaceFolders() { const folder = commandWorkspace(); return folder && [folder]; },
     get rootPath() { return commandWorkspace()?.uri.fsPath; },
     asRelativePath(pathOrUri, includeWorkspaceFolder = (api.workspace.workspaceFolders?.length ?? 0) > 1) {
@@ -1000,6 +1007,26 @@ async function disposeSubscriptions(subscriptions) {
   }
 }
 
+// Both hosts share extension storage. Command hosts can change workspace
+// without reactivating the extension, so resolve workspace paths on access.
+function extensionStorageContext(database, base, extension, workspace) {
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const globalStoragePath = resolve(base, hash(extension));
+  const logPath = resolve(globalStoragePath, 'logs');
+  mkdirSync(logPath, { recursive:true });
+  return {
+    extensionMode: 1,
+    globalStoragePath, globalStorageUri: Uri.file(globalStoragePath),
+    logPath, logUri: Uri.file(logPath),
+    get storagePath() {
+      const root = workspace();
+      return root ? resolve(globalStoragePath, 'workspace', hash(root)) : undefined;
+    },
+    get storageUri() { return this.storagePath ? Uri.file(this.storagePath) : undefined; },
+    ...extensionMementos(database, extension, workspace)
+  };
+}
+
 async function loadExtension(record) {
   const { request, metadata, context } = record;
   const root = realpathSync.native(request.root);
@@ -1014,15 +1041,18 @@ async function loadExtension(record) {
   const subscriptions = [];
   let exports;
   try {
-    const activationContext={
-      ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
+    const database = commandConfiguration.stateDatabase;
+    const activationContext = context ?? extensionStorageContext(
+      database, resolve(dirname(database), 'vscode-storage'), request.extension, () => workspaceDirectory
+    );
+    Object.assign(activationContext, {
       secrets:secretStorage(request.extension),
       environmentVariableCollection:terminalEnvironment(request.extension),
       extension: metadata,
       subscriptions,
       extensionPath: root, extensionUri: metadata.extensionUri,
       asAbsolutePath: (path) => resolve(root, path)
-    };
+    });
     record.customContext=activationContext;
     exports=await extension.activate?.(activationContext);
   } catch (error) {

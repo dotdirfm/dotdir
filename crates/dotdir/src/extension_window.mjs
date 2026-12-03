@@ -59,6 +59,7 @@ function setStatusBarMessage(text, timeout) {
   return item;
 }
 function receiveWindow(event) {
+  if (event.kind === 'webview') webviewPanels.get(event.host)?.(event.data);
   if(event.kind==='custom'){
     const view=customViews.get(event.handle);
     if(view && event.action==='snapshot'){

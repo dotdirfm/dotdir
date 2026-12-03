@@ -1,5 +1,5 @@
 import { randomUUID as panelUUID } from 'node:crypto';
-const webviewPanels = new Set();
+const webviewPanels = new Map();
 function createWebviewPanel(viewType, title, column, options = {}) {
   const custom = options.dotdirCustom;
   const owner = commandLog.getStore() ?? current?.extensionId;
@@ -9,6 +9,9 @@ function createWebviewPanel(viewType, title, column, options = {}) {
   const messages = new EventEmitter(),
     changed = new EventEmitter(),
     closed = new EventEmitter();
+  let embedded = true;
+  let launched = false,
+    visible = true;
   let html = '',
     child,
     disposed = false,
@@ -16,13 +19,32 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     active = false,
     queue = [],
     viewColumn = column?.viewColumn ?? column;
-  const write = (data) => child?.stdin.writable && child.stdin.write(JSON.stringify(data) + '\n');
+  const sendToTab = (action, data = {}) => windowEvent({ kind: 'webview', host, action, ...data });
+  const write = (data) => {
+    if (embedded) {
+      const { kind, ...body } = data;
+      if (launched) sendToTab(kind, body);
+    } else if (child?.stdin.writable) child.stdin.write(JSON.stringify(data) + '\n');
+  };
   function launch() {
-    if (disposed || child) return;
+    if (disposed || launched) return;
+    launched = true;
     const roots = options.localResourceRoots ?? [
       root,
       ...(api.workspace.isTrusted ? (api.workspace.workspaceFolders ?? []).map((f) => f.uri) : []),
     ];
+    const config = {
+      host,
+      custom: !!custom,
+      title,
+      html,
+      scripts: !!options.enableScripts,
+      roots: roots.filter((r) => r?.scheme === 'file').map((r) => r.fsPath),
+    };
+    if (embedded) {
+      sendToTab('open', { config, viewType, column: viewColumn, customHandle: custom });
+      return;
+    }
     const processHandle = (child = childProcess.spawn(
       process.env.DOTDIR_WEBVIEW_EXE,
       ['--extension-webview'],
@@ -44,26 +66,42 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       } catch {
         return;
       }
-      if (event.event === 'requestClose') panel.requestClose?.();
-      if (event.event === 'ready') {
-        ready = true;
-        for (const item of queue) write(item);
-        queue = [];
-      }
-      if (event.event === 'message' && options.enableScripts) messages.fire(event.value);
-      if (event.event === 'focus' && active !== event.active) {
+      receive(event);
+    });
+    write(config);
+  }
+  function receive(event) {
+    if (disposed) return;
+    if (event.event === 'closed') {
+      panel.dispose();
+      return;
+    }
+    if (event.event === 'fallback') {
+      embedded = false;
+      launched = false;
+      launch();
+      return;
+    }
+    if (event.event === 'state') {
+      if (active !== event.active || visible !== event.visible || viewColumn !== event.column) {
         active = event.active;
+        visible = event.visible;
+        viewColumn = event.column;
         changed.fire({ webviewPanel: panel });
       }
-    });
-    write({
-      host,
-      custom,
-      title,
-      html,
-      scripts: !!options.enableScripts,
-      roots: roots.filter((r) => r?.scheme === 'file').map((r) => r.fsPath),
-    });
+      return;
+    }
+    if (event.event === 'requestClose') panel.requestClose?.();
+    if (event.event === 'ready') {
+      ready = true;
+      for (const item of queue) write(item);
+      queue = [];
+    }
+    if (event.event === 'message' && options.enableScripts) messages.fire(event.value);
+    if (event.event === 'focus' && active !== event.active) {
+      active = event.active;
+      changed.fire({ webviewPanel: panel });
+    }
   }
   const webview = {
     cspSource: origin,
@@ -72,8 +110,9 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     },
     set options(value) {
       options = value;
-      if (child) {
-        child.stdin.end();
+      if (launched) {
+        child?.stdin.end();
+        launched = false;
         child = undefined;
         ready = false;
         launch();
@@ -84,7 +123,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     },
     set html(value) {
       html = value;
-      if (child) {
+      if (launched) {
         ready = false;
         write({ kind: 'html', value });
       }
@@ -115,7 +154,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       write({ kind: 'title', value });
     },
     get visible() {
-      return !disposed;
+      return visible && !disposed;
     },
     get active() {
       return active;
@@ -127,7 +166,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     onDidChangeViewState: changed.event,
     reveal(column, preserveFocus) {
       if (disposed) return;
-      viewColumn = column ?? viewColumn;
+      if (!embedded) viewColumn = column ?? viewColumn;
       launch();
       write({ kind: 'reveal', preserveFocus });
     },
@@ -136,7 +175,8 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       disposed = true;
       active = false;
       queue = [];
-      webviewPanels.delete(panel);
+      webviewPanels.delete(host);
+      if (embedded && launched) sendToTab('dispose');
       child?.stdin.end();
       closed.fire();
       closed.dispose();
@@ -144,7 +184,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       changed.dispose();
     },
   };
-  webviewPanels.add(panel);
+  webviewPanels.set(host, (event) => commandLog.run(owner, () => receive(event)));
   queueMicrotask(launch);
   return panel;
 }

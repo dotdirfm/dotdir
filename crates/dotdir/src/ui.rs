@@ -612,6 +612,35 @@ impl DotDir {
         bar
     }
 
+    fn webview_body(
+        &self,
+        view: &webview_tabs::Panel,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let surface = view.surface.clone();
+        let show = !self.has_dialog();
+        if !show && let Some(frame) = surface.backdrop(window, cx) {
+            return img(frame)
+                .size_full()
+                .min_h_0()
+                .object_fit(ObjectFit::Fill)
+                .rounded(px(crate::webview::CORNER_RADIUS))
+                .into_any_element();
+        }
+        canvas(
+            move |bounds, window, _| {
+                if show {
+                    surface.place(webview_tabs::rect(bounds), window.scale_factor());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .size_full()
+        .min_h_0()
+        .into_any_element()
+    }
+
     fn render_pane(
         &mut self,
         pane: usize,
@@ -680,6 +709,9 @@ impl DotDir {
                 rail.blend(p.bg.opacity(0.6))
             };
             let (label, tab_icon) = match &tab.content {
+                TabContent::Webview(view) => {
+                    (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
+                }
                 TabContent::Custom(v) => (v.path.label(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
                 TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
@@ -1136,8 +1168,12 @@ impl DotDir {
                     )
                     .into_any_element()
             }
+            TabContent::Webview(view) => self.webview_body(&view.panel, window, cx),
             TabContent::Custom(v) => {
-                let mut actions = vec![("Show Editor", "show")];
+                let mut actions = Vec::new();
+                if v.webview.is_none() {
+                    actions.push(("Show Editor", "show"));
+                }
                 if v.multiple {
                     actions.push(("New View", "another"))
                 }
@@ -1173,19 +1209,17 @@ impl DotDir {
                             }
                         }))
                 });
-                let help = if v.text {
-                    "This editor opens in a separate window. Use the text tab for Undo and Redo."
-                } else {
-                    "This editor opens in a separate window."
-                };
                 div()
                     .flex()
                     .flex_col()
-                    .p_4()
-                    .gap_3()
-                    .child(v.path.display())
-                    .child(help)
-                    .child(div().flex().flex_wrap().gap_3().children(buttons))
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().flex().flex_wrap().gap_3().p_1().children(buttons))
+                    .children(
+                        v.webview
+                            .as_deref()
+                            .map(|view| self.webview_body(view, window, cx)),
+                    )
                     .into_any_element()
             }
             TabContent::References(page) => self.render_references(page, cx),
@@ -3237,6 +3271,20 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_preview_display(window, cx);
+        for (pane, panel) in self.panes.iter().enumerate() {
+            for (index, tab) in panel.tabs.iter().enumerate() {
+                if let Some(view) = tab.content.webview() {
+                    // A modal covers the surface but the extension still sees a visible tab.
+                    let visible = self.panels_visible && panel.active == index;
+                    view.layout(
+                        visible,
+                        visible && self.active == pane,
+                        pane,
+                        self.has_dialog(),
+                    );
+                }
+            }
+        }
         let p = self.palette;
         let radii = component::window_corner_radii(window, cx);
         let mut root = div()

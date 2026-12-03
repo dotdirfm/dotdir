@@ -145,14 +145,14 @@ async function openCustom(type, uri, options = {}) {
   }
   if (doc.text)
     await managedShowTextDocument(doc.document, { viewColumn: column, preview: false, preserveFocus: true });
+  const handle = ++nextCustomView;
   const panel = commandLog.run(entry.owner, () =>
     createWebviewPanel(type, basename(uri.fsPath), column, {
       ...entry.options.webviewOptions,
-      dotdirCustom: true,
+      dotdirCustom: handle,
     }),
   );
-  const handle = ++nextCustomView,
-    view = { doc, panel, handle, column };
+  const view = { doc, panel, handle, column };
   customViews.set(handle, view);
   doc.views.add(view);
   panel.requestClose = () => customAction(handle, 'close');
@@ -171,12 +171,8 @@ async function openCustom(type, uri, options = {}) {
   });
   try {
     const provider = entry.provider;
-    await (doc.text ? provider.resolveCustomTextEditor : provider.resolveCustomEditor).call(
-      provider,
-      doc.document,
-      panel,
-      doc.token,
-    );
+    const initialDirty = dirtyCustom(doc);
+    // Publish the owning tab before the provider can launch its webview.
     if (customViews.has(handle))
       windowEvent({
         kind: 'custom',
@@ -186,12 +182,19 @@ async function openCustom(type, uri, options = {}) {
         path: uri.fsPath,
         column,
         preview: options.preview !== false,
-        dirty: dirtyCustom(doc),
+        dirty: initialDirty,
         text: doc.text,
         editable: doc.text || !!provider.saveCustomDocument,
         backup: !!provider.backupCustomDocument,
         multiple: doc.text || !!entry.options.supportsMultipleEditorsPerDocument,
       });
+    await (doc.text ? provider.resolveCustomTextEditor : provider.resolveCustomEditor).call(
+      provider,
+      doc.document,
+      panel,
+      doc.token,
+    );
+    if (dirtyCustom(doc) !== initialDirty) publishCustom(doc);
   } catch (e) {
     panel.dispose();
     throw e;

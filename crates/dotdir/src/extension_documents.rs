@@ -618,6 +618,7 @@ impl DotDir {
                 for (index, tab) in pane.tabs.iter().enumerate() {
                     let active = index == pane.active;
                     let label = match &tab.content {
+                        TabContent::Webview(view) => view.panel.title.clone(),
                         TabContent::Custom(view) => view.path.label(),
                         TabContent::References(page) => page.title(),
                         TabContent::Settings(_) => "Settings".into(),
@@ -635,6 +636,9 @@ impl DotDir {
                         },
                     };
                     let mut item = json!({"id":tab.id(),"active":active,"preview":tab.preview,"dirty":false,"label":label});
+                    if let TabContent::Webview(view) = &tab.content {
+                        item["webviewType"] = json!(view.panel.view_type);
+                    }
                     if let TabContent::Custom(view) = &tab.content
                         && let Some(uri) =
                             view.path.local().and_then(|p| Url::from_file_path(p).ok())

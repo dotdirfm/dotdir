@@ -1,5 +1,4 @@
-// Each panel runs its own platform event loop in a child of the extension host.
-// Closing the host closes stdin and tears down its windows.
+// Embedded panels and standalone windows share resource loading and the VS Code bridge.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -71,6 +70,296 @@ const BRIDGE: &str = r#"(()=>{
  });
  }});
 })()"#;
+struct Page {
+    content: Arc<RwLock<Content>>,
+    url: String,
+    revision: u64,
+}
+
+impl Page {
+    fn prepare<'a>(
+        first: &Value,
+        embedded: bool,
+        emit: impl Fn(Value) + Clone + 'static,
+    ) -> Result<(Self, WebViewBuilder<'a>)> {
+        let host = first["host"].as_str().unwrap_or("");
+        ensure!(
+            host.len() == 32 && host.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Invalid panel identifier"
+        );
+        let url = if cfg!(windows) {
+            format!("http://dotdir.{host}/index.html")
+        } else {
+            format!("dotdir://{host}/index.html")
+        };
+        let scripts = first["scripts"] == true;
+        let roots = serde_json::from_value::<Vec<PathBuf>>(first["roots"].clone())?
+            .into_iter()
+            .filter_map(|p| p.canonicalize().ok())
+            .collect();
+        let content = Arc::new(RwLock::new(Content {
+            html: first["html"].as_str().unwrap_or("").into(),
+            roots,
+            scripts,
+        }));
+        let resources = content.clone();
+        let page = url.clone();
+        let ready = emit.clone();
+        let builder = WebViewBuilder::new()
+            .with_incognito(true)
+            .with_custom_protocol("dotdir".into(), move |_, request| {
+                resources.read().unwrap().serve(request.uri().path())
+            })
+            .with_navigation_handler(move |target| {
+                target.split(['?', '#']).next() == Some(page.as_str())
+            })
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, wry::PageLoadEvent::Finished) {
+                    ready(json!({"event":"ready"}))
+                }
+            })
+            .with_url(&url);
+        let builder = if scripts {
+            let builder = if embedded {
+                builder.with_initialization_script(
+                    r#"addEventListener('pointerdown', e => {
+                if (e.isTrusted) window.ipc.postMessage('{"event":"activate"}');
+            }, true);
+            addEventListener('keydown', e => {
+                if (e.isTrusted && e.key === 'F1') {
+                    e.preventDefault(); e.stopImmediatePropagation();
+                    window.ipc.postMessage('{"event":"palette"}');
+                }
+            }, true);"#,
+                )
+            } else {
+                builder
+            };
+            builder
+                .with_initialization_script(BRIDGE)
+                .with_ipc_handler(move |request| {
+                    if let Ok(value) = serde_json::from_str::<Value>(request.body())
+                        && (value["event"] == "message"
+                            || embedded
+                                && matches!(value["event"].as_str(), Some("activate" | "palette")))
+                    {
+                        emit(value)
+                    }
+                })
+        } else {
+            builder.with_javascript_disabled()
+        };
+        Ok((
+            Self {
+                content,
+                url,
+                revision: 0,
+            },
+            builder,
+        ))
+    }
+
+    fn update(&mut self, view: &wry::WebView, action: &str, value: &Value) -> Result<()> {
+        match action {
+            "html" => {
+                self.content.write().unwrap().html = value.as_str().unwrap_or("").into();
+                self.revision += 1;
+                view.load_url(&format!("{}?v={}", self.url, self.revision))?;
+            }
+            "post" if self.content.read().unwrap().scripts => {
+                let data = serde_json::to_string(&value.to_string())?;
+                view.evaluate_script(&format!(
+                    "window.dispatchEvent(new MessageEvent('message',{{data:JSON.parse({data})}}))"
+                ))?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Interaction {
+    Activate,
+    Palette,
+}
+
+mod snapshot;
+pub(crate) const CORNER_RADIUS: f32 = 7.;
+
+pub(crate) struct Surface {
+    snapshot: std::cell::RefCell<Option<gpui_kit::Entity<snapshot::Snapshot>>>,
+    page: std::cell::RefCell<Page>,
+    view: wry::WebView,
+    bounds: std::cell::Cell<Option<(wry::Rect, f32)>>,
+    active: std::cell::Cell<bool>,
+    needs_focus: std::cell::Cell<bool>,
+    theme: std::rc::Rc<std::cell::Cell<Option<crate::theme::Palette>>>,
+    pub interaction: std::rc::Rc<std::cell::Cell<Option<Interaction>>>,
+}
+
+impl Surface {
+    pub fn new(
+        config: &Value,
+        window: &gpui_kit::Window,
+        emit: impl Fn(Value) + Clone + 'static,
+    ) -> Result<Self> {
+        let interaction = std::rc::Rc::new(std::cell::Cell::new(None));
+        let signal = interaction.clone();
+        let theme = std::rc::Rc::new(std::cell::Cell::new(None));
+        let loaded_theme = theme.clone();
+        let (page, builder) =
+            Page::prepare(config, true, move |event| match event["event"].as_str() {
+                Some("activate") => signal.set(Some(Interaction::Activate)),
+                Some("palette") => signal.set(Some(Interaction::Palette)),
+                _ => {
+                    if event["event"] == "ready" {
+                        loaded_theme.set(None);
+                    }
+                    emit(event)
+                }
+            })?;
+        let builder = builder.with_visible(false);
+        #[cfg(not(target_os = "linux"))]
+        let view = builder.build_as_child(window)?;
+        #[cfg(target_os = "linux")]
+        let view = {
+            use raw_window_handle::{
+                HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
+            };
+            let handle = HasWindowHandle::window_handle(window)?;
+            let RawWindowHandle::Xcb(parent) = handle.as_raw() else {
+                anyhow::bail!("An X11 window is required");
+            };
+            if !gtk::is_initialized() {
+                // The parent is X11 even when the desktop also offers Wayland.
+                gtk::gdk::set_allowed_backends("x11");
+            }
+            gtk::init()?;
+            use gtk::prelude::*;
+            ensure!(
+                gtk::gdk::Display::default()
+                    .is_some_and(|display| display.type_().name() == "GdkX11Display"),
+                "GTK requires an X11 display for embedding"
+            );
+            // Wry accepts the Xlib representation of the same X11 window ID.
+            let raw = RawWindowHandle::Xlib(XlibWindowHandle::new(parent.window.get().into()));
+            let parent = unsafe { WindowHandle::borrow_raw(raw) };
+            builder.build_as_child(&parent)?
+        };
+
+        Ok(Self {
+            snapshot: Default::default(),
+            page: page.into(),
+            view,
+            bounds: Default::default(),
+            interaction,
+            theme,
+            active: Default::default(),
+            needs_focus: Default::default(),
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn supports_window(window: &gpui_kit::Window) -> bool {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        matches!(
+            HasWindowHandle::window_handle(window).map(|h| h.as_raw()),
+            Ok(RawWindowHandle::Xcb(_))
+        )
+    }
+
+    pub fn update(&self, action: &str, value: &Value) -> Result<()> {
+        self.page.borrow_mut().update(&self.view, action, value)
+    }
+
+    pub fn resume(&self, active: bool) {
+        self.snapshot.borrow_mut().take();
+        self.set_active(active);
+    }
+
+    fn set_active(&self, active: bool) {
+        if self.active.replace(active) != active {
+            self.needs_focus.set(active);
+            if !active {
+                let _ = self.view.focus_parent();
+            }
+        }
+    }
+
+    pub fn apply_theme(&self, p: crate::theme::Palette) {
+        if self.theme.replace(Some(p)) == Some(p) {
+            return;
+        }
+        use gpui_kit::Rgba;
+        let selected_fg = p.selected_fg.unwrap_or(p.fg);
+        let colors = json!({
+            "foreground": Rgba::from(p.fg),
+            "editor-background": Rgba::from(p.bg),
+            "editor-foreground": Rgba::from(p.fg),
+            "focusBorder": Rgba::from(p.accent),
+            "button-background": Rgba::from(p.accent),
+            "button-foreground": Rgba::from(p.accent_fg),
+            "dropdown-background": Rgba::from(p.dropdown_bg),
+            "dropdown-border": Rgba::from(p.border),
+            "dropdown-foreground": Rgba::from(p.fg),
+            "input-background": Rgba::from(p.input),
+            "input-foreground": Rgba::from(p.fg),
+            "checkbox-border": Rgba::from(p.checkbox_border),
+            "checkbox-background": Rgba::from(p.input),
+            "list-hoverBackground": Rgba::from(p.command_bg),
+            "list-activeSelectionBackground": Rgba::from(p.selected),
+            "list-activeSelectionForeground": Rgba::from(selected_fg),
+            "list-inactiveSelectionBackground": Rgba::from(p.selected),
+            "menu-background": Rgba::from(p.dropdown_bg),
+            "menu-foreground": Rgba::from(p.fg),
+            "menu-selectionBackground": Rgba::from(p.selected),
+            "menu-selectionForeground": Rgba::from(selected_fg),
+            "font-family": "system-ui",
+            "editor-font-family": "monospace"
+        });
+        let mode = if p.mode.is_dark() { "dark" } else { "light" };
+        let _ = self.view.evaluate_script(&format!(r#"(() => {{
+            if (!document.body) return;
+            const root = document.documentElement.style;
+            for (const [key,value] of Object.entries({colors})) root.setProperty('--vscode-'+key,value);
+            root.colorScheme = '{mode}';
+            root.backgroundColor = 'var(--vscode-editor-background)';
+            root.color = 'var(--vscode-foreground)';
+            document.body.classList.remove('vscode-dark','vscode-light');
+            document.body.classList.add('vscode-{mode}');
+            document.body.dataset.vscodeThemeKind = 'vscode-{mode}';
+        }})()"#));
+    }
+
+    pub fn place(&self, rect: wry::Rect, scale: f32) {
+        let old = self.bounds.replace(Some((rect, scale)));
+        if old != Some((rect, scale)) {
+            let _ = self.view.set_bounds(rect);
+            snapshot::round(&self.view, rect);
+        }
+        if old.is_none() {
+            let _ = self.view.set_visible(true);
+        }
+        if self.needs_focus.take() {
+            let _ = self.view.focus();
+        }
+    }
+
+    pub fn hide(&self) {
+        self.snapshot.borrow_mut().take();
+        self.hide_native();
+    }
+
+    fn hide_native(&self) {
+        self.set_active(false);
+        if self.bounds.take().is_some() {
+            let _ = self.view.set_visible(false);
+        }
+    }
+}
+
 pub fn run() -> Result<()> {
     let mut lines = io::BufReader::new(io::stdin()).lines();
     let first: Value = serde_json::from_str(
@@ -78,61 +367,12 @@ pub fn run() -> Result<()> {
             .next()
             .ok_or_else(|| anyhow::anyhow!("Missing panel"))??,
     )?;
-    let host = first["host"].as_str().unwrap_or("");
-    ensure!(
-        host.len() == 32 && host.bytes().all(|c| c.is_ascii_hexdigit()),
-        "Invalid panel identifier"
-    );
-    let url = if cfg!(windows) {
-        format!("http://dotdir.{host}/index.html")
-    } else {
-        format!("dotdir://{host}/index.html")
-    };
     let custom = first["custom"] == true;
-    let scripts = first["scripts"] == true;
-    let roots = serde_json::from_value::<Vec<PathBuf>>(first["roots"].clone())?
-        .into_iter()
-        .filter_map(|p| p.canonicalize().ok())
-        .collect();
-    let content = Arc::new(RwLock::new(Content {
-        html: first["html"].as_str().unwrap_or("").into(),
-        roots,
-        scripts,
-    }));
+    let (mut page, builder) = Page::prepare(&first, false, |v| println!("{v}"))?;
     let events = EventLoopBuilder::<Value>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title(first["title"].as_str().unwrap_or("DotDir"))
         .build(&events)?;
-    let resources = content.clone();
-    let page = url.clone();
-    let builder = WebViewBuilder::new()
-        .with_incognito(true)
-        .with_custom_protocol("dotdir".into(), move |_, request| {
-            resources.read().unwrap().serve(request.uri().path())
-        })
-        .with_navigation_handler(move |target| {
-            target.split(['?', '#']).next() == Some(page.as_str())
-        })
-        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-        .with_on_page_load_handler(|event, _| {
-            if matches!(event, wry::PageLoadEvent::Finished) {
-                println!("{}", json!({"event":"ready"}))
-            }
-        })
-        .with_url(&url);
-    let builder = if scripts {
-        builder
-            .with_initialization_script(BRIDGE)
-            .with_ipc_handler(|request| {
-                if let Ok(value) = serde_json::from_str::<Value>(request.body())
-                    && value["event"] == "message"
-                {
-                    println!("{value}")
-                }
-            })
-    } else {
-        builder.with_javascript_disabled()
-    };
     #[cfg(target_os = "linux")]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
@@ -152,36 +392,42 @@ pub fn run() -> Result<()> {
         }
         let _ = proxy.send_event(json!({"kind":"close"}));
     });
-    let mut revision = 0u64;
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if custom { println!("{}",json!({"event":"requestClose"})); }
-                else { *flow=ControlFlow::Exit; }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if custom {
+                    println!("{}", json!({"event":"requestClose"}));
+                } else {
+                    *flow = ControlFlow::Exit;
+                }
             }
-            Event::WindowEvent { event: WindowEvent::Focused(active), .. } =>
-                println!("{}",json!({"event":"focus","active":active})),
+            Event::WindowEvent {
+                event: WindowEvent::Focused(active),
+                ..
+            } => println!("{}", json!({"event":"focus","active":active})),
             Event::UserEvent(v) => match v["kind"].as_str() {
-                Some("close") => *flow=ControlFlow::Exit,
+                Some("close") => *flow = ControlFlow::Exit,
                 Some("title") => window.set_title(v["value"].as_str().unwrap_or("DotDir")),
                 Some("reveal") => {
                     window.set_visible(true);
                     window.set_minimized(false);
-                    if v["preserveFocus"]!=true { window.set_focus(); }
+                    if v["preserveFocus"] != true {
+                        window.set_focus();
+                    }
                 }
-                Some("html") => {
-                    content.write().unwrap().html=v["value"].as_str().unwrap_or("").into();
-                    revision+=1;
-                    let _=webview.load_url(&format!("{url}?v={revision}"));
+                _ => {
+                    let _ = page.update(
+                        &webview,
+                        v["kind"].as_str().unwrap_or_default(),
+                        &v["value"],
+                    );
                 }
-                Some("post") if scripts => {
-                    let data=serde_json::to_string(&v["value"].to_string()).unwrap();
-                    let _=webview.evaluate_script(&format!("window.dispatchEvent(new MessageEvent('message',{{data:JSON.parse({data})}}))"));
-                }
-                _=>{}
             },
-            _=>{}
+            _ => {}
         }
     })
 }
