@@ -530,7 +530,7 @@ class LanguageSession {
     const subscription = semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
     if (kind === 'InlayHints') this.inlayGeneration++;
     if (semantic) this.semanticGeneration++;
-    const affectsCommands = semantic || ['CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = semantic || ['Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     return new Disposable(() => {
       subscription?.dispose();
@@ -546,7 +546,7 @@ class LanguageSession {
       const supports = kind => [...(this.providers.get(kind) ?? [])].some(({ selector }) => documentMatches(selector, document));
       const rangeFormatting = supports('DocumentRangeFormattingEdit');
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
-      this.send({ method: 'dotdir/editorProviders', params: { uri, supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
+      this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],

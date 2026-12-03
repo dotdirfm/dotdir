@@ -43,6 +43,9 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorProviders {
+    pub hover: Option<bool>,
+    pub definition: Option<bool>,
+    pub completion: Option<bool>,
     #[serde(default)]
     pub supported_code_action: String,
     pub semantic_tokens: Option<SemanticMode>,
@@ -832,6 +835,7 @@ pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
 /// Ordered by preference. Session IDs identify owners independently of order.
 #[derive(Default)]
 pub struct Services {
+    pub navigation: Option<Task<()>>,
     pub buffers: Vec<Rc<Buffer>>,
     pub failures: Vec<String>,
 }
@@ -849,6 +853,7 @@ impl Services {
         for b in self.buffers.drain(..) {
             b.close();
         }
+        self.navigation = None;
         self.failures.clear();
     }
     pub fn remove(&mut self, id: u64, error: &str) {
@@ -1309,7 +1314,81 @@ impl Drop for Buffer {
     }
 }
 
-pub struct EditorProvider(pub Rc<Buffer>);
+pub struct EditorProvider(pub Rc<Buffer>, pub Vec<Rc<Buffer>>);
+
+fn location_links(response: Option<GotoDefinitionResponse>) -> Vec<LocationLink> {
+    let convert = |location: lsp_types::Location| LocationLink {
+        origin_selection_range: None,
+        target_uri: location.uri,
+        target_range: location.range,
+        target_selection_range: location.range,
+    };
+    match response {
+        None => vec![],
+        Some(GotoDefinitionResponse::Scalar(location)) => vec![convert(location)],
+        Some(GotoDefinitionResponse::Array(locations)) => {
+            locations.into_iter().map(convert).collect()
+        }
+        Some(GotoDefinitionResponse::Link(links)) => links,
+    }
+}
+
+async fn combined_locations(requests: Vec<Task<Result<Value>>>) -> Result<Vec<LocationLink>> {
+    let mut seen = HashSet::new();
+    let mut links = vec![];
+    let mut error = None;
+    let mut answered = false;
+    for request in requests {
+        match request.await.and_then(|v| Ok(serde_json::from_value(v)?)) {
+            Ok(value) => {
+                answered = true;
+                for link in location_links(value) {
+                    if seen.insert((link.target_uri.clone(), link.target_selection_range)) {
+                        links.push(link);
+                    }
+                }
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    if !answered && let Some(e) = error {
+        return Err(e);
+    }
+    Ok(links)
+}
+
+impl Services {
+    pub fn locations(
+        &self,
+        text: &Rope,
+        offset: usize,
+        method: &'static str,
+        cx: &App,
+    ) -> Task<Result<Value>> {
+        let requests = self
+            .buffers
+            .iter()
+            .filter(|b| {
+                let p = b.providers.borrow();
+                match method {
+                    "textDocument/references" => p.references,
+                    "textDocument/implementation" => p.implementation,
+                    "textDocument/typeDefinition" => p.type_definition,
+                    _ => false,
+                }
+            })
+            .map(|b| b.symbol_request(text, offset, method, None, cx))
+            .collect();
+        cx.spawn(async move |_| {
+            let locations = combined_locations(requests)
+                .await?
+                .into_iter()
+                .map(|l| lsp_types::Location::new(l.target_uri, l.target_selection_range))
+                .collect::<Vec<_>>();
+            Ok(json!(locations))
+        })
+    }
+}
 
 impl CodeActionProvider for EditorProvider {
     fn id(&self) -> SharedString {
@@ -1356,30 +1435,23 @@ impl DefinitionProvider for EditorProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<LocationLink>>> {
-        let request = self.0.query(
-            text,
-            "textDocument/definition",
-            self.0.position_params(text, offset),
-            cx,
-        );
+        let requests = self
+            .1
+            .iter()
+            .filter(|b| b.providers.borrow().definition != Some(false))
+            .map(|b| {
+                b.query(
+                    text,
+                    "textDocument/definition",
+                    b.position_params(text, offset),
+                    cx,
+                )
+            })
+            .collect();
         let text = text.clone();
         let uri = self.0.uri.clone();
         cx.spawn(async move |_| {
-            let response: Option<GotoDefinitionResponse> = serde_json::from_value(request.await?)?;
-            let convert = |location: lsp_types::Location| LocationLink {
-                origin_selection_range: None,
-                target_uri: location.uri,
-                target_range: location.range,
-                target_selection_range: location.range,
-            };
-            let mut links = match response {
-                None => vec![],
-                Some(GotoDefinitionResponse::Scalar(location)) => vec![convert(location)],
-                Some(GotoDefinitionResponse::Array(locations)) => {
-                    locations.into_iter().map(convert).collect()
-                }
-                Some(GotoDefinitionResponse::Link(links)) => links,
-            };
+            let mut links = combined_locations(requests).await?;
             for link in &mut links {
                 if let Some(range) = link.origin_selection_range.as_mut() {
                     *range = editor_range(&text, *range);
@@ -1458,6 +1530,13 @@ impl CompletionProvider for EditorProvider {
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        if self
+            .1
+            .iter()
+            .all(|b| b.providers.borrow().completion == Some(false))
+        {
+            return false;
+        }
         if matches!(self.0.language.as_str(), "json" | "jsonc") && matches!(new_text, "\"" | ":") {
             return true;
         }
@@ -2024,6 +2103,9 @@ impl Server {
                         let supports =
                             |key: &str| capabilities[key].is_object() || capabilities[key] == true;
                         self.standard_providers = Some(EditorProviders {
+                            hover: Some(supports("hoverProvider")),
+                            definition: Some(supports("definitionProvider")),
+                            completion: Some(supports("completionProvider")),
                             references: supports("referencesProvider"),
                             implementation: supports("implementationProvider"),
                             type_definition: supports("typeDefinitionProvider"),
@@ -3818,6 +3900,21 @@ mod tests {
         );
         services.clear();
         assert!(primary.closed.get() && companion.closed.get());
+    }
+
+    #[test]
+    fn combines_locations_across_wire_formats_and_partial_failures() {
+        let range = Range::default();
+        let one = json!({"uri":"file:///one.ts","range":range});
+        let links = json!([{"targetUri":"file:///one.ts","targetRange":range,"targetSelectionRange":range},{"targetUri":"file:///two.ts","targetRange":range,"targetSelectionRange":range}]);
+        let results = futures_lite::future::block_on(combined_locations(vec![
+            Task::ready(Ok(one)),
+            Task::ready(Err(anyhow!("offline"))),
+            Task::ready(Ok(links)),
+        ]))
+        .unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].target_uri.as_str(), "file:///one.ts");
     }
 
     #[test]
