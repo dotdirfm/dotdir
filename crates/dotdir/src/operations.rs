@@ -2,7 +2,7 @@ use crate::{
     archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
     filesystems::Filesystems,
-    lsp::{MovePreparation, PreparedRename},
+    lsp::{FileChange, MovePreparation, PreparedRename},
     remote_transfer,
     text_file::{ContentHash, ExternalChange},
 };
@@ -60,6 +60,8 @@ impl OperationKind {
     }
 }
 pub enum OperationEvent {
+    PrepareChange(FileChange, PathBuf, mpsc::Sender<MovePreparation>),
+    Committed(FileChange, PathBuf, Vec<PreparedRename>),
     PrepareLocalMove {
         source: PathBuf,
         destination: PathBuf,
@@ -85,6 +87,25 @@ pub struct Operation {
     pub events: mpsc::Receiver<OperationEvent>,
     pub progress: String,
     pub fraction: Option<f32>,
+}
+fn prepare_change(
+    tx: &mpsc::Sender<OperationEvent>,
+    cancel: &CancelToken,
+    kind: FileChange,
+    path: &Path,
+) -> Vec<PreparedRename> {
+    let (ready, wait) = mpsc::channel();
+    let _ = tx.send(OperationEvent::PrepareChange(kind, path.into(), ready));
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let mut edits = vec![];
+    while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+        match wait.recv_timeout(Duration::from_millis(50)) {
+            Ok(MovePreparation::Edits(batch)) => edits.push(batch),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            _ => {}
+        }
+    }
+    edits
 }
 impl Operation {
     #[cfg(target_os = "macos")]
@@ -113,26 +134,30 @@ impl Operation {
     }
 
     pub fn rename(id: u64, source: PathBuf, name: String) -> Self {
-        Self::spawn_located(id, OperationKind::Rename, move |cancel, emit, _| {
-            if cancel.is_cancelled() {
-                return Ok(None);
-            }
-            emit(CopyEvent::PreparingMove {
-                source: source.clone(),
-                destination: source.with_file_name(&name),
-            });
-            if cancel.is_cancelled() {
-                return Ok(None);
-            }
-            let destination = move_op::rename_item(&source, &name)?;
-            if source != destination {
-                emit(CopyEvent::Moved {
-                    source,
-                    destination: destination.clone(),
+        Self::spawn_located(
+            id,
+            OperationKind::Rename,
+            move |cancel, emit, _, _events| {
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                emit(CopyEvent::PreparingMove {
+                    source: source.clone(),
+                    destination: source.with_file_name(&name),
                 });
-            }
-            Ok(Some(destination.into()))
-        })
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                let destination = move_op::rename_item(&source, &name)?;
+                if source != destination {
+                    emit(CopyEvent::Moved {
+                        source,
+                        destination: destination.clone(),
+                    });
+                }
+                Ok(Some(destination.into()))
+            },
+        )
     }
 
     pub fn create_entry(
@@ -147,7 +172,7 @@ impl Operation {
         } else {
             OperationKind::CreateFile
         };
-        Self::spawn_located(id, kind, move |cancel, _, _| {
+        Self::spawn_located(id, kind, move |cancel, _, _, events| {
             for path in &paths {
                 if cancel.is_cancelled() {
                     return Ok(None);
@@ -157,9 +182,18 @@ impl Operation {
                         let parent = local
                             .parent()
                             .context("Enter a path with a file or folder name")?;
+                        let creating = !local.try_exists()?;
+                        let edits = if creating {
+                            prepare_change(events, cancel, FileChange::Create, local)
+                        } else {
+                            vec![]
+                        };
+                        if cancel.is_cancelled() {
+                            return Ok(None);
+                        }
                         std::fs::create_dir_all(parent)?;
                         if folder {
-                            (if paths.len() > 1 {
+                            (if paths.len() > 1 && !creating {
                                 std::fs::create_dir_all(local)
                             } else {
                                 std::fs::create_dir(local)
@@ -170,12 +204,22 @@ impl Operation {
                                 Ok(_) => {}
                                 Err(error)
                                     if error.kind() == std::io::ErrorKind::AlreadyExists
-                                        && local.is_file() => {}
+                                        && local.is_file() =>
+                                {
+                                    continue;
+                                }
                                 Err(error) => {
                                     return Err(error)
                                         .with_context(|| format!("Creating {}", local.display()));
                                 }
                             }
+                        }
+                        if creating {
+                            let _ = events.send(OperationEvent::Committed(
+                                FileChange::Create,
+                                local.clone(),
+                                edits,
+                            ));
                         }
                     }
                     (Location::Provider(base), Location::Provider(remote)) => {
@@ -254,7 +298,7 @@ impl Operation {
         destination: PathBuf,
         options: CopyOptions,
     ) -> Self {
-        Self::spawn_located(id, kind, move |cancel, emit, conflict| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict, events| {
             for p in &sources {
                 if p.parent().is_none() || p.file_name().is_none() {
                     anyhow::bail!("Filesystem roots cannot be transferred or removed");
@@ -284,12 +328,21 @@ impl Operation {
                         if cancel.is_cancelled() {
                             break;
                         }
+                        let edits = prepare_change(events, cancel, FileChange::Delete, path);
+                        if cancel.is_cancelled() {
+                            break;
+                        }
                         if matches!(kind, OperationKind::Trash) {
                             trash::delete(path)?;
                         } else {
                             remove_permanently(path)
                                 .with_context(|| format!("Deleting {}", path.display()))?;
                         }
+                        let _ = events.send(OperationEvent::Committed(
+                            FileChange::Delete,
+                            path.clone(),
+                            edits,
+                        ));
                         emit(CopyEvent::Progress(copy::CopyProgress {
                             bytes_copied: 0,
                             bytes_total: 0,
@@ -330,7 +383,7 @@ impl Operation {
             }
             _ => kind,
         };
-        Self::spawn_located(id, label, move |cancel, emit, conflict| {
+        Self::spawn_located(id, label, move |cancel, emit, conflict, _events| {
             let filesystems = filesystems.archive_operation();
             let mut directory = destination;
             let mut root_name = None;
@@ -539,7 +592,7 @@ impl Operation {
         + Send
         + 'static,
     ) -> Self {
-        Self::spawn_located(id, kind, move |cancel, emit, conflict| {
+        Self::spawn_located(id, kind, move |cancel, emit, conflict, _events| {
             work(cancel, emit, conflict).map(|()| None)
         })
     }
@@ -551,6 +604,7 @@ impl Operation {
             &CancelToken,
             &dyn Fn(CopyEvent),
             &dyn Fn(&Path, &Path) -> ConflictResolution,
+            &mpsc::Sender<OperationEvent>,
         ) -> anyhow::Result<Option<Location>>
         + Send
         + 'static,
@@ -631,7 +685,7 @@ impl Operation {
                     }
                 }
             };
-            let result = work(&cancel, &emit, &conflict);
+            let result = work(&cancel, &emit, &conflict, &tx);
             let _ = tx.send(OperationEvent::Settled(result));
         });
         Self {

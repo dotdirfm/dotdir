@@ -148,6 +148,10 @@ class LanguageSession {
   close = new EventEmitter();
   save = new EventEmitter();
   willRename = new EventEmitter();
+  willCreate = new EventEmitter();
+  willDelete = new EventEmitter();
+  created = new EventEmitter();
+  deleted = new EventEmitter();
   renamed = new EventEmitter();
   beforeWorkspaceWrite = new EventEmitter();
   active = new EventEmitter();
@@ -246,12 +250,12 @@ class LanguageSession {
       onDidSaveTextDocument: this.save.event,
       onDidChangeConfiguration: this.configurationChanged.event,
       onDidChangeWorkspaceFolders: emptyEvent,
-      onDidCreateFiles: emptyEvent,
-      onDidDeleteFiles: emptyEvent,
-      onDidRenameFiles: this.renameEvent(this.renamed),
-      onWillRenameFiles: this.renameEvent(this.willRename),
-      onWillCreateFiles: emptyEvent,
-      onWillDeleteFiles: emptyEvent,
+      onDidCreateFiles: this.fileOperationEvent(this.created),
+      onDidDeleteFiles: this.fileOperationEvent(this.deleted),
+      onDidRenameFiles: this.fileOperationEvent(this.renamed),
+      onWillRenameFiles: this.fileOperationEvent(this.willRename),
+      onWillCreateFiles: this.fileOperationEvent(this.willCreate),
+      onWillDeleteFiles: this.fileOperationEvent(this.willDelete),
       getConfiguration: (section, scope) => getConfiguration(
         section, session.configuration, session.configurationOverrides,
         session.request?.workspaceOverrides ?? {},
@@ -923,11 +927,13 @@ class LanguageSession {
     return task;
   }
 
-  renameEvent(emitter) {
+  fileOperationEvent(emitter) {
     return (listener, receiver, subscriptions) => {
       const registration = emitter.event(listener, receiver);
       const publish = () => this.send({method: 'dotdir/renameListener', params: {
-        active: !!(this.renamed.listeners.size || this.willRename.listeners.size)
+        active: !!(this.renamed.listeners.size || this.willRename.listeners.size),
+        create: !!(this.created.listeners.size || this.willCreate.listeners.size),
+        delete: !!(this.deleted.listeners.size || this.willDelete.listeners.size)
       }});
       if (emitter.listeners.size === 1) publish();
       const disposable = new Disposable(() => {
@@ -946,17 +952,22 @@ class LanguageSession {
       const documents = dirty.length ? dirty : [...this.documents.values()].slice(0, 1);
       await Promise.all(documents.map(doc => this.symbols(doc.uri, '', token)));
     }
-    if (token.isCancellationRequested || !this.willRename.listeners.size) return [];
-    const baseline = workspaceBaseline(this.documents);
+
     const paths = files.map(({oldUri, newUri}) => ({oldUri: Uri.parse(oldUri), newUri: Uri.parse(newUri)}));
+    return this.prepareFileEdits(this.willRename, paths, token);
+  }
+
+  async prepareFileEdits(emitter, paths, token) {
+    if (token.isCancellationRequested || !emitter.listeners.size) return [];
+    const baseline = workspaceBaseline(this.documents);
     const pending = [];
-    for (const listener of this.willRename.listeners) {
+    for (const listener of emitter.listeners) {
       let dispatching = true;
       const waitUntil = value => {
-        if (!dispatching) throw new Error('waitUntil must be called during onWillRenameFiles dispatch');
+        if (!dispatching) throw new Error('waitUntil must be called during file event dispatch');
         pending.push(Promise.resolve(value).then(edit => {
           if (!(edit instanceof WorkspaceEdit)) return [];
-          if (edit.operations.some(op => !op.text)) throw new Error('Import updates require text edits');
+          if (edit.operations.some(op => !op.text)) throw new Error('File event participants must return text edits');
           return workspaceFiles(edit, this.documents, baseline);
         }));
       };
@@ -1137,6 +1148,14 @@ class LanguageSession {
       const document = this.documents.get(params.textDocument.uri);
       if (document?.version !== params.textDocument.version) return [];
       return collectSaveEdits(document);
+    }
+    if (method === 'dotdir/prepareCreate' || method === 'dotdir/prepareDelete') {
+      return this.prepareFileEdits(method.endsWith('Create') ? this.willCreate : this.willDelete,
+        params.files.map(uri => Uri.parse(uri)), token);
+    }
+    if (method === 'dotdir/didCreate' || method === 'dotdir/didDelete') {
+      (method.endsWith('Create') ? this.created : this.deleted).fire({files:params.files.map(uri => Uri.parse(uri))});
+      return null;
     }
     if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
     if (method === 'dotdir/didRenameFiles') return this.didRenameFiles(messageContext.getStore().command, params.files);

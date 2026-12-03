@@ -389,15 +389,32 @@ impl LanguageServers {
         }
     }
 
+    #[cfg(test)]
     pub fn collect_rename_listeners(
         &self,
         source: &Path,
         destination: &Path,
         listeners: &mut RenameListeners,
     ) {
+        self.collect_file_listeners(source, destination, None, listeners)
+    }
+    pub fn collect_file_listeners(
+        &self,
+        source: &Path,
+        destination: &Path,
+        kind: Option<FileChange>,
+        listeners: &mut RenameListeners,
+    ) {
         for connection in self.sessions.values() {
             if connection.running.load(Ordering::Relaxed)
-                && connection.commands.read().unwrap().listens_for_rename
+                && {
+                    let state = connection.commands.read().unwrap();
+                    match kind {
+                        None => state.listens_for_rename,
+                        Some(FileChange::Create) => state.creates,
+                        Some(FileChange::Delete) => state.deletes,
+                    }
+                }
                 && (source.starts_with(&connection.root)
                     || destination.starts_with(&connection.root))
             {
@@ -856,6 +873,11 @@ impl LanguageServers {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileChange {
+    Create,
+    Delete,
+}
 pub enum MovePreparation {
     Listening,
     Edits(PreparedRename),
@@ -910,6 +932,38 @@ impl RenameListeners {
             return;
         };
         let files = json!([{"oldUri":old_uri, "newUri":new_uri}]);
+        self.prepare_files(files, "dotdir/prepareRename", ready)
+    }
+    pub fn prepare_change(
+        self,
+        path: &Path,
+        kind: FileChange,
+        ready: mpsc::Sender<MovePreparation>,
+    ) {
+        if let Some(uri) = file_uri(path) {
+            self.prepare_files(
+                json!([uri]),
+                match kind {
+                    FileChange::Create => "dotdir/prepareCreate",
+                    FileChange::Delete => "dotdir/prepareDelete",
+                },
+                ready,
+            )
+        }
+    }
+    pub fn committed(self, path: &Path, kind: FileChange) {
+        if let Some(uri) = file_uri(path) {
+            for c in self.0.into_values() {
+                let _ = c.send(Event::Committed(kind, uri.clone()));
+            }
+        }
+    }
+    fn prepare_files(
+        self,
+        files: Value,
+        method: &'static str,
+        ready: mpsc::Sender<MovePreparation>,
+    ) {
         // Signal interest, then retain a sender until each host has synchronized.
         if !self.0.is_empty() {
             let _ = ready.send(MovePreparation::Listening);
@@ -920,6 +974,7 @@ impl RenameListeners {
                 root: connection.root.clone(),
             };
             let _ = connection.send(Event::PrepareRename {
+                method,
                 files: files.clone(),
                 reply,
             });
@@ -1966,6 +2021,8 @@ fn splits_crlf(text: &Rope, byte: usize) -> bool {
 #[derive(Default)]
 struct CommandState {
     listens_for_rename: bool,
+    creates: bool,
+    deletes: bool,
     ids: HashSet<String>,
     context: serde_json::Map<String, Value>,
 }
@@ -2106,7 +2163,9 @@ type Reply = async_channel::Sender<Result<Value>>;
 enum Event {
     WorkspaceConfiguration(Value),
     StandardConfiguration(Value),
+    Committed(FileChange, String),
     PrepareRename {
+        method: &'static str,
         files: Value,
         reply: RenameReply,
     },
@@ -2528,7 +2587,21 @@ impl Server {
             Event::Close(id) => {
                 self.close_document(id)?;
             }
-            Event::PrepareRename { files, reply } => {
+            Event::Committed(kind, uri) => {
+                self.flush_pending_documents()?;
+                let method = match kind {
+                    FileChange::Create => "dotdir/didCreate",
+                    FileChange::Delete => "dotdir/didDelete",
+                };
+                let id = self.request(method, json!({"files":[uri]}))?;
+                self.requests
+                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, Pending::FileRename));
+            }
+            Event::PrepareRename {
+                method,
+                files,
+                reply,
+            } => {
                 self.flush_pending_documents()?;
                 let baseline = self
                     .standard_providers
@@ -2537,7 +2610,7 @@ impl Server {
                 let method = if baseline.is_some() {
                     "workspace/willRenameFiles"
                 } else {
-                    "dotdir/prepareRename"
+                    method
                 };
                 let id = self.request(method, json!({"files":files}))?;
                 self.requests.insert(
@@ -2902,7 +2975,10 @@ impl Server {
                     }
                 }
                 "dotdir/renameListener" => {
-                    self.commands.write().unwrap().listens_for_rename = message["params"]["active"].as_bool() == Some(true);
+                    let mut state=self.commands.write().unwrap();
+                    state.listens_for_rename=message["params"]["active"]==true;
+                    state.creates=message["params"]["create"]==true;
+                    state.deletes=message["params"]["delete"]==true;
                 }
                 "dotdir/commandsChanged" => {
                     if let Ok(commands) =
@@ -5723,6 +5799,137 @@ mod tests {
         buffer
             .execute_command("fixture.inspect", &text, 0, 0)?
             .recv_blocking()??;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn workspace_create_delete_participants() -> Result<()> {
+        use crate::operations::{Operation, OperationEvent, OperationKind};
+        use dotdir_core::copy::CopyOptions;
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::write(root.join("package.json"), "{}")?;
+        let ext = root.join("extension");
+        fs::create_dir(&ext)?;
+        fs::write(ext.join("package.json"),json!({"publisher":"fixture","name":"events","version":"1.0.0","main":"main.cjs","activationEvents":["onLanguage:typescript"],"contributes":{"commands":[{"command":"fixture.ready","title":"Ready"}]}}).to_string())?;
+        fs::write(
+            ext.join("main.cjs"),
+            include_str!("../tests/fixtures/file-events.cjs"),
+        )?;
+        let settings = vscode::Settings {
+            enabled: vec!["fixture.events".into()],
+            ..Default::default()
+        };
+        let ext = vscode::discover(&root, &settings);
+        let path = root.join("open.ts");
+        fs::write(&path, "disk")?;
+        fs::write(root.join("closed.ts"), "closed")?;
+        let (tx, rx) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), Default::default(), move |n| {
+                let _ = tx.send(n);
+            });
+        let b = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from("disk"),
+                "typescript",
+                &ext[0],
+                &settings,
+            )
+            .unwrap();
+        while !b.command_available("fixture.ready") {
+            if let Notice::Failed { error, .. } = rx.recv_timeout(Duration::from_secs(10))? {
+                bail!("{error}")
+            }
+        }
+        b.change(Rope::from("dirty"));
+        let run = |op: Operation, cancel: bool, fail: bool| -> Result<usize> {
+            let mut committed = 0;
+            loop {
+                match op.events.recv_timeout(Duration::from_secs(10))? {
+                    OperationEvent::PrepareChange(kind, p, ready) => {
+                        let mut listeners = RenameListeners::default();
+                        servers.collect_file_listeners(&p, &p, Some(kind), &mut listeners);
+                        if cancel {
+                            op.token.cancel()
+                        }
+                        listeners.prepare_change(&p, kind, ready);
+                    }
+                    OperationEvent::Committed(kind, p, edits) => {
+                        assert!(!cancel && !fail);
+                        committed += 1;
+                        assert_eq!(p.exists(), kind == FileChange::Create);
+                        assert_eq!(edits.len(), 1);
+                        let files = edits.into_iter().next().unwrap().into_files(&p, &p)?;
+                        assert_eq!(files.len(), 2);
+                        for f in files {
+                            let expected = if uri_to_path(&f.uri).unwrap() == path {
+                                "dirty"
+                            } else {
+                                "closed"
+                            };
+                            assert_eq!(
+                                f.digest,
+                                <[u8; 32]>::from(Sha256::digest(expected.as_bytes()))
+                            );
+                            assert_eq!(f.edits[0].new_text, format!("// {kind:?}\n"));
+                        }
+                        let mut listeners = RenameListeners::default();
+                        servers.collect_file_listeners(&p, &p, Some(kind), &mut listeners);
+                        listeners.committed(&p, kind);
+                    }
+                    OperationEvent::Settled(result) => {
+                        assert_eq!(result.is_err(), fail, "{result:?}");
+                        return Ok(committed);
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let create = |name: &str, folder| {
+            Operation::create_entry(
+                2,
+                root.clone().into(),
+                vec![root.join(name).into()],
+                folder,
+                Filesystems::new(Default::default()),
+            )
+        };
+        assert_eq!(run(create("new.ts", false), false, false)?, 1);
+        assert_eq!(run(create("new.ts", false), false, false)?, 0);
+        assert_eq!(run(create("folder", true), false, false)?, 1);
+        assert_eq!(run(create("cancel.ts", false), true, false)?, 0);
+        assert!(!root.join("cancel.ts").exists());
+        let delete = |name: &str| {
+            Operation::start(
+                3,
+                OperationKind::DeletePermanently,
+                vec![root.join(name)],
+                PathBuf::new(),
+                CopyOptions::default(),
+            )
+        };
+        assert_eq!(run(delete("missing"), false, true)?, 0);
+        assert_eq!(run(delete("new.ts"), false, false)?, 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let log = fs::read_to_string(root.join("events"))?;
+            if log.ends_with("didDelete new.ts\n") {
+                assert_eq!(
+                    log.lines()
+                        .filter(|s| s.starts_with("did"))
+                        .collect::<Vec<_>>(),
+                    ["didCreate new.ts", "didCreate folder", "didDelete new.ts"]
+                );
+                break;
+            }
+            ensure!(Instant::now() < deadline, "{log}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(())
     }
 

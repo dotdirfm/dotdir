@@ -11,10 +11,14 @@ use std::{
 
 // A moved entry may no longer exist. Resolve aliases in its parent path.
 fn local_entry_path(path: &Path) -> PathBuf {
-    path.parent()
-        .and_then(|parent| parent.canonicalize().ok())
-        .zip(path.file_name())
-        .map_or_else(|| path.to_owned(), |(parent, name)| parent.join(name))
+    // New nested folders may have missing parents. Preserve the final entry
+    // itself, including symlinks being deleted.
+    for parent in path.ancestors().skip(1) {
+        if let Ok(base) = parent.canonicalize() {
+            return base.join(path.strip_prefix(parent).unwrap());
+        }
+    }
+    path.to_owned()
 }
 
 impl WorkspaceTextEdit {
@@ -496,6 +500,32 @@ impl DotDir {
         Ok(())
     }
 
+    pub(super) fn prepare_change(
+        &self,
+        kind: lsp::FileChange,
+        path: &Path,
+        ready: mpsc::Sender<lsp::MovePreparation>,
+        cx: &Context<Self>,
+    ) {
+        let path = local_entry_path(path);
+        self.file_listeners(&path, &path, Some(kind), cx)
+            .prepare_change(&path, kind, ready);
+    }
+    pub(super) fn committed_change(
+        &mut self,
+        kind: lsp::FileChange,
+        path: &Path,
+        edits: Vec<lsp::PreparedRename>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = local_entry_path(path);
+        if let Err(error) = self.apply_prepared_imports(edits, &path, &path, window, cx) {
+            self.report_error("Could Not Apply File Edits", &error, cx)
+        }
+        self.file_listeners(&path, &path, Some(kind), cx)
+            .committed(&path, kind);
+    }
     pub(super) fn prepare_local_move(
         &self,
         source: &Path,
@@ -515,10 +545,19 @@ impl DotDir {
         destination: &Path,
         cx: &Context<Self>,
     ) -> lsp::RenameListeners {
+        self.file_listeners(source, destination, None, cx)
+    }
+    fn file_listeners(
+        &self,
+        source: &Path,
+        destination: &Path,
+        kind: Option<lsp::FileChange>,
+        cx: &Context<Self>,
+    ) -> lsp::RenameListeners {
         let mut listeners = lsp::RenameListeners::default();
         let mut collect = |view: &Self| {
             view.language_servers
-                .collect_rename_listeners(source, destination, &mut listeners);
+                .collect_file_listeners(source, destination, kind, &mut listeners);
             for doc in view.documents.values() {
                 for buffer in &doc.services.buffers {
                     buffer.change(doc.input.read(cx).text().clone());

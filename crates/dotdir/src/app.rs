@@ -3584,6 +3584,8 @@ impl DotDir {
         let mut focus_conflict = false;
         let mut moves = Vec::new();
         let mut preparation = None;
+        let mut changes = vec![];
+        let mut prepare_change = None;
         if self.modal.is_none()
             && self.error_messages.is_empty()
             && let Some(op) = &mut self.operation
@@ -3598,6 +3600,13 @@ impl DotDir {
                 };
                 changed = true;
                 match event {
+                    OperationEvent::PrepareChange(kind, path, ready) => {
+                        prepare_change = Some((kind, path, ready));
+                        break;
+                    }
+                    OperationEvent::Committed(kind, path, edits) => {
+                        changes.push((kind, path, edits))
+                    }
                     OperationEvent::PrepareLocalMove {
                         source,
                         destination,
@@ -3638,6 +3647,12 @@ impl DotDir {
                     _ => {}
                 }
             }
+        }
+        for (kind, path, edits) in changes {
+            self.committed_change(kind, &path, edits, window, cx);
+        }
+        if let Some((kind, path, ready)) = prepare_change {
+            self.prepare_change(kind, &path, ready, cx);
         }
         for (source, destination, edits) in moves {
             self.local_file_moved(&source, &destination, edits, window, cx);
