@@ -61,7 +61,7 @@ async function managedShowTextDocument(value, options = {}, preserveFocus) {
 
 function managedEditor(document,snapshot) {
   return {
-    document, viewColumn:snapshot.column,
+    document, viewColumn:snapshot.column, setDecorations,
     selection:new Selection(new Position(snapshot.anchor.line,snapshot.anchor.character),
       new Position(snapshot.active.line,snapshot.active.character)),
     get selections() { return [this.selection]; },
@@ -190,4 +190,24 @@ function updateEditors({panes,active}) {
   if (!sameItems(previous?.visible ?? [],visible)) (languageSession?.visibleEditorsChanged ?? editorEvents.visible).fire(visible);
   if (previous?.active !== liveEditors.active) (languageSession?.active ?? editorEvents.active).fire(liveEditors.active);
   for (const emit of pending) emit();
+}
+
+const decorationTypes = new Map();
+let nextDecoration = 0;
+function createTextEditorDecorationType(options = {}) {
+  const key = 'dotdir-decoration-' + ++nextDecoration;
+  decorationTypes.set(key,options);
+  return {key, dispose() {
+    if (decorationTypes.delete(key)) windowEvent({kind:'decorations',key});
+  }};
+}
+function setDecorations(type, entries) {
+  const key = type.key, style = decorationTypes.get(key);
+  if (!style) return;
+  const ranges = entries.map(entry => ({
+    range:entry.range ?? entry,
+    hover:[entry.hoverMessage ?? []].flat().map(m => typeof m === 'string' ? m : m.value).join('\n\n')
+  }));
+  windowEvent({kind:'decorations',key,uri:this.document.uri.toString(),
+    data:{style,ranges,version:this.document.version,revision:documentRevisions.get(this.document)}});
 }

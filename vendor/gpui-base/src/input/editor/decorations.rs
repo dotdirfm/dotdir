@@ -201,6 +201,8 @@ impl OverviewRulerDecoration {
 /// [`IModelDeltaDecoration`](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IModelDeltaDecoration.html).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextDecoration {
+    /// Optional Markdown shown alongside language hover information.
+    pub hover: Option<gpui::SharedString>,
     pub range: Range<usize>,
     pub style: HighlightStyle,
 }
@@ -208,7 +210,11 @@ pub struct TextDecoration {
 impl TextDecoration {
     /// Create a text decoration from a UTF-8 byte range and a GPUI style.
     pub fn new(range: Range<usize>, style: HighlightStyle) -> Self {
-        Self { range, style }
+        Self {
+            range,
+            style,
+            hover: None,
+        }
     }
 }
 
@@ -226,6 +232,30 @@ pub struct TextDecorationCollection {
 }
 
 impl TextDecorationCollection {
+    /// Restyle the surviving, edit-tracked ranges without resetting their positions.
+    pub fn restyle(&self, style: HighlightStyle, cx: &mut App) {
+        let _ = self.state.update(cx, |state, cx| {
+            let collections = &mut state.extras.decorations;
+            if let Some(entry) = collections.entries.get_mut(&self.id) {
+                for decoration in &mut entry.decorations {
+                    decoration.style = style;
+                }
+                collections.revision += 1;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Release this collection and any hover text it supplied.
+    pub fn dispose(&self, cx: &mut App) {
+        let _ = self.state.update(cx, |state, cx| {
+            if state.extras.decorations.remove(self.id) {
+                state.clear_hover_state(cx);
+                cx.notify();
+            }
+        });
+    }
+
     /// Replace all decorations in this collection.
     ///
     /// This corresponds to Monaco's

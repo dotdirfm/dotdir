@@ -163,7 +163,7 @@ class LanguageSession {
   textEditor(document, selection) {
     const session = this;
     return {
-      document, selection, viewColumn: 1,
+      document, selection, viewColumn: 1, setDecorations,
       get selections() { return [this.selection]; },
       async edit(callback) {
         const command = session.commandRequest;
@@ -212,7 +212,7 @@ class LanguageSession {
         onDidExpandElement: emptyEvent, onDidCollapseElement: emptyEvent,
         reveal: async () => {}, dispose() {}
       }),
-      createTextEditorDecorationType: () => new Disposable(() => {}),
+
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),
 
 
