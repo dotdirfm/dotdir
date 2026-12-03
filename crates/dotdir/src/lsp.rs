@@ -1303,7 +1303,6 @@ impl Buffer {
                 .contains(command)
     }
 
-    #[cfg(test)]
     pub fn execute_command(
         &self,
         command: &str,
