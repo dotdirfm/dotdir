@@ -43,9 +43,6 @@ class SemanticTokensBuilder {
   }
 }
 
-class TabInputText {
-  constructor(uri) { this.uri = uri; }
-}
 
 
 
@@ -196,13 +193,17 @@ class LanguageSession {
       viewColumn: 1
     };
     this.tabGroup = group;
+    // Hosts running without a desktop peer retain the single-group fallback.
+    liveGroups.all = [group];
+    liveGroups.activeTabGroup = group;
+    this.tabsChanged = editorEvents.tabs;
     Object.assign(api.window, {
       onDidChangeActiveTextEditor: this.active.event,
       onDidChangeVisibleTextEditors: this.visibleEditorsChanged.event,
-      onDidChangeTextEditorSelection: emptyEvent,
+
       onDidOpenTerminal: emptyEvent, onDidCloseTerminal: emptyEvent,
       onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
-      tabGroups: { all: [group], activeTabGroup: group, onDidChangeTabs: this.tabsChanged.event, onDidChangeTabGroups: emptyEvent },
+
 
       registerTreeDataProvider: emptyEvent,
       createTreeView: () => ({
@@ -218,8 +219,8 @@ class LanguageSession {
       withProgress: (options, task) => this.trackRenameTask(withProgress(options, task))
     });
     Object.defineProperties(api.window, {
-      activeTextEditor: { get: () => session.editor },
-      visibleTextEditors: { get: () => session.visibleEditors() }
+      activeTextEditor: { get: () => session.commandRequest?.document && session.editor?.document !== liveEditors?.active?.document ? session.editor : liveEditors ? liveEditors.active : session.editor },
+      visibleTextEditors: { get: () => liveEditors?.visible ?? session.visibleEditors() }
     });
     Object.assign(api.workspace, {
       applyEdit: edit => {
@@ -1087,9 +1088,9 @@ class LanguageSession {
       if (this.activated) this.open.fire(document);
       else await this.activate(activateExtension);
       if (!this.activated) return;
-      this.tabsChanged.fire({ opened: [tab], closed: [], changed: previousTab ? [previousTab] : [] });
-      this.visibleEditorsChanged.fire(this.visibleEditors());
-      this.active.fire(this.editor);
+      if (!liveEditors) this.tabsChanged.fire({ opened: [tab], closed: [], changed: previousTab ? [previousTab] : [] });
+      if (!liveEditors) this.visibleEditorsChanged.fire(this.visibleEditors());
+      if (!liveEditors) this.active.fire(this.editor);
       this.publishEditorProviders();
       this.send({ method: 'dotdir/documentReady', params: { uri: item.uri } });
       return;
@@ -1133,9 +1134,9 @@ class LanguageSession {
         this.editor = next && this.textEditor(next, new Selection(0, 0, 0, 0));
       }
       const activeTab = this.tabGroup.activeTab;
-      this.tabsChanged.fire({ opened: [], closed: [tab], changed: activeChanged && activeTab ? [activeTab] : [] });
-      this.visibleEditorsChanged.fire(this.visibleEditors());
-      if (activeChanged) this.active.fire(this.editor);
+      if (!liveEditors) this.tabsChanged.fire({ opened: [], closed: [tab], changed: activeChanged && activeTab ? [activeTab] : [] });
+      if (!liveEditors) this.visibleEditorsChanged.fire(this.visibleEditors());
+      if (activeChanged && !liveEditors) this.active.fire(this.editor);
       return;
     }
     if (method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction') {
@@ -1147,7 +1148,7 @@ class LanguageSession {
       const changed = this.editor?.document !== document;
       this.commandRequest.document = document;
       this.editor = this.textEditor(document, selection);
-      if (changed) this.active.fire(this.editor);
+      if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
       else await this.commands.executeCommand(params.command, ...(params.arguments ?? []));
       const result = this.commandRequest.result;

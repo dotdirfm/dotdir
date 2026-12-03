@@ -2679,6 +2679,7 @@ impl DotDir {
         }
         self.poll_extension_documents(cx);
         self.command_router.refresh();
+        self.publish_editors(cx);
         changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);

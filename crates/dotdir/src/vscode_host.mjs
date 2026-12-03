@@ -699,7 +699,7 @@ function textEditor(job, snapshot) {
 }
 
 const api = {
-  ...providerTypes,
+  ...providerTypes, TabInputText, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{createLanguageStatusItem},
   LogLevel: logLevels,
@@ -749,7 +749,18 @@ const api = {
     showTextDocument: managedShowTextDocument,
     createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
-    get activeTextEditor() { return current?.editor; }
+    tabGroups:liveGroups,
+    onDidChangeActiveTextEditor:editorEvents.active.event,
+    onDidChangeVisibleTextEditors:editorEvents.visible.event,
+    onDidChangeTextEditorSelection:editorEvents.selection.event,
+    onDidChangeTextEditorVisibleRanges:editorEvents.ranges.event,
+    onDidChangeTextEditorViewColumn:editorEvents.column.event,
+    get visibleTextEditors() { return liveEditors?.visible ?? (current?.editor ? [current.editor] : []); },
+    get activeTextEditor() {
+      const requested = current?.editor;
+      if (requested && requested.document.uri.toString() !== liveEditors?.active?.document.uri.toString()) return requested;
+      return liveEditors?.active ?? requested;
+    }
   },
   workspace: {
     get textDocuments() { return knownTextDocuments(current?.editor ? [current.editor.document] : []); },
