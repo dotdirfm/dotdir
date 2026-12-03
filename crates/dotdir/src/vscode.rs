@@ -14,13 +14,13 @@ use lsp_types::Position;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     env, fs,
     io::{BufRead, BufReader, BufWriter, Read, Write},
     ops::Range,
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, OnceLock, mpsc},
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -132,6 +132,7 @@ impl QuickPick {
 #[schemars(rename = "VSCodeSettings", deny_unknown_fields)]
 pub(crate) struct Settings {
     pub node: Option<PathBuf>,
+    pub node_mirror: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     pub enabled: Vec<String>,
@@ -410,6 +411,8 @@ pub(crate) struct Extension {
     pub title: String,
     pub version: String,
     pub commands: Vec<ExtensionCommand>,
+    pub engine: Option<String>,
+    pub dependencies: Vec<String>,
     pub menus: crate::app::resource_menus::Menus,
     pub configuration_context_keys: std::collections::BTreeSet<String>,
     root: PathBuf,
@@ -629,6 +632,13 @@ fn read_extension(
     }
     messages.localize(&mut package_json);
     let extension = Extension {
+        engine: package_json["engines"]["node"].as_str().map(String::from),
+        dependencies: package_json["extensionDependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_lowercase))
+            .collect(),
         menus: crate::app::resource_menus::Menus::read(
             &package_json,
             &mut configuration_context_keys,
@@ -1682,65 +1692,7 @@ fn read_reply(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Reply> {
 }
 
 pub(crate) fn node_path(configured: Option<&Path>) -> Option<PathBuf> {
-    if let Some(path) = configured {
-        return Some(path.into());
-    }
-    static DISCOVERED: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(path) = DISCOVERED.get().filter(|path| path.is_file()) {
-        return Some(path.clone());
-    }
-    let usual = [
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
-    let name = if cfg!(windows) { "node.exe" } else { "node" };
-    let path = env::var_os("PATH").unwrap_or_default();
-    // App bundles launched by Finder do not source nvm's shell setup.
-    let nvm = env::var_os("NVM_DIR")
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".nvm")));
-    let mut nvm_versions = nvm
-        .and_then(|dir| fs::read_dir(dir.join("versions/node")).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let version = entry.file_name();
-            Some((
-                version_key(version.to_str()?.strip_prefix('v')?),
-                entry.path().join("bin"),
-            ))
-        })
-        .collect::<Vec<_>>();
-    nvm_versions.sort_unstable_by(|a, b| b.cmp(a));
-    let mut seen = HashSet::new();
-    let node = env::split_paths(&path)
-        .chain(usual)
-        .chain(nvm_versions.into_iter().map(|(_, directory)| directory))
-        .map(|directory| directory.join(name))
-        .find(|candidate| {
-            candidate.is_file() && seen.insert(candidate.clone()) && compatible_node(candidate)
-        })?;
-    let _ = DISCOVERED.set(node.clone());
-    Some(node)
-}
-
-fn compatible_node(path: &Path) -> bool {
-    let output = node_command(path).arg("--version").output();
-    output
-        .ok()
-        .filter(|result| result.status.success())
-        .and_then(|result| {
-            let version = std::str::from_utf8(&result.stdout)
-                .ok()?
-                .trim()
-                .strip_prefix('v')?;
-            let mut numbers = version.split('.');
-            let major = numbers.next()?.parse::<u32>().ok()?;
-            let minor = numbers.next()?.parse::<u32>().ok()?;
-            Some((major, minor) >= (22, 15))
-        })
-        .unwrap_or(false)
+    crate::node_runtime::resolve(configured, &[]).ok()
 }
 
 #[cfg(test)]

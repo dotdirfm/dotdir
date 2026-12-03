@@ -2170,6 +2170,7 @@ impl DotDir {
                 String::new(),
             ),
             Modal::Extensions => ("Extensions".into(), String::new()),
+            Modal::NodeRuntime => ("Node.js Runtime".into(), String::new()),
             Modal::OpenVsx => ("Extensions".into(), String::new()),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
             Modal::Search => (
@@ -2645,6 +2646,9 @@ impl DotDir {
             }
             Modal::RemoteConnections { form, busy } => {
                 content = content.child(self.render_remote_connections(form.as_deref(), *busy, cx));
+            }
+            Modal::NodeRuntime => {
+                content = content.child(self.render_node_dialog(cx));
             }
             Modal::OpenVsx => {
                 content = content.child(self.render_marketplace(window, cx));

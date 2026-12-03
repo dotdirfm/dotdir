@@ -578,6 +578,7 @@ impl DotDir {
                             package.entry.title(),
                             package.entry.version
                         );
+                        self.node_ui.pending = Some(package.entry.id());
                         if source == InstallSource::Vsix {
                             self.market.vsix_result = Some(Ok(self.status.clone()));
                         }

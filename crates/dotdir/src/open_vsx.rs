@@ -305,7 +305,7 @@ fn extension_id(query: &str) -> Option<(String, String)> {
     (valid_name(&namespace) && valid_name(&name)).then_some((namespace, name))
 }
 
-fn response(url: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+pub(crate) fn response(url: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT
         .get_or_init(|| {
