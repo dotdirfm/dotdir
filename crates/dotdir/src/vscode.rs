@@ -410,6 +410,7 @@ pub(crate) struct Extension {
     pub title: String,
     pub version: String,
     pub commands: Vec<ExtensionCommand>,
+    pub menus: crate::app::resource_menus::Menus,
     pub configuration_context_keys: std::collections::BTreeSet<String>,
     root: PathBuf,
     main: PathBuf,
@@ -628,6 +629,10 @@ fn read_extension(
     }
     messages.localize(&mut package_json);
     let extension = Extension {
+        menus: crate::app::resource_menus::Menus::read(
+            &package_json,
+            &mut configuration_context_keys,
+        ),
         trust: TrustDeclaration::from_manifest(&package_json),
         blocked_dependency,
         id,

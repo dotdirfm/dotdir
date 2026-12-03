@@ -63,7 +63,15 @@ fn support(key: &str, section: &str) -> Support {
         | "grammars"
         | "commands"
         | "extensionDependencies" => Supported,
-        "menus" if section == "commandPalette" => Partial,
+        "menus"
+            if matches!(
+                section,
+                "commandPalette" | "editor/context" | "explorer/context"
+            ) =>
+        {
+            Partial
+        }
+        "submenus" => Partial,
         "configuration" | "languages" | "keybindings" | "main" => Partial,
         "activationEvents" => match section.split(':').next() {
             Some(
@@ -185,7 +193,16 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 for (section, entries) in map {
                     for entry in items(entries) {
                         let (label, detail) = describe(entry);
-                        add(section, label, detail, support(key, section));
+                        let status = if key == "menus"
+                            && items(&manifest["contributes"]["submenus"])
+                                .iter()
+                                .any(|m| field(m, "id") == Some(section.as_str()))
+                        {
+                            Support::Partial
+                        } else {
+                            support(key, section)
+                        };
+                        add(section, label, detail, status);
                     }
                 }
             } else {
@@ -256,7 +273,7 @@ mod tests {
         assert_eq!(catalog["Settings"][0].detail, "Try `3`.");
         assert_eq!(catalog["Future Point"][0].support, Support::Unsupported);
         assert_eq!(catalog["Menus"][0].support, Support::Partial);
-        assert_eq!(catalog["Menus"][1].support, Support::Unsupported);
+        assert_eq!(catalog["Menus"][1].support, Support::Partial);
         assert_eq!(
             catalog["Activation Events"][1].support,
             Support::Unsupported

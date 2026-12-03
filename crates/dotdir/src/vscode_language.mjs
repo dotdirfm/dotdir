@@ -1218,7 +1218,7 @@ class LanguageSession {
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
-      else await this.commands.executeCommand(params.command, ...(params.arguments ?? []));
+      else await this.commands.executeCommand(params.command, ...desktopCommandArguments(params.arguments ?? []));
       const result = this.commandRequest.result;
       return result && { ...result, documentVersion: document.version };
     }

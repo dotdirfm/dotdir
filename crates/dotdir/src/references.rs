@@ -127,9 +127,13 @@ pub(crate) fn editor_menu(
     editor: gpui_kit::component::input::Editor,
     state: &Entity<EditorState>,
     readonly: bool,
+    has_refs: bool,
+    app: WeakEntity<DotDir>,
+    pane: usize,
+    id: u64,
 ) -> gpui_kit::component::input::Editor {
     let input = state.downgrade();
-    editor.context_menu(move |menu, _, cx| {
+    editor.context_menu(move |menu, window, cx| {
         use gpui_kit::component::input as edit;
         let Some(input) = input.upgrade() else {
             return menu;
@@ -139,23 +143,32 @@ pub(crate) fn editor_menu(
         let offset = state
             .context_menu_offset()
             .unwrap_or_else(|| state.selected_range().start);
-        menu.menu_with_disabled(
-            "Go to Definition",
-            !caps.has_definition(),
-            Box::new(edit::GoToDefinition),
-        )
-        .menu("Find All References", Box::new(FindAt { offset }))
-        .menu_with_disabled(
-            "Show Code Actions",
-            readonly || !caps.has_code_actions(),
-            Box::new(edit::ToggleCodeActions),
-        )
-        .separator()
-        .menu_with_disabled("Cut", readonly || !caps.is_copyable(), Box::new(edit::Cut))
-        .menu_with_disabled("Copy", !caps.is_copyable(), Box::new(edit::Copy))
-        .menu_with_disabled("Paste", readonly, Box::new(edit::Paste))
-        .separator()
-        .menu("Select All", Box::new(edit::SelectAll))
+        let menu = menu
+            .menu_with_disabled(
+                "Go to Definition",
+                !caps.has_definition(),
+                Box::new(edit::GoToDefinition),
+            )
+            .menu_with_disabled(
+                "Find All References",
+                !has_refs,
+                Box::new(FindAt { offset }),
+            )
+            .menu_with_disabled(
+                "Show Code Actions",
+                readonly || !caps.has_code_actions(),
+                Box::new(edit::ToggleCodeActions),
+            )
+            .separator()
+            .menu_with_disabled("Cut", readonly || !caps.is_copyable(), Box::new(edit::Cut))
+            .menu_with_disabled("Copy", !caps.is_copyable(), Box::new(edit::Copy))
+            .menu_with_disabled("Paste", readonly, Box::new(edit::Paste))
+            .separator()
+            .menu("Select All", Box::new(edit::SelectAll));
+        let Some(view) = app.upgrade() else {
+            return menu;
+        };
+        view.read(cx).editor_resources(menu, pane, id, window, cx)
     })
 }
 
