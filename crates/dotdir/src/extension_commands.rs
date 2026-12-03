@@ -15,6 +15,9 @@ pub(crate) struct Catalog {
     trusted: bool,
 }
 impl Catalog {
+    pub fn trusted_root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref().filter(|_| self.trusted)
+    }
     pub fn sees_editor(&self, uri: &str, path: Option<&std::path::Path>, trusted: bool) -> bool {
         if self.language {
             return self.documents.contains(uri);

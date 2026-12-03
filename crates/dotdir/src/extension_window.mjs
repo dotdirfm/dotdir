@@ -58,6 +58,7 @@ function setStatusBarMessage(text, timeout) {
   return item;
 }
 function receiveWindow(event) {
+  if (event.kind === 'terminals') updateTerminals(event);
   if (event.kind === 'diagnostics') acceptDiagnostics(event);
   if (event.kind === 'editors') updateEditors(event);
   if (event.kind === 'remoteCommands') remoteCommands = new Set(event.names);
@@ -123,4 +124,65 @@ function createDiagnosticCollection(name='') {
     *[Symbol.iterator](){for(const [key,items] of values) yield [Uri.parse(key),items];},
     forEach(fn,that){for(const [uri,items] of this) fn.call(that,uri,items,this);}
   };
+}
+
+const terminalOpened=new EventEmitter(), terminalClosed=new EventEmitter(), terminalActivated=new EventEmitter();
+const pendingTerminals=new Map(), terminalEnvironments=new Map();
+let terminalList=[], activeTerminal, nextTerminal=0;
+function terminalEvent(action,data={}) {
+  if (!api.workspace.isTrusted) throw new Error('Terminals require a trusted workspace');
+  windowEvent({kind:'terminal',action,data});
+}
+function terminalHandle(options,request) {
+  let pid;
+  const terminal={name:options.name ?? options.shellPath ?? 'Terminal',creationOptions:options,
+    processId:new Promise(resolve=>{pid=resolve;}), request,
+    show(preserveFocus=false){terminalEvent('show',{id:this.id,request,preserveFocus});},
+    hide(){terminalEvent('hide',{id:this.id,request});},
+    sendText(text,shouldExecute=true){terminalEvent('send',{id:this.id,request,text,shouldExecute});},
+    dispose(){if (!this.exitStatus) terminalEvent('dispose',{id:this.id,request});},
+    resolvePid:pid};
+  return terminal;
+}
+function createTerminal(name,shellPath,shellArgs) {
+  const options=typeof name==='object'?name:{name,shellPath,shellArgs};
+  if (options.pty) throw new Error('Extension pseudoterminals are not supported');
+  const cwd=options.cwd;
+  if (cwd instanceof Uri && cwd.scheme!=='file') throw new Error('A terminal needs a local directory');
+  const request=++nextTerminal;
+  const terminal=terminalHandle(options,request);
+  terminalEvent('create',{request,name:options.name,shell:options.shellPath,args:options.shellArgs,
+    cwd:cwd instanceof Uri?cwd.fsPath:cwd ?? api.workspace.workspaceFolders?.[0]?.uri.fsPath,
+    env:options.env,strict:!!options.strictEnv});
+  pendingTerminals.set(request,terminal);
+  return terminal;
+}
+function updateTerminals(event) {
+  const previous=terminalList, oldActive=activeTerminal;
+  terminalList=event.items.map(item=>{
+    const t=previous.find(t=>t.id===item.id) ?? pendingTerminals.get(item.request) ?? terminalHandle({name:item.name});
+    pendingTerminals.delete(item.request);
+    t.id=item.id; t.name=item.name; t.resolvePid(item.pid ?? undefined);
+    return t;
+  });
+  activeTerminal=terminalList.find(t=>t.id===event.active);
+  const failed=pendingTerminals.get(event.failed);
+  if (failed) pendingTerminals.delete(event.failed);
+  for (const t of [...previous,...(failed?[failed]:[])]) if (!terminalList.includes(t)) {
+    t.resolvePid(undefined); t.exitStatus={code:undefined,reason:0}; terminalClosed.fire(t);
+  }
+  for (const t of terminalList) if (!previous.includes(t)) terminalOpened.fire(t);
+  if (activeTerminal!==oldActive) terminalActivated.fire(activeTerminal);
+}
+function terminalEnvironment(extension) {
+  if (terminalEnvironments.has(extension)) return terminalEnvironments.get(extension);
+  const values=new Map();
+  const sync=()=>windowEvent({kind:'terminal',action:'environment',data:{extension,values:[...values]}});
+  const set=(type,key,value,options)=>{values.set(key,{type,value,options});sync();};
+  const collection={persistent:false,get:key=>values.get(key),[Symbol.iterator]:()=>values.entries(),
+    forEach(fn,that){for(const [key,value] of values) fn.call(that,key,value,this);},
+    replace:(...args)=>set(1,...args),append:(...args)=>set(2,...args),prepend:(...args)=>set(3,...args),
+    delete(key){values.delete(key);sync();},clear(){values.clear();sync();}};
+  terminalEnvironments.set(extension,collection);
+  return collection;
 }

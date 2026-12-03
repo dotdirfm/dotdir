@@ -130,3 +130,28 @@ if (languageSession) {
   receiveWindow({kind:'diagnostics',uri:uri.toString(),items:[]});
   check.equal(changes.length,8);
 }
+
+{
+  const sent=[],events=[];
+  windowEvent=e=>sent.push(e);
+  const config=languageSession ? (languageSession.request ??= {}) : commandConfiguration;
+  config.isTrusted=false;
+  check.throws(()=>w.createTerminal('blocked'),/trusted/);
+  config.isTrusted=true;
+  w.onDidOpenTerminal(t=>events.push('open '+t.name));
+  w.onDidChangeActiveTerminal(t=>events.push(t?.name));
+  w.onDidCloseTerminal(t=>events.push('close '+t.name));
+  terminalEnvironment('fixture').append('TEST','ok');
+  const one=w.createTerminal({name:'one',cwd:'/one'}), two=w.createTerminal({name:'two',cwd:'/two'});
+  const items=[one,two].map((t,i)=>({id:i+1,request:t.request,name:t.name,pid:i+100}));
+  const update=(items,active)=>receiveWindow({kind:'terminals',items,active});
+  update(items,1);
+  check.equal(await one.processId,100);
+  check.equal(w.activeTerminal,one);
+  check.deepEqual(w.terminals,[one,two]);
+  two.show();two.sendText('echo ok');update(items,2);
+  one.dispose();update(items.slice(1),2);
+  two.hide();update([],undefined);
+  check.deepEqual(events,['open one','open two','one','two','close one','close two',undefined]);
+  check.deepEqual(sent.map(e=>e.action),['environment','create','create','show','send','dispose','hide']);
+}

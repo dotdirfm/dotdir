@@ -284,7 +284,7 @@ class LanguageSession {
       onDidChangeActiveTextEditor: this.active.event,
       onDidChangeVisibleTextEditors: this.visibleEditorsChanged.event,
 
-      onDidOpenTerminal: emptyEvent, onDidCloseTerminal: emptyEvent,
+
       onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
 
 
@@ -460,7 +460,7 @@ class LanguageSession {
       globalStorageUri: Uri.file(storage), storageUri: Uri.file(workspace),
       logUri: Uri.file(resolve(storage, 'logs')),
       ...extensionMementos(request.stateDatabase, request.extension, () => root),
-      environmentVariableCollection: { replace() {}, append() {}, prepend() {}, delete() {}, clear() {} }
+
     };
   }
 
