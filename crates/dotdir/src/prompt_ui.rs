@@ -30,7 +30,7 @@ fn glyph(name: &str) -> Option<Div> {
     let name = name.split('~').next()?;
     Some(text(*GLYPHS.get(name)?).font_family("codicon"))
 }
-fn icon_label(mut value: &str) -> Div {
+pub(crate) fn icon_label(mut value: &str) -> Div {
     let mut label = div().flex().min_w_0().overflow_hidden().items_center();
     while let Some((before, after)) = value.split_once("$(") {
         let Some((name, rest)) = after.split_once(')') else {

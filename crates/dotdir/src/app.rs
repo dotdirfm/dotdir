@@ -1641,6 +1641,21 @@ impl DotDir {
         );
     }
 
+    fn handle_extension_window(
+        &mut self,
+        peer: crate::extension_window::Peer,
+        event: crate::extension_window::Event,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            crate::extension_window::Event::Status { handle, value } => {
+                self.extension_status.status(peer, handle, value)
+            }
+        }
+        cx.notify();
+    }
+
     fn handle_vscode_fs(
         &mut self,
         endpoint: Arc<crate::filesystems::vscode_fs::Endpoint>,
@@ -1725,6 +1740,11 @@ impl DotDir {
             vscode::Reply::Prompt { request } => {
                 if let Some(update) = self.vscode_host.prompt(request) {
                     self.extension_prompt(update, window, cx);
+                }
+            }
+            vscode::Reply::Window { event } => {
+                if let Some(peer) = self.vscode_host.window_peer() {
+                    self.handle_extension_window(peer, event, window, cx);
                 }
             }
             vscode::Reply::Progress { request } => {
@@ -2175,6 +2195,7 @@ impl DotDir {
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.sync_workspace(cx);
+        changed |= self.extension_status.refresh();
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
         if self.modal.is_none()
@@ -2358,6 +2379,9 @@ impl DotDir {
                                 })
                             });
                         respond(accepted);
+                    }
+                    lsp::Notice::Window(peer, event) => {
+                        self.handle_extension_window(peer, event, window, cx)
                     }
                     lsp::Notice::Progress(task) => {
                         self.extension_progress
@@ -4091,6 +4115,7 @@ pub(crate) struct DotDir {
     pub search_content: Entity<InputState>,
     pub modal: Option<Modal>,
     pub error_messages: VecDeque<ErrorMessage>,
+    pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
@@ -4349,6 +4374,7 @@ impl DotDir {
             search_content,
             modal: None,
             error_messages: VecDeque::new(),
+            extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx
                 .new(|cx| gpui_kit::component::notification::NotificationList::new(window, cx)),

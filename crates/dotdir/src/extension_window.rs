@@ -1,0 +1,137 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Weak};
+
+/// The only strong reference to this endpoint belongs to the running host.
+pub(crate) struct Endpoint(pub Box<dyn Fn(Value) + Send + Sync>);
+pub(crate) type Peer = Weak<Endpoint>;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum Event {
+    Status { handle: u64, value: Option<Status> },
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Status {
+    pub text: String,
+    pub tooltip: String,
+    pub alignment: u8,
+    pub priority: f64,
+    pub selector: Option<Value>,
+    pub severity: u8,
+    pub busy: bool,
+    pub clickable: bool,
+}
+fn matches(selector: &Value, language: &str, scheme: &str, path: &str) -> bool {
+    match selector {
+        Value::Array(v) => v.iter().any(|s| matches(s, language, scheme, path)),
+        Value::String(s) => s == "*" || s == language,
+        Value::Object(v) => {
+            ["language", "scheme", "pattern"]
+                .iter()
+                .any(|k| v.contains_key(*k))
+                && [("language", language), ("scheme", scheme)]
+                    .into_iter()
+                    .all(|(k, actual)| {
+                        v.get(k)
+                            .and_then(Value::as_str)
+                            .is_none_or(|s| s == "*" || s == actual)
+                    })
+                && v.get("pattern").is_none_or(|pattern| {
+                    let mut path = std::path::Path::new(path);
+                    if let Some(base) = pattern.get("base").and_then(Value::as_str) {
+                        let Ok(relative) = path.strip_prefix(base) else {
+                            return false;
+                        };
+                        path = relative;
+                    }
+                    pattern
+                        .as_str()
+                        .or_else(|| pattern["pattern"].as_str())
+                        .and_then(|s| globset::Glob::new(s).ok())
+                        .is_some_and(|g| g.compile_matcher().is_match(path))
+                })
+        }
+        _ => false,
+    }
+}
+#[derive(Default)]
+pub(crate) struct Items(Vec<(Peer, u64, Status)>);
+impl Items {
+    pub fn status(&mut self, peer: Peer, handle: u64, value: Option<Status>) {
+        self.0.retain(|(p, h, _)| !p.ptr_eq(&peer) || *h != handle);
+        if let Some(value) = value {
+            self.0.push((peer, handle, value));
+        }
+        self.0
+            .sort_by(|a, b| b.2.priority.total_cmp(&a.2.priority).then(a.1.cmp(&b.1)));
+    }
+    pub fn refresh(&mut self) -> bool {
+        let n = self.0.len();
+        self.0.retain(|(p, _, _)| p.strong_count() > 0);
+        n != self.0.len()
+    }
+    pub fn visible(
+        &self,
+        alignment: u8,
+        doc: Option<(&str, &str, &str)>,
+    ) -> impl Iterator<Item = (&Status, impl Fn() + 'static)> {
+        self.0
+            .iter()
+            .filter(move |(_, _, s)| {
+                s.alignment == alignment
+                    && s.selector.as_ref().is_none_or(|sel| {
+                        doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
+                    })
+            })
+            .map(|(peer, h, s)| {
+                let peer = peer.clone();
+                let handle = *h;
+                (s, move || {
+                    if let Some(p) = peer.upgrade() {
+                        (p.0)(json!({"kind":"statusClick","handle":handle}));
+                    }
+                })
+            })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn status_items_follow_selection_and_host_lifetime() {
+        let host = endpoint(|e| assert_eq!(e["handle"], 1));
+        let peer = Arc::downgrade(&host);
+        let mut items = Items::default();
+        for (id, priority, selector) in [
+            (
+                1,
+                10,
+                json!([{"language":"go","scheme":"file","pattern":"**/*.go"}]),
+            ),
+            (2, 0, Value::Null),
+        ] {
+            let item=serde_json::from_value(json!({"text":id.to_string(),"alignment":1,"priority":priority,"tooltip":"","selector":selector,"busy":false,"severity":0,"clickable":true})).unwrap();
+            items.status(peer.clone(), id, Some(item));
+        }
+        let doc = Some(("go", "file", "/tmp/main.go"));
+        assert_eq!(
+            items
+                .visible(1, doc)
+                .map(|(item, _)| item.text.as_str())
+                .collect::<Vec<_>>(),
+            ["1", "2"]
+        );
+        items.visible(1, doc).next().unwrap().1();
+        assert_eq!(items.visible(1, None).count(), 1);
+        assert_eq!(items.visible(2, doc).count(), 0);
+        items.status(peer, 2, None);
+        drop(host);
+        assert!(items.refresh());
+        assert_eq!(items.visible(1, doc).count(), 0);
+    }
+}
+pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
+    Arc::new(Endpoint(Box::new(send)))
+}

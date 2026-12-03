@@ -3443,7 +3443,65 @@ impl Render for DotDir {
                 .text_color(p.accent_fg),
             );
         }
+        let document = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id));
+        let path = document.and_then(|doc| doc.path.local());
+        let filter = path.map(|path| {
+            let language = document
+                .and_then(|d| d.lsp.as_ref())
+                .map(|b| b.language.as_str())
+                .or_else(|| {
+                    crate::vscode::language_extension(
+                        &self.vscode_extensions,
+                        &self.settings.vscode,
+                        path,
+                    )
+                    .map(|(_, l)| l)
+                })
+                .unwrap_or_else(|| crate::vscode::language_id(path));
+            (language, "file", path.to_str().unwrap_or(""))
+        });
+        let status_items = |alignment| {
+            self.extension_status
+                .visible(alignment, filter)
+                .enumerate()
+                .map(move |(i, (item, click))| {
+                    let tip = item.tooltip.clone();
+                    div()
+                        .id((
+                            if alignment == 1 {
+                                "left-status"
+                            } else {
+                                "right-status"
+                            },
+                            i,
+                        ))
+                        .text_size(px(11.))
+                        .max_w(px(220.))
+                        .truncate()
+                        .text_color(match item.severity {
+                            2 => p.error,
+                            1 => p.accent,
+                            _ => p.fg,
+                        })
+                        .when(item.busy, |el| el.child("◌ "))
+                        .child(prompt_ui::icon_label(&item.text))
+                        .when(!tip.is_empty(), |el| {
+                            el.tooltip(move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            })
+                        })
+                        .when(item.clickable, |el| {
+                            el.cursor_pointer().on_click(move |_, _, _| click())
+                        })
+                })
+                .collect::<Vec<_>>()
+        };
+        let left_status = status_items(1);
+        let right_status = status_items(2);
         terminal_tabs = terminal_tabs
+            .children(left_status)
             .child(
                 div()
                     .child(match self.extension_progress.status(cx) {
@@ -3455,6 +3513,7 @@ impl Render for DotDir {
                     .text_size(px(11.))
                     .text_color(p.muted),
             )
+            .children(right_status)
             .child(
                 self.button(
                     "new-terminal",

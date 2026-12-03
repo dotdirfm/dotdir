@@ -33,6 +33,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("vscode_prompts.mjs"),
     "\n",
+    include_str!("extension_window.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -45,6 +47,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("vscode_memento.mjs"),
     "\n",
     include_str!("vscode_language.mjs"),
+    "\n",
+    include_str!("extension_window.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -1021,6 +1025,9 @@ pub(crate) struct Invocation {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
+    Window {
+        event: Value,
+    },
     WillSave {
         id: u64,
         editor: Snapshot,
@@ -1075,6 +1082,9 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
+    Window {
+        event: crate::extension_window::Event,
+    },
     UpdateUserConfiguration {
         id: u64,
         update: crate::project_settings::Update,
@@ -1380,6 +1390,9 @@ impl Host {
         Ok(())
     }
 
+    pub fn window_peer(&self) -> Option<crate::extension_window::Peer> {
+        self.process.as_ref().map(|p| Arc::downgrade(&p.window))
+    }
     pub fn process_id(&self) -> Option<u64> {
         self.process.as_ref().map(|process| process.id)
     }
@@ -1481,6 +1494,7 @@ impl Host {
 }
 
 struct Process {
+    window: Arc<crate::extension_window::Endpoint>,
     messages: MessageRequests,
     progress: crate::extension_progress::Host,
     prompts: crate::prompts::Host,
@@ -1565,6 +1579,12 @@ impl Process {
         Ok(Self {
             id,
             child,
+            window: {
+                let tx = input.clone();
+                crate::extension_window::endpoint(move |event| {
+                    let _ = tx.send(Request::Window { event });
+                })
+            },
             input,
             filesystem,
             prompts,

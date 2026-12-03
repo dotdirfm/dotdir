@@ -108,6 +108,10 @@ pub enum WorkspaceEditOrigin {
 }
 
 pub enum Notice {
+    Window(
+        crate::extension_window::Peer,
+        crate::extension_window::Event,
+    ),
     Notification(Toast),
     Progress(crate::extension_progress::Task),
     Filesystem {
@@ -1640,6 +1644,7 @@ enum Pending {
 }
 
 struct Server {
+    window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
     settings_fallback: Option<crate::configuration::Values>,
     excluded_settings: Vec<String>,
@@ -1744,6 +1749,13 @@ impl Server {
             id,
             child,
             filesystem,
+            window: {
+                let tx = outgoing.clone();
+                crate::extension_window::endpoint(move |event| {
+                    let _ =
+                        tx.send(json!({"jsonrpc":"2.0","method":"dotdir/window","params":event}));
+                })
+            },
             outgoing,
             receiver,
             next_request: 1,
@@ -2202,6 +2214,7 @@ impl Server {
                         notify(Notice::VirtualDocumentChanged { session: self.id, view, text: text.into() });
                     }
                 }
+                "dotdir/window" => {notify(Notice::Window(Arc::downgrade(&self.window),serde_json::from_value(message["params"].clone())?));}
                 "dotdir/progress" => {
                     let outgoing = self.outgoing.clone();
                     if let Some(task) = self.progress.receive(serde_json::from_value(message["params"].clone())?, move |id| {
