@@ -867,9 +867,14 @@ mod tests {
         let listed = files.read_directory(&folder)?;
         assert_eq!(listed.len(), 1);
         assert_eq!((&*listed[0].name, listed[0].size), ("probe #.bin", 3));
-        let registration = events.recv_timeout(Duration::from_secs(5))?.reply?;
-        let vscode::Reply::Filesystem { message } = registration else {
-            panic!("Expected registration")
+        // Startup can publish other notices before the provider registers.
+        let message = loop {
+            if let vscode::Reply::Filesystem { message } =
+                events.recv_timeout(Duration::from_secs(5))?.reply?
+            {
+                assert_eq!(message["op"], "register");
+                break message;
+            }
         };
         files.handle_vscode_fs(endpoint.clone(), message)?;
         let path = folder.checked_child("probe #.bin")?;
