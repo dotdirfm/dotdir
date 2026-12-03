@@ -844,7 +844,7 @@ impl DotDir {
                                 .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Shield).size(px(13.)))
                                 .child("Restricted Mode")
                                 .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(
-                                    "Review folder trust to enable Git and other restricted extensions."
+                                    "Review folder trust to enable restricted extensions and workspace settings."
                                 ).build(window, cx))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.focus_pane(pane, window, cx);

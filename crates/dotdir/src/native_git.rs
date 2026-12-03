@@ -5,7 +5,6 @@ use dotdir_git::{Change, Snapshot};
 #[derive(Default, Clone, PartialEq, Eq)]
 struct Request {
     folders: Vec<PathBuf>,
-    trusted: Vec<PathBuf>,
 }
 
 type Results = HashMap<PathBuf, (PathBuf, Arc<Snapshot>)>;
@@ -18,7 +17,7 @@ impl Request {
             let Ok(dir) = folder.canonicalize() else {
                 continue;
             };
-            let Some(root) = dotdir_git::discover(&dir, &self.trusted) else {
+            let Some(root) = dotdir_git::discover(&dir) else {
                 continue;
             };
             let snapshot = repos
@@ -63,14 +62,13 @@ impl DotDir {
         }
         self.native_git.next_poll = Some(now + Duration::from_millis(100));
         let mut request = Request::default();
-        if !self.settings.trusted_folders.is_empty()
-            && self
-                .settings
-                .vscode
-                .configuration
-                .get("dotdir.git.enabled")
-                .and_then(|v| v.as_bool())
-                != Some(false)
+        if self
+            .settings
+            .vscode
+            .configuration
+            .get("dotdir.git.enabled")
+            .and_then(|v| v.as_bool())
+            != Some(false)
         {
             for pane in 0..self.panes.len() {
                 if let Some(browser) = self.browser(pane) {
@@ -87,19 +85,10 @@ impl DotDir {
             request.folders.sort();
             request.folders.dedup();
         }
-        let trusted = if request.folders.is_empty() {
-            &[][..]
-        } else {
-            self.settings.trusted_folders.as_slice()
-        };
         let state = &mut self.native_git;
         let mut changed = false;
-        if state.request.folders != request.folders || state.request.trusted != trusted {
-            if state.request.trusted != trusted {
-                state.results.clear();
-            }
+        if state.request != request {
             state.results.retain(|p, _| request.folders.contains(p));
-            request.trusted = trusted.to_vec();
             state.request = request;
             state.next = None;
             changed = true;

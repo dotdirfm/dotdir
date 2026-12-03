@@ -5,11 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Stop at the trust boundary, including when the user trusted only a subfolder.
-pub fn discover(folder: &Path, trusted: &[PathBuf]) -> Option<PathBuf> {
+/// Read-only discovery is available in Restricted Mode. Keep this path free of
+/// subprocesses, external filters and hooks, even when the repository defines them.
+pub fn discover(folder: &Path) -> Option<PathBuf> {
     folder
         .ancestors()
-        .take_while(|p| trusted.iter().any(|t| p.starts_with(t)))
         .find(|p| p.join(".git").exists())
         .map(Path::to_owned)
 }

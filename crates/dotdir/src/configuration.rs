@@ -100,7 +100,7 @@ impl Catalog {
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
         catalog.declare("dotdir.git", "Git", &json!({"properties":{
-            "dotdir.git.enabled":{"title":"Bundled Git Status","type":"boolean","scope":"application","default":true,"description":"Show local Git changes on files and folders in trusted repositories. Show the branch and change count when no extension supplies repository controls."}
+            "dotdir.git.enabled":{"title":"Bundled Git Status","type":"boolean","scope":"application","default":true,"description":"Show local Git changes on files and folders, including in Restricted Mode. Show the branch and change count when no extension supplies repository controls."}
         }}));
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},

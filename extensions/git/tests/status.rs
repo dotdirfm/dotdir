@@ -70,7 +70,7 @@ fn changes_refresh_and_propagate_without_counting_directories() {
 }
 
 #[test]
-fn discovery_respects_trust_nested_repos_and_linked_worktrees() {
+fn discovery_follows_nested_repos_and_linked_worktrees() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let outer = root.join("outer");
@@ -80,12 +80,12 @@ fn discovery_respects_trust_nested_repos_and_linked_worktrees() {
     git(&outer, &["commit", "--allow-empty", "-m", "initial"]);
     git(&outer, &["init", "inner"]);
     git(&outer, &["worktree", "add", "-b", "feature", "../linked"]);
-    let trusted = std::slice::from_ref(&root);
-    assert_eq!(discover(&outer, &[]), None);
-    assert_eq!(discover(&inner, trusted), Some(inner.clone()));
-    assert_eq!(discover(&linked, trusted), Some(linked.clone()));
+    assert_eq!(discover(&root), None);
+    assert_eq!(discover(&inner), Some(inner.clone()));
+    assert_eq!(discover(&linked), Some(linked.clone()));
     assert_eq!(Snapshot::read(&linked).unwrap().branch, "feature");
-    assert_eq!(discover(&outer.join("src"), &[outer.join("src")]), None);
+    fs::create_dir(outer.join("src")).unwrap();
+    assert_eq!(discover(&outer.join("src")), Some(outer));
 }
 
 #[test]
@@ -123,4 +123,36 @@ fn diverged_branches_and_conflicted_folders() {
     assert_eq!(status.tracking, Some((1, 1)));
     assert_eq!(status.change(&file), Some(Change::Conflict));
     assert_eq!(status.change(&root.join("src")), Some(Change::Conflict));
+}
+
+#[cfg(unix)]
+#[test]
+fn reading_status_leaves_external_helpers_and_index_alone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-b", "main"]);
+    fs::write(root.join("tracked"), "initial").unwrap();
+    fs::write(root.join(".gitattributes"), "tracked filter=fixture\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "initial"]);
+    let hook = root.join(".git/hooks/pre-commit");
+    fs::write(&hook, "#!/bin/sh\ntouch .git/helper-ran\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &root,
+        &["config", "filter.fixture.clean", ".git/hooks/pre-commit"],
+    );
+    git(
+        &root,
+        &["config", "core.fsmonitor", ".git/hooks/pre-commit"],
+    );
+    fs::write(root.join("tracked"), "changed content").unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+
+    let status = Snapshot::read(&root).unwrap();
+    assert_eq!(status.change(&root.join("tracked")), Some(Change::Modified));
+    assert!(!root.join(".git/helper-ran").exists());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
 }
