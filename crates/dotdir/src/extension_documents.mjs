@@ -14,10 +14,14 @@ function documentFromSnapshot(snapshot, existing) {
   documentRevisions.set(document, snapshot.revision);
   // LanguageSession applies incremental changes against its own synchronized version.
   if (languageSession?.documents.get(key) === document) return document;
+  const old=document.text, saved=document.isDirty && !snapshot.isDirty;
+  const range=old!==snapshot.text?new Range(new Position(0,0),document.positionAt(old.length)):undefined;
   if (document.version !== snapshot.version || document.text !== snapshot.text)
     document.update(snapshot.text, snapshot.version);
   Object.assign(document, { uri, fileName: snapshot.fileName, languageId: snapshot.languageId,
     isUntitled: uri.scheme === 'untitled', isDirty: snapshot.isDirty });
+  if(range)customChanges.fire({document,contentChanges:[{range,rangeOffset:0,rangeLength:old.length,text:snapshot.text}]});
+  if(saved)customSaves.fire(document);
   if (managedDocuments.get(key)?.deref() !== document) {
     const ref = new WeakRef(document);
     managedDocuments.set(key, ref);

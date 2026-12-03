@@ -110,6 +110,7 @@ impl Catalog {
                 "description":"Choose the language server for local JavaScript and TypeScript files, including JSX and TSX. Changes apply to open editors. Workspace overrides require trust."
             },
             "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or dotdir.typescript for bundled TypeScript. Leave unset to use the first available formatter."},
+            "workbench.editorAssociations":{"type":"object","default":{},"additionalProperties":{"type":"string"},"description":"Map file patterns to custom editor view types. Use default for the built-in editor."},
             "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
             "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
             "js/ts.inlayHints.variableTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred variable types."},

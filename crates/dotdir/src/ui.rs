@@ -677,6 +677,7 @@ impl DotDir {
                 rail.blend(p.bg.opacity(0.6))
             };
             let (label, tab_icon) = match &tab.content {
+                TabContent::Custom(v) => (v.path.label(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
                 TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::Directory(browser) => {
@@ -1148,6 +1149,58 @@ impl DotDir {
                                 ))
                             }),
                     )
+                    .into_any_element()
+            }
+            TabContent::Custom(v) => {
+                let mut actions = vec![("Show Editor", "show")];
+                if v.multiple {
+                    actions.push(("New View", "another"))
+                }
+                if v.editable {
+                    actions.push(("Save", "save"));
+                    if !v.text {
+                        actions.extend([
+                            ("Save a Copy…", "saveAs"),
+                            ("Undo", "undo"),
+                            ("Redo", "redo"),
+                            ("Revert", "revert"),
+                        ]);
+                    }
+                }
+                if v.backup {
+                    actions.push(("Back Up", "backup"))
+                }
+                let id = v.id;
+                let buttons = actions.into_iter().map(|(label, action)| {
+                    div()
+                        .id(action)
+                        .cursor_pointer()
+                        .text_color(p.accent)
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, _| {
+                            for tab in this.panes.iter().flat_map(|p| &p.tabs) {
+                                if let TabContent::Custom(view) = &tab.content
+                                    && view.id == id
+                                {
+                                    view.send(action);
+                                    return;
+                                }
+                            }
+                        }))
+                });
+                let help = if v.text {
+                    "This editor opens in a separate window. Use the text tab for Undo and Redo."
+                } else {
+                    "This editor opens in a separate window."
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .p_4()
+                    .gap_3()
+                    .child(v.path.display())
+                    .child(help)
+                    .child(div().flex().flex_wrap().gap_3().children(buttons))
                     .into_any_element()
             }
             TabContent::References(page) => self.render_references(page, cx),

@@ -1,6 +1,7 @@
 import { randomUUID as panelUUID } from 'node:crypto';
 const webviewPanels = new Set();
 function createWebviewPanel(viewType, title, column, options = {}) {
+  const custom = options.dotdirCustom;
   const owner = commandLog.getStore() ?? current?.extensionId;
   const root = extensions.get(owner)?.metadata.extensionUri;
   const host = panelUUID().replaceAll('-', '');
@@ -43,6 +44,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       } catch {
         return;
       }
+      if (event.event === 'requestClose') panel.requestClose?.();
       if (event.event === 'ready') {
         ready = true;
         for (const item of queue) write(item);
@@ -56,6 +58,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     });
     write({
       host,
+      custom,
       title,
       html,
       scripts: !!options.enableScripts,
