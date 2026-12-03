@@ -28,7 +28,7 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
-    Features(u64, Result<Features>),
+    Features(u64, Result<ManifestDetails>),
     Installed(InstallSource, Result<Box<Installed>>),
     Uninstalled(String, Result<Vec<PathBuf>>),
 }
@@ -59,6 +59,10 @@ pub(crate) struct Entry {
     files: Files,
 }
 
+pub(crate) struct ManifestDetails {
+    pub groups: Features,
+    pub node: Option<Vec<String>>,
+}
 impl Entry {
     pub fn id(&self) -> String {
         format!("{}.{}", self.namespace, self.name).to_ascii_lowercase()
@@ -71,7 +75,7 @@ impl Entry {
             .map(|url| IconSource::Registry(url.clone()))
     }
 
-    pub fn features(&self, local: Option<&Path>, locale: Option<&str>) -> Result<Features> {
+    pub fn features(&self, local: Option<&Path>, locale: Option<&str>) -> Result<ManifestDetails> {
         let manifest = if let Some(root) = local {
             let mut manifest = serde_json::from_slice(&read_bytes(
                 File::open(root.join("package.json"))?,
@@ -89,7 +93,20 @@ impl Entry {
                     .context("Open VSX did not provide a feature manifest for this release")?,
             )?
         };
-        Ok(features(&manifest))
+        let node = manifest["main"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|_| {
+                manifest["engines"]["node"]
+                    .as_str()
+                    .map(String::from)
+                    .into_iter()
+                    .collect()
+            });
+        Ok(ManifestDetails {
+            groups: features(&manifest),
+            node,
+        })
     }
 
     pub fn title(&self) -> &str {
@@ -144,7 +161,7 @@ pub(crate) struct Market {
     pub selected: Option<Entry>,
     pub detail: Option<Detail>,
     pub show_features: bool,
-    pub features: Option<Result<Features, String>>,
+    pub features: Option<Result<ManifestDetails, String>>,
     pub feature_request: Option<u64>,
     pub feature_group: usize,
     pub icons: HashSet<IconSource>,
@@ -725,6 +742,32 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     #[test]
+    fn runtime_details_distinguish_declarative_and_executable_extensions() {
+        let root = tempfile::tempdir().unwrap();
+        let entry: Entry = serde_json::from_value(
+            serde_json::json!({"namespace":"fixture","name":"sample","version":"1"}),
+        )
+        .unwrap();
+        for (manifest, expected) in [
+            (
+                serde_json::json!({"scripts":{"build":"node build.js"},"engines":{"node":"^20"}}),
+                None,
+            ),
+            (serde_json::json!({"browser":"web.js"}), None),
+            (serde_json::json!({"main":"index.js"}), Some(vec![])),
+            (
+                serde_json::json!({"main":"index.js","engines":{"node":">=22.22.0"}}),
+                Some(vec![">=22.22.0".to_owned()]),
+            ),
+        ] {
+            std::fs::write(root.path().join("package.json"), manifest.to_string()).unwrap();
+            assert_eq!(
+                entry.features(Some(root.path()), None).unwrap().node,
+                expected
+            );
+        }
+    }
+    #[test]
     fn accepts_registry_identifiers_and_page_urls() {
         let expected = Some(("Tyriar".into(), "sort-lines".into()));
         assert_eq!(extension_id("Tyriar.sort-lines"), expected);
@@ -741,14 +784,14 @@ mod tests {
     fn registry_features_icons_and_readme() {
         let ayu = release("teabyii", "ayu").unwrap().unwrap();
         let catalog = ayu.features(None, None).unwrap();
-        let themes = &catalog["Themes"];
+        let themes = &catalog.groups["Themes"];
         assert!(themes.iter().any(|row| row.label == "Ayu Light"));
         assert!(themes.iter().any(|row| row.section == "File Icon Themes"));
         let python = release("ms-python", "python").unwrap().unwrap();
         let python = details(&python).unwrap();
         let features = python.release.features(None, None).unwrap();
         assert!(
-            features["Debuggers"]
+            features.groups["Debuggers"]
                 .iter()
                 .all(|f| f.support == crate::open_vsx_features::Support::Unsupported)
         );

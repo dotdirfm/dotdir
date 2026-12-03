@@ -590,10 +590,32 @@ starts the bundled server and provides schema diagnostics, completions, and
 hover documentation. You can associate a local schema with a
 `# yaml-language-server: $schema=./schema.json` comment.
 
-**VS Code editor commands** run in a separate, on-demand Node.js process.
-DotDir uses Node.js 22.15 or newer from PATH, common macOS install locations,
-or nvm. To choose an executable, set `vscode.node` in `settings.json` to its
-absolute path.
+**Node.js runtimes.** F1 → **Developer: Manage Node.js Runtimes** lists detected
+versions, paths and assigned extensions. DotDir checks executable extensions
+when installed or enabled. Themes and grammars without a desktop entry point
+need no runtime. Skip setup to keep the package installed.
+
+DotDir requires stable Node.js 22.15 or newer and honors npm `engines.node`
+ranges. It prefers `vscode.node` when compatible, then the newest matching
+installed version. Command extensions share a process per executable.
+Language providers select their runtime per project. Dependencies must agree
+on a runtime to share JavaScript exports. Commands can cross host boundaries.
+
+In **F9 → DotDir → Node.js runtimes**, open the manager to change the
+distribution URL and choose **Save as default** (`vscode.node_mirror`).
+Downloads default to [nodejs.org](https://nodejs.org/dist/) and prefer LTS.
+An HTTPS mirror needs the same layout, including `index.json` and the signed
+checksums. For offline installs, select the official Windows ZIP or macOS/Linux
+tar.gz with `SHASUMS256.txt` and `SHASUMS256.txt.sig` beside it. DotDir verifies
+the release signature and checksum and installs just the executable under
+`<config>/runtimes/node/<version>`. It leaves global installations untouched.
+
+Previously assigned downloads are cleaned up on extension refresh or startup
+when no installed extension needs them. Preferred versions and unassigned
+manual downloads are retained. A runtime used by a running DotDir instance
+can remain locked until exit. Restart to finish deferred cleanup.
+
+**Example extension setup**
 
 1. Unpack the [Sort Lines VSIX](https://marketplace.visualstudio.com/items?itemName=Tyriar.sort-lines)
    into a subdirectory of `<config>/extensions` so that the subdirectory

@@ -257,6 +257,25 @@ impl DotDir {
             yes
         };
         let mut content = div().flex().flex_col().gap(px(10.));
+        if matches("node node.js runtime vscode.node vscode.node_mirror mirror extensions download")
+        {
+            content = content
+                .child(text("Node.js runtimes").font_weight(FontWeight::SEMIBOLD))
+                .child(format!(
+                    "Distribution source  {}",
+                    self.settings
+                        .vscode
+                        .node_mirror
+                        .as_deref()
+                        .unwrap_or(crate::node_runtime::OFFICIAL)
+                ))
+                .child(self.button(
+                    "settings-node",
+                    "Manage runtimes and mirror…",
+                    |s, w, cx| s.manage_node(w, cx),
+                    cx,
+                ));
+        }
         if matches("icons file icon theme appearance") {
             content = content.child(self.icon_theme_controls("settings-icons", cx));
         }
@@ -2170,7 +2189,7 @@ impl DotDir {
                 String::new(),
             ),
             Modal::Extensions => ("Extensions".into(), String::new()),
-            Modal::NodeRuntime => ("Node.js Runtime".into(), String::new()),
+            Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
             Modal::OpenVsx => ("Extensions".into(), String::new()),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
             Modal::Search => (

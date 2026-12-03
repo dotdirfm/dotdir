@@ -57,6 +57,7 @@ impl DotDir {
 
     pub(crate) fn open_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.market.installed = open_vsx::installed(&self.extensions_directory());
+        self.scan_runtimes(cx);
         self.show_modal(Modal::OpenVsx, window, cx);
         let query = if self.market.installed_only {
             String::new()
@@ -203,10 +204,7 @@ impl DotDir {
     }
 
     fn load_market_features(&mut self, cx: &mut Context<Self>) {
-        if !self.market.show_features
-            || self.market.feature_request.is_some()
-            || self.market.features.is_some()
-        {
+        if self.market.feature_request.is_some() || self.market.features.is_some() {
             return;
         }
         let Some(selected) = self.market.selected.as_ref() else {
@@ -1109,6 +1107,7 @@ impl DotDir {
                         .when_some(release.description.clone(), |s, description| {
                             s.child(div().child(description))
                         })
+                        .children(self.node_detail(&id, release.title(), cx))
                         .child(actions)
                         .when_some(
                             self.market
@@ -1250,7 +1249,7 @@ impl DotDir {
         let p = self.palette;
         let pane = div().flex().flex_1().min_h_0().min_w_0();
         let groups = match self.market.features.as_ref() {
-            Some(Ok(groups)) if !groups.is_empty() => groups,
+            Some(Ok(details)) if !details.groups.is_empty() => &details.groups,
             Some(Ok(_)) => {
                 return pane
                     .p(px(16.))

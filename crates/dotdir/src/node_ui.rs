@@ -4,6 +4,13 @@ use gpui_kit::component::input::Input;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub previous: Option<(bool, String)>,
+    inventory: Vec<node::Runtime>,
+    generation: u64,
+    scanning: bool,
+    versions: Vec<(node_semver::Version, bool)>,
+    selected: Option<node_semver::Version>,
+    confirm: Option<PathBuf>,
     pub pending: Option<String>,
     pub title: String,
     pub ranges: Vec<String>,
@@ -11,9 +18,29 @@ pub(crate) struct State {
     pub busy: bool,
 }
 impl DotDir {
-    pub(crate) fn reconcile_runtimes(&self) {
+    pub(crate) fn scan_runtimes(&mut self, cx: &mut Context<Self>) {
+        self.node_ui.generation += 1;
+        self.node_ui.scanning = true;
+        let generation = self.node_ui.generation;
+        let preferred = self.settings.vscode.node.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { node::inventory(preferred.as_deref()) });
+        cx.spawn(async move |this, cx| {
+            let all = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.node_ui.generation != generation {
+                    return;
+                }
+                this.node_ui.scanning = false;
+                this.reconcile_runtimes(all);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn reconcile_runtimes(&mut self, all: Vec<node::Runtime>) {
         let preferred = self.settings.vscode.node.as_deref();
-        let all = node::inventory(preferred);
         let mut used = std::collections::BTreeSet::new();
         if let Some(p) = preferred {
             used.insert(p.to_owned());
@@ -24,9 +51,11 @@ impl DotDir {
             }
         }
         node::cleanup(&all, &used);
+        self.node_ui.inventory = all.into_iter().filter(|r| r.path.is_file()).collect();
     }
     pub(crate) fn check_node_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.node_ui.busy
+            || self.node_ui.scanning
             || !matches!(self.modal, None | Some(Modal::Extensions | Modal::OpenVsx))
         {
             return;
@@ -40,7 +69,7 @@ impl DotDir {
         let ranges = ext.ranges.clone();
         let preferred = self.settings.vscode.node.as_deref();
         if matches!(
-            node::choose(&node::inventory(preferred), preferred, &ranges),
+            node::choose(&self.node_ui.inventory, preferred, &ranges),
             Ok(Some(_))
         ) {
             return;
@@ -54,6 +83,15 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.node_ui.previous = match self.modal {
+            Some(Modal::OpenVsx) => Some((true, self.dialog_input.read(cx).value().to_string())),
+            Some(Modal::Extensions) => Some((false, String::new())),
+            _ => None,
+        };
+        self.scan_runtimes(cx);
+        self.node_ui.versions.clear();
+        self.node_ui.selected = None;
+        self.node_ui.confirm = None;
         self.node_ui.title = title;
         self.node_ui.ranges = ranges;
         if !self.node_ui.busy {
@@ -105,17 +143,23 @@ impl DotDir {
         cx.notify();
     }
     pub(crate) fn download_node(&mut self, cx: &mut Context<Self>) {
+        if self.node_ui.busy {
+            return;
+        }
         let base = self.dialog_input.read(cx).value().to_string();
         let ranges = self.node_ui.ranges.clone();
+        let version = self.node_ui.selected.clone();
         self.run_node_job(
             move || {
-                let releases = node::releases(base.trim(), &ranges)?;
-                Ok(Some((node::download(base.trim(), &releases[0].0)?, false)))
+                let v = match version {
+                    Some(v) => v,
+                    None => node::releases(base.trim(), &ranges)?[0].0.clone(),
+                };
+                Ok(Some((node::download(base.trim(), &v)?, false)))
             },
             cx,
         );
-        self.node_ui.message =
-            "Downloading and verifying the newest compatible release (LTS preferred)…".into();
+        self.node_ui.message = "Downloading Node.js and verifying the release signature…".into();
     }
     fn pick_node(&mut self, archive: bool, cx: &mut Context<Self>) {
         let ranges = self.node_ui.ranges.clone();
@@ -153,19 +197,346 @@ impl DotDir {
         })
         .detach();
     }
+    pub(crate) fn manage_node(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_node_dialog(String::new(), vec![], w, cx)
+    }
+    pub(crate) fn list_node_versions(&mut self, cx: &mut Context<Self>) {
+        if self.node_ui.busy {
+            return;
+        }
+        let base = self.dialog_input.read(cx).value().to_string();
+        let ranges = self.node_ui.ranges.clone();
+        self.node_ui.busy = true;
+        self.node_ui.message = "Loading compatible versions…".into();
+        self.node_ui.versions.clear();
+        let requested = ranges.clone();
+        let source = base.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { node::releases(source.trim(), &requested) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.node_ui.busy = false;
+                this.node_ui.message.clear();
+                match result {
+                    Ok(list)
+                        if this.node_ui.ranges == ranges
+                            && this.dialog_input.read(cx).value().to_string() == base =>
+                    {
+                        this.node_ui.versions = list
+                    }
+                    Err(e) => this.node_ui.message = format!("{e:#}"),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn save_mirror(&mut self, cx: &mut Context<Self>) {
+        let value = self.dialog_input.read(cx).value().to_string();
+        let base = value.trim().trim_end_matches('/');
+        let valid = url::Url::parse(base).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        });
+        self.node_ui.message = if !valid {
+            "Enter an HTTPS distribution URL without credentials, query or fragment.".into()
+        } else {
+            let mirror = (base != node::OFFICIAL).then(|| base.to_string());
+            match self.update_shared_settings(|s| s.vscode.node_mirror = mirror, cx) {
+                Ok(()) => "Saved the default distribution source.".into(),
+                Err(e) => format!("{e:#}"),
+            }
+        };
+        cx.notify();
+    }
+    fn prefer_node(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.node_ui.message = match self.update_shared_settings(|s| s.vscode.node = path, cx) {
+            Ok(()) => "Updated runtime preference.".into(),
+            Err(e) => format!("{e:#}"),
+        };
+        cx.notify();
+    }
+    fn assignments(&self, r: &node::Runtime) -> Vec<String> {
+        let preferred = self.settings.vscode.node.as_deref();
+        self.vscode_extensions
+            .iter()
+            .filter(|e| {
+                node::choose(&self.node_ui.inventory, preferred, &e.ranges)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v.path == r.path)
+            })
+            .map(|e| e.title.clone())
+            .collect()
+    }
+    fn remove_node(&mut self, r: &node::Runtime, cx: &mut Context<Self>) {
+        if self.node_ui.confirm.as_ref() != Some(&r.path) {
+            self.node_ui.confirm = Some(r.path.clone());
+            cx.notify();
+            return;
+        }
+        self.node_ui.confirm = None;
+        if !self.assignments(r).is_empty() || self.settings.vscode.node.as_ref() == Some(&r.path) {
+            return;
+        }
+        self.node_ui.message = match node::remove(r) {
+            Ok(()) => {
+                self.reload_shared_extensions(cx);
+                format!("Removed Node.js {}", r.version)
+            }
+            Err(e) => format!("{e:#}"),
+        };
+        cx.notify();
+    }
+    pub(crate) fn node_detail(&self, id: &str, title: &str, cx: &Context<Self>) -> Option<Div> {
+        let ext = self.vscode_extensions.iter().find(|e| e.id == id);
+        let ranges = match ext {
+            Some(e) => e.ranges.clone(),
+            None => self.market.features.as_ref()?.as_ref().ok()?.node.clone()?,
+        };
+        let requirement = if ranges.is_empty() {
+            ">=22.15".into()
+        } else {
+            ranges.join(" and ")
+        };
+        let (status, missing) = if self.node_ui.scanning {
+            ("Checking installed versions…".into(), false)
+        } else {
+            match node::choose(
+                &self.node_ui.inventory,
+                self.settings.vscode.node.as_deref(),
+                &ranges,
+            ) {
+                Ok(Some(r)) => (
+                    format!(
+                        "{} · {}",
+                        r.version,
+                        if r.managed { "DotDir" } else { "System" }
+                    ),
+                    false,
+                ),
+                Ok(None) => ("No compatible runtime installed".into(), true),
+                Err(e) => (format!("{e:#}"), true),
+            }
+        };
+        let title = title.to_string();
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if missing {
+                            self.palette.error
+                        } else {
+                            self.palette.muted
+                        })
+                        .child(format!("Node.js {requirement}  ·  {status}")),
+                )
+                .child(self.button(
+                    "node-details",
+                    "Manage Node.js…",
+                    move |s, w, cx| s.open_node_dialog(title.clone(), ranges.clone(), w, cx),
+                    cx,
+                )),
+        )
+    }
+    fn runtime_row(&self, index: usize, r: &node::Runtime, cx: &Context<Self>) -> Div {
+        let preferred = self.settings.vscode.node.as_ref() == Some(&r.path);
+        let users = self.assignments(r);
+        let compatible = node::matches(&r.version, &self.node_ui.ranges).unwrap_or(false);
+        let mut row = div().flex().items_center().gap(px(8.)).child(format!(
+            "{}   ·   {}{}",
+            r.version,
+            if r.managed { "DotDir" } else { "System" },
+            if preferred {
+                "   ·   Preferred"
+            } else if !compatible {
+                "   ·   Incompatible"
+            } else {
+                ""
+            }
+        ));
+        if !self.node_ui.busy && !self.node_ui.scanning {
+            if preferred || compatible {
+                let path = (!preferred).then(|| r.path.clone());
+                row = row.child(self.button(
+                    ("node-prefer", index),
+                    if preferred {
+                        "Use automatic selection"
+                    } else {
+                        "Prefer"
+                    },
+                    move |s, _, cx| s.prefer_node(path.clone(), cx),
+                    cx,
+                ));
+            }
+            if r.managed && !preferred && users.is_empty() {
+                let r = r.clone();
+                row = row.child(self.button(
+                    ("node-remove", index),
+                    if self.node_ui.confirm.as_ref() == Some(&r.path) {
+                        "Confirm removal"
+                    } else {
+                        "Remove"
+                    },
+                    move |s, _, cx| s.remove_node(&r, cx),
+                    cx,
+                ));
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(10.))
+            .rounded(px(5.))
+            .bg(self.palette.input)
+            .child(row)
+            .child(div().text_size(px(12.)).child(r.path.display().to_string()))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(self.palette.muted)
+                    .child(if users.is_empty() {
+                        "No assigned extensions".into()
+                    } else {
+                        format!("{} assigned  ·  {}", users.len(), users.join(", "))
+                    }),
+            )
+    }
     pub(crate) fn render_node_dialog(&self, cx: &Context<Self>) -> Div {
         let state = &self.node_ui;
-        let mut requirements = vec![">=22.15".to_string()];
+        let mut body = div().flex().flex_col().flex_shrink_0().gap(px(10.));
+        let mut requirements = vec![">=22.15".to_owned()];
         requirements.extend(state.ranges.clone());
-        let mut body=div().flex().flex_col().gap(px(10.))
-            .child(format!("{} requires Node.js {}",state.title,requirements.join(" and ")))
-            .child("Download into DotDir or select a preferred executable. Skipping leaves the extension installed.")
+        if !state.title.is_empty() && !state.scanning {
+            body = body.child(format!(
+                "{} requires Node.js {}",
+                state.title,
+                requirements.join(" and ")
+            ));
+            match node::choose(&state.inventory,self.settings.vscode.node.as_deref(),&state.ranges){
+                Ok(Some(r))=>body=body.child(format!("Selected Node.js {}",r.version)),
+                Ok(None)=>body=body.child("No compatible runtime is installed. You can skip setup and keep the extension installed."),
+                Err(e)=>body=body.child(div().text_color(self.palette.error).child(format!("{e:#}")))
+            }
+        } else {
+            body=body.child("DotDir prefers the newest compatible installed version. A preferred executable takes precedence when it matches.");
+        }
+        if state.scanning {
+            body = body.child("Checking installed versions…");
+        } else if state.inventory.is_empty() {
+            body = body.child("No Node.js executables found.")
+        }
+        for (i, r) in state.inventory.iter().enumerate() {
+            body = body.child(self.runtime_row(i, r, cx));
+        }
+        if self.settings.vscode.node.is_some()
+            && !state
+                .inventory
+                .iter()
+                .any(|r| Some(&r.path) == self.settings.vscode.node.as_ref())
+        {
+            body = body.child(self.button(
+                "node-clear",
+                "Clear unavailable preferred executable",
+                |s, _, cx| s.prefer_node(None, cx),
+                cx,
+            ));
+        }
+        body = body
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Install into DotDir"),
+            )
             .child("Distribution URL (official source or HTTPS mirror)")
             .child(Input::new(&self.dialog_input))
-            .child("For offline installation, put SHASUMS256.txt and SHASUMS256.txt.sig beside the official archive.")
-            .child(state.message.clone());
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(self.button(
+                        "node-official",
+                        "Use official source",
+                        |s, w, cx| {
+                            s.dialog_input
+                                .update(cx, |input, cx| input.set_value(node::OFFICIAL, w, cx));
+                            s.node_ui.versions.clear();
+                            s.node_ui.selected = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.button(
+                        "node-save",
+                        "Save as default",
+                        |s, _, cx| s.save_mirror(cx),
+                        cx,
+                    )),
+            );
         let mut actions = div().flex().flex_wrap().gap(px(8.));
         if !state.busy {
+            let version = state
+                .selected
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "Automatic (latest compatible LTS preferred)".into());
+            body = body.child(self.button(
+                "node-version",
+                format!("Version   {version}   ▾"),
+                |s, _, cx| {
+                    if s.node_ui.versions.is_empty() {
+                        s.list_node_versions(cx)
+                    } else {
+                        s.node_ui.versions.clear();
+                        cx.notify()
+                    }
+                },
+                cx,
+            ));
+            if !state.versions.is_empty() {
+                let mut list = div()
+                    .id("node-releases")
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .child(self.button(
+                        "node-auto",
+                        "Automatic",
+                        |s, _, cx| {
+                            s.node_ui.selected = None;
+                            s.node_ui.versions.clear();
+                            cx.notify()
+                        },
+                        cx,
+                    ));
+                for (i, (v, lts)) in state.versions.iter().enumerate() {
+                    let v = v.clone();
+                    list = list.child(div().child(self.button(
+                        ("node-version-option", i),
+                        format!("{v}{}", if *lts { "   LTS" } else { "" }),
+                        move |s, _, cx| {
+                            s.node_ui.selected = Some(v.clone());
+                            s.node_ui.versions.clear();
+                            cx.notify()
+                        },
+                        cx,
+                    )));
+                }
+                body = body.child(list);
+            }
             actions = actions
                 .child(self.primary_button(
                     "node-download",
@@ -188,7 +559,16 @@ impl DotDir {
         }
         actions = actions.child(self.button(
             "node-close",
-            if state.message.is_empty() {
+            if !state.title.is_empty()
+                && matches!(
+                    node::choose(
+                        &state.inventory,
+                        self.settings.vscode.node.as_deref(),
+                        &state.ranges
+                    ),
+                    Ok(None)
+                )
+            {
                 "Skip"
             } else {
                 "Close"
@@ -196,7 +576,7 @@ impl DotDir {
             |s, w, cx| s.close_modal(w, cx),
             cx,
         ));
-        body = body.child(actions);
-        body
+        body.child(div().text_size(px(12.)).text_color(self.palette.muted).child("For offline installation, place SHASUMS256.txt and SHASUMS256.txt.sig beside the official archive."))
+            .child(state.message.clone()).child(actions)
     }
 }

@@ -540,6 +540,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "manage-node-runtimes",
+        title: "Developer: Manage Node.js Runtimes",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "settings",
         title: "Settings",
         key: "f9",
