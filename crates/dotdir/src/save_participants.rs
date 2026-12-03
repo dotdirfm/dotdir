@@ -3,7 +3,7 @@ use gpui_kit::component::input::Rope;
 
 #[derive(Clone, Copy)]
 enum Participant {
-    Commands,
+    Commands(u64),
     Language(usize),
     Formatter,
     Write,
@@ -48,7 +48,7 @@ impl DotDir {
             return;
         }
         self.documents.get_mut(&id).unwrap().saving = true;
-        self.run_save_participant(id, path, expected, Participant::Commands, window, cx);
+        self.run_save_participant(id, path, expected, Participant::Commands(0), window, cx);
     }
 
     fn run_save_participant(
@@ -73,10 +73,10 @@ impl DotDir {
         let trusted = doc.restricted_folder.is_none();
         let (request, next, timeout) = loop {
             match participant {
-                Participant::Commands => {
+                Participant::Commands(after) => {
                     participant = Participant::Language(0);
                     if let Some(local) = doc.path.local()
-                        && self.vscode_host.has_save_listeners
+                        && let Some(process) = self.vscode_host.next_save_host(after)
                         && command_root
                             .as_deref()
                             .is_some_and(|root| local.starts_with(root))
@@ -90,6 +90,7 @@ impl DotDir {
                             editor.selected_range(),
                             editor.is_selection_reversed(),
                         );
+                        participant = Participant::Commands(process);
                         let receiver = self.vscode_host.will_save(snapshot, doc.dirty());
                         let source = text.clone();
                         let request = cx.spawn(async move |_, _| {
@@ -158,9 +159,9 @@ impl DotDir {
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(doc) = this.documents.get_mut(&id) else { return };
                 let same_session=doc.services.buffers.iter().map(|b|b.session()).eq(sessions);
-                let command_host_changed=matches!(next,Participant::Language(0))
+                let command_host_changed=matches!(next,Participant::Commands(_))
                     && (this.vscode_host.workspace() != command_root.as_deref()
-                        || this.vscode_host.process_id() != process);
+                        || !process.is_some_and(|p|this.vscode_host.is_current(p)));
                 if input.read(cx).document_revision() != revision || !same_session
                     || doc.restricted_folder != restricted || command_host_changed
                 {

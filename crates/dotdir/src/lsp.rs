@@ -850,7 +850,7 @@ impl LanguageServers {
         if let Some(active) = active {
             active
         } else {
-            let mut launch = extension.language_launch(settings, &self.config);
+            let mut launch = extension.language_launch(settings, &self.config, key.1.trusted);
             launch.options["isTrusted"] = json!(key.1.trusted);
             let root = &key.1.root;
             if key.1.detached.is_none() {
@@ -5944,15 +5944,22 @@ mod tests {
         let ext = root.join("extension");
         fs::create_dir(&ext)?;
         fs::write(ext.join("package.json"), json!({
-            "name":"fs","publisher":"fixture","version":"1.0.0","main":"main.cjs",
+            "name":"fs","publisher":"fixture","version":"1.0.0","main":"main.cjs","extensionDependencies":["fixture.helper"],
             "activationEvents":["onLanguage:typescript"],"contributes":{"commands":[{"command":"fixture.readVfs","title":"Read VFS"}]}
         }).to_string())?;
+        let helper = root.join("helper");
+        fs::create_dir(&helper)?;
+        fs::write(helper.join("package.json"),json!({"publisher":"fixture","name":"helper","version":"1.0.0","main":"main.cjs","engines":{"node":">=22.15"}}).to_string())?;
+        fs::write(helper.join("main.cjs"), "exports.activate=()=>process.pid")?;
         fs::write(
             ext.join("main.cjs"),
-            include_str!("../tests/fixtures/workspace-fs.cjs"),
+            concat!(
+                "require('node:assert').equal(require('vscode').extensions.getExtension('fixture.helper').exports,process.pid);\n",
+                include_str!("../tests/fixtures/workspace-fs.cjs")
+            ),
         )?;
         let settings = vscode::Settings {
-            enabled: vec!["fixture.fs".into()],
+            enabled: vec!["fixture.fs".into(), "fixture.helper".into()],
             ..Default::default()
         };
         let extensions = vscode::discover(&root, &settings);
