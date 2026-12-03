@@ -51,6 +51,8 @@ const LANGUAGE_HOST: &str = concat!(
     "\n",
     include_str!("vscode_memento.mjs"),
     "\n",
+    include_str!("hierarchy.mjs"),
+    "\n",
     include_str!("vscode_language.mjs"),
     "\n",
     include_str!("provider_commands.mjs"),

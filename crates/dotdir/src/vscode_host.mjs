@@ -1031,7 +1031,7 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys()];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
     for (const dep of request.dependencies ?? []) {
