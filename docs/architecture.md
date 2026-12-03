@@ -67,18 +67,17 @@ the file panes and application chrome are custom GPUI elements.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- TypeScript 7 and rust-analyzer run as background language servers per project
-  root. The
-  editor sends versioned incremental edits over stdio and converts between
-  the server's UTF-16 positions and the editor's Unicode-scalar positions.
-  Archive documents use a separate TypeScript 7 session for each mounted archive.
-  It translates editor requests to the SDK's native analysis API. File calls
-  read the archive through the VFS, with open editor buffers taking precedence.
-  A synthetic path namespace maps definitions back to archive locations without
-  creating a workspace on disk. Local projects continue to use the LSP host.
-  TypeScript pull diagnostics are debounced and both servers' results are
-  tied to buffer revisions. Server lifetimes follow open editor buffers.
-  DotDir discovers the native executables from the installed extensions.
+- The bundled TypeScript provider runs the DotDir executable in a separate
+  process with tsrs and embedded standard declarations. Local projects can
+  instead use the Microsoft extension. Multiple providers can serve an editor.
+  The client sends versioned incremental edits over stdio, converts UTF-16
+  positions to Unicode-scalar positions and associates results with revisions.
+- Each archive or remote mount gets an isolated synthetic path namespace.
+  The helper multiplexes read-only filesystem requests over its LSP pipes.
+  DotDir maps results back to structured locations and supplies open buffers
+  ahead of stored files. Remote reads run on a cancellable worker per mount.
+  No project is extracted. The Microsoft archive adapter remains available.
+  See [package size and server measurements](release-size.md#bundled-typescript).
 - Each tab has its own stable identity, preview flag and optional source-tab ID,
   separate from its replaceable viewer content. Opposite-pane previews follow
   the source directory's focused file without changing keyboard focus. Preview

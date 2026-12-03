@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/test-packages.yml
       - .github/workflows/build-packages.yml
+      - scripts/test-native-typescript.py
+      - scripts/typescript_stdio.py
       - packaging/**
       - xtask/**
       - Cargo.lock

@@ -47,3 +47,63 @@ After adding the native image/video port, the same `z` profile produces
 Cargo executable. Playback uses system AVKit/CoreMedia frameworks, with no
 bundled codec library. All 49 current workspace tests pass; native media
 interaction checks are recorded in `validation.md`.
+
+## Bundled TypeScript
+
+The initial server and standard declarations added 2.62–4.23 MiB to the
+distributed packages. These are the downloaded installer files inside the
+Actions artifacts from [the parent commit](https://github.com/dotdirfm/dotdir2/actions/runs/47050347480)
+and [the first tsrs commit](https://github.com/dotdirfm/dotdir2/actions/runs/47064584479).
+This isolates the initial dependency change from subsequent editor work.
+
+| Package | Before (bytes) | With tsrs (bytes) | Increase |
+| --- | ---: | ---: | ---: |
+| macOS ARM64 DMG | 12,976,640 | 17,064,448 | 3.90 MiB (31.5%) |
+| Windows x64 installer | 12,192,690 | 14,937,849 | 2.62 MiB (22.5%) |
+| Linux x64 AppImage | 18,676,216 | 23,112,184 | 4.23 MiB (23.8%) |
+
+The [desktop package check](https://github.com/dotdirfm/dotdir2/actions/runs/47097195229)
+launches each staged executable with an empty PATH and checks hover, cross-file
+definition, diagnostics on unsaved text and clean shutdown. This exercises
+the server independently of the graphical editor.
+
+### Server measurements
+
+Measured on an 8 GiB Apple M1 running macOS 27.2.1 with DotDir's release
+build at 9f4cfa0 and Microsoft's TypeScript 7.0.2. Both binaries are ARM64.
+Each process serves the same generated strict project with a barrel module
+and either 100 or 1,000 imported modules.
+
+| Modules | Server | Cold diagnostics (ms) | Warm diagnostics (ms) | Completion (ms) | Idle RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | DotDir (tsrs) | 72.81 | 0.95 | 0.64 | 46.22 |
+| 100 | Microsoft | 59.82 | 0.61 | 0.46 | 63.69 |
+| 1,000 | DotDir (tsrs) | 87.47 | 1.73 | 0.77 | 58.80 |
+| 1,000 | Microsoft | 76.48 | 1.35 | 1.63 | 102.42 |
+
+Microsoft returned diagnostics sooner in both projects. DotDir used less
+resident memory in both and returned completions sooner in the larger one.
+
+Cold measures process launch through the first expected type error. The OS
+file cache stays warm between runs. Warm measures an unsaved edit through
+the next diagnostic response. Completion measures a member request on
+that revision. RSS is the server process alone after two idle seconds and
+can fluctuate under memory pressure. The editor, Node extension host and
+rendering are excluded. These small synthetic modules do not predict
+performance on a dependency-heavy application.
+
+The script alternates launch order over five fresh processes per provider.
+It reports medians, taking the median of ten edits and completions within
+each process first. Run from the repository root on macOS or Linux.
+
+```sh
+python3 scripts/benchmark-native-typescript.py /path/to/dotdir /path/to/tsc
+python3 scripts/test-native-typescript.py /path/to/dotdir
+python3 scripts/test-native-typescript-remote.py /path/to/dotdir
+```
+
+The bundled provider works without Node and can read virtual projects.
+The Microsoft extension remains useful for extension-specific commands
+and SDK selection. Cross-file workspace edits require local files.
+Remote discovery follows imports and open branches, so references in
+unopened branches can be missing. Use Refresh after external remote edits.
