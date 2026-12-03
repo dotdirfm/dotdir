@@ -1744,6 +1744,20 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Secret {
+                id,
+                extension,
+                key,
+                action,
+                value,
+            } => {
+                let allowed = self.settings.vscode.enabled(&extension)
+                    && self
+                        .command_router
+                        .editor_peers()
+                        .any(|(p, c)| p.ptr_eq(&peer) && c.extensions.contains(&extension));
+                crate::extension_secrets::request(peer, id, extension, key, action, value, allowed);
+            }
             crate::extension_window::Event::Terminal { action, data } => {
                 self.terminal_event(peer, &action, data, window, cx)
             }
