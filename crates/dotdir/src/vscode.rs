@@ -1745,7 +1745,17 @@ impl Process {
     ) -> Result<Self> {
         // A file manager can be launched from any directory, including an untrusted project.
         std::fs::create_dir_all(cache).context("Preparing the extension host directory")?;
-        let mut child = host_command(node, cache, HOST)
+        // Like the language host, the shared command host exceeds OS argument limits.
+        let mut script = tempfile::Builder::new()
+            .prefix("dotdir-")
+            .suffix(".mjs")
+            .tempfile()?;
+        script.write_all(HOST.as_bytes())?;
+        let script = script.into_temp_path();
+        let mut child = node_command(node)
+            .env_remove("DOTDIR_VSCODE_LANGUAGE")
+            .env("NODE_COMPILE_CACHE", cache)
+            .arg(&*script)
             .current_dir(cache)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1789,6 +1799,7 @@ impl Process {
         let fs_replies = Arc::downgrade(&filesystem);
         let notify = notify.clone();
         std::thread::spawn(move || {
+            let _script = script;
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
             loop {
