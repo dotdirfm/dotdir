@@ -3520,9 +3520,13 @@ impl Render for DotDir {
                 .unwrap_or_else(|| crate::vscode::language_id(path));
             (language, "file", path.to_str().unwrap_or(""))
         });
+        let sessions: Vec<_> = document
+            .into_iter()
+            .flat_map(|doc| doc.services.buffers.iter().map(|buffer| buffer.session()))
+            .collect();
         let status_items = |alignment| {
             self.extension_status
-                .visible(alignment, filter)
+                .visible(alignment, &sessions, filter)
                 .enumerate()
                 .map(move |(i, (item, click))| {
                     let tip = item.tooltip.clone();

@@ -2598,7 +2598,13 @@ impl Server {
                         notify(Notice::VirtualDocumentChanged { session: self.id, view, text: text.into() });
                     }
                 }
-                "dotdir/window" => {notify(Notice::Window(Arc::downgrade(&self.window),serde_json::from_value(message["params"].clone())?));}
+                "dotdir/window" => {
+                    let mut event = serde_json::from_value(message["params"].clone())?;
+                    if let crate::extension_window::Event::Status {value:Some(item),..} = &mut event {
+                        item.session = Some(self.id);
+                    }
+                    notify(Notice::Window(Arc::downgrade(&self.window),event));
+                }
                 "dotdir/progress" => {
                     let outgoing = self.outgoing.clone();
                     if let Some(task) = self.progress.receive(serde_json::from_value(message["params"].clone())?, move |id| {

@@ -111,6 +111,9 @@ pub(crate) enum Event {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
+    // Assigned by the native language server connection. Command-host items are global.
+    #[serde(skip)]
+    pub session: Option<u64>,
     pub text: String,
     pub tooltip: String,
     pub alignment: u8,
@@ -172,12 +175,14 @@ impl Items {
     pub fn visible(
         &self,
         alignment: u8,
+        active_sessions: &[u64],
         doc: Option<(&str, &str, &str)>,
     ) -> impl Iterator<Item = (&Status, impl Fn() + 'static)> {
         self.0
             .iter()
             .filter(move |(_, _, s)| {
-                s.alignment == alignment
+                s.session.is_none_or(|id| active_sessions.contains(&id))
+                    && s.alignment == alignment
                     && s.selector.as_ref().is_none_or(|sel| {
                         doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
                     })
@@ -197,6 +202,39 @@ impl Items {
 mod tests {
     use super::*;
     #[test]
+    fn switching_projects_only_shows_the_active_language_session() {
+        let first = endpoint(|_| panic!("inactive project received click"));
+        let second = endpoint(|event| assert_eq!(event["handle"], 1));
+        let mut items = Items::default();
+        for (host, session) in [(&first, 11), (&second, 22)] {
+            items.status(
+                Arc::downgrade(host),
+                1,
+                Some(Status {
+                    session: Some(session),
+                    text: "local".into(),
+                    tooltip: session.to_string(),
+                    alignment: 2,
+                    priority: 0.,
+                    selector: Some(json!(["typescript"])),
+                    severity: 0,
+                    busy: false,
+                    clickable: true,
+                }),
+            );
+        }
+        let doc = Some(("typescript", "file", "index.ts"));
+        assert_eq!(items.visible(2, &[11], doc).count(), 1);
+        assert_eq!(items.visible(2, &[11, 22], doc).count(), 2);
+        let mut visible = items.visible(2, &[22], doc);
+        let (item, click) = visible.next().unwrap();
+        assert_eq!(item.tooltip, "22");
+        click();
+        assert!(visible.next().is_none());
+        assert_eq!(items.visible(2, &[], doc).count(), 0);
+    }
+
+    #[test]
     fn status_items_follow_selection_and_host_lifetime() {
         let host = endpoint(|e| assert_eq!(e["handle"], 1));
         let peer = Arc::downgrade(&host);
@@ -215,18 +253,18 @@ mod tests {
         let doc = Some(("go", "file", "/tmp/main.go"));
         assert_eq!(
             items
-                .visible(1, doc)
+                .visible(1, &[], doc)
                 .map(|(item, _)| item.text.as_str())
                 .collect::<Vec<_>>(),
             ["1", "2"]
         );
-        items.visible(1, doc).next().unwrap().1();
-        assert_eq!(items.visible(1, None).count(), 1);
-        assert_eq!(items.visible(2, doc).count(), 0);
+        items.visible(1, &[], doc).next().unwrap().1();
+        assert_eq!(items.visible(1, &[], None).count(), 1);
+        assert_eq!(items.visible(2, &[], doc).count(), 0);
         items.status(peer, 2, None);
         drop(host);
         assert!(items.refresh());
-        assert_eq!(items.visible(1, doc).count(), 0);
+        assert_eq!(items.visible(1, &[], doc).count(), 0);
     }
 }
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
