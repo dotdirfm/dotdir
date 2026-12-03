@@ -885,7 +885,7 @@ fn position_at(text: &Rope, offset: usize) -> Position {
     Position::new(point.row as u32, column as u32)
 }
 
-fn offset_at(text: &Rope, position: Position) -> Option<usize> {
+pub(crate) fn offset_at(text: &Rope, position: Position) -> Option<usize> {
     let row = position.line as usize;
     if row >= text.lines_len() {
         return None;

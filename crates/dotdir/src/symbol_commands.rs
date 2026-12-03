@@ -740,13 +740,13 @@ mod tests {
     #[test]
     #[ignore = "requires the installed TypeScript 7 VS Code extension"]
     fn typescript_references_and_cross_file_rename() {
-        exercise_symbols(false);
+        exercise_symbols(false, false);
     }
 
     #[test]
     #[ignore = "requires the installed rust-analyzer VS Code extension"]
     fn rust_references_and_cross_file_rename() {
-        exercise_symbols(true);
+        exercise_symbols(true, false);
     }
 
     #[test]
@@ -920,7 +920,13 @@ mod tests {
         Ok(())
     }
 
-    fn exercise_symbols(rust: bool) {
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_references_and_cross_file_rename() {
+        exercise_symbols(false, true);
+    }
+
+    fn exercise_symbols(rust: bool, native: bool) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let (id, path, unopened, original, consumer) = if rust {
@@ -958,52 +964,95 @@ mod tests {
         let draft_text = Rope::from(consumer);
 
         let text = Rope::from(format!("// unsaved change\n{original}"));
-        let extension_dir = std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                dirs::config_dir()
-                    .unwrap()
-                    .join("dev.dotdir.native/extensions")
-            });
-        let mut settings = vscode::Settings {
-            enabled: vec![id.into()],
-            ..Default::default()
-        };
-        let extensions = vscode::discover(&extension_dir, &settings);
-        let (extension, language) =
-            vscode::language_extension(&extensions, &settings, &path).unwrap();
-        if !rust {
-            let sdk = fs::read_dir(extension.directory().join("node_modules/@typescript"))
-                .unwrap()
-                .flatten()
-                .map(|e| e.path().join("lib"))
-                .find(|p| {
-                    p.join(if cfg!(windows) { "tsc.exe" } else { "tsc" })
-                        .is_file()
-                })
-                .unwrap();
-            settings
-                .configuration
-                .insert("js/ts.experimental.useTsgo".into(), json!(true));
-            settings
-                .configuration
-                .insert("js/ts.tsdk.path".into(), json!(sdk));
-        }
-        let mut servers =
-            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
-        let buffer = servers
-            .attach_extension(1, &path, text.clone(), language, extension, &settings)
-            .unwrap();
-        let draft_buffer = servers
-            .attach_extension(
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |notice| {
+                if let lsp::Notice::EditorProviders {
+                    document: 1,
+                    providers,
+                    ..
+                } = notice
+                {
+                    let _ = tx.send(providers.rename);
+                }
+            },
+        );
+        let (buffer, draft_buffer) = if native {
+            let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+            let mut project = servers.typescript_project(&path, "typescript").unwrap();
+            project.trusted = true;
+            let first = servers.attach_typescript(
+                project.clone(),
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                exe.clone(),
+            );
+            let second = servers.attach_typescript(
+                project,
                 2,
                 &draft,
                 Rope::from("// unchanged on disk\n"),
-                language,
-                extension,
-                &settings,
-            )
-            .unwrap();
+                "typescript",
+                exe,
+            );
+            (first.unwrap(), second.unwrap())
+        } else {
+            let extension_dir = std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    dirs::config_dir()
+                        .unwrap()
+                        .join("dev.dotdir.native/extensions")
+                });
+            let mut settings = vscode::Settings {
+                enabled: vec![id.into()],
+                ..Default::default()
+            };
+            let extensions = vscode::discover(&extension_dir, &settings);
+            let (extension, language) =
+                vscode::language_extension(&extensions, &settings, &path).unwrap();
+            if !rust {
+                let sdk = fs::read_dir(extension.directory().join("node_modules/@typescript"))
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.path().join("lib"))
+                    .find(|p| {
+                        p.join(if cfg!(windows) { "tsc.exe" } else { "tsc" })
+                            .is_file()
+                    })
+                    .unwrap();
+                settings
+                    .configuration
+                    .insert("js/ts.experimental.useTsgo".into(), json!(true));
+                settings
+                    .configuration
+                    .insert("js/ts.tsdk.path".into(), json!(sdk));
+            }
+            let buffer = servers
+                .attach_extension(1, &path, text.clone(), language, extension, &settings)
+                .unwrap();
+            let draft_buffer = servers
+                .attach_extension(
+                    2,
+                    &draft,
+                    Rope::from("// unchanged on disk\n"),
+                    language,
+                    extension,
+                    &settings,
+                )
+                .unwrap();
+            (buffer, draft_buffer)
+        };
+        if native {
+            assert!(
+                rx.recv_timeout(Duration::from_secs(15)).unwrap(),
+                "Rename Symbol must be available in F1"
+            );
+        }
         draft_buffer.change(draft_text.clone());
         let offset = text.to_string().find("original").unwrap() + 2;
         let request = |method, extra: serde_json::Value| -> Result<serde_json::Value> {
