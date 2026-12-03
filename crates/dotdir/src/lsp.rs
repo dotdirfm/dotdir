@@ -50,6 +50,9 @@ pub struct EditorProviders {
     #[serde(default)]
     pub supported_code_action: String,
     pub semantic_tokens: Option<SemanticMode>,
+    // VS Code providers send a per-response legend. Standard LSP negotiates it once.
+    #[serde(skip)]
+    pub semantic_legend: Option<Arc<lsp_types::SemanticTokensLegend>>,
     #[serde(default)]
     pub semantic_generation: u64,
     pub inlay_hints: bool,
@@ -74,6 +77,40 @@ pub struct EditorProviders {
 pub enum SemanticMode {
     Range,
     Full,
+}
+
+fn semantic_capabilities() -> Value {
+    json!({
+        "requests":{"range":true,"full":true},
+        "formats":["relative"],
+        "tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter",
+            "parameter","variable","property","enumMember","event","function","method","macro",
+            "keyword","modifier","comment","string","number","regexp","operator","decorator","label"],
+        "tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract",
+            "async","modification","documentation","defaultLibrary","local"],
+        "multilineTokenSupport":false,
+        "overlappingTokenSupport":false
+    })
+}
+
+impl EditorProviders {
+    fn negotiate_semantics(&mut self, provider: &Value) {
+        let supported = |key: &str| provider[key] == true || provider[key].is_object();
+        let mode = if supported("range") {
+            SemanticMode::Range
+        } else if supported("full") {
+            SemanticMode::Full
+        } else {
+            return;
+        };
+        if let Ok(legend) =
+            serde_json::from_value::<lsp_types::SemanticTokensLegend>(provider["legend"].clone())
+            && !legend.token_types.is_empty()
+        {
+            self.semantic_tokens = Some(mode);
+            self.semantic_legend = Some(Arc::new(legend));
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -2217,8 +2254,10 @@ impl Server {
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-16"]},
                     "workspace": {"configuration": true, "workspaceFolders": true,
+                        "semanticTokens":{"refreshSupport":true},
                         "diagnostics": {"refreshSupport": true}},
                     "textDocument": {
+                        "semanticTokens":semantic_capabilities(),
                         "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
                         "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
@@ -2257,7 +2296,7 @@ impl Server {
                         let signatures = &capabilities["signatureHelpProvider"];
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
-                        self.standard_providers = Some(EditorProviders {
+                        let mut providers = EditorProviders {
                             supported_code_action:
                                 capabilities["codeActionProvider"]["codeActionKinds"]
                                     .as_array()
@@ -2285,7 +2324,9 @@ impl Server {
                             formatting: supports("documentFormattingProvider"),
                             range_formatting: supports("documentRangeFormattingProvider"),
                             ..Default::default()
-                        });
+                        };
+                        providers.negotiate_semantics(&capabilities["semanticTokensProvider"]);
+                        self.standard_providers = Some(providers);
                     }
                     break;
                 }
@@ -2793,6 +2834,16 @@ impl Server {
                     self.respond(&message, json!(vec![Value::Null; count]))?;
                 }
                 "workspace/workspaceFolders" => self.respond(&message, self.workspace_folders.clone())?,
+                "workspace/semanticTokens/refresh" => {
+                    if let Some(providers)=self.standard_providers.as_mut()
+                        && providers.semantic_tokens.is_some() {
+                        providers.semantic_generation+=1;
+                        for &document in self.documents.keys() {
+                            notify(Notice::EditorProviders {session:self.id,document,providers:providers.clone()});
+                        }
+                    }
+                    self.respond(&message,Value::Null)?;
+                }
                 "workspace/diagnostic/refresh" => {
                     for document in self.documents.values_mut() {
                         document.due = Some(Instant::now() + DEBOUNCE);
@@ -4892,6 +4943,32 @@ mod tests {
         buffer.change(Rope::from("pub fn sample() -> u32 { 1 + 2 }"));
         let edited = exercise_code_action(&buffer, &notices, Position::new(0, 27), "Flip binary");
         assert!(edited.contains("2 + 1"), "{edited}");
+    }
+
+    #[test]
+    fn standard_semantic_tokens_prefer_ranges_and_require_a_usable_legend() {
+        let legend = json!({"tokenTypes":["function"],"tokenModifiers":[]});
+        for (provider, expected) in [
+            (
+                json!({"range":{},"full":true,"legend":legend}),
+                Some(SemanticMode::Range),
+            ),
+            (
+                json!({"range":false,"full":{"delta":true},"legend":legend}),
+                Some(SemanticMode::Full),
+            ),
+            (
+                json!({"range":true,"legend":{"tokenTypes":[],"tokenModifiers":[]}}),
+                None,
+            ),
+            (json!({"full":true}), None),
+            (json!({"legend":legend}), None),
+        ] {
+            let mut providers = EditorProviders::default();
+            providers.negotiate_semantics(&provider);
+            assert_eq!(providers.semantic_tokens, expected);
+            assert_eq!(providers.semantic_legend.is_some(), expected.is_some());
+        }
     }
 
     #[test]

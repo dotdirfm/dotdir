@@ -2410,6 +2410,7 @@ impl DotDir {
             .insert(root.to_owned(), project.clone());
         let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
         self.language_servers.configuration_changed(root, &values);
+        self.invalidate_semantic_highlights(cx);
         self.refresh_typescript_modes(cx);
         if self.vscode_host.workspace() == Some(root) {
             let _ = self.vscode_host.refresh_configuration(values.clone());
@@ -4934,6 +4935,12 @@ impl DotDir {
             || self.settings.vscode.enabled != shared.settings.vscode.enabled
             || self.settings.vscode.node != shared.settings.vscode.node;
         let layers = std::mem::take(&mut self.settings.vscode.project_layers);
+        if user_settings_changed
+            || trust_changed
+            || self.settings.vscode.workspaces != shared.settings.vscode.workspaces
+        {
+            self.invalidate_semantic_highlights(cx);
+        }
         if self.settings.vscode.workspaces != shared.settings.vscode.workspaces {
             self.project_revisions.clear();
         }

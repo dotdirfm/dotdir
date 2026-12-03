@@ -396,6 +396,11 @@ Save listeners run in order. Formatting uses the first capable provider unless
 `editor.defaultFormatter` specifies an extension ID, optionally per language.
 This choice also applies to Format on Save.
 
+Bundled TypeScript adds semantic highlighting for JavaScript and TypeScript,
+including expressions inside JSX and TSX. JSX tag names keep their syntax
+colors. Use `editor.semanticHighlighting.enabled` and
+`editor.semanticTokenColorCustomizations` to override theme defaults.
+
 With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
 across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
