@@ -38,9 +38,7 @@ pub(crate) fn action_range(buffer: &Buffer, text: &Rope, selection: Range<usize>
 #[derive(PartialEq, Eq)]
 struct Target {
     document: u64,
-    session: u64,
-    generation: u64,
-    range: Range<usize>,
+    providers: Vec<(u64, u64, Range<usize>)>,
 }
 
 #[derive(Default)]
@@ -59,26 +57,39 @@ impl DotDir {
             .filter(|doc| self.panels_visible && !self.has_dialog() && !doc.readonly)
             .and_then(|doc| {
                 let editor = doc.input.read(cx);
-                let buffer = doc.services.primary()?;
                 if editor.lsp().code_action_providers.is_empty()
                     || !editor.focus_handle(cx).is_focused(window)
-                    || doc
-                        .lsp_status
-                        .as_deref()
-                        .is_none_or(|status| status.starts_with("Starting "))
                 {
                     return None;
                 }
-                let target = Target {
-                    document: doc.id,
-                    session: buffer.session(),
-                    generation: buffer.action_generation(),
-                    range: action_range(buffer, editor.text(), editor.selected_range()),
-                };
-                Some((target, buffer.clone(), doc.input.clone()))
+                let buffers = doc
+                    .services
+                    .buffers
+                    .iter()
+                    .filter(|b| b.ready.get())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let providers = buffers
+                    .iter()
+                    .map(|b| {
+                        (
+                            b.session(),
+                            b.action_generation(),
+                            action_range(b, editor.text(), editor.selected_range()),
+                        )
+                    })
+                    .collect();
+                Some((
+                    Target {
+                        document: doc.id,
+                        providers,
+                    },
+                    buffers,
+                    doc.input.clone(),
+                ))
             });
         let actions = &mut self.quick_actions;
-        let Some((target, buffer, editor)) = candidate else {
+        let Some((target, buffers, editor)) = candidate else {
             let changed = actions.visible;
             *actions = QuickActions::default();
             return changed;
@@ -93,15 +104,23 @@ impl DotDir {
             actions.task = None;
         }
         let (target, since) = actions.pending.as_ref().unwrap();
-        let visible = buffer.has_code_actions(&target.range);
+        let visible = buffers
+            .iter()
+            .zip(&target.providers)
+            .any(|(b, (_, _, r))| b.has_code_actions(r));
         let changed = visible != actions.visible;
         actions.visible = visible;
         if !visible && !actions.requested && since.elapsed() >= PROBE_DELAY {
             actions.requested = true;
-            let request =
-                buffer.list_code_actions(editor.read(cx).text(), target.range.clone(), cx);
+            let requests = buffers
+                .iter()
+                .zip(&target.providers)
+                .map(|(b, (_, _, r))| b.list_code_actions(editor.read(cx).text(), r.clone(), cx))
+                .collect::<Vec<_>>();
             actions.task = Some(cx.spawn(async move |_, _| {
-                let _ = request.await;
+                for request in requests {
+                    let _ = request.await;
+                }
             }));
         }
         changed
@@ -119,13 +138,13 @@ impl DotDir {
 
 pub(crate) fn button(
     editor: &Entity<EditorState>,
-    buffer: &Rc<Buffer>,
+    buffers: &[Rc<Buffer>],
     color: Hsla,
     hover: Hsla,
 ) -> impl IntoElement {
     deferred(QuickActionButton {
         editor: editor.downgrade(),
-        buffer: Rc::downgrade(buffer),
+        buffers: buffers.iter().map(Rc::downgrade).collect(),
         color,
         hover,
     })
@@ -134,7 +153,7 @@ pub(crate) fn button(
 
 struct QuickActionButton {
     editor: WeakEntity<EditorState>,
-    buffer: std::rc::Weak<Buffer>,
+    buffers: Vec<std::rc::Weak<Buffer>>,
     color: Hsla,
     hover: Hsla,
 }
@@ -171,13 +190,10 @@ impl Element for QuickActionButton {
     ) -> Self::PrepaintState {
         let editor = self.editor.upgrade()?;
         let state = editor.read(cx);
-        let buffer = self.buffer.upgrade()?;
         if !state.focus_handle(cx).is_focused(window)
-            || !buffer.has_code_actions(&action_range(
-                &buffer,
-                state.text(),
-                state.selected_range(),
-            ))
+            || !self.buffers.iter().filter_map(|b| b.upgrade()).any(|b| {
+                b.has_code_actions(&action_range(&b, state.text(), state.selected_range()))
+            })
         {
             return None;
         }

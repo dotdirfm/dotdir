@@ -8275,7 +8275,10 @@ Selected entries will be permanently removed from the archive."
             lsp.completion_provider = Some(provider.clone());
             lsp.set_completion_highlighter(Rc::new(gpui_kit::base::input::highlight_characters));
             if code_actions {
-                lsp.code_action_providers.push(provider.clone());
+                for buffer in &provider.1 {
+                    lsp.code_action_providers
+                        .push(Rc::new(lsp::ActionProvider(buffer.clone())));
+                }
             }
             lsp.definition_provider = Some(provider);
             lsp.show_definition = Some(Rc::new(move |params, modifiers, window, cx| {

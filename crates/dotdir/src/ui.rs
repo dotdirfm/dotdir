@@ -1046,8 +1046,13 @@ impl DotDir {
                                 doc.services
                                     .primary()
                                     .filter(|_| active && !readonly && self.show_quick_action(id))
-                                    .map(|buffer| {
-                                        quick_actions::button(&state, buffer, p.accent, p.selected)
+                                    .map(|_| {
+                                        quick_actions::button(
+                                            &state,
+                                            &doc.services.buffers,
+                                            p.accent,
+                                            p.selected,
+                                        )
                                     }),
                             ),
                     )

@@ -900,6 +900,9 @@ impl Services {
                 }
             }
         }
+        for buffer in self.buffers.iter().skip(1) {
+            buffer.set_diagnostics(buffer.report.borrow().clone());
+        }
         first.set_diagnostics(items);
     }
 }
@@ -1390,7 +1393,8 @@ impl Services {
     }
 }
 
-impl CodeActionProvider for EditorProvider {
+pub struct ActionProvider(pub Rc<Buffer>);
+impl CodeActionProvider for ActionProvider {
     fn id(&self) -> SharedString {
         format!("dotdir-lsp-{}", self.0.session()).into()
     }
@@ -1487,12 +1491,45 @@ impl CompletionProvider for EditorProvider {
                 .map(|ch| ch.to_string());
         }
         params["context"] = json!(trigger);
-        let request = self.0.query(text, "textDocument/completion", params, cx);
+        let requests = self
+            .1
+            .iter()
+            .filter(|b| b.providers.borrow().completion != Some(false))
+            .map(|b| {
+                (
+                    b.session(),
+                    b.query(text, "textDocument/completion", params.clone(), cx),
+                    b.revision(),
+                )
+            })
+            .collect::<Vec<_>>();
         let text = text.clone();
         cx.spawn(async move |_| {
-            let response: Option<CompletionResponse> = serde_json::from_value(request.await?)?;
+            let mut items = vec![];
+            let mut seen = HashSet::new();
+            let mut error = None;
+            let mut answered = false;
+            for (session, request, revision) in requests {
+                let response: Option<CompletionResponse> =
+                    match request.await.and_then(|v| Ok(serde_json::from_value(v)?)) {
+                        Ok(response) => {
+                            answered = true;
+                            response
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            continue;
+                        }
+                    };
+                append_completions(&mut items, &mut seen, session, revision, response);
+            }
+            if !answered && let Some(error) = error {
+                return Err(error);
+            }
             Ok(CompletionResponse::Array(completion_items(
-                &text, offset, response,
+                &text,
+                offset,
+                Some(CompletionResponse::Array(items)),
             )))
         })
     }
@@ -1504,12 +1541,21 @@ impl CompletionProvider for EditorProvider {
         cx: &mut App,
     ) -> Option<Task<Result<lsp_types::CompletionItem>>> {
         let data = item.data.as_ref()?;
-        if data.get("uri")?.as_str()? != self.0.uri() || data.get("list")?.as_u64().is_none() {
+        let owner = self
+            .1
+            .iter()
+            .find(|b| Some(b.session()) == data["session"].as_u64())?;
+        owner.change(text.clone());
+        if data["revision"] != owner.revision() {
             return None;
         }
-        let request = self
-            .0
-            .query(text, "completionItem/resolve", json!({ "data": data }), cx);
+        let original = data.get("original")?;
+        if owner.extension_id() != crate::typescript::ID
+            && original["data"]["list"].as_u64().is_none()
+        {
+            return None;
+        }
+        let request = owner.query(text, "completionItem/resolve", original.clone(), cx);
         let text = text.clone();
         let mut item = item.clone();
         Some(cx.spawn(async move |_| {
@@ -1545,6 +1591,40 @@ impl CompletionProvider for EditorProvider {
             .next()
             .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$' | '.'))
             && chars.next().is_none()
+    }
+}
+
+fn append_completions(
+    items: &mut Vec<lsp_types::CompletionItem>,
+    seen: &mut HashSet<String>,
+    session: u64,
+    revision: i32,
+    response: Option<CompletionResponse>,
+) {
+    let candidates = match response {
+        Some(CompletionResponse::Array(items)) => items,
+        Some(CompletionResponse::List(list)) => list.items,
+        None => return,
+    };
+    for mut item in candidates {
+        let key = json!([
+            item.label,
+            item.kind,
+            item.detail,
+            item.label_details,
+            item.insert_text,
+            item.text_edit,
+            item.additional_text_edits,
+            item.command
+        ])
+        .to_string();
+        if !seen.insert(key) {
+            continue;
+        }
+        if item.data.is_some() {
+            item.data = Some(json!({"session":session,"revision":revision,"original":item}));
+        }
+        items.push(item);
     }
 }
 
@@ -3900,6 +3980,25 @@ mod tests {
         );
         services.clear();
         assert!(primary.closed.get() && companion.closed.get());
+    }
+
+    #[test]
+    fn combined_completions_keep_original_owner_and_wire_data() {
+        let mut items = vec![];
+        let mut seen = HashSet::new();
+        for (session, labels) in [(11, ["common", "one"]), (12, ["common", "two"])] {
+            let response = serde_json::from_value(json!(
+                labels.map(|label| json!({"label":label,"data":{"list":1}}))
+            ))
+            .unwrap();
+            append_completions(&mut items, &mut seen, session, 7, Some(response));
+        }
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].data.as_ref().unwrap()["session"], 11);
+        let data = items[2].data.as_ref().unwrap();
+        assert_eq!(data["session"], 12);
+        assert_eq!(data["revision"], 7);
+        assert_eq!(data["original"]["data"], json!({"list":1}));
     }
 
     #[test]
