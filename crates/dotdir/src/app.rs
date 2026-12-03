@@ -69,6 +69,8 @@ pub(crate) mod extension_documents;
 mod extension_terminals;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
+#[path = "language_editing.rs"]
+mod language_editing;
 #[path = "language_interactions.rs"]
 mod language_interactions;
 #[path = "navigation.rs"]
@@ -2953,7 +2955,20 @@ impl DotDir {
                             .get(&document)
                             .and_then(|doc| doc.services.session(session))
                         {
+                            let changed = {
+                                let old = buffer.providers.borrow();
+                                old.language_configuration != providers.language_configuration
+                                    || old.linked_editing != providers.linked_editing
+                                    || old.editing_generation != providers.editing_generation
+                            };
                             buffer.providers.replace(providers);
+                            if changed {
+                                self.documents
+                                    .get_mut(&document)
+                                    .unwrap()
+                                    .refresh_editing(cx);
+                                self.poll_linked_editing(cx);
+                            }
                         }
                     }
                     lsp::Notice::Ready { session, document } => {
@@ -3026,6 +3041,7 @@ impl DotDir {
                         for id in ids {
                             let doc = self.documents.get_mut(&id).unwrap();
                             doc.services.remove(session, &error);
+                            doc.refresh_editing(cx);
                             doc.services.merge_diagnostics();
                             doc.refresh_diagnostic_decorations(cx);
                             self.bind_language_services(id, cx);
@@ -3806,6 +3822,7 @@ impl DotDir {
             self.focus_pane(self.active, window, cx);
         }
         self.poll_updates(window, cx);
+        self.poll_linked_editing(cx);
         self.check_node_prompt(window, cx);
         if let Some(pending) = self.vscode_host.expire() {
             self.report_vscode_error(
@@ -3894,6 +3911,7 @@ pub(crate) struct Document {
     last_disk_revision: Option<DiskRevision>,
     pub reload_error: Option<String>,
     pub services: lsp::Services,
+    editing: language_editing::Editing,
     typescript: Option<crate::typescript::Selection>,
     pub lsp_status: Option<String>,
     pub restricted_folder: Option<PathBuf>,
@@ -3981,6 +3999,7 @@ impl Document {
 
     fn clear_language_server(&mut self, status: Option<String>, cx: &mut App) {
         self.services.clear();
+        self.refresh_editing(cx);
         self.restricted_folder = None;
         self.lsp_status = status;
         self.input.update(cx, |state, cx| {
@@ -7838,6 +7857,9 @@ Selected entries will be permanently removed from the archive."
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.typing_edit(id, window, cx);
+                }
                 if matches!(event, InputEvent::Change)
                     && let Some(doc) = this.documents.get_mut(&id)
                 {
@@ -7908,6 +7930,7 @@ Selected entries will be permanently removed from the archive."
                 last_disk_revision: disk_revision,
                 reload_error: None,
                 services: Default::default(),
+                editing: Default::default(),
                 typescript: None,
                 lsp_status: None,
                 restricted_folder: None,

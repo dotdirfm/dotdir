@@ -72,6 +72,14 @@ pub struct EditorProviders {
     pub implementation: bool,
     pub type_definition: bool,
     pub rename: bool,
+    #[serde(default)]
+    pub language_configuration: Option<Value>,
+    #[serde(default)]
+    pub on_type_triggers: Vec<String>,
+    #[serde(default)]
+    pub linked_editing: bool,
+    #[serde(default)]
+    pub editing_generation: u64,
     pub formatting: bool,
     pub range_formatting: bool,
     #[serde(default)]
@@ -1394,7 +1402,7 @@ impl Buffer {
         cx.spawn(async move |_| Ok(serde_json::from_value(request.await?)?))
     }
 
-    fn formatting_params(
+    pub(crate) fn formatting_params(
         &self,
         text: &Rope,
         selection: Option<std::ops::Range<usize>>,
@@ -5938,6 +5946,111 @@ mod tests {
             ensure!(Instant::now() < deadline, "{log}");
             std::thread::sleep(Duration::from_millis(10));
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer"]
+    fn language_editing_provider_roundtrip() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let ext = root.join("extension");
+        fs::create_dir(&ext)?;
+        fs::write(ext.join("package.json"),json!({"name":"editing","publisher":"fixture","version":"1.0.0","main":"main.cjs","activationEvents":["onLanguage:typescript"],"contributes":{"commands":[{"command":"fixture.dispose","title":"Dispose"}]}}).to_string())?;
+        fs::write(
+            ext.join("main.cjs"),
+            r#"
+exports.activate = () => {
+  const v = require('vscode');
+  let calls = 0;
+  const registrations = [
+    v.languages.setLanguageConfiguration('typescript', {
+      autoClosingPairs: [{open:'«',close:'»'}],
+      indentationRules: {increaseIndentPattern:/BEGIN$/,decreaseIndentPattern:/^END/}
+    }),
+    v.languages.registerOnTypeFormattingEditProvider('typescript', {
+      async provideOnTypeFormattingEdits(doc,pos,ch,options) {
+        // Hold the second response until the debounced document change arrives.
+        if (++calls === 2) await new Promise(resolve => {
+          const listener = v.workspace.onDidChangeTextDocument(() => {
+            listener.dispose();
+            resolve();
+          });
+        });
+        return [{range:new v.Range(0,0,0,0),newText:ch.repeat(options.tabSize)}];
+      }
+    }, ';'),
+    v.languages.registerLinkedEditingRangeProvider('typescript', {
+      provideLinkedEditingRanges() {
+        return new v.LinkedEditingRanges([new v.Range(0,1,0,4),new v.Range(0,7,0,10)],/[a-z]+/);
+      }
+    })
+  ];
+  v.commands.registerCommand('fixture.dispose',()=>registrations.forEach(d=>d.dispose()));
+};
+"#,
+        )?;
+        let settings = vscode::Settings {
+            enabled: vec!["fixture.editing".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&root, &settings);
+        let path = root.join("source.ts");
+        let text = Rope::from("<tag></tag>;");
+        fs::write(&path, text.to_string())?;
+        let (send, rx) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
+                let _ = send.send(n);
+            });
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                &extensions[0],
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let wait = |enabled| -> Result<EditorProviders> {
+            loop {
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))? {
+                    Notice::EditorProviders { providers, .. }
+                        if providers.linked_editing == enabled =>
+                    {
+                        return Ok(providers);
+                    }
+                    Notice::Failed { error, .. } => bail!("{error}"),
+                    _ => {}
+                }
+            }
+        };
+        let p = wait(true)?;
+        assert_eq!(p.on_type_triggers, vec![";"]);
+        let config = p.language_configuration.unwrap();
+        assert_eq!(config["autoClosingPairs"][0]["close"], "»");
+        assert_eq!(
+            config["indentationRules"]["increaseIndentPattern"],
+            "BEGIN$"
+        );
+        let links = query(&buffer, "textDocument/linkedEditingRange", 0, 2);
+        assert_eq!(links["wordPattern"], "[a-z]+");
+        assert_eq!(links["ranges"][1]["start"]["character"], 7);
+        let format = || {
+            buffer.request("textDocument/onTypeFormatting",json!({"textDocument":{"uri":buffer.uri},"position":{"line":0,"character":12},"ch":";","options":{"tabSize":2,"insertSpaces":true}}))
+        };
+        assert_eq!(format()?.recv_blocking()??[0]["newText"], ";;");
+        let pending = format()?;
+        let changed = Rope::from("<tag></tag>;x");
+        buffer.change(changed.clone());
+        assert!(pending.recv_blocking()??.is_null());
+        buffer
+            .execute_command("fixture.dispose", &changed, 0, 0)?
+            .recv_blocking()??;
+        let p = wait(false)?;
+        assert!(p.language_configuration.is_none() && p.on_type_triggers.is_empty());
         Ok(())
     }
 

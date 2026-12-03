@@ -454,6 +454,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) validated_token_edit: bool,
     pub(super) inlay_color: Option<Hsla>,
     pub(super) document_revision: u64,
+    language_override: Option<Rc<crate::input::LanguageConfig>>,
+    user_change: Option<(Range<usize>, usize)>,
+    entering_newline: bool,
     pub(super) token_presentation: super::InlineTokenPresentation,
     pub(super) token_layout_cache: Option<Box<super::token_presentation::TokenLayoutCache>>,
     /// Real per-frame bounds of the placed token elements, keyed by token
@@ -1013,6 +1016,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             validated_token_edit: false,
             inlay_color: None,
             document_revision: 0,
+            language_override: None,
+            user_change: None,
+            entering_newline: false,
             token_presentation: Default::default(),
             token_bounds: Default::default(),
             hovered_token: None,
@@ -1745,6 +1751,34 @@ impl<M: InputModeKind> InputBaseState<M> {
         &self.text
     }
 
+    fn editing_rules(&self) -> Option<Rc<crate::input::LanguageConfig>> {
+        self.language_override
+            .clone()
+            .or_else(|| self.mode.language_config())
+    }
+
+    /// Override editing rules for this buffer only. None restores its language defaults.
+    pub fn set_document_language_config(&mut self, rules: Option<crate::input::LanguageConfig>) {
+        self.language_override = rules.map(Rc::new);
+    }
+
+    /// The replaced byte range and new end for the last single-cursor input.
+    /// Programmatic changes and history replay do not trigger typing providers.
+    pub fn last_user_change(&self) -> Option<(Range<usize>, usize)> {
+        self.user_change.clone()
+    }
+
+    /// Apply one provider correction as part of the preceding user transaction.
+    pub fn with_followup_edit(&mut self, edit: impl FnOnce(&mut Self)) {
+        let before = self.document_revision;
+        self.undo_manager.break_transaction_coalescing();
+        edit(self);
+        if self.document_revision == before.wrapping_add(1) {
+            self.undo_manager
+                .join_followup(self.selections.iter().copied().collect());
+        }
+    }
+
     /// Changes whenever the document text is edited, including Undo and Redo.
     pub fn document_revision(&self) -> u64 {
         self.document_revision
@@ -2135,7 +2169,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Smart indent: one extra level after lines ending with a trigger.
         // Skipped inside strings and comments: the trigger is literal text.
-        if let Some(rules) = self.mode.language_config() {
+        if let Some(rules) = self.editing_rules() {
             if self.mode.is_smart_indent()
                 && M::editing_syntax_context(self, offset) == crate::input::SyntaxContext::Code
             {
@@ -2244,7 +2278,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         {
             return None;
         }
-        let rules = self.mode.language_config()?;
+        let rules = self.editing_rules()?;
         if self
             .text
             .chars_at(range.start)
@@ -2312,7 +2346,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !self.mode.is_auto_close() || new_text.chars().count() != 1 {
             return None;
         }
-        let rules = self.mode.language_config()?;
+        let rules = self.editing_rules()?;
         let cursor = self.cursor();
         for (open, close, not_in) in rules.closing_pairs() {
             for (index, _) in close.char_indices() {
@@ -2360,7 +2394,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             && self.active_selection().is_empty()
         {
             let off = self.cursor();
-            let deletion = self.mode.language_config().and_then(|rules| {
+            let deletion = self.editing_rules().and_then(|rules| {
                 rules.closing_pairs().find_map(|(open, close, not_in)| {
                     if !self.text_before_matches(off, open) || !self.text_after_matches(off, close)
                     {
@@ -2526,6 +2560,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let insert_newline =
             self.is_multi_line() && !action.secondary && (!self.submit_on_enter || action.shift);
 
+        self.entering_newline = insert_newline;
         if insert_newline {
             if !self.selections.is_single() {
                 // Insert a newline (with per-line indent) at every cursor.
@@ -2551,7 +2586,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 // restructure literal text.
                 let mut split = false;
                 if self.is_code_editor() && self.active_selection().is_empty() {
-                    if let Some(rules) = self.mode.language_config() {
+                    if let Some(rules) = self.editing_rules() {
                         if self.mode.is_smart_indent()
                             && M::editing_syntax_context(self, self.cursor())
                                 == crate::input::SyntaxContext::Code
@@ -2621,6 +2656,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             cx.propagate();
         }
 
+        self.entering_newline = false;
         cx.emit(InputEvent::PressEnter {
             secondary: action.secondary,
             shift: action.shift,
@@ -3563,6 +3599,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         selection_after: Option<CursorSelection>,
     ) -> bool {
         self.document_revision = self.document_revision.wrapping_add(1);
+        self.user_change = (!self.undo_manager.is_ignoring()
+            && self.selections.is_single()
+            && (!self.silent_replace_text || self.entering_newline))
+            .then(|| (range.clone(), range.start + new_text.len()));
         let token_delta = self.edit_tokens(range, new_text.len());
         if self.undo_manager.is_ignoring() {
             return false;
@@ -12029,6 +12069,33 @@ mod tests {
         });
         // Disabling automatic insertion does not disable structural indentation.
         assert_cursors(&mut cx, &view.input, "{\n  |\n}");
+    }
+
+    #[gpui::test]
+    fn test_document_rules_and_followup_history(cx: &mut TestAppContext) {
+        use crate::input::AutoClosingPair;
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            let editor = cx.new(|cx| EditorState::new(window, cx).language("alpha"));
+            editor.update(cx, |state, cx| {
+                state.set_document_language_config(Some(
+                    LanguageConfig::default().auto_closing_pairs([AutoClosingPair::new("«", "»")]),
+                ));
+                state.replace_text_in_range(None, "«", window, cx);
+                assert_eq!(state.text().to_string(), "«»");
+                state.set_document_language_config(None);
+                state.set_value("", window, cx);
+                state.replace_text_in_range(None, "«", window, cx);
+                assert_eq!(state.text().to_string(), "«");
+                state.with_followup_edit(|state| state.replace("!", window, cx));
+                assert!(state.last_user_change().is_none());
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.text().to_string(), "");
+                state.redo(&Redo, window, cx);
+                assert_eq!(state.text().to_string(), "«!");
+            });
+        });
     }
 
     #[gpui::test]
