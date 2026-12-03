@@ -706,7 +706,7 @@ const api = {
   ProgressLocation: progressLocations,
   ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
-  Uri, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
+  Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   extensions: {
@@ -756,7 +756,7 @@ const api = {
     saveAs: uri => managedSave(uri, true),
     saveAll: managedSaveAll,
     onWillSaveTextDocument: onWillSave,
-    fs: workspaceFs, registerFileSystemProvider,
+    fs: workspaceFs, registerFileSystemProvider, findFiles, createFileSystemWatcher,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
     // DotDir starts a fresh host when trust changes.
     onDidGrantWorkspaceTrust: () => new Disposable(() => {}),

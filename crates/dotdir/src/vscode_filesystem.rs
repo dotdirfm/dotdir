@@ -8,7 +8,23 @@ use std::sync::{
 };
 
 type PendingCalls = HashMap<u64, mpsc::Sender<Value>>;
+struct Watch {
+    owner: Weak<Endpoint>,
+    scheme: String,
+    id: u64,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.upgrade() {
+            (owner.send)(json!({"op":"unwatch","scheme":self.scheme,"id":self.id}));
+        }
+    }
+}
+
 pub(crate) struct Endpoint {
+    watches: Mutex<HashMap<u64, Watch>>,
+    subscribers: Mutex<Vec<Weak<Endpoint>>>,
     send: Box<dyn Fn(Value) + Send + Sync>,
     calls: Mutex<PendingCalls>,
     next: AtomicU64,
@@ -19,6 +35,8 @@ impl Endpoint {
     pub fn new(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             send: Box::new(send),
+            watches: Default::default(),
+            subscribers: Default::default(),
             calls: Mutex::default(),
             next: AtomicU64::new(1),
             closed: AtomicBool::new(false),
@@ -27,6 +45,7 @@ impl Endpoint {
 
     pub fn disconnect(&self) {
         self.closed.store(true, Ordering::Release);
+        self.watches.lock().unwrap().clear();
         self.calls.lock().unwrap().clear();
     }
 
@@ -243,11 +262,57 @@ impl Filesystems {
                     .unwrap()
                     .retain(|k, v| k != scheme || !v.owner.ptr_eq(&Arc::downgrade(&endpoint)));
             }
+            Some("watch") => {
+                let key = message["id"].as_u64().context("Missing watch id")?;
+                let uri = message["uri"].as_str().context("Missing watch URI")?;
+                ensure!(uri.starts_with(&format!("{scheme}:")), "Wrong watch scheme");
+                let Some(owner) = self.vscode_provider(scheme).and_then(|p| p.owner.upgrade())
+                else {
+                    // Built-in mounts without change notifications still support search.
+                    return Ok(None);
+                };
+                let id = owner.next.fetch_add(1, Ordering::Relaxed);
+                let weak = Arc::downgrade(&endpoint);
+                {
+                    let mut subscribers = owner.subscribers.lock().unwrap();
+                    subscribers.retain(|e| e.strong_count() > 0);
+                    if !subscribers.iter().any(|e| e.ptr_eq(&weak)) {
+                        subscribers.push(weak);
+                    }
+                }
+                endpoint.watches.lock().unwrap().insert(
+                    key,
+                    Watch {
+                        owner: Arc::downgrade(&owner),
+                        scheme: scheme.into(),
+                        id,
+                    },
+                );
+                (owner.send)(json!({"op":"watch","scheme":scheme,"uri":uri,"id":id}));
+            }
+            Some("unwatch") => {
+                if let Some(id) = message["id"].as_u64() {
+                    endpoint.watches.lock().unwrap().remove(&id);
+                }
+            }
             Some("changed") => {
                 if self
                     .vscode_provider(scheme)
                     .is_some_and(|v| v.owner.ptr_eq(&Arc::downgrade(&endpoint)))
                 {
+                    let owner = Arc::downgrade(&endpoint);
+                    let subscribers = endpoint.subscribers.lock().unwrap().clone();
+                    for receiver in subscribers.iter().filter_map(Weak::upgrade) {
+                        if receiver
+                            .watches
+                            .lock()
+                            .unwrap()
+                            .values()
+                            .any(|w| w.scheme == scheme && w.owner.ptr_eq(&owner))
+                        {
+                            (receiver.send)(message.clone());
+                        }
+                    }
                     return Ok(Some(scheme.to_owned()));
                 }
             }
@@ -434,4 +499,38 @@ fn fs_error_code(error: &anyhow::Error) -> &str {
             _ => "Unavailable",
         },
     }
+}
+
+#[test]
+fn provider_changes_reach_subscribers_until_disconnect() -> Result<()> {
+    let files = Filesystems::new(ExtensionLogs::default());
+    let channel = || {
+        let (tx, rx) = mpsc::channel();
+        (
+            Endpoint::new(move |m| {
+                let _ = tx.send(m);
+            }),
+            rx,
+        )
+    };
+    let (owner, requests) = channel();
+    let (client, changes) = channel();
+    files.mount_vscode("sample", &owner, true)?;
+    files.handle_vscode_fs(
+        client.clone(),
+        json!({"op":"watch","scheme":"sample","uri":"sample:/src","id":42}),
+    )?;
+    let watch = requests.try_recv()?;
+    assert_eq!(watch["op"], "watch");
+    let event =
+        json!({"op":"changed","scheme":"sample","changes":[{"type":2,"uri":"sample:/src/a"}]});
+    files.handle_vscode_fs(owner.clone(), event.clone())?;
+    assert_eq!(changes.try_recv()?, event);
+    client.disconnect();
+    let stop = requests.try_recv()?;
+    assert_eq!(stop["op"], "unwatch");
+    assert_eq!(stop["id"], watch["id"]);
+    files.handle_vscode_fs(owner, event)?;
+    assert!(changes.try_recv().is_err());
+    Ok(())
 }

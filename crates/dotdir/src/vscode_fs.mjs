@@ -1,3 +1,5 @@
+import { existsSync, watch } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import * as localFiles from 'node:fs/promises';
 
 class Disposable {
@@ -51,16 +53,20 @@ function filesystemRequest(params) {
 function registerFileSystemProvider(scheme, provider, options = {}) {
   if (!/^[a-z][a-z0-9+.\-]*$/.test(scheme) || ['file','ext-logs','ftp','webdav','smb','s3'].includes(scheme) || fileProviders.has(scheme))
     throw new Error('Unavailable filesystem scheme: ' + scheme);
-  const record = { provider, readonly: !!options.isReadonly };
+  const record = { watches: new Map(), provider, readonly: !!options.isReadonly };
   fileProviders.set(scheme, record);
   filesystemSend({ op: 'register', scheme, readonly: record.readonly });
   const listener = provider.onDidChangeFile?.(events => {
-    if (events.length) filesystemSend({ op: 'changed', scheme });
+    const changes = events.filter(e => e.uri.scheme === scheme).map(e => ({type:e.type, uri:e.uri.toString()}));
+    if (!changes.length) return;
+    deliverChanges(changes);
+    filesystemSend({ op: 'changed', scheme, changes });
   });
   return { dispose() {
     if (fileProviders.get(scheme) !== record) return;
     listener?.dispose();
     record.watch?.dispose();
+    for (const watch of record.watches.values()) watch.dispose();
     fileProviders.delete(scheme);
     filesystemSend({ op: 'dispose', scheme });
   } };
@@ -136,6 +142,18 @@ const workspaceFs = {
 
 async function receiveFilesystem(message) {
   const {op, id, params} = message;
+  if (op === 'changed') return deliverChanges(message.changes);
+  if (op === 'watch' || op === 'unwatch') {
+    const record = fileProviders.get(message.scheme);
+    if (!record) return;
+    record.watches.get(id)?.dispose();
+    record.watches.delete(id);
+    if (op === 'watch') {
+      const handle = startWatch(record, Uri.parse(message.uri));
+      if (handle) record.watches.set(id, handle);
+    }
+    return;
+  }
   if (op === 'result') {
     const reply = filesystemReplies.get(id);
     filesystemReplies.delete(id);
@@ -192,4 +210,149 @@ async function receiveFilesystem(message) {
   } catch (error) {
     filesystemSend({op:'result', id, error: String(error.message ?? error), code: error.code});
   }
+}
+
+function pathMatches(glob, path) {
+  if (typeof glob !== 'string') {
+    const base = glob.baseUri?.fsPath ?? glob.base;
+    if (!base) return false;
+    path = relative(base, path);
+    if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return false;
+    glob = glob.pattern;
+  }
+  return matchesGlob(path.split(sep).join('/'), glob) || (isAbsolute(path) && matchesGlob(path.slice(1).split(sep).join('/'), glob));
+}
+
+class RelativePattern {
+        constructor(base, pattern) {
+          this.baseUri = typeof base === 'string' ? Uri.file(base) : base.uri ?? base;
+          this.base = this.baseUri.fsPath;
+          this.pattern = pattern;
+        }
+      }
+
+function searchRoots(pattern) {
+  if (typeof pattern !== 'string') return [pattern.baseUri ?? Uri.file(pattern.base)];
+  return (api.workspace.workspaceFolders ?? []).map(folder => folder.uri);
+}
+
+function matchesUri(root, pattern, uri, directory = false) {
+  const base = typeof pattern === 'string' ? root : pattern.baseUri ?? Uri.file(pattern.base);
+  if (base.scheme !== uri.scheme || base.authority !== uri.authority) return false;
+  const path = posix.relative(base.path || '/', uri.path);
+  if (path === '..' || path.startsWith('../')) return false;
+  const glob = typeof pattern === 'string' ? pattern : pattern.pattern;
+  return matchesGlob(path, glob) || (directory && glob.endsWith('/**') && matchesGlob(path, glob.slice(0,-3)));
+}
+
+async function findFiles(include, exclude, maxResults = Infinity, token) {
+  const defaults = api.workspace.getConfiguration('files').get('exclude');
+  const exclusions = exclude === undefined
+    ? Object.entries({'**/.git':true, ...defaults}).filter(([,v]) => v === true).map(([k]) => k)
+    : exclude === null ? [] : [exclude];
+  const found = [];
+  for (const root of searchRoots(include)) {
+    const pending = [root];
+    while (pending.length && found.length < maxResults && !token?.isCancellationRequested) {
+      const dir = pending.pop();
+      let entries;
+      try { entries = await workspaceFs.readDirectory(dir); }
+      catch (error) {
+        if (['ENOENT','EACCES','EPERM','ENOTDIR','FileNotFound','FileNotADirectory','NoPermissions','Unavailable'].includes(error.code)) continue;
+        throw error;
+      }
+      for (const [name, kind] of entries) {
+        if (token?.isCancellationRequested || found.length >= maxResults) break;
+        if (!name || name === '.' || name === '..' || name.includes('/')) continue;
+        const uri = Uri.joinPath(dir.path ? dir : dir.with({path:'/'}), name);
+        const directory = !!(kind & fileTypes.Directory);
+        if (exclusions.some(pattern => matchesUri(root, pattern, uri, directory))) continue;
+        if (directory && !(kind & fileTypes.SymbolicLink)) pending.push(uri);
+        else if (!directory && matchesUri(root, include, uri)) {
+          const type = kind === fileTypes.SymbolicLink ? (await workspaceFs.stat(uri).catch(() => ({}))).type : kind;
+          if (type & fileTypes.File) found.push(uri);
+        }
+      }
+    }
+  }
+  return token?.isCancellationRequested ? [] : found;
+}
+
+const virtualWatchers = new Set();
+function deliverChanges(changes = []) {
+  for (const event of changes) {
+    const uri = Uri.parse(event.uri);
+    for (const handler of virtualWatchers) handler(event.type, uri);
+  }
+}
+function startWatch(record, uri) {
+  try { return record.provider.watch?.(uri, {recursive:true, excludes:[]}); }
+  catch (error) { console.error(error); }
+}
+function subscribeWatch(root, callback) {
+  const id = ++nextFilesystemId;
+  const scheme = root.scheme;
+  const record = fileProviders.get(scheme);
+  virtualWatchers.add(callback);
+  const handle = record && startWatch(record, root);
+  if (!record) filesystemSend({op:'watch', scheme, id, uri:root.toString()});
+  return {dispose() {
+    if (!virtualWatchers.delete(callback)) return;
+    handle?.dispose();
+    if (!record) filesystemSend({op:'unwatch', scheme, id});
+  }};
+}
+
+function createFileSystemWatcher(pattern, ignoreCreate, ignoreChange, ignoreDelete) {
+  const create = new EventEmitter(), change = new EventEmitter(), remove = new EventEmitter();
+  const locations = searchRoots(pattern);
+  const roots = locations.filter(uri => uri.scheme === 'file').map(uri => uri.fsPath);
+  const subscriptions = locations.filter(uri => uri.scheme !== 'file').map(root =>
+    subscribeWatch(root, (type, uri) => {
+      if (!matchesUri(root, pattern, uri)) return;
+      if (type === 1 && !ignoreChange) change.fire(uri);
+      if (type === 2 && !ignoreCreate) create.fire(uri);
+      if (type === 3 && !ignoreDelete) remove.fire(uri);
+    }));
+  const entries = new Map();
+  const matches = (root, path) => pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, path);
+  // macOS may report an in-place write as "rename". Text edits target known
+  // existing files, including closed importers the watcher has never observed.
+  const writes = languageSession?.beforeWorkspaceWrite.event(path => {
+    if (roots.some(root => root && matches(root, path))) entries.set(path, true);
+  });
+  const watchers = roots.flatMap(root => {
+    if (!root) return [];
+    try {
+      const watcher = watch(root, { recursive: true, persistent: false }, (event, name) => {
+        if (!name) return;
+        const path = resolve(root, name);
+        if (!matches(root, path)) return;
+        const uri = Uri.file(path);
+        if (event === 'change' || entries.get(path) && existsSync(path)) {
+          entries.set(path, true);
+          if (!ignoreChange) change.fire(uri);
+        } else if (existsSync(path)) {
+          entries.set(path, true);
+          if (!ignoreCreate) create.fire(uri);
+        } else {
+          entries.delete(path);
+          if (!ignoreDelete) remove.fire(uri);
+        }
+      });
+      watcher.on('error', error => console.error(error));
+      languageSession?.readers.add(watcher);
+      return [watcher];
+    } catch (error) { console.error(error); return []; }
+  });
+  return {
+    ignoreCreateEvents: !!ignoreCreate, ignoreChangeEvents: !!ignoreChange, ignoreDeleteEvents: !!ignoreDelete,
+    onDidCreate: create.event, onDidChange: change.event, onDidDelete: remove.event,
+    dispose: () => {
+      writes?.dispose();
+      for (const sub of subscriptions) sub.dispose();
+      for (const watcher of watchers) { watcher.close(); languageSession?.readers.delete(watcher); }
+      create.dispose(); change.dispose(); remove.dispose();
+    }
+  };
 }

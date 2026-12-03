@@ -5990,7 +5990,8 @@ mod tests {
         let reply = buffer.execute_command("fixture.readVfs", &text, 0, 0)?;
         loop {
             if let Notice::Filesystem { endpoint, message } = next()? {
-                let waiting = message["op"] == "request";
+                let waiting =
+                    message["op"] == "request" && message["params"]["method"] == "readFile";
                 if waiting {
                     // The command is parked on its native read. A panel must still
                     // be able to call a provider in that very same Node process.

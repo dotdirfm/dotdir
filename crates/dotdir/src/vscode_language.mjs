@@ -1,6 +1,5 @@
-import { existsSync, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { matchesGlob } from 'node:path';
+
 
 class SemanticTokensLegend {
   constructor(tokenTypes, tokenModifiers = []) { Object.assign(this, { tokenTypes, tokenModifiers }); }
@@ -122,17 +121,6 @@ function documentScore(selector, document) {
 }
 
 function documentMatches(selector, document) { return documentScore(selector, document) > 0; }
-
-function pathMatches(glob, path) {
-  if (typeof glob !== 'string') {
-    const base = glob.baseUri?.fsPath ?? glob.base;
-    if (!base) return false;
-    path = relative(base, path);
-    if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return false;
-    glob = glob.pattern;
-  }
-  return matchesGlob(path.split(sep).join('/'), glob) || (isAbsolute(path) && matchesGlob(path.slice(1).split(sep).join('/'), glob));
-}
 
 class LanguageSession {
   symbolsToResolve = new Map();
@@ -268,8 +256,8 @@ class LanguageSession {
         const path = relative(folder.uri.fsPath, uri.fsPath);
         return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
       }),
-      createFileSystemWatcher: (...args) => session.watcher(...args),
-      findFiles: (...args) => session.findFiles(...args),
+
+
       registerTextDocumentContentProvider(scheme, provider) {
         if (session.contentProviders.has(scheme)) throw new Error('Content provider already registered for ' + scheme);
         session.contentProviders.set(scheme, provider);
@@ -353,13 +341,6 @@ class LanguageSession {
       Disposable, EventEmitter, CancellationTokenSource, TabInputText,
       SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
       CancellationError: class CancellationError extends Error {},
-      RelativePattern: class RelativePattern {
-        constructor(base, pattern) {
-          this.baseUri = typeof base === 'string' ? Uri.file(base) : base.uri ?? base;
-          this.base = this.baseUri.fsPath;
-          this.pattern = pattern;
-        }
-      },
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
       ExtensionMode: { Production: 1, Development: 2, Test: 3 },
@@ -735,87 +716,6 @@ class LanguageSession {
         }))
       }));
     this.send({ method: 'textDocument/publishDiagnostics', params: { uri, version: document.version, diagnostics } });
-  }
-
-  async findFiles(include, exclude, maxResults = Infinity, token) {
-    const files = [];
-    const defaults = this.configuration['files.exclude'] ?? {};
-    const exclusions = exclude === undefined
-      ? Object.entries({ '**/.git': true, ...defaults, ...this.configurationOverrides['files.exclude'] })
-          .filter(([, value]) => value === true).map(([pattern]) => pattern)
-      : exclude === null ? [] : [exclude];
-    for (const { uri } of this.folders) {
-      if (uri.scheme !== 'file') continue;
-      const root = uri.fsPath;
-      const pending = [root];
-      while (pending.length && files.length < maxResults && !token?.isCancellationRequested) {
-        const dir = pending.pop();
-        let entries;
-        try { entries = await fs.readdir(dir, { withFileTypes: true }); }
-        catch (error) {
-          if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) continue;
-          throw error;
-        }
-        for (const entry of entries) {
-          const path = resolve(dir, entry.name);
-          const matches = (pattern, value) => pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, value);
-          if (exclusions.some(pattern => matches(pattern, path) ||
-            (entry.isDirectory() && typeof pattern === 'string' && pattern.endsWith('/**') && matches(pattern.slice(0, -3), path)))) continue;
-          if (entry.isDirectory()) pending.push(path);
-          else if (matches(include, path) && (entry.isFile() ||
-            (entry.isSymbolicLink() && (await fs.stat(path).catch(() => undefined))?.isFile()))) {
-            files.push(Uri.file(path));
-            if (files.length >= maxResults) break;
-          }
-        }
-      }
-    }
-    return files;
-  }
-
-  watcher(pattern, ignoreCreate, ignoreChange, ignoreDelete) {
-    const create = new EventEmitter(), change = new EventEmitter(), remove = new EventEmitter();
-    const roots = typeof pattern === 'string' ? this.folders.map(folder => folder.uri.fsPath) : [pattern.baseUri?.fsPath ?? pattern.base];
-    const entries = new Map();
-    const matches = (root, path) => pathMatches(typeof pattern === 'string' ? { base: root, pattern } : pattern, path);
-    // macOS may report an in-place write as "rename". Text edits target known
-    // existing files, including closed importers the watcher has never observed.
-    const writes = this.beforeWorkspaceWrite.event(path => {
-      if (roots.some(root => root && matches(root, path))) entries.set(path, true);
-    });
-    const watchers = roots.flatMap(root => {
-      if (!root) return [];
-      try {
-        const watcher = watch(root, { recursive: true, persistent: false }, (event, name) => {
-          if (!name) return;
-          const path = resolve(root, name);
-          if (!matches(root, path)) return;
-          const uri = Uri.file(path);
-          if (event === 'change' || entries.get(path) && existsSync(path)) {
-            entries.set(path, true);
-            if (!ignoreChange) change.fire(uri);
-          } else if (existsSync(path)) {
-            entries.set(path, true);
-            if (!ignoreCreate) create.fire(uri);
-          } else {
-            entries.delete(path);
-            if (!ignoreDelete) remove.fire(uri);
-          }
-        });
-        watcher.on('error', error => console.error(error));
-        this.readers.add(watcher);
-        return [watcher];
-      } catch (error) { console.error(error); return []; }
-    });
-    return {
-      ignoreCreateEvents: !!ignoreCreate, ignoreChangeEvents: !!ignoreChange, ignoreDeleteEvents: !!ignoreDelete,
-      onDidCreate: create.event, onDidChange: change.event, onDidDelete: remove.event,
-      dispose: () => {
-        writes.dispose();
-        for (const watcher of watchers) { watcher.close(); this.readers.delete(watcher); }
-        create.dispose(); change.dispose(); remove.dispose();
-      }
-    };
   }
 
   async collectCodeActions(document, range, token, only) {
