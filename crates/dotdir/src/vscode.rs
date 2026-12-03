@@ -48,6 +48,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("extension_accounts.mjs"),
     "\n",
+    include_str!("extension_webviews.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -77,6 +79,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_scm.mjs"),
     "\n",
     include_str!("extension_accounts.mjs"),
+    "\n",
+    include_str!("extension_webviews.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -1825,6 +1829,13 @@ impl Process {
 pub(crate) fn node_command(node: &Path) -> Command {
     let mut command = background_command(node);
     command.env_remove("NODE_OPTIONS");
+    if let Ok(exe) = std::env::current_exe() {
+        #[cfg(test)]
+        let exe = std::env::var_os("DOTDIR_TEST_WEBVIEW_EXE")
+            .map(PathBuf::from)
+            .unwrap_or(exe);
+        command.env("DOTDIR_WEBVIEW_EXE", exe);
+    }
     command
 }
 
