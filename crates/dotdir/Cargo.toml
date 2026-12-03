@@ -14,6 +14,10 @@ smb-extension = ["dotdir-remote/smb"]
 s3-extension = ["dotdir-remote/s3"]
 
 [dependencies]
+tsrs_core = "=7.1.0-beta.tsrs9"
+tsrs_lsproto = "=7.1.0-beta.tsrs9"
+tsrs_lsp = "=7.1.0-beta.tsrs9"
+tsrs_vfs = "=7.1.0-beta.tsrs9"
 base64 = "0.22"
 anyhow.workspace = true
 schemars = "1"

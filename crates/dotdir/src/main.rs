@@ -55,6 +55,7 @@ mod terminal;
 mod text_file;
 mod textmate;
 mod theme;
+mod typescript;
 mod ui;
 mod viewer_presentation;
 mod vscode;
@@ -89,7 +90,25 @@ impl AssetSource for DotDirAssets {
 }
 
 fn main() {
-    let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new("--language-server")) {
+        match args.next().as_deref().and_then(|arg| arg.to_str()) {
+            Some("typescript") => {
+                if let Err(error) = typescript::serve() {
+                    eprintln!("{error:#}");
+                    std::process::exit(1);
+                }
+            }
+            Some("typescript-notices") => print!("{}", typescript::NOTICES),
+            _ => {
+                eprintln!("Expected typescript or typescript-notices");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    let initial = first.map(std::path::PathBuf::from);
     let config = std::env::var_os("DOTDIR_CONFIG_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
