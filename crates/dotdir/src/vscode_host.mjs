@@ -385,6 +385,8 @@ function installPackages(packages) {
       authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        registerCustomEditorProvider:scoped(registerCustomEditorProvider),
+        createWebviewPanel: scoped(createWebviewPanel),
         createOutputChannel: scoped(createOutputChannel),
         createStatusBarItem: scoped(createStatusBarItem), setStatusBarMessage: scoped(setStatusBarMessage),
         withProgress: scoped(api.window.withProgress),
@@ -792,7 +794,7 @@ const api = {
     showSaveDialog: options => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
     createTextEditorDecorationType, createStatusBarItem, setStatusBarMessage, createOutputChannel,
-    createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },
+    createWebviewPanel,
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,
     onDidChangeVisibleTextEditors:editorEvents.visible.event,
@@ -812,6 +814,7 @@ const api = {
     save: uri => managedSave(uri),
     saveAs: uri => managedSave(uri, true),
     saveAll: managedSaveAll,
+    onDidChangeTextDocument:customChanges.event,onDidSaveTextDocument:customSaves.event,
     onWillSaveTextDocument: onWillSave,
     fs: workspaceFs, registerFileSystemProvider, findFiles, createFileSystemWatcher,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
@@ -834,7 +837,7 @@ const api = {
     },
     applyEdit(edit) {
       const job = current;
-      if (!job?.editor) return Promise.resolve(false);
+      if(!job?.editor || customViews.size && edit.size===1 && [...customViews.values()].some(v=>v.doc.text&&edit.has(v.doc.uri)))return applyCustomText(edit);
       const editor = job.editor;
       const document = editor.document;
       const version = document.version;
@@ -900,6 +903,11 @@ const api = {
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview});
+      if(id==='vscode.openWith'){
+        if(args[1]==='default')return api.window.showTextDocument(args[0],args[2]);
+        return openCustom(args[1],args[0],args[2]);
+      }
       if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
       if (id.startsWith('dotdir.view.')) {
         const open=extensionTrees.get(id.slice(12));
@@ -1006,7 +1014,7 @@ async function loadExtension(record) {
   const subscriptions = [];
   let exports;
   try {
-    exports = await extension.activate?.({
+    const activationContext={
       ...(context ?? extensionMementos(commandConfiguration.stateDatabase, request.extension, () => workspaceDirectory)),
       secrets:secretStorage(request.extension),
       environmentVariableCollection:terminalEnvironment(request.extension),
@@ -1014,7 +1022,9 @@ async function loadExtension(record) {
       subscriptions,
       extensionPath: root, extensionUri: metadata.extensionUri,
       asAbsolutePath: (path) => resolve(root, path)
-    });
+    };
+    record.customContext=activationContext;
+    exports=await extension.activate?.(activationContext);
   } catch (error) {
     await disposeSubscriptions(subscriptions);
     throw error;
@@ -1050,7 +1060,7 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(customProviders.keys(),id=>"dotdir.custom."+id), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     installPackages([request,...(request.dependencies ?? [])]);
     publishCommandCatalog();

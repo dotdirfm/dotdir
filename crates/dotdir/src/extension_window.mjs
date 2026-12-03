@@ -58,6 +58,13 @@ function setStatusBarMessage(text, timeout) {
   return item;
 }
 function receiveWindow(event) {
+  if(event.kind==='custom'){
+    const view=customViews.get(event.handle);
+    if(view && event.action==='snapshot'){
+      documentFromSnapshot(event.snapshot,view.doc.document);
+      publishCustom(view.doc);
+    }else void customAction(event.handle,event.action);
+  }
   if (event.kind === 'terminals') updateTerminals(event);
   if (event.kind === 'diagnostics') acceptDiagnostics(event);
   if (event.kind === 'editors') updateEditors(event);

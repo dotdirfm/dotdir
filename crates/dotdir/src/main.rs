@@ -65,6 +65,7 @@ mod vscode;
 mod vscode_nls;
 mod vscode_theme;
 mod vscode_when;
+mod webview;
 mod workspace;
 
 use gpui_kit::{
@@ -95,6 +96,13 @@ impl AssetSource for DotDirAssets {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new("--extension-webview")) {
+        if let Err(e) = webview::run() {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     if first.as_deref() == Some(std::ffi::OsStr::new("--language-server")) {
         match args.next().as_deref().and_then(|arg| arg.to_str()) {
             Some("typescript") => {

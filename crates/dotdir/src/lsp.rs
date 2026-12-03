@@ -5356,14 +5356,14 @@ mod tests {
             "{result}"
         );
         assert_eq!(result["location"]["range"]["start"]["line"], 1);
-        let error = buffer
-            .execute_command("rust-analyzer.viewCrateGraph", &text, 0, 0)
-            .unwrap()
-            .recv_blocking()
-            .unwrap()
-            .unwrap_err();
-        assert!(error.to_string().contains("requires VS Code webviews"));
-        assert!(format!("{error:#}").contains("out/main.js"));
+        if std::env::var_os("DOTDIR_TEST_WEBVIEW_EXE").is_some() {
+            buffer
+                .execute_command("rust-analyzer.viewCrateGraph", &text, 0, 0)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap();
+        }
         assert!(!query(&buffer, "textDocument/hover", 2, 14).is_null());
 
         buffer.change(Rope::from("pub fn sample() -> u32 { 1 + 2 }"));

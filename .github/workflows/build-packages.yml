@@ -122,7 +122,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang cmake pkg-config \
             libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
-            libssl-dev libzstd-dev libvulkan1 desktop-file-utils
+            libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libvulkan1 desktop-file-utils
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
