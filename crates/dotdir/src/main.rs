@@ -95,7 +95,7 @@ fn main() {
     if first.as_deref() == Some(std::ffi::OsStr::new("--language-server")) {
         match args.next().as_deref().and_then(|arg| arg.to_str()) {
             Some("typescript") => {
-                if let Err(error) = typescript::serve() {
+                if let Err(error) = typescript::serve(args.next().map(Into::into)) {
                     eprintln!("{error:#}");
                     std::process::exit(1);
                 }

@@ -500,7 +500,8 @@ impl LanguageServers {
         id: u64,
         path: &Location,
         text: Rope,
-        extension: &vscode::Extension,
+        extension: Option<&vscode::Extension>,
+        executable: &Path,
         language: &str,
         settings: &vscode::Settings,
         filesystems: Filesystems,
@@ -511,7 +512,13 @@ impl LanguageServers {
             .write()
             .unwrap()
             .insert(path.clone(), text.clone());
-        let connection = if let Some(active) = self.archive_sessions.get(&root).cloned() {
+        let wanted = extension.map_or(crate::typescript::ID, |e| e.id.as_str());
+        let connection = if let Some(active) = self
+            .archive_sessions
+            .get(&root)
+            .filter(|c| c.extension == wanted)
+            .cloned()
+        {
             active
         } else {
             self.next_session += 1;
@@ -527,10 +534,20 @@ impl LanguageServers {
                 root: workspace.root.clone(),
                 detached: None,
             };
+            let (provider, launch) = match extension {
+                Some(ext) => (ext.id.clone(), archive_typescript::launch(ext, settings)),
+                None => (
+                    crate::typescript::ID.into(),
+                    crate::typescript::launch_at(
+                        executable.to_owned(),
+                        Some(workspace.root.clone()),
+                    ),
+                ),
+            };
             let connection = Connection::start(
                 self.next_session,
-                extension.id.clone(),
-                archive_typescript::launch(extension, settings),
+                provider,
+                launch,
                 project,
                 Some(workspace),
                 self.logs.clone(),
@@ -762,13 +779,13 @@ impl LanguageServers {
     }
 
     pub fn restart_session(&mut self, id: u64) {
-        self.sessions.retain(|_, connection| {
-            if connection.id != id {
-                return true;
+        for connection in self.sessions.values().chain(self.archive_sessions.values()) {
+            if connection.id == id {
+                connection.stop();
             }
-            connection.stop();
-            false
-        });
+        }
+        self.archive_sessions.retain(|_, c| c.id != id);
+        self.sessions.retain(|_, c| c.id != id);
     }
 
     pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
@@ -1060,9 +1077,7 @@ impl Buffer {
                 .map(Location::Provider);
         }
         let path = uri_to_path(uri)?;
-        if let Some(workspace) = &self.connection.archive
-            && path.starts_with(&workspace.root)
-        {
+        if let Some(workspace) = &self.connection.archive {
             return workspace.location(&path);
         }
         Some(path.into())
@@ -2395,7 +2410,14 @@ impl Server {
             }
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::ArchiveChanged(path) => {
-                self.notify("dotdir/archiveChanged", json!({"uri": file_uri(&path)}))?;
+                if self.standard_providers.is_some() {
+                    self.notify(
+                        "workspace/didChangeWatchedFiles",
+                        json!({"changes":[{"uri":file_uri(&path),"type":2}]}),
+                    )?;
+                } else {
+                    self.notify("dotdir/archiveChanged", json!({"uri": file_uri(&path)}))?;
+                }
             }
             Event::Open {
                 id,
@@ -3104,7 +3126,7 @@ fn response_result(mut message: Value) -> Result<Value> {
     Ok(message["result"].take())
 }
 
-fn read_message(reader: &mut impl BufRead) -> Result<Value> {
+pub(crate) fn read_message(reader: &mut impl BufRead) -> Result<Value> {
     let mut length = None;
     loop {
         let mut line = String::new();
@@ -3131,7 +3153,7 @@ fn read_message(reader: &mut impl BufRead) -> Result<Value> {
     Ok(serde_json::from_slice(&payload)?)
 }
 
-fn write_message(writer: &mut impl Write, message: &Value) -> Result<()> {
+pub(crate) fn write_message(writer: &mut impl Write, message: &Value) -> Result<()> {
     let payload = serde_json::to_vec(message)?;
     write!(writer, "Content-Length: {}\r\n\r\n", payload.len())?;
     writer.write_all(&payload)?;
@@ -4540,20 +4562,34 @@ mod tests {
     #[cfg(feature = "zip-extension")]
     #[ignore = "requires the installed TypeScript 7 Native Preview SDK"]
     fn typescript_archive_resolves_virtual_files_and_unsaved_edits() {
+        check_archive(false)
+    }
+    #[test]
+    #[cfg(feature = "zip-extension")]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_nested_archive() {
+        check_archive(true)
+    }
+    #[cfg(feature = "zip-extension")]
+    fn check_archive(native: bool) {
         use crate::archive::Archive;
         use std::io::Write;
         use zip::{ZipWriter, write::SimpleFileOptions};
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("project.zip");
-        let config = r#"{"compilerOptions":{"strict":true},"files":["main.ts"]}"#;
+        let config = r#"{"compilerOptions":{"strict":true,"paths":{"model":["./model.d.ts"]}},"files":["main.ts"]}"#;
         let lib = "export const count: number = 1;";
         let main = "import { count } from './lib';\n/* 😀 */ export const value: string = count;\nconst object = { answer: 42 }; object.answer;\n";
         let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
         for (name, text) in [
             ("project/tsconfig.json", config),
             ("project/main.ts", main),
-            ("project/lib.ts", lib),
+            (
+                "project/lib.ts",
+                "import type { Count } from 'model'; export const count: Count = 1;",
+            ),
+            ("project/model.d.ts", "export type Count = number;"),
             ("loose/main.ts", main),
             ("loose/lib.ts", lib),
         ] {
@@ -4561,17 +4597,44 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+        if native {
+            let content = fs::read(&path).unwrap();
+            let mut outer = ZipWriter::new(fs::File::create(&path).unwrap());
+            outer
+                .start_file("inner.zip", SimpleFileOptions::default())
+                .unwrap();
+            outer.write_all(&content).unwrap();
+            outer.finish().unwrap();
+        }
         let pristine = fs::read(&path).unwrap();
         let archive = Archive::mount_location(path.clone().into(), &dotdir_zip::ZIP).unwrap();
+        let archive = if native {
+            Archive::mount_location(
+                archive.resolve_archive_member("inner.zip").unwrap(),
+                &dotdir_zip::ZIP,
+            )
+            .unwrap()
+        } else {
+            archive
+        };
         let source = archive.resolve_archive_member("project/main.ts").unwrap();
         let dependency = archive.resolve_archive_member("project/lib.ts").unwrap();
         let settings = vscode::Settings {
             enabled: vec!["typescriptteam.native-preview".into()],
             ..Default::default()
         };
-        let extensions = vscode::discover(&installed_extensions_root(), &settings);
-        let (extension, language) =
-            archive_typescript::extension(&source, &extensions, &settings).unwrap();
+        let extensions = if native {
+            vec![]
+        } else {
+            vscode::discover(&installed_extensions_root(), &settings)
+        };
+        let extension = (!native).then(|| {
+            archive_typescript::extension(&source, &extensions, &settings)
+                .unwrap()
+                .0
+        });
+        let language = "typescript";
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap_or_default());
         let logs = ExtensionLogs::default();
         let mut servers = LanguageServers::new(temp.path().into(), logs, |_| {});
         let fs = Filesystems::new(Default::default());
@@ -4581,6 +4644,7 @@ mod tests {
                 &source,
                 Rope::from(main),
                 extension,
+                &exe,
                 language,
                 &settings,
                 fs.clone(),
@@ -4597,15 +4661,14 @@ mod tests {
             json!({"line": 1, "character": 22})
         );
         let definition = query(&buffer, "textDocument/definition", 1, 39);
-        let uri: lsp_types::Uri = serde_json::from_value(definition[0]["uri"].clone()).unwrap();
+        let target = definition[0]
+            .get("targetUri")
+            .unwrap_or(&definition[0]["uri"]);
+        let uri: lsp_types::Uri =
+            serde_json::from_value(target.clone()).unwrap_or_else(|_| panic!("{definition}"));
         assert_eq!(buffer.source_location(&uri), Some(dependency.clone()));
         let hover = query(&buffer, "textDocument/hover", 1, 39);
-        assert!(
-            hover["contents"]["value"]
-                .as_str()
-                .unwrap()
-                .contains("number")
-        );
+        assert!(hover["contents"].to_string().contains("number"), "{hover}");
         let completion = query(&buffer, "textDocument/completion", 2, 38);
         assert!(
             completion["items"]
@@ -4635,6 +4698,7 @@ mod tests {
                 &loose,
                 Rope::from(main),
                 extension,
+                &exe,
                 language,
                 &settings,
                 fs,

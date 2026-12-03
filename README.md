@@ -421,7 +421,11 @@ Place the cursor on a diagnostic and open the lightbulb for available quick
 fixes, such as adding a missing import. These actions use the current editor
 contents and support Undo. Actions that require a VS Code command still need
 the external TypeScript extension.
-Archive projects continue to use the separate TypeScript 7 adapter.
+In editable archives, **auto** keeps the TypeScript 7 archive adapter when
+enabled and otherwise uses the bundled server. Select **bundled** to use it
+explicitly. The helper reads configs, declarations and unsaved imports through
+DotDir, including nested archives. No project files are extracted. Cross-file
+workspace edits still require local files.
 
 **TypeScript 7** runs the JavaScript client from an unpacked
 `TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
