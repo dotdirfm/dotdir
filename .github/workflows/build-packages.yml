@@ -25,6 +25,9 @@ jobs:
       - name: Build application
         run: cargo dist
 
+      - name: Verify packaged TypeScript server without Node
+        run: python3 scripts/test-native-typescript.py "dist/macos/DotDir Native.app/Contents/MacOS/dotdir"
+
       - name: Build and verify disk image
         run: |
           python3 -m venv "$RUNNER_TEMP/dmg-tools"
@@ -67,6 +70,9 @@ jobs:
 
       - name: Build application
         run: cargo dist
+
+      - name: Verify packaged TypeScript server without Node
+        run: python scripts/test-native-typescript.py dist/windows/dotdir.exe
 
       - name: Build installer
         shell: pwsh
@@ -127,6 +133,9 @@ jobs:
 
       - name: Build application
         run: cargo dist
+
+      - name: Verify packaged TypeScript server without Node
+        run: python3 scripts/test-native-typescript.py dist/linux/dotdir
 
       - name: Build and verify AppImage
         env:
