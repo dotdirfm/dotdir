@@ -91,6 +91,8 @@ pub(crate) mod semantic_highlights;
 pub(crate) mod settings_page;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
+#[path = "update_ui.rs"]
+mod update_ui;
 #[path = "workspace_trust.rs"]
 mod workspace_trust;
 
@@ -3803,6 +3805,7 @@ impl DotDir {
             self.quit_pending = false;
             self.focus_pane(self.active, window, cx);
         }
+        self.poll_updates(window, cx);
         self.check_node_prompt(window, cx);
         if let Some(pending) = self.vscode_host.expire() {
             self.report_vscode_error(
@@ -7486,6 +7489,11 @@ Selected entries will be permanently removed from the archive."
             "manage-workspace-trust" => {
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);
+            }
+            "check-extension-updates" | "update-all-extensions" => {
+                self.open_marketplace(window, cx);
+                self.show_updates(window, cx);
+                self.check_updates(id == "update-all-extensions", cx);
             }
             "manage-node-runtimes" => self.manage_node(window, cx),
             "settings" => self.open_settings(None, window, cx),

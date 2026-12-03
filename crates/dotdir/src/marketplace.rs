@@ -47,7 +47,7 @@ fn downloads(count: u64) -> String {
 }
 
 impl DotDir {
-    fn extensions_directory(&self) -> PathBuf {
+    pub(crate) fn extensions_directory(&self) -> PathBuf {
         self.settings_path.with_file_name("extensions")
     }
 
@@ -133,10 +133,11 @@ impl DotDir {
         cx.notify();
     }
 
+    pub(crate) fn show_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.market.updates_only = true;
+        self.marketplace_tab(true, window, cx);
+    }
     fn marketplace_tab(&mut self, installed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.market.installed_only == installed {
-            return;
-        }
         self.market.installed_only = installed;
         self.market.selected = None;
         self.market.results_scroll.set_offset(point(px(0.), px(0.)));
@@ -178,6 +179,16 @@ impl DotDir {
         self.market
             .installed
             .values()
+            .filter(|package| {
+                !self.market.updates_only
+                    || self
+                        .workspace
+                        .updates()
+                        .borrow()
+                        .cache
+                        .available
+                        .contains_key(&package.entry.id())
+            })
             .filter(|package| {
                 package.entry.id().contains(&query)
                     || package.entry.title().to_lowercase().contains(&query)
@@ -241,7 +252,7 @@ impl DotDir {
         cx.notify();
     }
 
-    fn sync_market_selection(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_market_selection(&mut self, cx: &mut Context<Self>) {
         let entries = self.market_entries(cx);
         let icons = entries
             .iter()
@@ -439,6 +450,10 @@ impl DotDir {
         else {
             return;
         };
+        if self.market.installed.contains_key(&entry.id()) {
+            self.request_update(entry, cx);
+            return;
+        }
         self.market.install_error = None;
         self.start_extension_install(
             InstallSource::OpenVsx(entry.id()),
@@ -548,6 +563,22 @@ impl DotDir {
                         {
                             let fallback = self.settings.theme.clone();
                             self.use_builtin_theme(&fallback, cx);
+                        }
+                        {
+                            let shared = self.workspace.updates();
+                            let mut s = shared.borrow_mut();
+                            s.cache.available.remove(&id);
+                            s.cache.needs_node.remove(&id);
+                            s.cache.deferred.remove(&id);
+                            s.queue.retain(|j| j.entry.id() != id);
+                            s.ready.retain(|p| p.job.entry.id() != id);
+                            s.prompts.retain(|p| p.job.entry.id() != id);
+                            s.staged.remove(&id);
+                            s.remember = false;
+                            s.revision += 1;
+                            if let Err(e) = self.workspace.save_updates(&s.cache) {
+                                s.status = e.to_string();
+                            }
                         }
                         self.status = format!("Uninstalled {id}");
                     }
@@ -780,6 +811,15 @@ impl DotDir {
             let is_selected = selected.as_ref() == Some(&id);
             let row_status = if self.market.installing_open_vsx(&id) {
                 Some("Installing…")
+            } else if self
+                .workspace
+                .updates()
+                .borrow()
+                .cache
+                .available
+                .contains_key(&id)
+            {
+                Some("Update available")
             } else if self.market.installed.contains_key(&id) {
                 Some("Installed")
             } else {
@@ -869,15 +909,66 @@ impl DotDir {
                                 label,
                                 label,
                                 move |this, window, cx| {
+                                    this.market.updates_only = false;
                                     this.marketplace_tab(installed, window, cx);
                                 },
                                 cx,
                             )
-                            .when(self.market.installed_only == installed, |s| {
-                                s.bg(p.selected).border_color(p.accent)
-                            })
+                            .when(
+                                !self.market.updates_only
+                                    && self.market.installed_only == installed,
+                                |s| s.bg(p.selected).border_color(p.accent),
+                            )
                         }),
                     ))
+                    .child(
+                        self.button(
+                            "updates-only",
+                            format!(
+                                "Updates Available ({})",
+                                self.workspace.updates().borrow().cache.available.len()
+                            ),
+                            |a, w, cx| a.show_updates(w, cx),
+                            cx,
+                        )
+                        .when(self.market.updates_only, |d| d.border_color(p.accent)),
+                    )
+                    .when(self.market.updates_only, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(self.button(
+                                    "check-now",
+                                    "Check Now",
+                                    |a, _, cx| a.check_updates(false, cx),
+                                    cx,
+                                ))
+                                .child(self.button(
+                                    "update-all",
+                                    "Update All",
+                                    |a, _, cx| a.check_updates(true, cx),
+                                    cx,
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .child(self.workspace.updates().borrow().status.clone()),
+                    )
+                    .when(!self.workspace.updates().borrow().ready.is_empty(), |d| {
+                        d.child(self.button(
+                            "apply-updates",
+                            "Apply and Restart Extensions",
+                            |a, _, cx| {
+                                a.workspace.updates().borrow_mut().apply_now = true;
+                                cx.notify()
+                            },
+                            cx,
+                        ))
+                    })
                     .child(text(subtitle).text_size(px(11.)).text_color(p.muted)),
             );
         if let Some(error) = &self.market.search_error
@@ -1431,31 +1522,132 @@ impl DotDir {
         if self.market.installing_open_vsx(&id) {
             return actions.child(text("Installing…").text_color(p.accent));
         }
-        let update = installed.is_some_and(|package| {
-            crate::vscode::version_key(&release.version)
-                > crate::vscode::version_key(&package.entry.version)
-        });
-        if self.market.detail.is_some() && release.installable() && (installed.is_none() || update)
-        {
-            let label = if update { "Update" } else { "Install" };
-            actions = if self.market.installing.is_none() {
-                actions.child(self.primary_button(
-                    "open-vsx-install",
-                    label,
-                    |this, _, cx| this.install_market_entry(cx),
+        if let Some(current) = installed {
+            let shared = self.workspace.updates();
+            let state = shared.borrow();
+            let prefs = &self.settings.vscode.updates;
+            let policy = prefs.policy(&id);
+            let auto_id = id.clone();
+            actions = actions.child(self.dialog_checkbox(
+                "extension-auto-update",
+                "Auto Update",
+                policy.automatic.unwrap_or(!current.local_vsix),
+                move |a, v, _, cx| {
+                    a.change_updates(
+                        |p| p.extensions.entry(auto_id.clone()).or_default().automatic = Some(v),
+                        cx,
+                    );
+                },
+                cx,
+            ));
+            if let Some(e) = state.cache.available.get(&id).or_else(|| {
+                (release.installable()
+                    && release.pre_release == current.entry.pre_release
+                    && crate::vscode::version_key(&release.version)
+                        > crate::vscode::version_key(&current.entry.version))
+                .then_some(release)
+            }) {
+                let e = e.clone();
+                actions = actions.child(self.primary_button(
+                    "update-one",
+                    format!("Update to {}", e.version),
+                    move |a, _, cx| a.request_update(e.clone(), cx),
                     cx,
-                ))
-            } else {
-                actions.child(text("Another installation is running").text_color(p.muted))
-            };
-        } else if self.market.detail.is_some() && !release.installable() && installed.is_none() {
+                ));
+            }
+            if state.cache.needs_node.contains_key(&id)
+                && !state.ready.iter().any(|p| p.job.entry.id() == id)
+            {
+                actions = actions.child(text("Requires Node.js update").text_color(p.accent));
+            }
+            if policy.runtime != crate::updates::Decision::Ask {
+                let key = id.clone();
+                actions = actions.child(self.button(
+                    "reset-node-choice",
+                    if policy.runtime == crate::updates::Decision::Allow {
+                        "Automatic Node downloads · Reset"
+                    } else {
+                        "Keep on Node change · Reset"
+                    },
+                    move |a, _, cx| {
+                        a.change_updates(
+                            |p| {
+                                p.extensions.entry(key.clone()).or_default().runtime =
+                                    crate::updates::Decision::Ask
+                            },
+                            cx,
+                        )
+                    },
+                    cx,
+                ));
+            }
+            let key = id.clone();
+            actions = actions.child(self.button(
+                "other-version",
+                "Install Another Version…",
+                move |a, _, cx| {
+                    let shared = a.workspace.updates();
+                    let mut s = shared.borrow_mut();
+                    if s.versions.as_ref().is_some_and(|(id, _)| id == &key) {
+                        s.versions = None;
+                    } else {
+                        let tx = s.tx.clone();
+                        let id = key.clone();
+                        s.status = "Loading versions…".into();
+                        std::thread::spawn(move || {
+                            let result = crate::updates::versions(&id, None);
+                            let _ = tx.send(crate::updates::Event::Versions(id, result));
+                        });
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+            if let Some((_, versions)) = state.versions.as_ref().filter(|(key, _)| key == &id) {
+                actions = actions.child(
+                    div()
+                        .id("available-versions")
+                        .w_full()
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .children(
+                            versions
+                                .iter()
+                                .filter(|e| e.version != current.entry.version)
+                                .map(|e| {
+                                    let e = e.clone();
+                                    self.button(
+                                        SharedString::from(format!("version-{}", e.version)),
+                                        format!(
+                                            "{}{}",
+                                            e.version,
+                                            if e.pre_release { " (pre-release)" } else { "" }
+                                        ),
+                                        move |a, _, cx| a.request_update(e.clone(), cx),
+                                        cx,
+                                    )
+                                }),
+                        ),
+                );
+            }
+        } else if self.market.detail.is_some()
+            && release.installable()
+            && self.market.installing.is_none()
+        {
+            actions = actions.child(self.primary_button(
+                "open-vsx-install",
+                "Install",
+                |a, _, cx| a.install_market_entry(cx),
+                cx,
+            ));
+        } else if self.market.detail.is_some() && !release.installable() {
             actions = actions.child(text("Unavailable for this platform").text_color(p.muted));
         }
         if matches!(&self.market.installing, Some(InstallSource::Uninstall(current, _)) if current == &id)
         {
             return actions.child(text("Uninstalling…").text_color(p.muted));
         }
-        if installed.is_some() {
+        if let Some(current) = installed {
             if self.market.installing.is_none() {
                 let package_id = id.clone();
                 actions = actions.child(self.button(
@@ -1486,7 +1678,8 @@ impl DotDir {
                     cx,
                 ));
             }
-            actions = actions.child(text("Installed").text_color(p.accent));
+            actions = actions
+                .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
             if self
                 .vscode_extensions
                 .iter()

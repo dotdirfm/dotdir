@@ -132,6 +132,7 @@ impl QuickPick {
 #[schemars(rename = "VSCodeSettings", deny_unknown_fields)]
 pub(crate) struct Settings {
     pub node: Option<PathBuf>,
+    pub updates: crate::updates::Preferences,
     pub node_mirror: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
@@ -189,6 +190,7 @@ impl Settings {
         }
         // DotDir handles these changes directly without restarting unrelated servers.
         let mut previous = self.clone();
+        previous.updates.clone_from(&next.updates);
         previous.project_layers.clone_from(&next.project_layers);
         for key in [SHOW_INLAYS, crate::typescript::SETTING] {
             match next.configuration.get(key) {
@@ -452,6 +454,13 @@ pub(crate) fn discover_with_catalog(
     directory: &Path,
     settings: &Settings,
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+    discover_candidate(directory, settings, None)
+}
+pub(crate) fn discover_candidate(
+    directory: &Path,
+    settings: &Settings,
+    candidate: Option<(&str, &Path, Value)>,
+) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     let locale = Locale::detect(settings.locale.as_deref());
     let mut packages = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
@@ -479,6 +488,16 @@ pub(crate) fn discover_with_catalog(
         {
             packages.insert(id, (version, root, manifest));
         }
+    }
+    if let Some((id, root, manifest)) = candidate {
+        packages.insert(
+            id.to_owned(),
+            (
+                version_key(manifest["version"].as_str().unwrap_or_default()),
+                root.to_owned(),
+                manifest,
+            ),
+        );
     }
     let mut catalog = crate::configuration::Catalog::builtin();
     let mut overrides = Vec::new();

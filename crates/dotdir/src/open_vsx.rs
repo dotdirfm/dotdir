@@ -40,7 +40,7 @@ pub(crate) enum InstallSource {
     Vsix,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {
     pub namespace: String,
@@ -118,7 +118,7 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, serde::Serialize, Deserialize)]
 struct Files {
     download: Option<String>,
     sha256: Option<String>,
@@ -154,6 +154,8 @@ pub(crate) struct Installed {
 
 #[derive(Default)]
 pub(crate) struct Market {
+    pub updates_only: bool,
+    pub update_revision: u64,
     pub query: String,
     pub page: SearchPage,
     pub installed: BTreeMap<String, Installed>,
@@ -274,7 +276,7 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
     }
 }
 
-fn target_platform() -> Option<&'static str> {
+pub(crate) fn target_platform() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("darwin-arm64"),
         ("macos", "x86_64") => Some("darwin-x64"),
@@ -368,7 +370,7 @@ pub(super) fn bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     read_bytes(response(url)?.body_mut().as_reader(), limit)
 }
 
-fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
+pub(crate) fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
     Ok(serde_json::from_slice(&bytes(url, 4 * 1024 * 1024)?)?)
 }
 
@@ -427,7 +429,7 @@ pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Install
     install_package(file, directory, staging.path(), None)
 }
 
-fn stage_install(directory: &Path) -> Result<tempfile::TempDir> {
+pub(crate) fn stage_install(directory: &Path) -> Result<tempfile::TempDir> {
     fs::create_dir_all(directory)?;
     tempfile::Builder::new()
         .prefix(".dotdir-vsix-")
@@ -435,7 +437,7 @@ fn stage_install(directory: &Path) -> Result<tempfile::TempDir> {
         .context("Could not create the VSIX staging directory")
 }
 
-fn install_destination(entry: &Entry, directory: &Path) -> Result<PathBuf> {
+pub(crate) fn install_destination(entry: &Entry, directory: &Path) -> Result<PathBuf> {
     ensure!(
         valid_name(&entry.namespace) && valid_name(&entry.name),
         "Invalid extension identifier"
@@ -524,6 +526,16 @@ fn install_package(
             "The VSIX identity does not match extension/package.json"
         );
         package.entry.target_platform = platform.map(str::to_owned);
+    }
+    if let Some(entry) = expected {
+        fs::write(
+            unpacked.join(".dotdir-open-vsx"),
+            if entry.pre_release {
+                "preview"
+            } else {
+                "stable"
+            },
+        )?;
     }
     let entry = expected.unwrap_or(&package.entry);
     let destination = install_destination(entry, directory)?;
@@ -672,7 +684,11 @@ fn read_installed(root: &Path) -> Result<Installed> {
             description: manifest["description"].as_str().map(str::to_owned),
             download_count: 0,
             average_rating: None,
-            pre_release: false,
+            pre_release: root
+                .parent()
+                .and_then(|p| fs::read_to_string(p.join(".dotdir-open-vsx")).ok())
+                .as_deref()
+                == Some("preview"),
             target_platform: None,
             repository: None,
             files: Files::default(),
@@ -688,7 +704,7 @@ fn read_installed(root: &Path) -> Result<Installed> {
     })
 }
 
-fn package_in(directory: &Path) -> Option<Installed> {
+pub(crate) fn package_in(directory: &Path) -> Option<Installed> {
     [directory.join("extension"), directory.to_path_buf()]
         .into_iter()
         .find_map(|root| read_installed(&root).ok())

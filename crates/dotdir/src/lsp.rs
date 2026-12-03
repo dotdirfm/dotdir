@@ -480,6 +480,12 @@ impl LanguageServers {
         });
     }
 
+    pub fn has_language_documents(&self) -> bool {
+        self.sessions
+            .values()
+            .chain(self.virtual_sessions.values())
+            .any(|c| c.documents.get() > 0 && c.running.load(Ordering::Relaxed))
+    }
     pub fn forget_extension_sessions(&mut self) {
         // Pending editor requests can outlive a session reset, including trust revocation.
         for connection in self.sessions.values().chain(self.virtual_sessions.values()) {

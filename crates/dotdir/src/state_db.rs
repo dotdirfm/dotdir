@@ -39,6 +39,7 @@ impl StateDb {
 
     fn initialize(db: Connection) -> Result<Self> {
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
@@ -49,6 +50,25 @@ impl StateDb {
         Ok(Self(db))
     }
 
+    pub fn updates(&self) -> anyhow::Result<crate::updates::Cache> {
+        let raw: Option<String> = self
+            .0
+            .query_row("SELECT cache FROM extension_updates WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(raw
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?
+            .unwrap_or_default())
+    }
+    pub fn save_updates(&self, c: &crate::updates::Cache) -> anyhow::Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO extension_updates VALUES (1,?1)",
+            [serde_json::to_string(c)?],
+        )?;
+        Ok(())
+    }
     pub fn windows(&self) -> Result<BTreeMap<u64, WindowSession>> {
         let mut stmt = self.0.prepare("SELECT session FROM windows ORDER BY id")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;

@@ -370,6 +370,31 @@ uninstall a package, enable or disable executable extensions, and apply color or
 icon themes. Extension commands and features depend on DotDir's VS Code API
 support.
 
+**Extension updates.** DotDir checks Open VSX every 12 hours by default,
+including at startup if a check is due. All windows share the schedule.
+Use **F9 → DotDir → Extension updates** to change the interval or turn off
+checks and automatic installation independently. For a custom interval, set
+`vscode.updates.interval_hours` to a positive integer in settings.json.
+
+Use **F1 → Extensions: Check for Updates** to open **Updates Available**.
+**Update All Extensions** explicitly requests all listed updates, including
+packages with automatic installation turned off. Each installed extension
+has an **Auto Update** checkbox. Local VSIX installations are excluded unless
+you opt in. Automatic updates follow the installed stable or pre-release
+channel. **Install Another Version…** lets you switch channels or revert to
+an older release. Downgrading turns off automatic updates for that extension.
+
+DotDir stages the package and checks its Node.js requirements with its
+dependencies. If a compatible runtime is missing, you can approve a verified
+download, keep the current version, or disable an enabled extension.
+Dismissing the prompt postpones the update. Remembered download or keep
+decisions can be reset on the extension page. Disabling always requires an
+explicit action.
+
+Updates wait while language documents are active in any window. Choose
+**Apply and Restart Extensions** to apply ready updates with documents open.
+If package replacement fails, DotDir attempts to restore the previous files.
+
 Use **F11 → Install from VSIX…** to install a local VSIX from a publisher or
 private registry. Choose the package for your platform, then enable the
 extension through **F11** if it provides commands or a language server.

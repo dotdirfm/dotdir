@@ -257,6 +257,9 @@ impl DotDir {
             yes
         };
         let mut content = div().flex().flex_col().gap(px(10.));
+        if matches("extensions automatic updates check interval open vsx") {
+            content = content.child(self.update_settings_controls(cx));
+        }
         if matches("node node.js runtime vscode.node vscode.node_mirror mirror extensions download")
         {
             content = content
@@ -3775,6 +3778,9 @@ impl Render for DotDir {
             root = root.child(self.render_overlay(window, cx));
         } else if self.modal.is_some() {
             root = root.child(self.render_modal(window, cx));
+        }
+        if !self.has_dialog() || matches!(self.modal, Some(Modal::OpenVsx)) {
+            root = root.children(self.update_prompt(cx));
         }
         self.mnemonics.finish();
         root = root.children(self.render_presentation_keystroke(window));

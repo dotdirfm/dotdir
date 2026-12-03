@@ -540,6 +540,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "check-extension-updates",
+        title: "Extensions: Check for Updates",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "update-all-extensions",
+        title: "Extensions: Update All Extensions",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "manage-node-runtimes",
         title: "Developer: Manage Node.js Runtimes",
         key: "",

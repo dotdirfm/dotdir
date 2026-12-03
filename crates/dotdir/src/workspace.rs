@@ -266,6 +266,7 @@ impl ThemePreview {
 
 struct State {
     settings_path: PathBuf,
+    updates: Rc<RefCell<crate::updates::State>>,
     db: StateDb,
     shared: SharedState,
     committed_color: Option<ImportedTheme>,
@@ -334,6 +335,9 @@ impl Workspace {
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         Self(Rc::new(RefCell::new(State {
+            updates: Rc::new(RefCell::new(crate::updates::State::new(
+                db.updates().unwrap_or_default(),
+            ))),
             db,
             settings_path,
             shared: SharedState {
@@ -356,6 +360,12 @@ impl Workspace {
         })))
     }
 
+    pub fn updates(&self) -> Rc<RefCell<crate::updates::State>> {
+        self.0.borrow().updates.clone()
+    }
+    pub fn save_updates(&self, c: &crate::updates::Cache) -> anyhow::Result<()> {
+        self.0.borrow().db.save_updates(c)
+    }
     pub fn settings_path(&self) -> PathBuf {
         self.0.borrow().settings_path.clone()
     }
@@ -594,6 +604,49 @@ impl Workspace {
         Ok(())
     }
 
+    // Persist theme paths and downgrade policy together before committing a package switch.
+    pub fn apply_extension_settings(
+        &self,
+        id: &str,
+        pin: bool,
+        icons: Option<IconTheme>,
+        color: Option<ImportedTheme>,
+        cx: &mut App,
+    ) -> anyhow::Result<()> {
+        if !pin && icons.is_none() && color.is_none() {
+            return Ok(());
+        }
+        self.update_settings(|s| {
+            if pin {
+                s.vscode
+                    .updates
+                    .extensions
+                    .entry(id.into())
+                    .or_default()
+                    .automatic = Some(false);
+            }
+            if let Some(t) = &icons {
+                s.icon_theme = Some(t.root.clone());
+                s.icon_theme_id = Some(t.id.clone());
+            }
+            if let Some(t) = &color {
+                s.color_theme = Some(t.source.clone());
+            }
+        })?;
+        let mut state = self.0.borrow_mut();
+        if let Some(t) = icons {
+            state.shared.icon_theme = Some(Arc::new(t));
+        }
+        if let Some(t) = color {
+            t.apply(cx);
+            state.shared.palette = t.palette;
+            state.shared.color_theme_name = Some(t.name.clone());
+            state.committed_color = Some(t);
+            state.clear_color_preview();
+            state.shared.appearance_revision += 1;
+        }
+        Ok(())
+    }
     pub fn extensions_changed(&self) {
         let mut state = self.0.borrow_mut();
         state.shared.revision += 1;
