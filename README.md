@@ -400,7 +400,16 @@ With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
 across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
 
-For extension commands and code actions, use the external TypeScript extension.
+Bundled TypeScript also provides three **F1 → TypeScript** commands:
+
+- **Organize Imports** sorts imports and removes unused ones.
+- **Sort Imports** keeps unused imports.
+- **Remove Unused Imports** preserves the remaining order.
+
+Place the cursor on a diagnostic and open the lightbulb for available quick
+fixes, such as adding a missing import. These actions use the current editor
+contents and support Undo. Actions that require a VS Code command still need
+the external TypeScript extension.
 Archive projects continue to use the separate TypeScript 7 adapter.
 
 **TypeScript 7** runs the JavaScript client from an unpacked
