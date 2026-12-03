@@ -10,6 +10,13 @@ use url::Url;
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum Request {
+    ReadClipboard,
+    WriteClipboard {
+        value: String,
+    },
+    OpenExternal {
+        value: String,
+    },
     PickPaths {
         save: bool,
         directory: Option<PathBuf>,
@@ -147,6 +154,28 @@ impl DotDir {
             return;
         }
         let uri = match &request {
+            Request::ReadClipboard => {
+                return reply.send(json!(
+                    cx.read_from_clipboard()
+                        .and_then(|c| c.text())
+                        .unwrap_or_default()
+                ));
+            }
+            Request::WriteClipboard { value } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                return reply.send(Value::Null);
+            }
+            Request::OpenExternal { value } => {
+                let Some(url) = crate::markdown_view::external_url(value) else {
+                    return reply.send(json!(false));
+                };
+                let opened = cx
+                    .background_executor()
+                    .spawn(async move { open::that(url).is_ok() });
+                cx.spawn(async move |_, _| reply.send(json!(opened.await)))
+                    .detach();
+                return;
+            }
             Request::PickPaths {
                 save,
                 directory,
@@ -321,7 +350,12 @@ impl DotDir {
                     self.await_extension_save(id, reply)
                 }
             }
-            Request::PickPaths { .. } | Request::Release { .. } | Request::Dirty { .. } => {
+            Request::ReadClipboard
+            | Request::WriteClipboard { .. }
+            | Request::OpenExternal { .. }
+            | Request::PickPaths { .. }
+            | Request::Release { .. }
+            | Request::Dirty { .. } => {
                 unreachable!()
             }
         }

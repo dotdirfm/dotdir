@@ -719,7 +719,25 @@ const api = {
   Range,
   Selection, TextEdit, WorkspaceEdit,
   EndOfLine: Object.freeze({ LF: 1, CRLF: 2 }),
-  env: { get language() { return localization()?.locale ?? 'en'; } },
+  env: {
+    get language() { return localization()?.locale ?? 'en'; },
+    clipboard: {
+      readText: () => windowRequest({kind:'document', action:'readClipboard'}),
+      async writeText(value) {
+        if (typeof value !== 'string') throw new TypeError('Expected clipboard text');
+        await windowRequest({kind:'document', action:'writeClipboard', value});
+      }
+    },
+    async openExternal(uri) {
+      if (!['http','https','mailto'].includes(uri.scheme)) return false;
+      return windowRequest({kind:'document', action:'openExternal', value:uri.toString()});
+    },
+    async asExternalUri(uri) {
+      // Both hosts run locally. There is no tunnel or remote authority mapping.
+      if (['http','https','mailto','file'].includes(uri.scheme)) return uri;
+      throw new Error('Cannot forward URI scheme ' + uri.scheme);
+    }
+  },
   l10n: {
     t: translate,
     get bundle() { return localization()?.bundle?.messages; },
