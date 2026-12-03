@@ -251,6 +251,53 @@ mod tests {
         run_ui_fixture(include_str!("../tests/fixtures/prompts.cjs"), true)
     }
 
+    #[test]
+    #[ignore = "requires Node.js"]
+    fn path_pickers_in_both_hosts() -> Result<()> {
+        run_ui_fixture(include_str!("../tests/fixtures/path-pickers.cjs"), true)
+    }
+
+    fn answer_picker(
+        peer: crate::extension_window::Peer,
+        event: crate::extension_window::Event,
+        root: &std::path::Path,
+    ) {
+        use crate::{app::extension_documents::Request, extension_window::Event};
+        use serde_json::json;
+        let Event::Document {
+            id,
+            request:
+                Request::PickPaths {
+                    save,
+                    directory,
+                    filters,
+                    files,
+                    folders,
+                    multiple,
+                    ..
+                },
+        } = event
+        else {
+            return;
+        };
+        let value = if multiple {
+            assert!(files && !folders && !save);
+            assert_eq!(directory.as_deref(), Some(root));
+            assert_eq!(filters["TypeScript"], ["ts", "tsx"]);
+            json!([root.join("source.ts"), root.join("two #.tsx")])
+        } else if folders {
+            assert!(!files && !save);
+            json!([root])
+        } else if let Some(path) = directory {
+            assert!(save);
+            assert_eq!(path, root.join("new.ts"));
+            json!([path])
+        } else {
+            json!(null)
+        };
+        (peer.upgrade().unwrap().0)(json!({"kind":"documentResponse","id":id,"value":value}));
+    }
+
     fn run_ui_fixture(source: &str, prompts: bool) -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().canonicalize()?;
@@ -305,6 +352,7 @@ mod tests {
                         break;
                     }
                     match rx.recv_timeout(Duration::from_millis(25)) {
+                        Ok(Notice::Window(peer, event)) => answer_picker(peer, event, &root),
                         Ok(Notice::Notification(toast)) => answers.answer(toast)?,
                         Ok(Notice::Prompt(update)) => crate::prompts::tests::answer(update),
                         Ok(Notice::Failed { error, .. }) => bail!("{error}"),
@@ -335,6 +383,9 @@ mod tests {
                     let event =
                         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
                     match event.reply? {
+                        vscode::Reply::Window { event } => {
+                            answer_picker(host.window_peer().unwrap(), event, &root)
+                        }
                         vscode::Reply::Prompt { request } => {
                             if let Some(update) = host.prompt(request) {
                                 crate::prompts::tests::answer(update)

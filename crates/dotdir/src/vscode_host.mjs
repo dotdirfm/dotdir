@@ -744,6 +744,8 @@ const api = {
       })),options,token);
       return picked?.folder;
     },
+    showOpenDialog: options => pickPaths(false, options),
+    showSaveDialog: options => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
     createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel() { throw new Error('This command requires VS Code webviews, which DotDir does not support yet'); },

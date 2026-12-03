@@ -10,6 +10,16 @@ use url::Url;
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum Request {
+    PickPaths {
+        save: bool,
+        directory: Option<PathBuf>,
+        filters: std::collections::BTreeMap<String, Vec<String>>,
+        title: Option<String>,
+        files: bool,
+        folders: bool,
+        multiple: bool,
+    },
+
     Open {
         uri: String,
         content: Option<String>,
@@ -135,6 +145,65 @@ impl DotDir {
             return;
         }
         let uri = match &request {
+            Request::PickPaths {
+                save,
+                directory,
+                filters,
+                title,
+                files,
+                folders,
+                multiple,
+            } => {
+                let mut dialog = rfd::AsyncFileDialog::new().set_parent(window);
+                if let Some(title) = title {
+                    dialog = dialog.set_title(title);
+                }
+                if let Some(path) = directory {
+                    if path.is_dir() {
+                        dialog = dialog.set_directory(path);
+                    } else {
+                        if let Some(parent) = path.parent() {
+                            dialog = dialog.set_directory(parent);
+                        }
+                        if let Some(name) = path.file_name() {
+                            dialog = dialog.set_file_name(name.to_string_lossy());
+                        }
+                    }
+                }
+                for (name, extensions) in filters {
+                    if !extensions.is_empty() {
+                        dialog = dialog.add_filter(name, extensions);
+                    }
+                }
+                let (save, files, folders, multiple) = (*save, *files, *folders, *multiple);
+                let waiting = crate::extension_window::PathPrompt::new(reply.peer.clone());
+                cx.spawn(async move |_, _| {
+                    let _waiting = waiting;
+                    let selected = match (save, files, folders, multiple) {
+                        (true, ..) => dialog.save_file().await.map(|p| vec![p]),
+                        #[cfg(target_os = "macos")]
+                        (false, true, true, true) => dialog.pick_files_or_folders().await,
+                        #[cfg(target_os = "macos")]
+                        (false, true, true, false) => {
+                            dialog.pick_file_or_folder().await.map(|p| vec![p])
+                        }
+                        // Windows and Linux native pickers use folder mode for mixed requests.
+                        (false, _, true, true) => dialog.pick_folders().await,
+                        (false, _, true, false) => dialog.pick_folder().await.map(|p| vec![p]),
+                        (false, _, false, true) => dialog.pick_files().await,
+                        (false, _, false, false) => dialog.pick_file().await.map(|p| vec![p]),
+                    };
+                    reply.send(json!(selected.map(|paths| {
+                        paths
+                            .into_iter()
+                            .map(|p| p.path().to_owned())
+                            .collect::<Vec<_>>()
+                    })));
+                })
+                .detach();
+                return;
+            }
+
             Request::Release { lease } => {
                 for owners in self.extension_documents.hidden.values_mut() {
                     owners.retain(|(peer, token)| *token != *lease || !peer.ptr_eq(&reply.peer));
@@ -250,7 +319,9 @@ impl DotDir {
                     self.await_extension_save(id, reply)
                 }
             }
-            Request::Release { .. } | Request::Dirty { .. } => unreachable!(),
+            Request::PickPaths { .. } | Request::Release { .. } | Request::Dirty { .. } => {
+                unreachable!()
+            }
         }
     }
 
