@@ -155,3 +155,26 @@ if (languageSession) {
   check.deepEqual(events,['open one','open two','one','two','close one','close two',undefined]);
   check.deepEqual(sent.map(e=>e.action),['environment','create','create','show','send','dispose','hide']);
 }
+
+{
+  let clipboard='';
+  const opened=[];
+  windowEvent=e=>{
+    let value=null;
+    if(e.action==='writeClipboard') clipboard=e.value;
+    else if(e.action==='readClipboard') value=clipboard;
+    else if(e.action==='openExternal') { opened.push(e.value); value=opened.length===1; }
+    else throw Error(e.action);
+    queueMicrotask(()=>receiveWindow({kind:'documentResponse',id:e.id,value}));
+  };
+  const env=api.env, local=api.Uri.parse('http://localhost:8080/path?q=1#part');
+  check.equal(await env.clipboard.writeText('Привет 🌍'),undefined);
+  check.equal(await env.clipboard.readText(),'Привет 🌍');
+  check.equal(await env.asExternalUri(local),local);
+  check.equal(await env.openExternal(local),true);
+  check.equal(await env.openExternal(local),false);
+  const unsupported=api.Uri.parse('command:example');
+  check.equal(await env.openExternal(unsupported),false);
+  await check.rejects(env.asExternalUri(unsupported));
+  check.deepEqual(opened,[local.toString(),local.toString()]);
+}
