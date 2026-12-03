@@ -338,6 +338,19 @@ impl UndoManager {
         self.coalescing_boundary = false;
     }
 
+    pub(super) fn join_followup(&mut self, after: Vec<CursorSelection>) {
+        if self.undo_transactions.len() < 2 || self.has_open_transaction() {
+            return;
+        }
+        let next = self.undo_transactions.pop().unwrap();
+        let previous = self.undo_transactions.last_mut().unwrap();
+        previous.changes.extend(next.changes);
+        previous.recorded_changes += next.recorded_changes;
+        previous.selections_after = Some(after);
+        previous.auto_closed_pairs_after = next.auto_closed_pairs_after;
+        self.coalescing_boundary = true;
+    }
+
     pub(super) fn undo(&mut self) -> Option<Replay> {
         self.commit_all_transactions();
         let transaction = self.undo_transactions.pop()?;
