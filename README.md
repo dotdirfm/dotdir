@@ -334,6 +334,18 @@ Reopen the editor from **F1 → Workspaces: Manage Workspace Trust** or click
 across windows. Remove a folder there to revoke its grant. A folder still
 inherits trust from any remaining trusted ancestor.
 
+Trust expires after 180 days without use. DotDir keeps up to 500 recently used
+grants across windows. Existing grants without a usage date start their clock
+on upgrade. Viewing a folder or document refreshes the applicable grant.
+
+In Workspace Trust, a trusted folder can opt into automatically trusting local
+projects reached through **Go to Definition**. This allows project tools and
+extensions to run in the destination without confirmation. Only enable it for
+sources whose definition targets you trust. DotDir requires a detected project
+root and leaves automatic trust off for each new grant. Removing an automatic
+grant also switches off the originating folder’s opt-in. Bundled TypeScript
+declarations open read-only and need no grant.
+
 Remote connections over plain `ftp://` or `http://` show a warning, and saving a
 password for one requires confirming that it may be sent unencrypted.
 

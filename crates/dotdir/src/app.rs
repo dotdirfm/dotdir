@@ -1587,8 +1587,14 @@ impl DotDir {
                             {
                                 match action {
                                     vscode::LanguageCommandResult::GoToLocation { location } => {
-                                        if let Some(path) = lsp::uri_to_path(&location.uri) {
-                                            this.open_source_location(
+                                        if let Some(path) = this.documents[&origin]
+                                            .services
+                                            .session(session)
+                                            .and_then(|buffer| {
+                                                buffer.source_location(&location.uri)
+                                            })
+                                        {
+                                            this.open_source_at(
                                                 pane,
                                                 path,
                                                 Some(location.range.start),
@@ -2369,6 +2375,26 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.trusted_folders.is_empty() {
+            let pane = &self.panes[self.active];
+            let path = window
+                .is_window_active()
+                .then(|| pane.tabs.get(pane.active))
+                .flatten()
+                .and_then(|tab| self.tab_location(&tab.content))
+                .and_then(Location::local);
+            if Instant::now() >= self.next_trust_check || self.last_trust_path.as_deref() != path {
+                self.last_trust_path = path.map(Path::to_owned);
+                self.next_trust_check = Instant::now() + Duration::from_secs(60);
+                let active = self
+                    .last_trust_path
+                    .as_ref()
+                    .and_then(|p| p.canonicalize().ok());
+                if let Err(e) = self.workspace.record_trust_usage(active.as_slice()) {
+                    self.report_error("Workspace Trust", &e, cx);
+                }
+            }
+        }
         let mut changed = self.sync_workspace(cx);
         self.output_channels.retain(|c| c.peer.strong_count() > 0);
         if self
@@ -4249,6 +4275,8 @@ pub(crate) struct DotDir {
     /// "Don't ask again" state of the run-program confirmation.
     pub skip_run_confirmation: bool,
     /// Folders the user chose not to trust in this session; not asked again.
+    last_trust_path: Option<PathBuf>,
+    next_trust_check: Instant,
     declined_trust: std::collections::HashSet<PathBuf>,
     /// A folder to ask about trusting once the window can show a dialog.
     trust_prompt: Option<PathBuf>,
@@ -4514,6 +4542,8 @@ impl DotDir {
             copy_multiple: false,
             mkdir_multiple: false,
             skip_run_confirmation: false,
+            last_trust_path: None,
+            next_trust_check: Instant::now(),
             declined_trust: std::collections::HashSet::new(),
             trust_prompt: None,
             copy_use_filter: false,
@@ -4780,8 +4810,11 @@ impl DotDir {
             .trusted_folders
             .iter()
             .any(|root| !shared.settings.trusted_folders.contains(root));
-        let trust_changed = self.settings.trusted_folders != shared.settings.trusted_folders;
+        // Recency changes reorder grants without changing permissions.
+        let trust_changed =
+            revoked || self.settings.trusted_folders.len() != shared.settings.trusted_folders.len();
         self.settings.trusted_folders = shared.settings.trusted_folders;
+        self.settings.trust_usage = shared.settings.trust_usage;
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale;
@@ -8322,6 +8355,7 @@ Selected entries will be permanently removed from the archive."
                             source.tabs[source.active].make_permanent();
                         }
                         let target_pane = if modifiers.alt { 1 - pane } else { pane };
+                        this.follow_definition_trust(id, &destination, cx);
                         this.open_definition_preview(target_pane, destination, target, window, cx);
                     });
                 });

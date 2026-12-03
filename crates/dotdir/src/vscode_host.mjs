@@ -762,6 +762,13 @@ const api = {
     onDidGrantWorkspaceTrust: () => new Disposable(() => {}),
     get workspaceFolders() { const folder = commandWorkspace(); return folder && [folder]; },
     get rootPath() { return commandWorkspace()?.uri.fsPath; },
+    asRelativePath(pathOrUri, includeWorkspaceFolder = (api.workspace.workspaceFolders?.length ?? 0) > 1) {
+      const uri = typeof pathOrUri === 'string' ? Uri.file(pathOrUri) : pathOrUri;
+      const folder = api.workspace.getWorkspaceFolder(uri);
+      if (!folder) return typeof pathOrUri === 'string' ? pathOrUri : uri.fsPath;
+      const path = relative(folder.uri.fsPath, uri.fsPath).split(sep).join('/');
+      return includeWorkspaceFolder ? posix.join(folder.name, path) : path;
+    },
     getWorkspaceFolder(uri) {
       const folder = commandWorkspace();
       if (!folder || uri.scheme !== 'file') return undefined;
@@ -830,12 +837,16 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = ['setContext', ...Object.keys(providerCommands)];
+      const builtins = ['setContext', 'vscode.open', ...Object.keys(providerCommands)];
       if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id === 'vscode.open') {
+        await api.window.showTextDocument(args[0], args[1]);
+        return;
+      }
       if (id === 'setContext') {
         const [key, value] = args;
         if (typeof key !== 'string' || !key) throw new TypeError('setContext expects a context key');

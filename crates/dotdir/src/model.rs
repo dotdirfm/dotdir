@@ -724,6 +724,22 @@ impl DirectoryBrowser {
     }
 }
 
+#[derive(schemars::JsonSchema, Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrustUsage {
+    pub last_used: u64,
+    pub follow_definitions: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_from: Option<PathBuf>,
+}
+
+pub fn trust_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 #[derive(schemars::JsonSchema, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
@@ -755,6 +771,9 @@ pub struct Settings {
     /// for example build scripts. Subfolders are trusted too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trusted_folders: Vec<PathBuf>,
+    /// Last use and optional definition navigation policy for each explicit folder grant.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
     #[serde(
         rename = "pathAliases",
         alias = "path_aliases",
@@ -788,6 +807,7 @@ impl Default for Settings {
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
             confirm_run_programs: true,
             trusted_folders: Vec::new(),
+            trust_usage: BTreeMap::new(),
             path_aliases: BTreeMap::new(),
             remote_connections: Vec::new(),
             vscode: Default::default(),
@@ -795,6 +815,108 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    // Start automatic grants and expiry from disk so a manual revocation wins.
+    pub fn update_disk_trust(
+        &mut self,
+        path: &Path,
+        update: impl FnOnce(&mut Settings),
+    ) -> anyhow::Result<()> {
+        let mut latest: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
+        update(&mut latest);
+        latest.save_trust(path)?;
+        self.trusted_folders = latest.trusted_folders;
+        self.trust_usage = latest.trust_usage;
+        Ok(())
+    }
+
+    // Background bookkeeping must preserve other settings edited outside DotDir.
+    pub fn save_trust(&self, path: &Path) -> anyhow::Result<()> {
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let object = json
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("Expected a settings object"))?;
+        object.insert(
+            "trusted_folders".into(),
+            serde_json::to_value(&self.trusted_folders)?,
+        );
+        object.insert(
+            "trust_usage".into(),
+            serde_json::to_value(&self.trust_usage)?,
+        );
+        save_json(path, &json)
+    }
+
+    pub fn maintain_trust(&mut self, now: u64, active: &[PathBuf]) -> bool {
+        const TTL: u64 = 180 * 86400;
+        let before = (self.trusted_folders.clone(), self.trust_usage.clone());
+        let mut seen = HashSet::new();
+        self.trusted_folders
+            .retain(|root| seen.insert(root.clone()));
+        for root in &self.trusted_folders {
+            self.trust_usage.entry(root.clone()).or_insert(TrustUsage {
+                last_used: now,
+                ..Default::default()
+            });
+        }
+        self.trusted_folders
+            .retain(|root| now.saturating_sub(self.trust_usage[root].last_used) < TTL);
+        // Keep grants oldest first, including visits within the same clock tick.
+        for path in active {
+            if let Some(root) = self.trust_source(path).map(Path::to_owned) {
+                let promoted = self.trusted_folders.last() != Some(&root);
+                if promoted {
+                    self.trusted_folders.retain(|p| p != &root);
+                    self.trusted_folders.push(root.clone());
+                }
+                let entry = self.trust_usage.get_mut(&root).unwrap();
+                if promoted || now.saturating_sub(entry.last_used) >= 3600 {
+                    entry.last_used = now;
+                }
+            }
+        }
+        let excess = self.trusted_folders.len().saturating_sub(500);
+        self.trusted_folders.drain(..excess);
+        let kept: HashSet<_> = self.trusted_folders.iter().collect();
+        self.trust_usage.retain(|root, _| kept.contains(root));
+        before.0 != self.trusted_folders || before.1 != self.trust_usage
+    }
+
+    pub fn follow_definition(&mut self, source: &Path, target: &Path, now: u64) {
+        self.maintain_trust(now, &[source.to_owned()]);
+        let Some(origin) = self.trust_source(source).map(Path::to_owned) else {
+            return;
+        };
+        if !self.trust_usage[&origin].follow_definitions
+            || self.trust_source(target).is_some()
+            || source.starts_with(target)
+            || target.parent().is_none()
+            || dirs::home_dir().is_some_and(|home| home.starts_with(target))
+        {
+            return;
+        }
+        self.trust_usage.get_mut(&origin).unwrap().last_used = now;
+        self.trusted_folders.push(target.to_owned());
+        self.trust_usage.insert(
+            target.to_owned(),
+            TrustUsage {
+                last_used: now,
+                added_from: Some(origin),
+                follow_definitions: false,
+            },
+        );
+        self.maintain_trust(now, &[]);
+    }
+
+    pub fn remove_trust(&mut self, root: &Path) {
+        self.trusted_folders.retain(|p| p != root);
+        // A later click must not immediately undo an explicit revocation.
+        if let Some(origin) = self.trust_usage.remove(root).and_then(|v| v.added_from)
+            && let Some(entry) = self.trust_usage.get_mut(&origin)
+        {
+            entry.follow_definitions = false;
+        }
+    }
+
     /// Whether code in `path` may run through language servers and extensions.
     pub fn trusts(&self, path: &Path) -> bool {
         self.trusted_path(path).is_some()
@@ -881,6 +1003,67 @@ pub fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_trust_respects_disk_revocation_and_preserves_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings::default();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        s.trusted_folders.push(a.clone());
+        s.maintain_trust(10, &[]);
+        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
+        std::fs::write(&path, r#"{"trusted_folders":[],"other":42}"#).unwrap();
+        s.update_disk_trust(&path, |s| s.follow_definition(&a, &b, 11))
+            .unwrap();
+        assert!(s.trusted_folders.is_empty());
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(json["other"], 42);
+    }
+
+    #[test]
+    fn navigation_trust_is_explicit_one_hop_and_revocable() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        let c = dir.path().join("c");
+        let mut s = Settings::default();
+        s.trusted_folders.push(a.clone());
+        s.follow_definition(&a, &b, 10);
+        assert!(s.trust_source(&b).is_none());
+        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
+        s.follow_definition(&a, dir.path(), 11);
+        assert!(s.trust_source(dir.path()).is_none());
+        s.follow_definition(&a.join("src/main.ts"), &b, 12);
+        assert_eq!(s.trust_source(&b), Some(b.as_path()));
+        s.follow_definition(&b, &c, 13);
+        assert!(s.trust_source(&c).is_none());
+        s.remove_trust(&b);
+        s.follow_definition(&a, &b, 14);
+        assert!(s.trust_source(&b).is_none());
+    }
+
+    #[test]
+    fn trust_retention_preserves_recent_use_and_expires_old_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |n: i32| dir.path().join(n.to_string());
+        let mut s = Settings::default();
+        s.trusted_folders = (0..500).map(root).collect();
+        s.maintain_trust(100, &[]);
+        s.maintain_trust(100 + 86400, &[root(0).join("src")]);
+        s.trusted_folders.push(root(500));
+        s.maintain_trust(101 + 86400, &[]);
+        assert_eq!(s.trusted_folders.len(), 500);
+        assert!(!s.trust_usage.contains_key(&root(1)));
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        s.maintain_trust(100 + 180 * 86400, &[]);
+        assert_eq!(s.trust_usage.len(), 2);
+        assert!(s.trust_source(&root(0)).is_some());
+        s.maintain_trust(101 + 181 * 86400, &[root(0)]);
+        assert!(s.trusted_folders.is_empty());
+    }
 
     #[test]
     fn trusted_folders_cover_their_subfolders_only() {

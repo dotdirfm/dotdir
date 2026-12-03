@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const BUNDLED_SCHEME: &str = "bundled";
 pub const LOG_SCHEME: &str = "ext-logs";
 const LOG_FILE: &str = "output.log";
 const LIST_LIMIT: usize = 8 * 1024 * 1024;
@@ -202,6 +203,55 @@ trait Provider: Send + Sync {
     -> Result<Vec<u8>>;
 }
 
+// tsrs returns bundled:///libs/... locations for the standard library.
+// Read the exact declarations used by this build, independent of installed SDKs.
+struct TypeScriptLibrary;
+
+impl TypeScriptLibrary {
+    fn source(name: &str) -> Result<&'static str> {
+        let uri = format!("{}/{name}", tsrs_vfs::bundled::lib_path());
+        tsrs_vfs::bundled::embedded_file(&uri)
+            .with_context(|| format!("Unknown TypeScript library {name}"))
+    }
+}
+
+impl Provider for TypeScriptLibrary {
+    fn read_directory(&self, path: &ProviderPath, _: &CancelToken) -> Result<Vec<ProviderEntry>> {
+        use tsrs_vfs::{FS, bundled, osvfs};
+        match path.parts.as_slice() {
+            [] => Ok(vec![ProviderEntry {
+                name: "libs".into(),
+                directory: true,
+                size: 0,
+                modified_ms: 0,
+            }]),
+            [dir] if dir == "libs" => bundled::wrap_fs(osvfs::fs())
+                .get_accessible_entries(&bundled::lib_path())
+                .files
+                .into_iter()
+                .map(|name| {
+                    Ok(ProviderEntry {
+                        size: Self::source(&name)?.len() as u64,
+                        name,
+                        directory: false,
+                        modified_ms: 0,
+                    })
+                })
+                .collect(),
+            _ => bail!("Unknown bundled directory {path}"),
+        }
+    }
+    fn read_file(&self, path: &ProviderPath, limit: usize, _: &CancelToken) -> Result<Vec<u8>> {
+        let [dir, name] = path.parts.as_slice() else {
+            bail!("Expected a bundled library file")
+        };
+        ensure!(dir == "libs", "Unknown bundled directory {dir}");
+        let text = Self::source(name)?;
+        ensure!(text.len() <= limit, "Library exceeds read limit");
+        Ok(text.as_bytes().to_vec())
+    }
+}
+
 #[derive(Clone)]
 pub struct Filesystems {
     providers: Arc<HashMap<String, Arc<dyn Provider>>>,
@@ -225,10 +275,13 @@ impl Filesystems {
     }
 
     fn builtin_providers(logs: ExtensionLogs) -> Arc<HashMap<String, Arc<dyn Provider>>> {
-        Arc::new(HashMap::from([(
-            LOG_SCHEME.into(),
-            Arc::new(logs) as Arc<dyn Provider>,
-        )]))
+        Arc::new(HashMap::from([
+            (LOG_SCHEME.into(), Arc::new(logs) as Arc<dyn Provider>),
+            (
+                BUNDLED_SCHEME.into(),
+                Arc::new(TypeScriptLibrary) as Arc<dyn Provider>,
+            ),
+        ]))
     }
 
     pub(crate) fn rebuild_providers(&self, logs: ExtensionLogs) -> Self {
@@ -987,6 +1040,32 @@ mod tests {
         assert_eq!(restored, location);
         assert!(restored.local().is_none());
         assert!(restored.host_path().is_none());
+    }
+
+    #[test]
+    fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
+        let fs = Filesystems::new(ExtensionLogs::default());
+        let folder = address("bundled:///libs");
+        let files = fs.read_directory(&folder).unwrap();
+        let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();
+        let target = Location::Provider(folder.child(entry.name.clone()));
+        assert!(!target.editable());
+        let crate::hex_file::OpenedFile::Text {
+            text, remote_edit, ..
+        } = crate::hex_file::open(
+            &target,
+            true,
+            crate::viewer_presentation::Presentation::Text,
+            &fs,
+        )
+        .unwrap()
+        else {
+            panic!("Expected text")
+        };
+        assert!(remote_edit.is_none());
+        assert_eq!(entry.size, text.len() as u64);
+        assert!(text.contains("toFixed("));
+        assert!(super::TypeScriptLibrary::source("missing.d.ts").is_err());
     }
 
     #[test]

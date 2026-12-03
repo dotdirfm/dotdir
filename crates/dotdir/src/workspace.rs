@@ -280,8 +280,14 @@ struct State {
 
 impl Workspace {
     pub fn load(settings_path: PathBuf, cx: &mut App) -> Self {
-        let settings = Settings::load(&settings_path);
+        let mut settings = Settings::load(&settings_path);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
+        if settings.maintain_trust(crate::model::trust_now(), &[])
+            && let Err(e) = settings.save_trust(&settings_path)
+        {
+            logs.source("dotdir", "Workspace Trust")
+                .error(&e.to_string());
+        }
         let mut palette = Palette::named(&settings.theme);
         let mut committed_color = None;
         if let Some(source) = settings.color_theme.clone() {
@@ -458,10 +464,41 @@ impl Workspace {
         state.shared.revision += 1;
     }
 
+    pub fn follow_definition(
+        &self,
+        source: &std::path::Path,
+        target: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let mut state = self.0.borrow_mut();
+        let path = state.settings_path.clone();
+        state.shared.settings.update_disk_trust(&path, |s| {
+            s.follow_definition(source, target, crate::model::trust_now())
+        })?;
+        state.shared.revision += 1;
+        Ok(())
+    }
+
+    pub fn record_trust_usage(&self, active: &[PathBuf]) -> anyhow::Result<()> {
+        let mut state = self.0.borrow_mut();
+        if state
+            .shared
+            .settings
+            .maintain_trust(crate::model::trust_now(), active)
+        {
+            state.shared.revision += 1;
+            let path = state.settings_path.clone();
+            state.shared.settings.update_disk_trust(&path, |s| {
+                s.maintain_trust(crate::model::trust_now(), active);
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
         let mut settings = state.shared.settings.clone();
         f(&mut settings);
+        settings.maintain_trust(crate::model::trust_now(), &[]);
         settings.save(&state.settings_path)?;
         state.shared.settings = settings;
         state.shared.revision += 1;
@@ -470,7 +507,11 @@ impl Workspace {
 
     pub fn reload_settings_file(&self) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
-        state.shared.settings = serde_json::from_slice(&std::fs::read(&state.settings_path)?)?;
+        let mut settings: Settings = serde_json::from_slice(&std::fs::read(&state.settings_path)?)?;
+        if settings.maintain_trust(crate::model::trust_now(), &[]) {
+            settings.save_trust(&state.settings_path)?;
+        }
+        state.shared.settings = settings;
         state.shared.revision += 1;
         Ok(())
     }

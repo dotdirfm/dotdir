@@ -259,15 +259,15 @@ impl Project {
         Self::discover(path, Some(extension), contributed)
     }
 
-    fn discover(
+    fn marked_root(
         path: &Path,
         extension: Option<&vscode::Extension>,
         contributed: &[String],
-    ) -> Option<Self> {
+    ) -> Option<PathBuf> {
         let parent = path.parent()?;
         let requires_marker = extension.is_some_and(|ext| !ext.markers.is_empty());
         let owner = extension.and_then(|ext| ext.markers.owner(parent));
-        let workspace = owner
+        owner
             .as_deref()
             .or_else(|| {
                 parent.ancestors().find(|dir| {
@@ -280,6 +280,19 @@ impl Project {
                     .then(|| crate::activation::settings_workspace(parent))
                     .flatten()
             })
+            .map(Path::to_owned)
+    }
+
+    fn discover(
+        path: &Path,
+        extension: Option<&vscode::Extension>,
+        contributed: &[String],
+    ) -> Option<Self> {
+        let parent = path.parent()?;
+        let requires_marker = extension.is_some_and(|ext| !ext.markers.is_empty());
+        let marked = Self::marked_root(path, extension, contributed);
+        let workspace = marked
+            .as_deref()
             .or_else(|| (!requires_marker).then_some(parent));
         Some(Self {
             trusted: false,
@@ -596,6 +609,15 @@ impl LanguageServers {
         Buffer::open(id, file_uri(path)?, text, language, connection.clone()).ok()
     }
 
+    pub(crate) fn marked_root(
+        &self,
+        path: &Path,
+        extension: Option<&vscode::Extension>,
+        language: &str,
+    ) -> Option<PathBuf> {
+        Project::marked_root(path, extension, self.workspace_markers.files(language))
+    }
+
     pub(crate) fn project_for(
         &self,
         path: &Path,
@@ -829,7 +851,11 @@ fn file_uri(path: &Path) -> Option<String> {
 }
 
 pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
-    Url::parse(uri.as_str()).ok()?.to_file_path().ok()
+    let url = Url::parse(uri.as_str()).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    url.to_file_path().ok()
 }
 
 /// Ordered by preference. Session IDs identify owners independently of order.
@@ -972,6 +998,15 @@ impl Buffer {
     }
 
     pub fn source_location(&self, uri: &lsp_types::Uri) -> Option<Location> {
+        if uri
+            .scheme()
+            .is_some_and(|s| s.as_str() == crate::filesystems::BUNDLED_SCHEME)
+        {
+            return crate::filesystems::ProviderPath::parse(uri.as_str())
+                .ok()
+                .flatten()
+                .map(Location::Provider);
+        }
         let path = uri_to_path(uri)?;
         if let Some(workspace) = &self.connection.archive
             && path.starts_with(&workspace.root)
@@ -4161,6 +4196,21 @@ mod tests {
                 format!("import {{ data }} from '../lib';\ndata.{name};").as_str(),
             ));
             wait(2, false);
+            buffer.change(Rope::from("const value = (42).toFixed(2);"));
+            let mut links = location_links(
+                serde_json::from_value(query(&buffer, "textDocument/definition", 0, 21)).unwrap(),
+            );
+            let link = links.pop().unwrap();
+            assert!(uri_to_path(&link.target_uri).is_none());
+            let target = buffer.source_location(&link.target_uri).unwrap();
+            assert!(!target.editable());
+            let fs = crate::filesystems::Filesystems::new(ExtensionLogs::default());
+            let source = String::from_utf8(target.read_preview(&fs).unwrap()).unwrap();
+            let pos = link.target_selection_range.start;
+            assert!(
+                source.lines().nth(pos.line as usize).unwrap()[pos.character as usize..]
+                    .starts_with("toFixed(")
+            );
             let session = buffer.session();
             buffer.close();
             let reopened = attach(&mut servers, id + 10);
@@ -4493,6 +4543,18 @@ mod tests {
                 .unwrap()
                 .root
         };
+        assert_eq!(
+            Project::marked_root(&file, None, markers.files("typescript")),
+            Some(nested.clone())
+        );
+        assert!(
+            Project::marked_root(
+                &temp.path().join("loose.ts"),
+                None,
+                markers.files("typescript")
+            )
+            .is_none()
+        );
         assert_eq!(root("typescript"), nested);
         assert_eq!(root("svelte"), nested);
         assert_eq!(root("fixture"), project);
@@ -5210,10 +5272,20 @@ mod tests {
         settings
             .configuration
             .insert("js/ts.tsdk.path".into(), json!(sdk));
+        let (statuses, project_status) = mpsc::channel();
         let mut typescript = LanguageServers::new(
             temp.path().into(),
             ExtensionLogs::default(),
             move |notice| {
+                if let Notice::Window(
+                    _,
+                    crate::extension_window::Event::Status {
+                        value: Some(item), ..
+                    },
+                ) = &notice
+                {
+                    let _ = statuses.send((item.text.clone(), item.busy, item.clickable));
+                }
                 let _ = events.send(notice);
             },
         );
@@ -5244,6 +5316,19 @@ mod tests {
                 .iter()
                 .any(|d| d.code == Some(lsp_types::NumberOrString::Number(2322)))
         };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut seen = Vec::new();
+        loop {
+            let status = project_status
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| {
+                    panic!("Expected the clickable project configuration, received {seen:?}")
+                });
+            if status == ("tsconfig.json".into(), false, true) {
+                break;
+            }
+            seen.push(status);
+        }
         diagnostic(1, 1, &has_type_error);
         assert!(!query(&buffer, "textDocument/hover", 1, 2).is_null());
         assert!(!query(&buffer, "textDocument/definition", 1, 2).is_null());

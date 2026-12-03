@@ -18,6 +18,67 @@ fn grant_target(folder: &Path, parent: bool) -> anyhow::Result<&Path> {
 }
 
 impl DotDir {
+    pub(super) fn follow_definition_trust(
+        &mut self,
+        id: u64,
+        destination: &Location,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        if doc.restricted_folder.is_some() {
+            return;
+        }
+        let Some(source) = doc.path.local().and_then(|p| p.canonicalize().ok()) else {
+            return;
+        };
+        let Some(origin) = self.settings.trust_source(&source) else {
+            return;
+        };
+        if !self
+            .settings
+            .trust_usage
+            .get(origin)
+            .is_some_and(|entry| entry.follow_definitions)
+        {
+            return;
+        }
+        let Some(file) = destination
+            .local()
+            .and_then(|p| p.canonicalize().ok())
+            .filter(|p| p.is_file())
+        else {
+            return;
+        };
+        let extension =
+            vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, &file);
+        let (ext, language) = extension
+            .map(|(e, l)| (Some(e), l))
+            .unwrap_or_else(|| (None, vscode::language_id(&file)));
+        let Some(root) = self
+            .language_servers
+            .marked_root(&file, ext, language)
+            .and_then(|p| p.canonicalize().ok())
+        else {
+            return;
+        };
+        if !file.starts_with(&root)
+            || self.settings.trust_source(&root).is_some()
+            || self
+                .declined_trust
+                .iter()
+                .any(|denied| denied.starts_with(&root) || root.starts_with(denied))
+        {
+            return;
+        }
+        if let Err(error) = self.workspace.follow_definition(&source, &root) {
+            self.report_error("Could Not Trust Definition Workspace", &error, cx);
+        } else {
+            self.sync_workspace(cx);
+        }
+    }
+
     pub(super) fn active_trust_folder(&self) -> Option<PathBuf> {
         let tab = &self.panes[self.active]
             .tabs
@@ -156,6 +217,38 @@ impl DotDir {
             if let Some(root) = source.filter(|root| *root != folder) {
                 editor = editor.child(format!("Trust is inherited from {}", folder_label(root)));
             }
+            if let Some(root) = source {
+                let enabled = self
+                    .settings
+                    .trust_usage
+                    .get(root)
+                    .is_some_and(|entry| entry.follow_definitions);
+                let scope = folder_label(root);
+                let root = root.to_owned();
+                let toggle = self.dialog_checkbox(
+                    "trust-definitions",
+                    "Automatically trust external workspaces reached by Go to Definition",
+                    enabled,
+                    move |this, checked, _, cx| {
+                        let result = this.update_shared_settings(
+                            |s| {
+                                if let Some(entry) = s.trust_usage.get_mut(&root) {
+                                    entry.follow_definitions = checked;
+                                }
+                            },
+                            cx,
+                        );
+                        if let Err(e) = result {
+                            this.report_error("Workspace Trust", &e, cx);
+                        }
+                    },
+                    cx,
+                );
+                let warning = format!(
+                    "Applies to {scope} and its subfolders. A definition can point to another project. Its extensions and project tools may run without another prompt. New grants leave this option off."
+                );
+                editor = editor.child(toggle).child(div().text_sm().child(warning));
+            }
             if !trusted {
                 if let Some(parent) = folder.parent() {
                     editor = editor
@@ -265,7 +358,7 @@ impl DotDir {
             .border_t_1()
             .border_color(p.border)
             .pt_3()
-            .child(heading("Trusted folders"));
+            .child(heading("Trusted folders")).child(div().text_sm().child("Trust expires after 180 days of inactivity. DotDir keeps up to 500 recently used folders."));
         if self.settings.trusted_folders.is_empty() {
             grants = grants.child(
                 div()
@@ -276,6 +369,11 @@ impl DotDir {
         }
         for (i, root) in self.settings.trusted_folders.iter().enumerate() {
             let root = root.clone();
+            let origin = self
+                .settings
+                .trust_usage
+                .get(&root)
+                .and_then(|entry| entry.added_from.as_deref());
             grants = grants.child(
                 div()
                     .flex()
@@ -288,16 +386,19 @@ impl DotDir {
                             .when(source == Some(root.as_path()), |s| {
                                 s.font_weight(FontWeight::SEMIBOLD)
                             })
-                            .child(folder_label(&root)),
+                            .child(folder_label(&root)).when_some(origin,|row,origin|{
+                                let name=folder_label(origin);
+                                let note=format!("Added from {name}. Removing this grant also turns off automatic trust there.");
+                                row.child(div().text_sm().text_color(p.muted).child(note))
+                            }),
                     )
                     .child(self.button(
                         ("remove-trust", i),
                         "Remove",
                         move |this, _, cx| {
-                            if let Err(e) = this.update_shared_settings(
-                                |s| s.trusted_folders.retain(|p| p != &root),
-                                cx,
-                            ) {
+                            if let Err(e) =
+                                this.update_shared_settings(|s| s.remove_trust(&root), cx)
+                            {
                                 this.report_error("Could Not Remove Trusted Folder", &e, cx);
                             }
                             cx.notify();
