@@ -33,6 +33,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("vscode_prompts.mjs"),
     "\n",
+    include_str!("extension_commands.mjs"),
+    "\n",
     include_str!("extension_window.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
@@ -47,6 +49,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("vscode_memento.mjs"),
     "\n",
     include_str!("vscode_language.mjs"),
+    "\n",
+    include_str!("extension_commands.mjs"),
     "\n",
     include_str!("extension_window.mjs"),
     "\n",
@@ -1709,6 +1713,22 @@ mod tests {
     use lsp_types::Position;
     use std::{env, path::PathBuf, sync::mpsc, time::Duration};
 
+    fn next_command_event(rx: &mpsc::Receiver<super::Event>) -> anyhow::Result<super::Event> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            let event =
+                rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))?;
+            if !matches!(
+                &event.reply,
+                Ok(Reply::Window {
+                    event: crate::extension_window::Event::Catalog { .. }
+                })
+            ) {
+                return Ok(event);
+            }
+        }
+    }
+
     #[test]
     fn inlay_preference_persists_without_restarting_the_extension_host() {
         let default = Settings::default();
@@ -1957,7 +1977,7 @@ mod tests {
         for _ in 0..2 {
             host.activate(&settings, &packages, "fixture.startup")?;
         }
-        let event = recv.recv_timeout(Duration::from_secs(10))?.reply?;
+        let event = next_command_event(&recv)?.reply?;
         assert!(
             matches!(event, Reply::Log { extension, message } if extension == "fixture.startup" && message.trim() == "activated")
         );
@@ -2267,12 +2287,7 @@ mod tests {
             text,
         )
         .unwrap();
-        match recv
-            .recv_timeout(Duration::from_secs(8))
-            .unwrap()
-            .reply
-            .unwrap()
-        {
+        match next_command_event(&recv).unwrap().reply.unwrap() {
             Reply::Done { error: None, .. } => {}
             Reply::Done {
                 error: Some(error), ..
@@ -2323,7 +2338,7 @@ mod tests {
             text.clone(),
         )
         .unwrap();
-        let event = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let event = next_command_event(&receive).unwrap();
         assert!(host.is_current(event.process));
         let Reply::Edit {
             id,
@@ -2346,7 +2361,7 @@ mod tests {
             Some(Snapshot::new(&path, 2, &after, 8..28, false)),
         )
         .unwrap();
-        let event = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let event = next_command_event(&receive).unwrap();
         assert!(matches!(
             event.reply.unwrap(),
             Reply::Done { id: 1, error: None }

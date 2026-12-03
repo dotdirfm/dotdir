@@ -58,5 +58,8 @@ function setStatusBarMessage(text, timeout) {
   return item;
 }
 function receiveWindow(event) {
+  if (event.kind === 'remoteCommands') remoteCommands = new Set(event.names);
+  if (event.kind === 'invokeCommand') void invokeRemote(event);
+  if (event.kind === 'commandResponse') commandResponse(event);
   if (event.kind === 'statusClick') void statusClicks.get(event.handle)?.();
 }

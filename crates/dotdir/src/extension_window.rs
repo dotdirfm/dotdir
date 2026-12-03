@@ -49,6 +49,22 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Catalog {
+        catalog: crate::extension_commands::Catalog,
+    },
+    Route {
+        id: u64,
+        command: String,
+        args: Value,
+        uri: Option<String>,
+        path: Option<std::path::PathBuf>,
+    },
+    Result {
+        id: u64,
+        #[serde(default)]
+        value: Value,
+        error: Option<String>,
+    },
     Output {
         handle: u64,
         #[serde(flatten)]

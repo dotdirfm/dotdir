@@ -327,6 +327,7 @@ const configurationReplies = new Map();
 function setCommandWorkspace(directory, values) {
   const previous = commandWorkspaceValues;
   workspaceDirectory = directory;
+  publishCommandCatalog();
   commandWorkspaceValues = values;
   changedWorkspaceSettings(previous, values, commandConfigurationChanged,
     commandConfiguration.configuration, commandConfiguration.overrides, commandConfiguration.restrictedConfigurations);
@@ -426,6 +427,7 @@ async function activatePackage(record, caller) {
         record.active = true;
       } catch (error) {
         for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
+        publishCommandCatalog();
         throw error;
       }
       return record.exports;
@@ -795,10 +797,12 @@ const api = {
       }
       const entry = { owner, callback: callback.bind(thisArg) };
       registered.set(id, entry);
+      publishCommandCatalog();
       languageSession?.publishCommands();
       return { dispose() {
         if (registered.get(id) === entry) {
           registered.delete(id);
+          publishCommandCatalog();
           languageSession?.publishCommands();
         }
       } };
@@ -816,7 +820,7 @@ const api = {
     },
     async getCommands(filterInternal = false) {
       const builtins = languageSession ? ['setContext', 'editor.action.sourceAction'] : ['setContext'];
-      return [...new Set([...contributed.keys(), ...registered.keys(), ...builtins])]
+      return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
@@ -865,13 +869,12 @@ const api = {
       if (id === 'editor.action.goToLocations' && languageSession) {
         return await languageSession.goToLocations(...args);
       }
-      let entry = registered.get(id);
-      if (!entry && contributed.has(id)) {
-        await activatePackage(contributed.get(id), extensions.get(commandLog.getStore()));
-        entry = registered.get(id);
+      const uri=args.find(a=>a instanceof Uri) ?? args.find(a=>a?.uri instanceof Uri)?.uri ?? api.window.activeTextEditor?.document.uri;
+      if (remoteCommands.has(id) && (!registered.has(id) || (languageSession && uri && !languageSession.documents.has(uri.toString())))) {
+        const value=await routeCommand(id,args,uri);
+        if (value !== missingCommand) return value;
       }
-      if (!entry) throw new Error('Unsupported command ' + id);
-      return commandLog.run(entry.owner.metadata.id, () => entry.callback(...args));
+      return executeLocalCommand(id,args);
     }
   }
 };
@@ -993,6 +996,7 @@ if (languageSession) {
     if (message.type === 'initialize') {
       installPackages(message.packages);
       commandConfiguration = message;
+      publishCommandCatalog();
     } else if (message.type === 'user_configuration') {
       const previous = commandConfiguration.overrides;
       commandConfiguration.overrides = message.overrides;
