@@ -482,12 +482,51 @@ impl InputBaseState<EditorMode> {
             || self.extras.context_menu_content.code_action.open
     }
 
+    pub fn select_completion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &mut self.extras.context_menu_content.completion;
+        if !menu.open || index >= menu.items.len() || menu.selected == index {
+            return;
+        }
+        menu.selected = index;
+        self.resolve_selected_completion(window, cx);
+        cx.notify();
+    }
+
+    pub fn accept_completion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = &self.extras.context_menu_content.completion;
+        if !menu.open {
+            return;
+        }
+        let Some(item) = menu.items.get(index).cloned() else {
+            return;
+        };
+        let end = self.cursor();
+        let start = menu.trigger_start_offset.unwrap_or(end).min(end);
+        self.hide_context_menu(cx);
+        self.insert_completion(&item, start..end, window, cx);
+    }
+
     pub(crate) fn handle_action_for_context_menu(
         &mut self,
         action: Box<dyn gpui::Action>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some((menu, index)) = self.custom_completion_menu() {
+            let count = menu.items.len();
+            if crate::input::Enter::is_primary(&*action) {
+                self.accept_completion(index, window, cx);
+            } else if action.partial_eq(&crate::input::Escape) {
+                self.hide_context_menu(cx);
+            } else if action.partial_eq(&crate::input::MoveUp) {
+                self.select_completion((index + count - 1) % count, window, cx);
+            } else if action.partial_eq(&crate::input::MoveDown) {
+                self.select_completion((index + 1) % count, window, cx);
+            } else {
+                return false;
+            }
+            return true;
+        }
         let closes_overlay =
             crate::input::Enter::is_primary(&*action) || action.partial_eq(&crate::input::Escape);
         let kind = if self.extras.context_menu_content.completion.open {

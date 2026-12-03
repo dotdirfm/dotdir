@@ -148,6 +148,8 @@ pub(crate) struct Status {
     pub session: Option<u64>,
     pub text: String,
     pub tooltip: String,
+    #[serde(default)]
+    pub markdown: bool,
     pub alignment: u8,
     pub priority: f64,
     pub selector: Option<Value>,
@@ -246,6 +248,7 @@ mod tests {
                     session: Some(session),
                     text: "local".into(),
                     tooltip: session.to_string(),
+                    markdown: false,
                     alignment: 2,
                     priority: 0.,
                     selector: Some(json!(["typescript"])),

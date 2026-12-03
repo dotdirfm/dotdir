@@ -43,6 +43,22 @@ impl LanguageServers {
 }
 
 impl EditorProviders {
+    pub(super) fn normalize_completion(&self, params: &mut Value) {
+        let Some(context) = params.get_mut("context") else {
+            return;
+        };
+        let kind = lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER;
+        if context["triggerKind"] == json!(kind)
+            && !self
+                .completion_triggers
+                .iter()
+                .any(|ch| context["triggerCharacter"] == *ch)
+        {
+            // Identifier typing is an ordinary completion. tsrs aborts on unknown triggers.
+            *context = json!({"triggerKind":lsp_types::CompletionTriggerKind::INVOKED});
+        }
+    }
+
     pub(super) fn standard(capabilities: &Value) -> Self {
         let supports = |key: &str| capabilities[key].is_object() || capabilities[key] == true;
         let signatures = &capabilities["signatureHelpProvider"];
@@ -81,6 +97,10 @@ impl EditorProviders {
             hover: Some(supports("hoverProvider")),
             definition: Some(supports("definitionProvider")),
             completion: Some(supports("completionProvider")),
+            completion_triggers: serde_json::from_value(
+                capabilities["completionProvider"]["triggerCharacters"].clone(),
+            )
+            .unwrap_or_default(),
             completion_resolve: capabilities["completionProvider"]["resolveProvider"] == true,
             references: supports("referencesProvider"),
             implementation: supports("implementationProvider"),
@@ -124,6 +144,28 @@ mod tests {
                 )
                 .is_none()
         );
+    }
+    #[test]
+    fn typing_uses_only_the_receiving_servers_advertised_triggers() {
+        let ts =
+            EditorProviders::standard(&json!({"completionProvider":{"triggerCharacters":["."]}}));
+        for ch in ["a", "n", "y", ":", "."] {
+            let mut params = json!({"context":{"triggerKind":2,"triggerCharacter":ch}});
+            ts.normalize_completion(&mut params);
+            if ch == "." {
+                assert_eq!(
+                    params["context"],
+                    json!({"triggerKind":2,"triggerCharacter":"."})
+                );
+            } else {
+                assert_eq!(params["context"], json!({"triggerKind":1}));
+            }
+            EditorProviders::default().normalize_completion(&mut params);
+            assert_eq!(params["context"], json!({"triggerKind":1}));
+        }
+        let mut retry = json!({"context":{"triggerKind":3}});
+        ts.normalize_completion(&mut retry);
+        assert_eq!(retry["context"]["triggerKind"], 3);
     }
     #[test]
     fn completion_resolution_requires_server_support() {

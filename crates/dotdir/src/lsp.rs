@@ -51,6 +51,8 @@ pub struct EditorProviders {
     pub completion: Option<bool>,
     #[serde(skip)]
     pub completion_resolve: bool,
+    #[serde(skip)]
+    completion_triggers: Vec<String>,
     #[serde(default)]
     pub supported_code_action: String,
     pub semantic_tokens: Option<SemanticMode>,
@@ -2424,7 +2426,7 @@ impl Server {
                         "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
                         "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
-                        "completion": {"contextSupport": true},
+                        "completion": {"contextSupport": true,"completionItem":{"documentationFormat":["markdown","plaintext"]}},
                         "definition": {"linkSupport": true},
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
                         "diagnostic": {"dynamicRegistration": false}
@@ -3038,6 +3040,8 @@ impl Server {
                     }).collect();
                     self.respond(&message,Value::Array(values))?;
                 }
+                // StandardConfiguration already sends changes for every section.
+                "client/registerCapability" if message["params"]["registrations"].as_array().is_some_and(|rs|!rs.is_empty() && rs.iter().all(|r|r["method"]=="workspace/didChangeConfiguration"))=>self.respond(&message,Value::Null)?,
                 "workspace/workspaceFolders" => self.respond(&message, self.workspace_folders.clone())?,
                 "workspace/inlayHint/refresh"=>{self.refresh_inlays(notify);self.respond(&message,Value::Null)?;}
                 "workspace/semanticTokens/refresh" => {
@@ -3172,7 +3176,14 @@ impl Server {
         Ok(())
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Result<u64> {
+    fn request(&mut self, method: &str, mut params: Value) -> Result<u64> {
+        // Normalize after initialization, even for queries queued during startup.
+        // VS Code hosts do this per registered completion provider in JS.
+        if method == "textDocument/completion"
+            && let Some(providers) = &self.standard_providers
+        {
+            providers.normalize_completion(&mut params);
+        }
         let id = self.next_request;
         self.next_request += 1;
         self.write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
@@ -5399,6 +5410,99 @@ mod tests {
 
     #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_typing_annotation() {
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = if let Some(path) = std::env::var_os("DOTDIR_TEST_AUTH_FILE") {
+            PathBuf::from(path)
+        } else {
+            fs::write(root.join("tsconfig.json"), "{}").unwrap();
+            let path = root.join("auth.ts");
+            fs::write(&path, "export const auth = {};").unwrap();
+            path
+        };
+        let source = fs::read_to_string(&path).unwrap();
+        let offset = source.find("const auth =").unwrap() + "const auth".len();
+        let prefix = &source[..offset];
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |notice| {
+                let _ = tx.send(notice);
+            },
+        );
+        let mut project = servers.typescript_project(&path, "typescript").unwrap();
+        project.trusted = true;
+        let b = servers
+            .attach_typescript(
+                project,
+                1,
+                &path,
+                Rope::from(source.as_str()),
+                "typescript",
+                exe,
+            )
+            .unwrap();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Notice::EditorProviders { .. } => break,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let line = prefix.matches('\n').count();
+        let column = prefix.rsplit('\n').next().unwrap().encode_utf16().count();
+        for annotation in [": a", ": an", ": any"] {
+            let mut text = source.clone();
+            text.insert_str(offset, annotation);
+            b.change(Rope::from(text.as_str()));
+            let params = json!({"textDocument":{"uri":b.uri()},"position":{"line":line,"character":column+annotation.len()},"context":{"triggerKind":2,"triggerCharacter":annotation.chars().last().unwrap()}});
+            let response = b
+                .request("textDocument/completion", params)
+                .unwrap()
+                .recv_blocking()
+                .unwrap()
+                .unwrap();
+            let items = response
+                .as_array()
+                .or_else(|| response["items"].as_array())
+                .unwrap();
+            assert!(items.iter().any(|item| item["label"] == "any"));
+            if annotation == ": a" {
+                let angle = items
+                    .iter()
+                    .find(|item| item["label"] == "ANGLE_instanced_arrays")
+                    .expect("DOM completion");
+                let resolved = b
+                    .request("completionItem/resolve", angle.clone())
+                    .unwrap()
+                    .recv_blocking()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(resolved["documentation"]["kind"], "markdown");
+                assert!(
+                    resolved["documentation"]["value"]
+                        .as_str()
+                        .unwrap()
+                        .contains("WebGL")
+                );
+                assert!(
+                    resolved["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains("ANGLE_instanced_arrays")
+                );
+            }
+        }
+        let hover = query(&b, "textDocument/hover", line as u32, column as u32 - 1);
+        assert!(hover.to_string().contains("any"));
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_settings_and_moves() {
         let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
         let temp = tempfile::tempdir().unwrap();
@@ -6729,6 +6833,95 @@ exports.activate = () => {
         buffer.change(Rope::from(source.replace("missingValue", "42")));
         expect_diagnostics(2, false);
         assert_eq!(fs::read_to_string(path).unwrap(), source);
+    }
+
+    #[test]
+    #[ignore = "requires the installed Svelte extension and Node.js"]
+    fn installed_svelte_with_directory_tabs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = if let Some(file) = std::env::var_os("DOTDIR_TEST_SVELTE_FILE") {
+            PathBuf::from(file)
+        } else {
+            fs::write(root.join("package.json"), "{}").unwrap();
+            let path = root.join("App.svelte");
+            fs::write(
+                &path,
+                "<script lang=\"ts\">let count = 1;</script><p>{count}</p>",
+            )
+            .unwrap();
+            path
+        };
+        let source = fs::read_to_string(&path).unwrap();
+        let name = source
+            .split("let ")
+            .skip(1)
+            .filter_map(|s| s.split_whitespace().next())
+            .find(|s| s.chars().all(char::is_alphanumeric))
+            .unwrap();
+        let offset = source.match_indices(name).nth(1).unwrap().0;
+        let prefix = &source[..offset];
+        let settings = vscode::Settings {
+            enabled: vec!["svelte.svelte-vscode".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&installed_extensions_root(), &settings);
+        let (extension, language) =
+            vscode::language_extension(&extensions, &settings, &path).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut servers = LanguageServers::new(
+            root.join("profile"),
+            ExtensionLogs::default(),
+            move |event| {
+                let _ = tx.send(event);
+            },
+        );
+        let b = servers
+            .attach_extension(
+                1,
+                &path,
+                Rope::from(source.as_str()),
+                language,
+                extension,
+                &settings,
+            )
+            .unwrap();
+        let mut published = false;
+        let mut ready = false;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !published || !ready {
+            match rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Notice::Window(peer, _) if !published => {
+                    (peer.upgrade().unwrap().0)(
+                        json!({"kind":"editors","active":0,"panes":[[{"id":10,"label":"folder"},{"id":11,"label":"page","uri":b.uri(),"active":true}],[]]}),
+                    );
+                    published = true;
+                }
+                Notice::EditorProviders { providers, .. } if providers.references => ready = true,
+                Notice::Failed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let hover = query(
+            &b,
+            "textDocument/hover",
+            prefix.matches('\n').count() as u32,
+            prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32 + 1,
+        );
+        assert!(!hover.is_null(), "{hover}");
+        let links = query(
+            &b,
+            "textDocument/definition",
+            prefix.matches('\n').count() as u32,
+            prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32 + 1,
+        );
+        assert!(
+            links.as_array().is_some_and(|items| !items.is_empty()),
+            "{links}"
+        );
     }
 
     #[test]

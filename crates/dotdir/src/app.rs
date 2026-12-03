@@ -8915,6 +8915,7 @@ Selected entries will be permanently removed from the archive."
         let buffer = Rc::downgrade(&provider.0);
         let code_actions = doc.path.local().is_some();
         doc.input.update(cx, |state, _| {
+            state.use_custom_completion_menu();
             let lsp = state.lsp_mut();
             lsp.completion_provider = Some(provider.clone());
             lsp.set_completion_highlighter(Rc::new(gpui_kit::base::input::highlight_characters));

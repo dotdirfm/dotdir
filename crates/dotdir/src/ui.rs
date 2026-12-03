@@ -1012,31 +1012,6 @@ impl DotDir {
                 } else {
                     status
                 };
-                let completion = state
-                    .read(cx)
-                    .completion_menu_state()
-                    .selected_item()
-                    .filter(|_| active)
-                    .and_then(|item| {
-                        let docs = item
-                            .documentation
-                            .as_ref()
-                            .map(|docs| match docs {
-                                lsp_types::Documentation::String(s) => s.as_str(),
-                                lsp_types::Documentation::MarkupContent(content) => {
-                                    content.value.as_str()
-                                }
-                            })
-                            .and_then(|text| {
-                                text.lines().find(|line| {
-                                    !line.trim().is_empty() && !line.starts_with("```")
-                                })
-                            });
-                        match (item.detail.as_deref(), docs) {
-                            (Some(detail), Some(docs)) => Some(format!("{detail} · {docs}")),
-                            (detail, docs) => detail.or(docs).map(str::to_owned),
-                        }
-                    });
                 div()
                     .flex()
                     .flex_col()
@@ -1138,11 +1113,18 @@ impl DotDir {
                                     )
                                 },
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(
-                                completion.map(StyledText::new).unwrap_or_else(|| {
-                                    self.signature_label(id, active && !retained, status, p.accent)
-                                }),
-                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(self.signature_label(
+                                        id,
+                                        active && !retained,
+                                        status,
+                                        p.accent,
+                                    )),
+                            )
                             .when(doc.readonly && !retained, |bar| {
                                 bar.child(self.viewer_menu(
                                     viewer_tab,
@@ -3634,6 +3616,7 @@ impl Render for DotDir {
                 .enumerate()
                 .map(move |(i, (item, click))| {
                     let tip = item.tooltip.clone();
+                    let markdown = item.markdown;
                     div()
                         .id((
                             if alignment == 1 {
@@ -3654,8 +3637,27 @@ impl Render for DotDir {
                         .when(item.busy, |el| el.child("◌ "))
                         .child(prompt_ui::icon_label(&item.text))
                         .when(!tip.is_empty(), |el| {
-                            el.tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                            use gpui_kit::component::tooltip::Tooltip;
+                            if !markdown {
+                                return el
+                                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
+                            }
+                            el.hoverable_tooltip(move |w, cx| {
+                                let source = tip.clone();
+                                Tooltip::element(move |window, _| {
+                                    let size = window.viewport_size();
+                                    div()
+                                        .id("status-tooltip-scroll")
+                                        .w((size.width * 0.8).min(px(360.)))
+                                        .max_h(size.height * 0.55)
+                                        .overflow_y_scroll()
+                                        .py_1()
+                                        .child(crate::markdown_view::extension_markdown(
+                                            "status-tooltip",
+                                            source.clone(),
+                                        ))
+                                })
+                                .build(w, cx)
                             })
                         })
                         .when(item.clickable, |el| {
@@ -3823,7 +3825,11 @@ impl Render for DotDir {
         self.mnemonics
             .begin(self.has_dialog(), cx.keyboard_layout().id());
         if !self.has_dialog() {
-            root = root.children(self.render_hover(window, cx));
+            if let Some(menu) = self.render_completions(window, cx) {
+                root = root.child(menu);
+            } else {
+                root = root.children(self.render_hover(window, cx));
+            }
         }
         // Toasts float above editor hints and below modal backdrops.
         root = root.child(div().absolute().inset_0().child(self.notifications.clone()));

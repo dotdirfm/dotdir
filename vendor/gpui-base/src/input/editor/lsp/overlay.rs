@@ -60,6 +60,7 @@ pub struct HoverPopoverState {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContextMenuContent {
     pub(crate) completion: CompletionMenuState,
+    pub(crate) custom_completion: bool,
     pub(crate) code_action: CodeActionMenuState,
 }
 
@@ -274,7 +275,26 @@ impl InputBaseState<EditorMode> {
 
     #[doc(hidden)]
     pub fn completion_menu_state(&self) -> &CompletionMenuState {
-        &self.extras.context_menu_content.completion
+        // The component renderer mirrors this state. Keep it closed when the
+        // application renders the live menu (including asynchronously resolved items).
+        static CLOSED: std::sync::LazyLock<CompletionMenuState> =
+            std::sync::LazyLock::new(Default::default);
+        if self.extras.context_menu_content.custom_completion {
+            &CLOSED
+        } else {
+            &self.extras.context_menu_content.completion
+        }
+    }
+
+    pub fn use_custom_completion_menu(&mut self) {
+        self.extras.context_menu_content.custom_completion = true;
+    }
+
+    pub fn custom_completion_menu(&self) -> Option<(&CompletionMenuState, usize)> {
+        let content = &self.extras.context_menu_content;
+        let menu = &content.completion;
+        (content.custom_completion && menu.open && !menu.items.is_empty())
+            .then_some((menu, menu.selected))
     }
 
     #[doc(hidden)]

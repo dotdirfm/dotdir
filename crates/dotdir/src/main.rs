@@ -22,6 +22,7 @@ mod filesystems;
 mod folder_sizes;
 mod hex_file;
 mod hex_view;
+mod completion_popup;
 mod hover;
 mod icon_theme;
 mod json_language;

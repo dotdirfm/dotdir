@@ -430,7 +430,7 @@ class LanguageSession {
         constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
       },
       version: '1.105.0',
-      Disposable, EventEmitter, CancellationTokenSource, TabInputText,
+      Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
       DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},

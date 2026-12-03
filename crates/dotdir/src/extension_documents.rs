@@ -618,6 +618,7 @@ impl DotDir {
                 for (index, tab) in pane.tabs.iter().enumerate() {
                     let active = index == pane.active;
                     let label = match &tab.content {
+                        TabContent::Custom(view) => view.path.label(),
                         TabContent::References(page) => page.title(),
                         TabContent::Settings(_) => "Settings".into(),
                         _ => match &tab.content {
@@ -634,6 +635,14 @@ impl DotDir {
                         },
                     };
                     let mut item = json!({"id":tab.id(),"active":active,"preview":tab.preview,"dirty":false,"label":label});
+                    if let TabContent::Custom(view) = &tab.content
+                        && let Some(uri) =
+                            view.path.local().and_then(|p| Url::from_file_path(p).ok())
+                    {
+                        item["uri"] = json!(uri.as_str());
+                        item["viewType"] = json!(view.view_type);
+                        item["dirty"] = json!(view.dirty);
+                    }
                     if let TabContent::Document(id) = &tab.content
                         && let Some(doc) = self.documents.get(id)
                         && let Some(uri) = doc.extension_uri()

@@ -118,6 +118,14 @@ class TabInputText {
   constructor(uri) { this.uri = uri; }
 }
 
+class TabInputTextDiff {
+  constructor(original, modified) { this.original = original; this.modified = modified; }
+}
+
+class TabInputCustom {
+  constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; }
+}
+
 const editorEvents = Object.fromEntries(['active','visible','selection','ranges','tabs','groups','column']
   .map(key => [key,new EventEmitter()]));
 const liveGroups = {
@@ -147,11 +155,13 @@ function updateEditors({panes,active}) {
     for (const item of items) {
       const old = liveTabs.get(item.id);
       const tab = old?.tab ?? {};
-      const flags = JSON.stringify([index,group.tabs.length,item.label,item.uri,item.active,item.dirty,item.preview]);
+      const flags = JSON.stringify([index,group.tabs.length,item.label,item.uri,item.viewType,item.active,item.dirty,item.preview]);
       if (!old) tabs.opened.push(tab);
       else if (old.flags !== flags) tabs.changed.push(tab);
-      if (tab.input?.uri.toString() !== item.uri)
-        tab.input = item.uri ? new TabInputText(Uri.parse(item.uri)) : undefined;
+      if (tab.input?.uri?.toString() !== item.uri || tab.input?.viewType !== item.viewType) {
+        const uri = item.uri && Uri.parse(item.uri);
+        tab.input = !uri ? undefined : item.viewType ? new TabInputCustom(uri, item.viewType) : new TabInputText(uri);
+      }
       Object.assign(tab,{label:item.label,group,isActive:item.active,isDirty:item.dirty,isPreview:item.preview,isPinned:false});
       group.tabs.push(tab);
       const state = {tab,flags};

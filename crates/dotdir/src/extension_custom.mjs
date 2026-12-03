@@ -181,6 +181,7 @@ async function openCustom(type, uri, options = {}) {
       windowEvent({
         kind: 'custom',
         action: 'open',
+        viewType: type,
         handle,
         path: uri.fsPath,
         column,

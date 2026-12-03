@@ -224,7 +224,9 @@ impl InputModeKind for EditorMode {
     }
 
     fn is_context_menu_open(state: &InputBaseState<Self>, cx: &App) -> bool {
-        state.is_context_menu_open(cx)
+        // Only the component-owned menus can take focus away from the editor.
+        // A custom completion list keeps keyboard focus here and closes on blur.
+        state.custom_completion_menu().is_none() && state.is_context_menu_open(cx)
     }
 
     fn handle_context_menu_action(

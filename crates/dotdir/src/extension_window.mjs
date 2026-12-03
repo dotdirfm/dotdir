@@ -28,7 +28,8 @@ function makeStatusItem(id, alignment, priority, selector) {
       if (disposed) return;
       const tip = item.tooltip ?? item.detail ?? item.name;
       const value = visible && item.text ? {
-        text: String(item.text), tooltip: String(tip?.value ?? tip ?? ''), alignment, priority,
+        text: String(item.text), tooltip: String(tip?.value ?? tip ?? ''),
+        markdown: typeof tip?.value === 'string', alignment, priority,
         selector: item.selector, severity: item.severity, busy: !!item.busy, clickable: !!item.command
       } : undefined;
       windowEvent({kind:'status', handle, value});

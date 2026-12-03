@@ -6,6 +6,17 @@ const subscriptions = ['Selection','VisibleRanges','ViewColumn'].map(name =>
     check(w.visibleTextEditors.includes(textEditor));
     counts[name] = (counts[name] ?? 0)+1;
   }));
+// vscode-languageclient checks these constructors even for directory tabs.
+updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:'file:///drawing',viewType:'fixture.draw'}],[]]});
+const [folder,drawing]=w.tabGroups.all[0].tabs;
+check(!(folder.input instanceof api.TabInputTextDiff));
+check(!(folder.input instanceof api.TabInputCustom));
+check(drawing.input instanceof api.TabInputCustom);
+check.equal(drawing.input.viewType,'fixture.draw');
+const diff=new api.TabInputTextDiff(drawing.input.uri,api.Uri.file('/modified'));
+check.equal(diff.original,drawing.input.uri);
+check.equal(diff.modified.path,'/modified');
+updateEditors({active:0,panes:[[],[]]});
 const closed = [];
 w.tabGroups.onDidChangeTabs(e => closed.push(...e.closed));
 const point = character => ({line:0,character});

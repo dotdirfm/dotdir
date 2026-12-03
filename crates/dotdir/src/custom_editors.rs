@@ -4,6 +4,7 @@ use crate::extension_window::Peer;
 pub(crate) struct View {
     pub id: u64,
     pub path: Location,
+    pub view_type: String,
     pub dirty: bool,
     pub text: bool,
     pub editable: bool,
@@ -73,6 +74,7 @@ impl DotDir {
         let tab = Tab::new(TabContent::Custom(Box::new(View {
             id: self.id(),
             path: PathBuf::from(path).into(),
+            view_type: data["viewType"].as_str().unwrap_or_default().into(),
             dirty,
             text: data["text"] == true,
             editable: data["editable"] == true,
