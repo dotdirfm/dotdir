@@ -2166,7 +2166,7 @@ impl DotDir {
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
             Modal::Search => (
                 "Find Files".into(),
-                self.cwd(self.active).display().to_string(),
+                self.search_root().display().to_string(),
             ),
             Modal::ExternalChange {
                 id,
