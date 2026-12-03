@@ -58,6 +58,7 @@ pub struct Terminal {
     child: Box<dyn Child + Send + Sync>,
     pub dirty: Arc<AtomicBool>,
     pub closed: Arc<AtomicBool>,
+    exit_code: Option<u32>,
     size: Size,
     pub _notifications: mpsc::Receiver<()>,
 }
@@ -65,6 +66,12 @@ impl Terminal {
     #[cfg(test)]
     pub fn spawn(id: u64, cwd: &Path, shell: Option<&str>) -> Result<Self> {
         Self::configured(id, cwd, &serde_json::json!({"shell":shell}), &[])
+    }
+    pub fn exit_code(&mut self) -> Option<u32> {
+        if self.exit_code.is_none() {
+            self.exit_code = self.child.try_wait().ok().flatten().map(|s| s.exit_code());
+        }
+        self.exit_code
     }
     pub fn pid(&self) -> Option<u32> {
         self.child.process_id()
@@ -177,6 +184,7 @@ impl Terminal {
             child,
             dirty,
             closed,
+            exit_code: None,
             size,
             _notifications: notifications,
         })
@@ -334,6 +342,23 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+    }
+    #[test]
+    fn task_exit_code_survives_terminal_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut terminal = Terminal::configured(
+            1,
+            dir.path(),
+            &serde_json::json!({"shell":"/bin/sh","args":["-c","exit 7"]}),
+            &[],
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while terminal.exit_code().is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(terminal.exit_code(), Some(7));
     }
     #[test]
     fn real_pty_handles_ansi_output_and_resize() {
