@@ -546,6 +546,9 @@ pub(crate) fn discover_candidate(
     for (id, (_, root, manifest)) in &packages {
         let messages = locale.manifest(root);
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
+        catalog
+            .comments
+            .register(root, &manifest["contributes"]["languages"]);
         catalog.json.register(root, &manifest["contributes"]);
         let mut schema = manifest["contributes"]["configuration"].clone();
         messages.localize(&mut schema);

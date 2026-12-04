@@ -59,6 +59,8 @@ use std::{
 
 #[path = "appearance.rs"]
 mod appearance;
+#[path = "comments.rs"]
+pub(crate) mod comments;
 #[path = "custom_editors.rs"]
 pub(crate) mod custom_editors;
 #[path = "editor_assistance.rs"]
@@ -1828,6 +1830,18 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::CommentRule {
+                handle,
+                language,
+                comments,
+            } => {
+                self.comment_rules.retain(|(p, h, _, _)| {
+                    p.strong_count() > 0 && (!p.ptr_eq(&peer) || *h != handle)
+                });
+                if let Some(value) = comments {
+                    self.comment_rules.push((peer, handle, language, value))
+                }
+            }
             crate::extension_window::Event::FileDecorations {
                 handle,
                 generation,
@@ -5116,6 +5130,12 @@ pub(crate) struct DotDir {
     interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
     pub native_git: native_git::NativeGit,
+    comment_rules: Vec<(
+        crate::extension_window::Peer,
+        u64,
+        String,
+        serde_json::Value,
+    )>,
     pub file_decorations: crate::file_decorations::State,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
@@ -5389,6 +5409,7 @@ impl DotDir {
             interactions: Default::default(),
             decorations: vec![],
             native_git: Default::default(),
+            comment_rules: vec![],
             file_decorations: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),
@@ -7749,6 +7770,9 @@ impl DotDir {
             }
             "expand-selection" | "shrink-selection" => {
                 self.resize_selection(id == "expand-selection", cx)
+            }
+            "editor.action.commentLine" | "editor.action.blockComment" => {
+                self.toggle_comment(id == "editor.action.blockComment", window, cx)
             }
             "format-document" | "format-selection" => {
                 self.format_active_document(id == "format-selection", window, cx)

@@ -489,6 +489,7 @@ async function activatePackage(record, caller) {
   }
 }
 
+let nextCommentRule=0;
 let workspaceDirectory;
 function commandWorkspace() {
   const path = workspaceDirectory;
@@ -791,7 +792,11 @@ const api = {
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
-  languages:{match:documentScore, registerCodeActionsProvider:unsupportedRegistration,
+  languages:{setLanguageConfiguration(language,configuration){
+    const handle=++nextCommentRule;
+    if(configuration.comments)windowEvent({kind:'commentRule',handle,language,comments:configuration.comments});
+    return new Disposable(()=>windowEvent({kind:'commentRule',handle,language}));
+  },match:documentScore, registerCodeActionsProvider:unsupportedRegistration,
     registerCodeLensProvider:unsupportedRegistration,
     registerDocumentLinkProvider:unsupportedRegistration,
     registerCompletionItemProvider:unsupportedRegistration,

@@ -1046,6 +1046,24 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::TextDocument,
     },
     Command {
+        id: "editor.action.commentLine",
+        title: "Toggle Line Comment",
+        key: if cfg!(target_os = "macos") {
+            "cmd-/"
+        } else {
+            "ctrl-/"
+        },
+        context: "TextEditor",
+        availability: Availability::TextDocument,
+    },
+    Command {
+        id: "editor.action.blockComment",
+        title: "Toggle Block Comment",
+        key: "alt-shift-a",
+        context: "TextEditor",
+        availability: Availability::TextDocument,
+    },
+    Command {
         id: "format-document",
         title: "Language: Format Document",
         key: "alt-shift-f",
