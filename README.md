@@ -22,6 +22,11 @@ icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
 
+## Virtual panels
+
+Use **Columns** to choose visible fields, drag a header divider to resize,
+and click a heading to sort. DotDir remembers these choices per provider.
+
 ## Temporary Panel
 
 Use **F1 → Send to Temporary Panel** to collect files in the opposite panel.

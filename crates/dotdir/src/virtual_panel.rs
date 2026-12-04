@@ -47,8 +47,29 @@ pub(crate) struct Provider {
     pub columns: &'static [(&'static str, f32)],
     pub actions: &'static [PanelAction],
 }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Layout {
+    widths: Vec<f32>,
+    hidden: HashSet<usize>,
+    sort: Option<(usize, bool)>,
+}
+#[derive(Clone, Default)]
+struct Columns {
+    resized: bool,
+    loaded: bool,
+    editing: bool,
+    widths: Vec<f32>,
+    hidden: HashSet<usize>,
+}
+struct Resize(u64, usize);
+impl Render for Resize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Listing {
+    layout: Columns,
     provider: Option<&'static Provider>,
     pub title: String,
     columns: Vec<(String, f32)>,
@@ -110,6 +131,7 @@ impl Listing {
         }
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
+            layout: Default::default(),
             provider: None,
             title,
             columns: v
@@ -156,6 +178,7 @@ impl Listing {
     }
     pub fn update_guest(&mut self, next: Self) {
         if self.columns != next.columns {
+            self.layout = Columns::default();
             self.sort = None
         }
         self.columns = next.columns;
@@ -184,6 +207,7 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
+            layout: Default::default(),
             provider: Some(provider),
             title: provider.title.into(),
             columns: provider
@@ -235,6 +259,77 @@ impl Listing {
             .iter()
             .position(|r| Some(&r.key) == key)
             .unwrap_or(self.cursor.min(self.rows.len().saturating_sub(1)));
+    }
+    fn layout_key(&self) -> String {
+        let owner = self.guest.as_ref().map(|g| (&g.extension, &g.command));
+        serde_json::to_string(&(
+            self.provider.map(|p| p.title),
+            owner,
+            self.columns.iter().map(|c| &c.0).collect::<Vec<_>>(),
+        ))
+        .unwrap()
+    }
+    fn width(&self, i: usize) -> f32 {
+        self.layout
+            .widths
+            .get(i)
+            .copied()
+            .unwrap_or(self.columns[i].1)
+    }
+    fn visible(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.columns.len()).filter(|i| !self.layout.hidden.contains(i))
+    }
+    fn toggle_column(&mut self, i: usize) {
+        if !self.layout.hidden.remove(&i) && self.visible().count() > 1 {
+            self.layout.hidden.insert(i);
+        }
+    }
+    fn snapshot_layout(&self) -> Layout {
+        Layout {
+            widths: (0..self.columns.len()).map(|i| self.width(i)).collect(),
+            hidden: self.layout.hidden.clone(),
+            sort: self.sort,
+        }
+    }
+    fn apply_layout(&mut self, l: Layout) {
+        let n = self.columns.len();
+        if l.widths.len() != n
+            || l.widths.iter().any(|w| !w.is_finite() || *w <= 0.)
+            || l.hidden.len() >= n
+            || l.hidden.iter().any(|i| *i >= n)
+            || l.sort.is_some_and(|(i, _)| i >= n)
+        {
+            return;
+        }
+        self.layout.widths = l.widths;
+        self.layout.hidden = l.hidden;
+        self.sort = l.sort;
+        let key = self.rows.get(self.cursor).map(|r| r.key.clone());
+        self.reorder(key.as_ref());
+        self.reveal();
+    }
+    fn resize(&mut self, i: usize, x: f32, width: f32) {
+        let Some(j) = self.visible().find(|k| *k > i) else {
+            return;
+        };
+        if width <= 0. {
+            return;
+        }
+        let total: f32 = self.visible().map(|k| self.width(k)).sum();
+        let before: f32 = self
+            .visible()
+            .take_while(|k| *k < i)
+            .map(|k| self.width(k))
+            .sum();
+        let pair = self.width(i) + self.width(j);
+        let min = (36. * total / width).min(pair / 2.);
+        let left = (x / width * total - before).clamp(min, pair - min);
+        if self.layout.widths.is_empty() {
+            self.layout.widths = self.columns.iter().map(|c| c.1).collect()
+        }
+        self.layout.resized = true;
+        self.layout.widths[i] = left;
+        self.layout.widths[j] = pair - left;
     }
     fn sort_by(&mut self, i: usize) {
         let key = self.rows.get(self.cursor).map(|r| r.key.clone());
@@ -310,6 +405,28 @@ impl Listing {
 }
 
 impl DotDir {
+    pub(crate) fn restore_listing_layouts(&mut self, cx: &mut Context<Self>) {
+        for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            if let TabContent::Listing { snapshot: l, .. } = &mut tab.content
+                && !l.layout.loaded
+            {
+                l.layout.loaded = true;
+                if let Some(Some(saved)) = self.workspace.with_db(|db| db.layout(&l.layout_key())) {
+                    l.apply_layout(saved);
+                    cx.notify()
+                }
+            }
+        }
+    }
+    fn save_listing_layout(&mut self, pane: usize) {
+        let Some(l) = self.listing_mut(pane) else {
+            return;
+        };
+        l.layout.loaded = true;
+        let key = l.layout_key();
+        let layout = l.snapshot_layout();
+        self.workspace.with_db(|db| db.save_layout(&key, &layout));
+    }
     pub(crate) fn listing_mut(&mut self, pane: usize) -> Option<&mut Listing> {
         let panel = &mut self.panes[pane];
         match &mut panel.tabs.get_mut(panel.active)?.content {
@@ -326,8 +443,48 @@ impl DotDir {
     ) -> AnyElement {
         let p = self.palette;
         let view = cx.entity();
-        let mut header = div().flex().px_2().gap_2().bg(p.input);
-        for (i, (label, width)) in list.columns.iter().enumerate() {
+        let total: f32 = list.visible().map(|i| list.width(i)).sum();
+        let mut header = div()
+            .id("listing-header")
+            .flex()
+            .bg(p.input)
+            .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<Resize>, _, cx| {
+                let Resize(owner, i) = *e.drag(cx);
+                if owner == id
+                    && let Some(l) = this.listing_mut(pane)
+                {
+                    l.resize(
+                        i,
+                        (e.event.position.x - e.bounds.left()).into(),
+                        e.bounds.size.width.into(),
+                    );
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, _| {
+                    if this
+                        .listing_mut(pane)
+                        .is_some_and(|l| std::mem::take(&mut l.layout.resized))
+                    {
+                        this.save_listing_layout(pane)
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, _| {
+                    if this
+                        .listing_mut(pane)
+                        .is_some_and(|l| std::mem::take(&mut l.layout.resized))
+                    {
+                        this.save_listing_layout(pane)
+                    }
+                }),
+            );
+        for i in list.visible() {
+            let label = &list.columns[i].0;
             let arrow = match list.sort {
                 Some((j, desc)) if j == i => {
                     if desc {
@@ -341,18 +498,38 @@ impl DotDir {
             header = header.child(
                 div()
                     .id(("column", i))
-                    .w(relative(*width))
-                    .min_w_0()
-                    .truncate()
-                    .cursor_pointer()
-                    .child(format!("{label}{arrow}"))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.focus_pane(pane, w, cx);
-                        if let Some(list) = this.listing_mut(pane) {
-                            list.sort_by(i)
-                        }
-                        cx.notify();
-                    })),
+                    .w(relative(list.width(i) / total))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(("sort", i))
+                            .flex_1()
+                            .px_2()
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .child(format!("{label}{arrow}"))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.focus_pane(pane, w, cx);
+                                if let Some(list) = this.listing_mut(pane) {
+                                    list.sort_by(i);
+                                    this.save_listing_layout(pane)
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(Some(i) != list.visible().last(), |s| {
+                        s.child(
+                            div()
+                                .id(("resize", i))
+                                .w(px(8.))
+                                .cursor_col_resize()
+                                .text_color(p.muted)
+                                .child("│")
+                                .on_drag(Resize(id, i), |_, _, _, cx| cx.new(|_| Resize(0, 0))),
+                        )
+                    }),
             );
         }
         div()
@@ -407,6 +584,18 @@ impl DotDir {
                     .flex_wrap()
                     .child(text(list.title.clone()))
                     .child(div().flex_1())
+                    .child(self.button(
+                        ("columns", id),
+                        "Columns",
+                        move |this, w, cx| {
+                            this.focus_pane(pane, w, cx);
+                            if let Some(l) = this.listing_mut(pane) {
+                                l.layout.editing = !l.layout.editing;
+                            }
+                            cx.notify()
+                        },
+                        cx,
+                    ))
                     .children(
                         list.guest
                             .iter()
@@ -449,6 +638,31 @@ impl DotDir {
                     ),
             )
             .child(text(list.path.clone()).truncate().text_color(p.muted))
+            .when(list.layout.editing, |s| {
+                s.child(div().flex().flex_wrap().gap_1().children(
+                    list.columns.iter().enumerate().map(|(i, (label, _))| {
+                        self.button(
+                            ("visibility", i),
+                            format!(
+                                "{} {label}",
+                                if list.layout.hidden.contains(&i) {
+                                    "○"
+                                } else {
+                                    "✓"
+                                }
+                            ),
+                            move |this, _, cx| {
+                                if let Some(l) = this.listing_mut(pane) {
+                                    l.toggle_column(i);
+                                    this.save_listing_layout(pane);
+                                }
+                                cx.notify()
+                            },
+                            cx,
+                        )
+                    }),
+                ))
+            })
             .child(header)
             .child(
                 uniform_list(
@@ -472,16 +686,16 @@ impl DotDir {
                                             })
                                             .flex()
                                             .items_center()
-                                            .gap_2()
-                                            .px_2()
                                             .h(px(26.))
                                             .when(list.marked.contains(&key), |s| s.bg(p.marked))
                                             .when(index == list.cursor, |s| {
                                                 s.border_1().border_color(p.accent)
                                             })
-                                            .children(row.cells.iter().enumerate().map(|(i, c)| {
+                                            .children(list.visible().map(|i| {
+                                                let c = &row.cells[i];
                                                 text(c.text.clone())
-                                                    .w(relative(list.columns[i].1))
+                                                    .w(relative(list.width(i) / total))
+                                                    .px_2()
                                                     .min_w_0()
                                                     .truncate()
                                             }))
@@ -590,6 +804,28 @@ mod tests {
             key: Key::File(Location::Local(path.into())),
             cells: vec![Cell::number(size, size.to_string())],
         }
+    }
+    #[test]
+    fn layout_round_trip_and_schema_isolation() {
+        let db = crate::state_db::StateDb::temporary().unwrap();
+        let mut l = Listing::new(&TEST, String::new(), vec![]);
+        l.columns
+            .extend([("Other".into(), 1.), ("Third".into(), 1.)]);
+        l.toggle_column(1);
+        l.resize(0, 75., 100.);
+        l.sort_by(2);
+        db.save_layout(&l.layout_key(), &l.snapshot_layout())
+            .unwrap();
+        let mut restored = Listing::new(&TEST, String::new(), vec![]);
+        assert!(db.layout(&restored.layout_key()).unwrap().is_none());
+        restored.columns = l.columns.clone();
+        restored.apply_layout(db.layout(&restored.layout_key()).unwrap().unwrap());
+        assert_eq!(restored.visible().collect::<Vec<_>>(), [0, 2]);
+        assert!(restored.width(0) > restored.width(2));
+        assert_eq!(restored.sort, Some((2, false)));
+        restored.toggle_column(0);
+        restored.toggle_column(2);
+        assert_eq!(restored.visible().count(), 1);
     }
     #[test]
     fn numeric_sort_and_refresh_follow_identity_even_for_duplicate_names() {
