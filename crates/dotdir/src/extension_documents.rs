@@ -135,13 +135,37 @@ impl Reply {
     }
 }
 
+pub(super) fn can_share_editor(
+    shown: &HashMap<u64, Vec<Peer>>,
+    id: u64,
+    peer: &Peer,
+    in_scope: bool,
+) -> bool {
+    in_scope
+        || shown
+            .get(&id)
+            .is_some_and(|peers| peers.iter().any(|p| p.ptr_eq(peer)))
+}
+
+#[::core::prelude::v1::test]
+fn transfer_visibility_is_specific_to_editor_and_host() {
+    use std::sync::Arc;
+    let a = crate::extension_window::endpoint(|_| {});
+    let b = crate::extension_window::endpoint(|_| {});
+    let shown = HashMap::from([(42, vec![Arc::downgrade(&a)])]);
+    assert!(can_share_editor(&shown, 42, &Arc::downgrade(&a), false));
+    assert!(!can_share_editor(&shown, 43, &Arc::downgrade(&a), false));
+    assert!(!can_share_editor(&shown, 42, &Arc::downgrade(&b), false));
+    assert!(can_share_editor(&shown, 42, &Arc::downgrade(&b), true));
+}
+
 #[derive(Default)]
 pub(super) struct Requests {
     comparison: Option<Comparison>,
     routes: HashMap<String, (String, Peer)>,
     prompting_callback: bool,
     folders: HashMap<PathBuf, Vec<Folder>>,
-    shown: HashMap<u64, Vec<Peer>>,
+    pub(super) shown: HashMap<u64, Vec<Peer>>,
     focused: bool,
     next_publish: Option<Instant>,
     published: Vec<(Peer, Published)>,
@@ -1316,12 +1340,12 @@ impl DotDir {
                                     self.settings.trust_source(path).is_some()
                                 }));
                         if active
-                            && (catalog.sees_editor(&uri, doc.path.local(), trusted)
-                                || self
-                                    .extension_documents
-                                    .shown
-                                    .get(id)
-                                    .is_some_and(|peers| peers.iter().any(|p| p.ptr_eq(peer))))
+                            && can_share_editor(
+                                &self.extension_documents.shown,
+                                *id,
+                                peer,
+                                catalog.sees_editor(&uri, doc.path.local(), trusted),
+                            )
                         {
                             let state = doc.input.read(cx);
                             let revision = format!(

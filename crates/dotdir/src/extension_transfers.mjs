@@ -78,10 +78,12 @@ async function receiveTransfer(e){
      const {p,edit}=offers[e.index];
      const resolve=p.mode==='paste'?p.provider.resolveDocumentPasteEdit:p.provider.resolveDocumentDropEdit;
      const resolved=await commandLog.run(p.owner,()=>resolve?.call(p.provider,edit,source.token))??edit;
-     const changes=resolved.additionalEdit??new WorkspaceEdit();
-     if(!changes.operations.every(op=>op.text))throw Error('File operations in transfer edits are unavailable');
+     const changes=new WorkspaceEdit();
+     if(resolved.additionalEdit?.operations.some(op=>!op.text))throw Error('File operations in transfer edits are unavailable');
+     // Providers may reuse their edit. Keep the insertion local to this request.
+     for(const [uri,edits] of resolved.additionalEdit?.entries()??[])changes.set(uri,edits);
      for(const range of ranges){
-       const text=edit.insertText;
+       const text=resolved.insertText;
        if(typeof text==='string')changes.replace(document.uri,range,text);
        else changes.set(document.uri,[{range,snippet:text}]);
      }

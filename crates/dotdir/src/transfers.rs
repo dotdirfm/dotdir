@@ -3,6 +3,7 @@ use crate::extension_window::Peer;
 use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct Transfers {
+    clipboard_key: Option<String>,
     hosts: Vec<(Peer, Vec<Registration>)>,
     pending: Option<Pending>,
 }
@@ -68,7 +69,13 @@ impl DotDir {
                         .iter()
                         .any(|d| d.uri == uri && d.modes.iter().any(|m| m == mode))
                     && self.command_router.editor_peers().any(|(peer, c)| {
-                        peer.ptr_eq(p) && c.sees_editor(&uri, doc.path.local(), trusted)
+                        peer.ptr_eq(p)
+                            && super::extension_documents::can_share_editor(
+                                &self.extension_documents.shown,
+                                id,
+                                peer,
+                                c.sees_editor(&uri, doc.path.local(), trusted),
+                            )
                     })
             })
             .map(|(p, _)| p.clone())
@@ -93,6 +100,7 @@ impl DotDir {
         let text = editor.selected_text().to_string();
         let range = editor.selected_range();
         let event = json!({"kind":"transfer","mode":"copy","id":key,"uri":doc.extension_uri(),"text":text,"ranges":[{"start":lsp::wire_position(editor.text(),range.start),"end":lsp::wire_position(editor.text(),range.end)}]});
+        self.transfers.clipboard_key = Some(key.clone());
         cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(text, key));
         for p in peers {
             send(&p, event.clone())
@@ -108,7 +116,16 @@ impl DotDir {
             cx.propagate();
             return;
         };
-        if self.start_transfer(id, text, item.metadata().cloned(), vec![], window, cx) {
+        if self.start_transfer(
+            id,
+            text,
+            item.metadata()
+                .filter(|key| Some(*key) == self.transfers.clipboard_key.as_ref())
+                .cloned(),
+            vec![],
+            window,
+            cx,
+        ) {
             cx.stop_propagation()
         } else {
             cx.propagate()
