@@ -115,9 +115,24 @@ async function insertSnippet(snippet, locations, options={}) {
   return !!updated;
 }
 
+const optionSnapshots=new WeakMap();
+function setEditorOptions(editor,values){
+  void windowRequest({kind:'document',action:'options',uri:editor.document.uri.toString(),values}).catch(console.error);
+}
+function editorOptions(editor){
+  const visible=liveEditors?.visible.find(e=>e.document.uri.toString()===editor.document.uri.toString());
+  return new Proxy({...optionSnapshots.get(visible??editor)},{
+    set(target,key,value){setEditorOptions(editor,{[key]:value});target[key]=value;return true;}
+  });
+}
+function revealRange(range,alignment=0){
+  void windowRequest({kind:'document',action:'reveal',uri:this.document.uri.toString(),range,alignment}).catch(console.error);
+}
 function managedEditor(document,snapshot) {
-  return {
-    document, viewColumn:snapshot.column, setDecorations, insertSnippet,
+  const editor={
+    document, viewColumn:snapshot.column, setDecorations, insertSnippet, revealRange,
+    get options(){return editorOptions(this)},
+    set options(values){setEditorOptions(this,values)},
     selection:new Selection(new Position(snapshot.anchor.line,snapshot.anchor.character),
       new Position(snapshot.active.line,snapshot.active.character)),
     get selections() { return [this.selection]; },
@@ -133,6 +148,8 @@ function managedEditor(document,snapshot) {
       return !!updated;
     }
   };
+  optionSnapshots.set(editor,snapshot.options);
+  return editor;
 }
 
 async function managedSave(uri, saveAs = false, source) {
@@ -186,7 +203,7 @@ class TabInputCustom {
   constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; }
 }
 
-const editorEvents = Object.fromEntries(['active','visible','selection','ranges','tabs','groups','column']
+const editorEvents = Object.fromEntries(['options','active','visible','selection','ranges','tabs','groups','column']
   .map(key => [key,new EventEmitter()]));
 const liveGroups = {
   all:[], activeTabGroup:undefined,
@@ -238,6 +255,10 @@ function updateEditors({panes,active}) {
       const column = index+1;
       if (editor.viewColumn !== column && old?.editor) pending.push(() => editorEvents.column.fire({textEditor:editor,viewColumn:column}));
       editor.viewColumn = column;
+      state.options=JSON.stringify(item.options);
+      optionSnapshots.set(editor,item.options);
+      if(old?.editor===editor && old.options!==state.options)
+        pending.push(()=>editorEvents.options.fire({textEditor:editor,options:{...item.options}}));
       state.selection = JSON.stringify(item.selections);
       state.ranges = JSON.stringify(item.ranges);
       if (state.selection !== old?.selection || editor !== old?.editor) {

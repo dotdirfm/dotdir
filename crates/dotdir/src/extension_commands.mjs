@@ -43,6 +43,9 @@ function enumValues(names, first = 0) {
   return Object.fromEntries(names.flatMap((name, i) => [[name, first + i], [first + i, name]]));
 }
 const providerTypes = {
+  TextEditorCursorStyle:enumValues(['Line','Block','Underline','LineThin','BlockOutline','UnderlineThin'],1),
+  TextEditorLineNumbersStyle:enumValues(['Off','On','Relative','Interval']),
+  TextEditorRevealType:enumValues(['Default','InCenter','InCenterIfOutsideViewport','AtTop']),
   MarkdownString,
   CodeActionKind: class CodeActionKind {
     constructor(value) { this.value = value; }

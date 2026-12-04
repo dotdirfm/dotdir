@@ -1128,6 +1128,7 @@ pub struct Buffer {
     diagnostics: RefCell<Option<DiagnosticSet>>,
     code_actions: RefCell<Option<ListedActions>>,
     action_generation: Cell<u64>,
+    pub indent: Cell<gpui_kit::base::input::TabSize>,
     next_action_request: Cell<u64>,
 }
 
@@ -1169,6 +1170,7 @@ impl Buffer {
             diagnostics: RefCell::new(None),
             code_actions: RefCell::new(None),
             action_generation: Cell::new(0),
+            indent: Default::default(),
             next_action_request: Cell::new(0),
         }))
     }
@@ -1419,7 +1421,7 @@ impl Buffer {
         text: &Rope,
         selection: Option<std::ops::Range<usize>>,
     ) -> (&'static str, Value) {
-        let indent = gpui_kit::base::input::TabSize::default();
+        let indent = self.indent.get();
         let mut params = json!({"textDocument": {"uri": self.uri}, "options": {"tabSize": indent.tab_size, "insertSpaces": !indent.hard_tabs}});
         if let Some(selection) = selection {
             params["range"] = json!(Range::new(

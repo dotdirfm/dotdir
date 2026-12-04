@@ -41,6 +41,15 @@ pub(crate) enum Request {
         folders: Vec<Folder>,
         previous: Option<Vec<Folder>>,
     },
+    Options {
+        uri: String,
+        values: Value,
+    },
+    Reveal {
+        uri: String,
+        range: lsp_types::Range,
+        alignment: u8,
+    },
     Languages,
     SetLanguage {
         uri: String,
@@ -114,6 +123,7 @@ impl Reply {
 #[derive(Default)]
 pub(super) struct Requests {
     folders: HashMap<PathBuf, Vec<Folder>>,
+    shown: HashMap<u64, Vec<Peer>>,
     focused: bool,
     next_publish: Option<Instant>,
     published: Vec<(Peer, Published)>,
@@ -143,6 +153,9 @@ impl Document {
             .unwrap_or_else(|| vscode::language_id(self.path.name_path()))
     }
 
+    fn option_snapshot(&self) -> Value {
+        json!({"tabSize":self.editor_options.indent.tab_size,"indentSize":self.editor_options.indent.tab_size,"insertSpaces":!self.editor_options.indent.hard_tabs,"lineNumbers":u8::from(self.line_numbers),"cursorStyle":1})
+    }
     pub(super) fn extension_snapshot(&self, cx: &App) -> Value {
         let editor = self.input.read(cx);
         let mut value = json!(vscode::Snapshot::new(
@@ -152,6 +165,7 @@ impl Document {
             editor.selected_range(),
             editor.is_selection_reversed()
         ));
+        value["options"] = self.option_snapshot();
         value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));
         value["uri"] = json!(self.extension_uri());
         value["isDirty"] = json!(self.dirty());
@@ -372,7 +386,9 @@ impl DotDir {
                 ));
                 return;
             }
-            Request::SetLanguage { uri, .. }
+            Request::Options { uri, .. }
+            | Request::Reveal { uri, .. }
+            | Request::SetLanguage { uri, .. }
             | Request::Open { uri, .. }
             | Request::Show { uri, .. }
             | Request::Snippet { uri, .. }
@@ -392,6 +408,34 @@ impl DotDir {
             return;
         };
         match request {
+            Request::Options { values, .. } => {
+                let o = &mut self.documents.get_mut(&id).unwrap().editor_options;
+                if let Some(n) = values["tabSize"].as_u64().filter(|n| (1..=32).contains(n)) {
+                    o.size = Some(n as usize)
+                }
+                if values["tabSize"] == "auto" {
+                    o.size = None
+                }
+                if let Some(b) = values["insertSpaces"].as_bool() {
+                    o.spaces = Some(b)
+                }
+                if values["insertSpaces"] == "auto" {
+                    o.spaces = None
+                }
+                if let Some(n) = values["lineNumbers"].as_u64().filter(|n| *n <= 1) {
+                    o.lines = Some(n == 1)
+                }
+                self.sync_editor_options(window, cx);
+                reply.send(json!(true))
+            }
+            Request::Reveal {
+                range, alignment, ..
+            } => {
+                self.documents.get_mut(&id).unwrap().editor_options.reveal =
+                    Some((range, alignment));
+                self.sync_editor_options(window, cx);
+                reply.send(json!(true))
+            }
             Request::SetLanguage { language, .. } => {
                 if !self
                     .config_catalog
@@ -449,6 +493,10 @@ impl DotDir {
                 } else {
                     FileTab::Permanent
                 };
+                let peers = self.extension_documents.shown.entry(id).or_default();
+                if !peers.iter().any(|p| p.ptr_eq(&reply.peer)) {
+                    peers.push(reply.peer.clone())
+                }
                 self.extension_documents.hidden.remove(&id);
                 self.enable_language_server(id, cx);
                 self.install_content_with_focus(
@@ -460,6 +508,8 @@ impl DotDir {
                     cx,
                 );
                 let mut value = self.documents[&id].extension_snapshot(cx);
+                self.sync_editor_options(window, cx);
+                value["options"] = self.documents[&id].option_snapshot();
                 value["column"] = json!(pane + 1);
                 reply.send(value);
             }
@@ -833,6 +883,10 @@ impl DotDir {
             .as_deref()
             .unwrap_or(self.palette.builtin_name);
         let folders = &self.extension_documents.folders;
+        self.extension_documents.shown.retain(|id, peers| {
+            peers.retain(|p| p.strong_count() > 0);
+            self.documents.contains_key(id) && !peers.is_empty()
+        });
         let cache = &mut self.extension_documents.published;
         cache.retain(|(peer, _)| peer.strong_count() > 0);
         for (peer, catalog) in self.command_router.editor_peers() {
@@ -913,7 +967,14 @@ impl DotDir {
                                 || doc.path.local().is_some_and(|path| {
                                     self.settings.trust_source(path).is_some()
                                 }));
-                        if active && catalog.sees_editor(&uri, doc.path.local(), trusted) {
+                        if active
+                            && (catalog.sees_editor(&uri, doc.path.local(), trusted)
+                                || self
+                                    .extension_documents
+                                    .shown
+                                    .get(id)
+                                    .is_some_and(|peers| peers.iter().any(|p| p.ptr_eq(peer))))
+                        {
                             let state = doc.input.read(cx);
                             let revision = format!(
                                 "{}:{}:{:?}",
@@ -921,6 +982,7 @@ impl DotDir {
                                 state.document_revision(),
                                 doc.editor_language()
                             );
+                            item["options"] = doc.option_snapshot();
                             item["revision"] = json!(revision);
                             item["offsets"] = json!(state.selection_offsets());
                             item["rows"] = json!(state.visible_row_range());
@@ -966,6 +1028,97 @@ impl DotDir {
                 }
             }
             (endpoint.0)(event);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Options {
+    size: Option<usize>,
+    spaces: Option<bool>,
+    pub(super) lines: Option<bool>,
+    pub(super) indent: gpui_kit::base::input::TabSize,
+    applied: Option<(usize, bool, bool, EntityId)>,
+    reveal: Option<(lsp_types::Range, u8)>,
+}
+impl DotDir {
+    pub(super) fn sync_editor_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for pane in &self.panes {
+            let Some(TabContent::Document(id)) = pane.tabs.get(pane.active).map(|t| &t.content)
+            else {
+                continue;
+            };
+            let Some(doc) = self.documents.get_mut(id) else {
+                continue;
+            };
+            let settings = &self.settings.vscode;
+            let root = doc
+                .services
+                .primary()
+                .map(|b| b.workspace_root())
+                .or_else(|| {
+                    doc.path
+                        .local()?
+                        .ancestors()
+                        .find(|p| settings.project_layers.contains_key(*p))
+                });
+            let value = |key| {
+                self.config_catalog.runtime_value(
+                    key,
+                    settings,
+                    root,
+                    Some(doc.editor_language()),
+                    root.is_some_and(|p| self.settings.trust_source(p).is_some()),
+                )
+            };
+            let size = doc.editor_options.size.unwrap_or_else(|| {
+                value("editor.tabSize")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2)
+                    .clamp(1, 32) as usize
+            });
+            let spaces = doc.editor_options.spaces.unwrap_or_else(|| {
+                value("editor.insertSpaces")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true)
+            });
+            let lines = doc
+                .editor_options
+                .lines
+                .unwrap_or_else(|| value("editor.lineNumbers") == Some(json!("on")));
+            let key = (size, spaces, lines, doc.input.entity_id());
+            if doc.editor_options.applied != Some(key) {
+                doc.editor_options.applied = Some(key);
+                doc.line_numbers = lines;
+                let indent = gpui_kit::base::input::TabSize {
+                    tab_size: size,
+                    hard_tabs: !spaces,
+                };
+                doc.editor_options.indent = indent;
+                for input in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+                    input.update(cx, |s, cx| {
+                        s.set_tab_size(indent, cx);
+                        s.set_line_number(lines, window, cx)
+                    });
+                }
+            }
+            for buffer in &doc.services.buffers {
+                buffer.indent.set(doc.editor_options.indent);
+            }
+            if let Some((range, alignment)) = doc.editor_options.reveal {
+                let done = doc.input.update(cx, |s, cx| {
+                    let (Some(a), Some(b)) = (
+                        vscode::offset_at(s.text(), range.start),
+                        vscode::offset_at(s.text(), range.end),
+                    ) else {
+                        return true;
+                    };
+                    s.reveal_offsets(a..b, alignment, cx)
+                });
+                if done {
+                    doc.editor_options.reveal = None
+                }
+            }
         }
     }
 }

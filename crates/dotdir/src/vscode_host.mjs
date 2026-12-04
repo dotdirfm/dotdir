@@ -855,7 +855,9 @@ function collectEditorEdits(document, callback) {
 
 function textEditor(job, snapshot) {
   return {
-    ...editorState(snapshot), setDecorations, insertSnippet,
+    ...editorState(snapshot), setDecorations, insertSnippet, revealRange,
+    get options(){return editorOptions(this)},
+    set options(values){setEditorOptions(this,values)},
     get selections() { return [this.selection]; },
     async edit(callback) {
       if (current !== job) return false;
@@ -1020,6 +1022,7 @@ const api = {
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,
     onDidChangeVisibleTextEditors:editorEvents.visible.event,
+    onDidChangeTextEditorOptions:editorEvents.options.event,
     onDidChangeTextEditorSelection:editorEvents.selection.event,
     onDidChangeTextEditorVisibleRanges:editorEvents.ranges.event,
     onDidChangeTextEditorViewColumn:editorEvents.column.event,
