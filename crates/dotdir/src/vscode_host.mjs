@@ -955,14 +955,7 @@ const api = {
   version: compatibilityVersion,
   DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
   CancellationError:class CancellationError extends Error {constructor(){super('Canceled');this.name='Canceled';}},
-  comments:{createCommentController(id,label) {
-    const threads = new Set();
-    return {id,label,createCommentThread(uri,range,comments) {
-      const thread = {uri,range,comments,canReply:true,dispose:()=>threads.delete(thread)};
-      threads.add(thread);
-      return thread;
-    },dispose:()=>threads.clear()};
-  }},
+  comments:{createCommentController},
   CommentMode:enumValues(['Editing','Preview']),
   CommentThreadCollapsibleState:enumValues(['Collapsed','Expanded']),
   CommentThreadState:enumValues(['Unresolved','Resolved']),

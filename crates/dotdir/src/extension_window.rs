@@ -77,6 +77,14 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Review {
+        handle: u64,
+        value: Option<crate::app::reviews::Thread>,
+    },
+    ReviewSent {
+        handle: u64,
+        text: String,
+    },
     Timeline {
         #[serde(flatten)]
         page: crate::app::timeline::Page,

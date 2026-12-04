@@ -86,7 +86,54 @@ let currentWindowState = Object.freeze({focused:false,active:false});
 let currentTheme = Object.freeze({kind:ColorThemeKind.Dark}), currentThemeName;
 let signalWindowReady;
 const initialWindow = new Promise(resolve => {signalWindowReady = resolve;});
+// Keep extension objects in their owning host. Only send display data and opaque handles.
+const reviewThreads=new Map();
+let nextReview=0;
+function createCommentController(id,label){
+  const owner=commandLog.getStore(),threads=new Set();
+  let disposed=false;
+  return {id,label,createCommentThread(uri,range,comments){
+    if(disposed)throw Error('Comment controller disposed');
+    const handle=++nextReview;
+    let queued=false;
+    const publish=()=>{
+      if(queued)return;
+      queued=true;
+      queueMicrotask(()=>{
+        queued=false;
+        if(!threads.has(thread))return;
+        const state=thread.state?.resolved??thread.state;
+        windowEvent({kind:'review',handle,value:{owner,controller:id,label:thread.label||label,
+          uri:uri.toString(),range:thread.range?.toJSON?.()??thread.range,
+          context:thread.contextValue,reply:thread.canReply!==false,resolved:state===1,
+          expanded:thread.collapsibleState===1,comments:thread.comments.map(c=>({
+            author:c.author?.name??'',body:typeof c.body==='string'?c.body:c.body?.value??'',
+            markdown:typeof c.body!=='string',context:c.contextValue
+          }))}});
+      });
+    };
+    const thread=new Proxy({uri,range,comments,canReply:true,collapsibleState:0,
+      dispose(){if(!threads.delete(thread))return;reviewThreads.delete(handle);windowEvent({kind:'review',handle})}
+    },{set(target,key,value){target[key]=value;publish();return true}});
+    threads.add(thread);reviewThreads.set(handle,{thread,owner});publish();return thread;
+  },dispose(){disposed=true;for(const thread of threads)thread.dispose()}};
+}
+async function reviewAction(event){
+  const entry=reviewThreads.get(event.handle);
+  if(!entry)return;
+  const {thread,owner}=entry;
+  if(event.expand!==undefined){thread.collapsibleState=event.expand?1:0;return}
+  const comment=thread.comments[event.index];
+  if(event.index!==undefined&&!comment)return;
+  const arg=event.text!==undefined?{thread,text:event.text}:comment?{thread,comment}:thread;
+  try{
+    await commandLog.run(owner,()=>executeLocalCommand(event.command,[arg]));
+    if(event.text!==undefined)windowEvent({kind:'reviewSent',handle:event.handle,text:event.text});
+  }catch(error){commandLog.run(owner,()=>api.window.showErrorMessage(String(error.message??error)))}
+}
+
 function receiveWindow(event) {
+  if(event.kind==='review')return reviewAction(event);
   if(event.kind==='uriCallback')return deliverCallback(event.extension,event.uri,true);
   if(event.kind==='environment')return updateEnvironment(event.values);
   if(event.kind==='registry')return updateRegistry(event);
