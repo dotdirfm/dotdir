@@ -22,6 +22,7 @@ mod extension_logs;
 mod extension_progress;
 mod extension_secrets;
 mod extension_window;
+mod file_decorations;
 mod filesystems;
 mod folder_sizes;
 mod hex_file;

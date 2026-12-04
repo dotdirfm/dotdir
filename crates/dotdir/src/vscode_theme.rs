@@ -283,6 +283,12 @@ impl ImportedTheme {
     pub fn apply(&self, cx: &mut App) {
         let palette = self.palette;
         palette.apply(cx);
+        cx.set_global(crate::file_decorations::Colors(
+            self.colors
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), parse_color(v.as_deref()?)?)))
+                .collect(),
+        ));
         cx.set_global(self.semantic.clone());
         cx.set_global(crate::textmate::ActiveTheme(Some(self.textmate.clone())));
         Theme::update(cx, |theme| {

@@ -10,7 +10,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::{prelude::FluentBuilder, *};
 use std::collections::HashSet;
 
-fn row_color(name: &str, p: crate::theme::Palette) -> Option<Hsla> {
+pub(crate) fn row_color(name: &str, p: crate::theme::Palette) -> Option<Hsla> {
     Some(match name {
         "foreground" | "editor.foreground" => p.fg,
         "descriptionForeground" | "disabledForeground" => p.muted,

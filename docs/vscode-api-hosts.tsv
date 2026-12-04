@@ -66,7 +66,7 @@ ExtensionKind	unverified	unverified
 ExtensionMode	missing	unverified
 FileChangeType	unverified	unverified
 FileCoverage	missing	missing
-FileDecoration	missing	missing
+FileDecoration	working (probe)	working (probe)
 FilePermission	unverified	unverified
 FileSystemError	unverified	unverified
 FileType	unverified	unverified
@@ -351,7 +351,7 @@ window.onDidEndTerminalShellExecution	placeholder	unverified
 window.onDidOpenTerminal	unverified	unverified
 window.onDidStartTerminalShellExecution	placeholder	unverified
 window.registerCustomEditorProvider	unverified	unverified
-window.registerFileDecorationProvider	placeholder	placeholder
+window.registerFileDecorationProvider	working (probe)	working (probe)
 window.registerTerminalLinkProvider	missing	missing
 window.registerTerminalProfileProvider	missing	missing
 window.registerTreeDataProvider	unverified	unverified

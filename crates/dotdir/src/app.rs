@@ -1828,6 +1828,17 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::FileDecorations {
+                handle,
+                generation,
+                action,
+                roots,
+                items,
+            } => {
+                self.file_decorations
+                    .event(peer, handle, generation, &action, roots, items);
+                cx.notify();
+            }
             crate::extension_window::Event::Webview { host, action, data } => {
                 self.webview_event(peer, host, action, data, window, cx)
             }
@@ -3017,6 +3028,7 @@ impl DotDir {
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
+        changed |= self.file_decorations.sync();
         changed |= self.extension_status.refresh();
         changed |= self.poll_native_git(cx);
         self.poll_auto_fetch(window, cx);
@@ -5103,6 +5115,7 @@ pub(crate) struct DotDir {
     interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
     pub native_git: native_git::NativeGit,
+    pub file_decorations: crate::file_decorations::State,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
@@ -5374,6 +5387,7 @@ impl DotDir {
             interactions: Default::default(),
             decorations: vec![],
             native_git: Default::default(),
+            file_decorations: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),
             notifications: cx

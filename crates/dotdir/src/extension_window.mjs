@@ -80,6 +80,7 @@ function setStatusBarMessage(text, timeout) {
   return item;
 }
 function receiveWindow(event) {
+  if(event.kind==="fileDecorationPaths") return decorationProviders.get(event.handle)?.paths(event);
   if (event.kind === 'webview') webviewPanels.get(event.host)?.(event.data);
   if(event.kind==='custom'){
     const view=customViews.get(event.handle);
