@@ -208,7 +208,7 @@ class TabInputCustom {
   constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; }
 }
 
-const editorEvents = Object.fromEntries(['options','active','visible','selection','ranges','tabs','groups','column']
+const editorEvents = Object.fromEntries(['diff','options','active','visible','selection','ranges','tabs','groups','column']
   .map(key => [key,new EventEmitter()]));
 const liveGroups = {
   all:[], activeTabGroup:undefined,
@@ -220,6 +220,14 @@ let liveTabs = new Map();
 const asPoint = p => new Position(p.line,p.character);
 const sameItems = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
 
+function legacyChanges(changes){
+  const side=({startLineNumber:start,endLineNumberExclusive:end})=>start===end?[start-1,0]:[start,end-1];
+  return changes.map(change=>{
+    const [originalStartLineNumber,originalEndLineNumber]=side(change.original);
+    const [modifiedStartLineNumber,modifiedEndLineNumber]=side(change.modified);
+    return {originalStartLineNumber,originalEndLineNumber,modifiedStartLineNumber,modifiedEndLineNumber};
+  });
+}
 function updateEditors({panes,active}) {
   const previous = liveEditors;
   if (!previous) liveGroups.all = [];
@@ -260,6 +268,11 @@ function updateEditors({panes,active}) {
       const column = index+1;
       if (editor.viewColumn !== column && old?.editor) pending.push(() => editorEvents.column.fire({textEditor:editor,viewColumn:column}));
       editor.viewColumn = column;
+      state.diff=JSON.stringify([item.diff,item.revision]);
+      if(state.diff!==old?.diff && (item.diff||editor.diffInformation)){
+        editor.diffInformation=item.diff?[{...item.diff,original:Uri.parse(item.diff.original),modified:Uri.parse(item.diff.modified),documentVersion:document.version}]:undefined;
+        pending.push(()=>editorEvents.diff.fire({textEditor:editor,diffInformation:editor.diffInformation}));
+      }
       state.options=JSON.stringify(item.options);
       optionSnapshots.set(editor,item.options);
       if(old?.editor===editor && old.options!==state.options)
@@ -285,6 +298,13 @@ function updateEditors({panes,active}) {
     group.isActive = index === active;
   }
   for (const [id,old] of liveTabs) if (!next.has(id)) tabs.closed.push(old.tab);
+  for(const old of liveTabs.values()){
+    const editor=old.editor;
+    if(editor?.diffInformation&&!visible.includes(editor)){
+      editor.diffInformation=undefined;
+      pending.push(()=>editorEvents.diff.fire({textEditor:editor,diffInformation:undefined}));
+    }
+  }
   liveTabs = next;
   // Hidden tabs and duplicate editors still own the same document.
   const previousDocuments = tabDocuments;

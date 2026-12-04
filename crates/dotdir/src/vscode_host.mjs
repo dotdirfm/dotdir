@@ -964,6 +964,7 @@ const api = {
   tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
   TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
+  TextEditorChangeKind:{Addition:1,Deletion:2,Modification:3},
   ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration(language,configuration){
@@ -1077,6 +1078,7 @@ const api = {
     registerFileDecorationProvider,
     registerUriHandler: handler => registerOwnedProvider(uriHandlers,commandLog.getStore(),handler,'URI handler'),
     tabGroups:liveGroups,
+    onDidChangeTextEditorDiffInformation:editorEvents.diff.event,
     onDidChangeActiveTextEditor:editorEvents.active.event,
     onDidChangeVisibleTextEditors:editorEvents.visible.event,
     onDidChangeTextEditorOptions:editorEvents.options.event,
@@ -1176,9 +1178,20 @@ const api = {
         }
       } };
     },
-    registerDiffInformationCommand(id) {
-      return api.commands.registerCommand(id, () => {
-        throw Error('This command requires diff information, which DotDir does not provide yet');
+    registerDiffInformationCommand(id,callback,thisArg) {
+      return api.commands.registerCommand(id,async (...args)=>{
+        const editor=liveEditors?.active;
+        const current=()=>editor && liveEditors?.active===editor ? editor.diffInformation?.[0] : undefined;
+        const pending=()=>current() && (current().isStale || current().documentVersion!==editor.document.version);
+        if(pending())await new Promise(resolve=>{
+          const finish=()=>{clearTimeout(timer);diff.dispose();active.dispose();resolve()};
+          const check=()=>{if(!pending())finish()};
+          const diff=editorEvents.diff.event(check),active=editorEvents.active.event(check);
+          const timer=setTimeout(finish,5000);
+        });
+        const info=current();
+        if(!info||pending())return undefined;
+        return callback.call(thisArg,legacyChanges(info.changes),...args);
       });
     },
     registerTextEditorCommand(id, callback, thisArg) {
@@ -1193,7 +1206,7 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = [...gitCommands.filter(nativeGitCommand), 'setContext', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
+      const builtins = [...gitCommands.filter(nativeGitCommand), 'setContext', 'vscode.diff', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
       if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
@@ -1213,6 +1226,14 @@ const api = {
         const open=extensionTrees.get(view);
         if (!open) throw new Error('This view is unavailable in the current workspace.');
         return open();
+      }
+      if(id==='vscode.diff'){
+        const [original,modified,title,options]=args;
+        for(const [index,uri] of [original,modified].entries()){
+          await api.window.showTextDocument(uri,{viewColumn:index+1,preview:options?.preview!==false});
+        }
+        await windowRequest({kind:'document',action:'compare',original:original.toString(),modified:modified.toString(),title:title||'Compare'});
+        return;
       }
       if (id === 'vscode.open') {
         await api.window.showTextDocument(args[0], args[1]);

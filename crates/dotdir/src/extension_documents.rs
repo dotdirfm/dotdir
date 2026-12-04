@@ -59,6 +59,11 @@ pub(crate) enum Request {
     WriteClipboard {
         value: String,
     },
+    Compare {
+        original: String,
+        modified: String,
+        title: String,
+    },
     CallbackRoute {
         extension: String,
     },
@@ -132,6 +137,7 @@ impl Reply {
 
 #[derive(Default)]
 pub(super) struct Requests {
+    comparison: Option<Comparison>,
     routes: HashMap<String, (String, Peer)>,
     prompting_callback: bool,
     folders: HashMap<PathBuf, Vec<Folder>>,
@@ -474,6 +480,37 @@ impl DotDir {
                 cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
                 return reply.send(Value::Null);
             }
+            Request::Compare {
+                original,
+                modified,
+                title,
+            } => {
+                let (Some(a), Some(b)) = (
+                    self.extension_document_id(original),
+                    self.extension_document_id(modified),
+                ) else {
+                    return reply.error("Open both text documents before comparing");
+                };
+                if let Some(old) = self
+                    .extension_documents
+                    .comparison
+                    .take()
+                    .and_then(|c| c.waiting)
+                {
+                    old.error("Comparison replaced")
+                }
+                self.extension_documents.comparison = Some(Comparison {
+                    ids: [a, b],
+                    title: title.clone(),
+                    revision: String::new(),
+                    info: Value::Null,
+                    waiting: Some(reply),
+                    pending: None,
+                });
+                self.extension_documents.next_publish = None;
+                cx.notify();
+                return;
+            }
             Request::CallbackRoute { extension } => {
                 let routes = &mut self.extension_documents.routes;
                 routes.retain(|_, (_, peer)| peer.strong_count() > 0);
@@ -807,6 +844,7 @@ impl DotDir {
             | Request::Languages
             | Request::ReadClipboard
             | Request::WriteClipboard { .. }
+            | Request::Compare { .. }
             | Request::CallbackRoute { .. }
             | Request::OpenExternal { .. }
             | Request::PickPaths { .. }
@@ -1135,7 +1173,7 @@ impl DotDir {
         }
         self.vscode_host.finish_transitions(&retiring);
     }
-    pub(super) fn publish_editors(&mut self, focused: bool, cx: &App) {
+    pub(super) fn publish_editors(&mut self, focused: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         if self
             .extension_documents
@@ -1147,6 +1185,21 @@ impl DotDir {
         self.extension_documents.next_publish = Some(now + Duration::from_millis(40));
         if focused && !self.extension_documents.focused {
             self.last_window_activity.set(now)
+        }
+        let previous = self
+            .extension_documents
+            .comparison
+            .as_ref()
+            .map(|p| (p.revision.clone(), p.pending.is_some()));
+        self.refresh_comparison(cx);
+        if previous
+            != self
+                .extension_documents
+                .comparison
+                .as_ref()
+                .map(|p| (p.revision.clone(), p.pending.is_some()))
+        {
+            cx.notify()
         }
         self.extension_documents.focused = focused;
         let active = focused && self.last_window_activity.get().elapsed() < Duration::from_secs(60);
@@ -1277,6 +1330,11 @@ impl DotDir {
                                 state.document_revision(),
                                 doc.editor_language()
                             );
+                            if let Some(pair) = &self.extension_documents.comparison
+                                && pair.ids[1] == *id
+                            {
+                                item["diff"] = pair.info.clone()
+                            }
                             item["options"] = doc.option_snapshot();
                             item["revision"] = json!(revision);
                             item["offsets"] = json!(state.selection_offsets());
@@ -1323,6 +1381,12 @@ impl DotDir {
                 }
             }
             (endpoint.0)(event);
+        }
+        if let Some(pair) = &mut self.extension_documents.comparison
+            && pair.info["isStale"] == false
+            && let Some(reply) = pair.waiting.take()
+        {
+            reply.send(Value::Null)
         }
     }
 }
@@ -1416,4 +1480,122 @@ impl DotDir {
             }
         }
     }
+}
+struct Comparison {
+    ids: [u64; 2],
+    title: String,
+    revision: String,
+    info: Value,
+    waiting: Option<Reply>,
+    pending: Option<mpsc::Receiver<(String, Value)>>,
+}
+fn line_changes(a: &str, b: &str) -> Value {
+    let a = a.replace("\r\n", "\n");
+    let b = b.replace("\r\n", "\n");
+    let a = a.split('\n').collect::<Vec<_>>();
+    let b = b.split('\n').collect::<Vec<_>>();
+    let diff = similar::TextDiff::configure()
+        .timeout(Duration::from_secs(2))
+        .diff_slices(&a, &b);
+    let range = |r: std::ops::Range<usize>| json!({"startLineNumber":r.start+1,"endLineNumberExclusive":r.end+1});
+    let changes = diff.ops().iter().filter_map(|op| {
+        let kind = match op.tag() {
+            similar::DiffTag::Equal => return None,
+            similar::DiffTag::Insert => 1,
+            similar::DiffTag::Delete => 2,
+            similar::DiffTag::Replace => 3,
+        };
+        Some(json!({"kind":kind,"original":range(op.old_range()),"modified":range(op.new_range())}))
+    });
+    Value::Array(changes.collect())
+}
+impl DotDir {
+    fn refresh_comparison(&mut self, cx: &App) {
+        let Some(pair) = self.extension_documents.comparison.as_mut() else {
+            return;
+        };
+        if !pair.ids.iter().enumerate().all(|(i,id)|matches!(self.panes[i].tabs.get(self.panes[i].active).map(|t|&t.content),Some(TabContent::Document(d)) if d==id)&&self.documents.contains_key(id)){
+ if let Some(reply)=pair.waiting.take(){reply.error("Comparison closed")}
+ self.extension_documents.comparison=None;return
+ }
+        let [a, b] = pair.ids.map(|id| &self.documents[&id]);
+        let [left, right] = [a, b].map(|doc| doc.input.read(cx));
+        let revision = format!("{}:{}", left.document_revision(), right.document_revision());
+        if revision != pair.revision {
+            pair.revision = revision.clone();
+            pair.info = json!({"original":a.extension_uri(),"modified":b.extension_uri(),"changes":[],"isStale":true});
+        }
+        if let Some(rx) = &pair.pending {
+            match rx.try_recv() {
+                Ok((version, changes)) => {
+                    pair.pending = None;
+                    if version == revision {
+                        pair.info["changes"] = changes;
+                        pair.info["isStale"] = json!(false)
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => pair.pending = None,
+            }
+        }
+        if pair.info["isStale"] == true {
+            let (tx, rx) = mpsc::channel();
+            pair.pending = Some(rx);
+            let a = left.text().clone();
+            let b = right.text().clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = tx.send((revision, line_changes(&a.to_string(), &b.to_string())));
+                })
+                .detach();
+        }
+    }
+    pub(crate) fn comparison_bar(&self, id: u64, cx: &Context<Self>) -> Option<AnyElement> {
+        let pair = self.extension_documents.comparison.as_ref()?;
+        let side = pair.ids.iter().position(|d| *d == id)?;
+        let changes = pair.info["changes"].as_array()?;
+        let label = if pair.info["isStale"] == true {
+            "Comparing…".into()
+        } else {
+            format!("{} · {} changes", pair.title, changes.len())
+        };
+        let mut row = div()
+            .id(("comparison", id))
+            .flex()
+            .gap_2()
+            .items_center()
+            .overflow_x_scroll()
+            .flex_shrink_0()
+            .child(label);
+        for (i, change) in changes.iter().enumerate() {
+            let range = &change[["original", "modified"][side]];
+            let line = range["startLineNumber"].as_u64()? as u32;
+            let mark = match change["kind"].as_u64()? {
+                1 => "+",
+                2 => "−",
+                _ => "~",
+            };
+            row = row.child(self.button(
+                SharedString::from(format!("change-{id}-{i}")),
+                format!("{mark} {line}"),
+                move |this, w, cx| {
+                    this.reveal_source_position(id, lsp_types::Position::new(line - 1, 0), w, cx)
+                },
+                cx,
+            ));
+        }
+        Some(row.into_any_element())
+    }
+}
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn comparison_ranges() {
+    assert_eq!(line_changes("a\r\nb", "a\nb"), json!([]));
+    let v = line_changes("a\nb\nc\nd\ne", "new\na\nB\nc\ne");
+    assert_eq!(v[0]["kind"], 1);
+    assert_eq!(v[0]["original"]["endLineNumberExclusive"], 1);
+    assert_eq!(v[1]["kind"], 3);
+    assert_eq!(v[1]["modified"]["startLineNumber"], 3);
+    assert_eq!(v[2]["kind"], 2);
+    assert_eq!(v[2]["modified"]["startLineNumber"], 5);
 }
