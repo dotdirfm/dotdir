@@ -389,6 +389,34 @@
       verified.add('languages.registerDeclarationProvider');
     }
   }
+  {
+    const color=new v.Color(1,0,0,1),range=new v.Range(0,0,0,1);
+    const info=new v.ColorInformation(range,color),format=new v.ColorPresentation('red');
+    assert.equal(info.color.red,1);
+    assert.equal(format.label,'red');
+    if(languageSession){
+      const s=languageSession,send=s.send,pick=showQuickPick;
+      s.send=()=>{};
+      const edits=[],editor={document:doc,selection:{active:range.start},edit:fn=>fn({replace:(r,t)=>edits.push(t)})};
+      format.additionalTextEdits=[{range,newText:'extra'}];
+      const reg=v.languages.registerColorProvider(doc.languageId,{
+        provideDocumentColors:()=>[info],provideColorPresentations:()=>[format]
+      });
+      try{
+        showQuickPick=async items=>items[0];
+        await chooseColor(editor,{});
+        assert.deepEqual(edits,['red','extra']);
+        await chooseColor(editor,{isCancellationRequested:true});
+        showQuickPick=async items=>{reg.dispose();return items[0]};
+        await chooseColor(editor,{});
+        assert.equal(edits.length,2);
+        verified.add('languages.registerColorProvider');
+      }finally{showQuickPick=pick;s.send=send}
+    }
+  }
+  verified.add('Color');
+  verified.add('ColorInformation');
+  verified.add('ColorPresentation');
   function classify(path) {
     let owner,
       value = v;

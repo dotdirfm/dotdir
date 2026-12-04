@@ -44,6 +44,9 @@ function enumValues(names, first = 0) {
 }
 const providerTypes = {
   InlineCompletionTriggerKind:enumValues(['Invoke','Automatic']),
+  Color:class Color { constructor(red,green,blue,alpha){Object.assign(this,{red,green,blue,alpha})} },
+  ColorInformation:class ColorInformation { constructor(range,color){Object.assign(this,{range,color})} },
+  ColorPresentation:class ColorPresentation { constructor(label){this.label=label} },
   InlineCompletionItem:class InlineCompletionItem{constructor(insertText,range,command){Object.assign(this,{insertText,range,command})}},
   InlineCompletionList:class InlineCompletionList{constructor(items=[]){this.items=items}},
   TextEditorCursorStyle:enumValues(['Line','Block','Underline','LineThin','BlockOutline','UnderlineThin'],1),
