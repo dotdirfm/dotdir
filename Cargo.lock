@@ -2399,8 +2399,10 @@ dependencies = [
 name = "dotdir-git"
 version = "0.6.0"
 dependencies = [
+ "anyhow",
  "git2",
  "tempfile",
+ "trash",
 ]
 
 [[package]]

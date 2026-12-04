@@ -1,4 +1,6 @@
-//! Local, read-only Git integration. Repository handles stay on the scanning worker.
+//! Local Git integration. Repository handles stay on background workers.
+mod actions;
+pub use actions::*;
 use git2::{Branch, Error, ErrorCode, Repository, Status, StatusOptions};
 use std::{
     collections::HashMap,
@@ -69,6 +71,7 @@ pub struct Snapshot {
     pub branch: String,
     pub tracking: Option<(usize, usize)>,
     pub count: usize,
+    pub files: Vec<FileChange>,
     changes: HashMap<PathBuf, Change>,
 }
 
@@ -127,7 +130,9 @@ impl Snapshot {
             .renames_head_to_index(true);
         let statuses = repo.statuses(Some(&mut options))?;
         let mut changes = HashMap::new();
+        let mut files = Vec::new();
         for entry in statuses.iter() {
+            FileChange::collect(&entry, &mut files);
             let change = Change::from_status(entry.status());
             let delta = entry.index_to_workdir().or_else(|| entry.head_to_index());
             let Some(delta) = delta else { continue };
@@ -146,6 +151,7 @@ impl Snapshot {
             branch,
             tracking,
             count: statuses.len(),
+            files,
             changes,
         })
     }

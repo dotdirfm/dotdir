@@ -57,7 +57,15 @@ their descendants, with a dot for mixed changes. Status refreshes periodically
 and uses locally known upstream refs without fetching. Disable **Bundled Git
 Status** in F9 to turn it off.
 
-This first stage is read-only. If an enabled extension supplies repository
+Click the branch indicator or run **Git: Open Source Control** from F1.
+The panel groups staged, unstaged, conflicted and untracked files. Stage or
+unstage files, or use **Hunks…** for individual changes in modified text files.
+Staging reads the saved file on disk. Discard asks for confirmation and restores
+the index version or sends an untracked file to Trash. Save or close dirty
+editors before discarding. Commits require a trusted workspace and system Git
+so hooks and signing use your Git configuration.
+
+If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
 Keep Git and Git Base enabled if another extension needs their JavaScript APIs.
 

@@ -713,6 +713,9 @@ impl DotDir {
                     (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
                 }
                 TabContent::Custom(v) => (v.path.label(), TabIcon::Glyph(IconName::Settings)),
+                TabContent::SourceControl(page) => {
+                    (page.title(), TabIcon::Glyph(IconName::LayoutDashboard))
+                }
                 TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
                 TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::Directory(browser) => {
@@ -1222,6 +1225,7 @@ impl DotDir {
                     )
                     .into_any_element()
             }
+            TabContent::SourceControl(page) => self.render_source_control(page, cx),
             TabContent::References(page) => self.render_references(page, cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual { uri, input, .. } => div()
@@ -1521,8 +1525,10 @@ impl DotDir {
         }))
         .item(item(
             "Open in New Window",
-            matches!(tab.content, TabContent::References(_))
-                || (!has_path && matches!(tab.content, TabContent::Pending { .. })),
+            matches!(
+                tab.content,
+                TabContent::References(_) | TabContent::SourceControl(_)
+            ) || (!has_path && matches!(tab.content, TabContent::Pending { .. })),
             |this, _, id, window, cx| {
                 this.open_new_window(Some(id), window, cx);
             },
@@ -3746,6 +3752,10 @@ impl Render for DotDir {
             terminal_tabs = terminal_tabs.child(
                 div()
                     .id("native-git-status")
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_source_control(window, cx)),
+                    )
                     .flex()
                     .items_center()
                     .text_size(px(11.))

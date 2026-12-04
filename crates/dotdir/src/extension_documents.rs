@@ -620,6 +620,7 @@ impl DotDir {
                     let label = match &tab.content {
                         TabContent::Webview(view) => view.panel.title.clone(),
                         TabContent::Custom(view) => view.path.label(),
+                        TabContent::SourceControl(page) => page.title(),
                         TabContent::References(page) => page.title(),
                         TabContent::Settings(_) => "Settings".into(),
                         _ => match &tab.content {
