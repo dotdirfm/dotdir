@@ -18,6 +18,11 @@ SolidCompression=yes
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dotdir.ico"; DestDir: "{app}"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueData: "URL:DotDir"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\dotdir\shell\open\command"; ValueType: string; ValueData: """{app}\dotdir.exe"" ""%1"""
+
 [Icons]
 Name: "{autoprograms}\DotDir Native"; Filename: "{app}\dotdir.exe"; WorkingDir: "{app}"; IconFilename: "{app}\dotdir.ico"
 

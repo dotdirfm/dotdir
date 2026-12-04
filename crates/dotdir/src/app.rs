@@ -3003,6 +3003,7 @@ impl DotDir {
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_listing_layouts(cx);
         self.poll_extensions();
+        self.poll_callback(window, cx);
         self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {
             let pane = &self.panes[self.active];

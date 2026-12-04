@@ -87,6 +87,7 @@ let currentTheme = Object.freeze({kind:ColorThemeKind.Dark}), currentThemeName;
 let signalWindowReady;
 const initialWindow = new Promise(resolve => {signalWindowReady = resolve;});
 function receiveWindow(event) {
+  if(event.kind==='uriCallback')return deliverCallback(event.extension,event.uri,true);
   if(event.kind==='environment')return updateEnvironment(event.values);
   if(event.kind==='registry')return updateRegistry(event);
   if(event.kind==='folders'||event.kind==='grantTrust')return receiveFolders(event);

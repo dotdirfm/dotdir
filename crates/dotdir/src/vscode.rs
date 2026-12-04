@@ -1287,6 +1287,10 @@ enum Request {
         directory: Option<PathBuf>,
         values: Map<String, Value>,
     },
+    UriCallback {
+        extension: String,
+        uri: String,
+    },
     Activate {
         extension: String,
     },
@@ -1619,6 +1623,20 @@ impl Host {
         Ok(())
     }
 
+    pub fn callback_root(&self) -> Option<PathBuf> {
+        self.directory.clone()
+    }
+    pub fn callback(
+        &mut self,
+        settings: &Settings,
+        extensions: &[Extension],
+        extension: String,
+        uri: String,
+    ) -> Result<()> {
+        self.start(settings, extensions)?;
+        self.select_extension(&extension)?;
+        self.send(Request::UriCallback { extension, uri })
+    }
     pub fn activate(
         &mut self,
         settings: &Settings,

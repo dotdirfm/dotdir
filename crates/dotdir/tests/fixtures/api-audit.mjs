@@ -525,6 +525,23 @@
   }
   verified.add('workspace.encode');
   verified.add('workspace.decode');
+  {
+    const saved=windowRequest, seen=[];
+    const registration=commandLog.run('audit.fixture',()=>v.window.registerUriHandler({handleUri:u=>seen.push(u.toString())}));
+    try {
+      windowRequest=async e=>{assert.equal(e.extension,'audit.fixture');return '42.token'};
+      const raw='dotdir://audit.fixture/a%2Fb?x=a%26b#frag';
+      const link=await v.env.asExternalUri(v.Uri.parse(raw));
+      assert.equal(link.toString(),raw.replace('#','&_dotdirRoute=42.token#'));
+      assert.equal(await deliverCallback('unknown.owner',raw),false);
+      await receiveWindow({kind:'uriCallback',extension:'audit.fixture',uri:raw});
+      registration.dispose();
+      assert.equal(await deliverCallback('audit.fixture',raw),false);
+      assert.deepEqual(seen,[raw]);
+    } finally {registration.dispose();windowRequest=saved}
+  }
+  verified.add('env.asExternalUri');
+  verified.add('window.registerUriHandler');
   function classify(path) {
     let owner,
       value = v;
@@ -540,8 +557,7 @@
     if (verified.has(path)) return 'working (probe)';
     if (
       (path === 'languages.setLanguageConfiguration' && !languageSession) ||
-      path === 'comments.createCommentController' ||
-      path === 'window.registerUriHandler'
+      path === 'comments.createCommentController'
     )
       return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))

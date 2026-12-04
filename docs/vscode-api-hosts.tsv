@@ -224,7 +224,7 @@ env	unverified	unverified
 env.appHost	unverified	unverified
 env.appName	unverified	unverified
 env.appRoot	working (probe)	working (probe)
-env.asExternalUri	unverified	unverified
+env.asExternalUri	working (probe)	working (probe)
 env.clipboard	unverified	unverified
 env.createTelemetryLogger	unverified	unverified
 env.isAppPortable	working (probe)	working (probe)
@@ -355,7 +355,7 @@ window.registerFileDecorationProvider	working (probe)	working (probe)
 window.registerTerminalLinkProvider	missing	missing
 window.registerTerminalProfileProvider	missing	missing
 window.registerTreeDataProvider	unverified	unverified
-window.registerUriHandler	partial	partial
+window.registerUriHandler	working (probe)	working (probe)
 window.registerWebviewPanelSerializer	unverified	unverified
 window.registerWebviewViewProvider	unverified	unverified
 window.setStatusBarMessage	unverified	unverified

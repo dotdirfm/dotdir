@@ -2291,6 +2291,7 @@ dependencies = [
  "fontsan",
  "futures-lite",
  "gdkx11",
+ "getrandom 0.3.4",
  "globset",
  "gpui-kit",
  "grep-matcher",
