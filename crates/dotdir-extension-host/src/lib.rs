@@ -115,10 +115,87 @@ impl PanelNode {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListingColumn {
+    pub label: String,
+    #[serde(default = "unit_width")]
+    pub width: u16,
+}
+fn unit_width() -> u16 {
+    1
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListingRow {
+    pub id: String,
+    pub cells: Vec<Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListingAction {
+    pub id: String,
+    pub label: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualPanel {
+    #[serde(default)]
+    pub description: String,
+    pub columns: Vec<ListingColumn>,
+    pub rows: Vec<ListingRow>,
+    #[serde(default)]
+    pub actions: Vec<ListingAction>,
+    #[serde(default)]
+    pub default_action: Option<String>,
+}
+impl VirtualPanel {
+    fn validate(&self) -> Result<()> {
+        use std::collections::HashSet;
+        let valid = |id: &str| {
+            !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+        };
+        if !(1..=32).contains(&self.columns.len())
+            || self
+                .columns
+                .iter()
+                .any(|c| !valid(&c.label) || c.width == 0)
+            || self.rows.len() > 10000
+            || self.actions.len() > 16
+        {
+            bail!("Invalid virtual panel dimensions or column")
+        }
+        let mut ids = HashSet::new();
+        for row in &self.rows {
+            if !valid(&row.id)
+                || !ids.insert(&row.id)
+                || row.cells.len() != self.columns.len()
+                || row.cells.iter().any(|v| !v.is_string() && !v.is_number())
+            {
+                bail!("Invalid or duplicate virtual panel row")
+            }
+        }
+        ids.clear();
+        for a in &self.actions {
+            if !valid(&a.id) || !valid(&a.label) || !ids.insert(&a.id) {
+                bail!("Invalid or duplicate virtual panel action")
+            }
+        }
+        if self
+            .default_action
+            .as_ref()
+            .is_some_and(|id| !ids.contains(id))
+        {
+            bail!("Unknown default virtual panel action")
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtensionReply {
     pub message: Option<String>,
     pub panel: Option<PanelNode>,
+    pub listing: Option<VirtualPanel>,
+    #[serde(default)]
+    pub refresh: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +208,8 @@ pub struct LoadedExtension {
 const BOOTSTRAP: &str = r#"
 const __commands = new Map();
 const __contributions = [];
+const __providers = new Set();
+const __refresh = new Set();
 globalThis.dotdir = Object.freeze({
   apiVersion: 1,
   registerCommand(id, title, callback) {
@@ -142,6 +221,19 @@ globalThis.dotdir = Object.freeze({
   registerPanel(id, title, callback) {
     this.registerCommand(id, title, callback);
     __contributions[__contributions.length - 1].panel = true;
+  },
+  registerVirtualPanel(id, title, provider) {
+    if (!provider || typeof provider.provideRows !== 'function') throw new Error('Expected provideRows');
+    this.registerPanel(id, title, (context, event) => {
+      const listing = provider.provideRows(context, event || {type: 'open', focused: null, selected: []});
+      if (!listing || typeof listing.then === 'function') throw new Error('Expected a synchronous virtual panel result');
+      return {listing};
+    });
+    __providers.add(id);
+  },
+  refreshVirtualPanel(id) {
+    if (!__providers.has(id)) throw new Error('Unknown virtual panel: ' + id);
+    __refresh.add(id);
   },
   registerViewer(id, title, options) {
     if (typeof id !== 'string' || !id || __commands.has(id) || __contributions.some(c => c.id === id))
@@ -155,9 +247,10 @@ globalThis.__list = () => JSON.stringify(__contributions);
 globalThis.__invoke = (id, context, event) => {
   const handler = __commands.get(id);
   if (!handler) throw new Error('Unknown command: ' + id);
+  __refresh.clear();
   const reply = handler(JSON.parse(context), JSON.parse(event));
   if (reply && typeof reply.then === 'function') throw new Error('Async callbacks are not supported in API v1');
-  return JSON.stringify(reply || {});
+  return JSON.stringify({...reply, refresh: [...__refresh]});
 };
 "#;
 
@@ -270,6 +363,12 @@ impl Guest {
         })?;
         if let Some(panel) = &reply.panel {
             panel.validate()?;
+        }
+        if let Some(list) = &reply.listing {
+            if reply.panel.is_some() {
+                bail!("Return either a panel or a listing")
+            }
+            list.validate()?;
         }
         Ok(reply)
     }
@@ -454,5 +553,58 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+    #[test]
+    fn review_example_dispatches_actions_and_invalidations() {
+        let source = include_str!("../../../examples/virtual-panel/main.js");
+        let (_tmp, dir, cache) = fixture(source);
+        let host = ExtensionHost::new(cache);
+        host.load(dir).recv().unwrap().unwrap();
+        let call = |id: &str, event| {
+            host.invoke(
+                "test".into(),
+                id.into(),
+                serde_json::json!({"path":"/","selected":[{"path":"/a","name":"a","size":12}]}),
+                event,
+            )
+            .recv()
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(
+            call("review", Value::Null).listing.unwrap().rows[0].cells[2],
+            "No"
+        );
+        assert_eq!(
+            call(
+                "review",
+                serde_json::json!({"type":"action","id":"toggle","selected":["/a"]})
+            )
+            .listing
+            .unwrap()
+            .rows[0]
+                .cells[2],
+            "Yes"
+        );
+        assert_eq!(call("clear", Value::Null).refresh, ["review"]);
+        let refreshed = call("review", serde_json::json!({"type":"refresh"}));
+        assert!(refreshed.refresh.is_empty());
+        assert_eq!(refreshed.listing.unwrap().rows[0].cells[2], "No");
+    }
+    #[test]
+    fn malformed_listing_is_rejected() {
+        let mut v: VirtualPanel = serde_json::from_value(
+            serde_json::json!({"columns":[{"label":"A"}],"rows":[{"id":"a","cells":[1]}]}),
+        )
+        .unwrap();
+        v.validate().unwrap();
+        v.rows.push(v.rows[0].clone());
+        assert!(v.validate().is_err());
+        v.rows.pop();
+        v.rows[0].cells.clear();
+        assert!(v.validate().is_err());
+        v.rows.clear();
+        v.default_action = Some("missing".into());
+        assert!(v.validate().is_err());
     }
 }

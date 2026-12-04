@@ -1,0 +1,7 @@
+{
+  "id": "example.virtual-panel",
+  "name": "Review List",
+  "version": "1.0.0",
+  "api_version": 1,
+  "main": "main.js"
+}

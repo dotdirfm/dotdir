@@ -951,7 +951,10 @@ tab. **Selection: Show Summary** reports the selected item count.
 DotDir loads JavaScript extensions from
 `<config>/extensions/<extension-name>/extension.json`. Copy
 [`examples/selection-info`](examples/selection-info) there to try the QuickJS
-version of the inspector.
+version of the inspector. For an interactive table, copy
+[`examples/virtual-panel`](examples/virtual-panel) into the same extensions
+directory, restart, select files and run **Review selected files** from F1.
+Press Enter to toggle review marks. **Clear review marks** refreshes the open table.
 
 See [architecture](docs/architecture.md) for API v1, bytecode caching, ownership,
 and the draft WASM-panel contract. The original DOM/Monaco extensions require

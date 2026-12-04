@@ -116,6 +116,27 @@ containing the active path, opposite path and selected entry metadata, plus an
 event (`null` when opened, `{id: "button-id"}` for panel buttons). Return an object
 with `message` and/or `panel`. See `examples/selection-info`.
 
+`dotdir.registerVirtualPanel(id, title, {provideRows})` adds an interactive
+table command to F1 and F11. Opening it reuses the existing tab or creates one
+in the opposite pane. See `examples/virtual-panel` for a working provider.
+
+- `provideRows(context, event)` synchronously returns a snapshot. Context uses
+  the current file selection. Event type is `open`, `refresh` or `action`.
+  An action carries its `id`. The event includes the focused row ID (or null)
+  and selected IDs in display order, falling back to the focused row when
+  nothing is marked. Opening starts with an empty selection.
+- Supply 1–32 `columns` with a label and optional positive integer width
+  weight (default 1). Each of up to 10,000 rows needs a unique stable string
+  `id` and one string or number per column in `cells`. Numbers sort numerically.
+  IDs are opaque and grant no filesystem access.
+- Optional fields include `description`, up to 16 `actions` with unique IDs
+  and labels, and a `defaultAction` ID for Enter and double-click. Return the
+  updated table after an action. Refresh preserves marks and focus by ID.
+- Call `dotdir.refreshVirtualPanel(id)` during a callback to refresh open
+  instances in this window after the callback succeeds. Duplicate requests
+  coalesce. Notification-driven refreshes cannot trigger further refreshes.
+  Closed tabs stay closed. The usual callback time and reply size limits apply.
+
 `dotdir.registerViewer(id, title, {renderer: "media", patterns, priority})` adds
 a declarative file viewer. Patterns match basenames without case sensitivity;
 the highest priority wins. The host validates and owns the renderer, navigation,

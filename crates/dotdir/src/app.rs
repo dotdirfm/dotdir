@@ -153,6 +153,14 @@ impl FileTab {
     }
 }
 
+struct PendingExtension {
+    extension: String,
+    command: String,
+    title: String,
+    target: Option<u64>,
+    notify: bool,
+    rx: std::sync::mpsc::Receiver<anyhow::Result<ExtensionReply>>,
+}
 pub(crate) enum Message {
     ExtensionActivation(u64, crate::activation::Event),
     Market(open_vsx::Event),
@@ -193,7 +201,7 @@ pub(crate) enum Message {
     Extension(anyhow::Result<LoadedExtension>),
     VsCode(vscode::Event),
     ExtensionReply {
-        request: u64,
+        notify: bool,
         target: Option<u64>,
         extension: String,
         command: String,
@@ -2359,9 +2367,6 @@ impl DotDir {
         event: serde_json::Value,
         _cx: &mut Context<Self>,
     ) {
-        let Some(host) = &self.extension_host else {
-            return;
-        };
         let target = (!event.is_null())
             .then(|| {
                 let pane = &self.panes[self.active];
@@ -2371,27 +2376,87 @@ impl DotDir {
                 .then(|| tab.id())
             })
             .flatten();
-        self.extension_request += 1;
-        let request = self.extension_request;
+        self.queue_extension(extension, command, title, event, target, true)
+    }
+    fn queue_extension(
+        &mut self,
+        extension: String,
+        command: String,
+        title: String,
+        event: serde_json::Value,
+        target: Option<u64>,
+        notify: bool,
+    ) {
+        let Some(host) = &self.extension_host else {
+            return;
+        };
         let rx = host.invoke(
             extension.clone(),
             command.clone(),
             self.extension_context(),
             event,
         );
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            if let Ok(result) = rx.recv() {
-                let _ = tx.send(Message::ExtensionReply {
-                    request,
-                    target,
-                    extension,
-                    command,
-                    title,
-                    result,
-                });
-            }
+        self.pending_extensions.push_back(PendingExtension {
+            extension,
+            command,
+            title,
+            target,
+            notify,
+            rx,
         });
+    }
+    pub(crate) fn invoke_listing(&mut self, id: u64, action: Option<&str>, notify: bool) {
+        let Some((p, i)) = self.tab_position(id) else {
+            return;
+        };
+        let TabContent::Listing { snapshot, .. } = &self.panes[p].tabs[i].content else {
+            return;
+        };
+        let Some(g) = &snapshot.guest else { return };
+        self.queue_extension(
+            g.extension.clone(),
+            g.command.clone(),
+            snapshot.title.clone(),
+            snapshot.event(action),
+            Some(id),
+            notify,
+        )
+    }
+    fn guest_tabs(&self, e: &str, c: &str) -> Vec<u64> {
+        self.panes
+            .iter()
+            .flat_map(|p| p.tabs.iter())
+            .filter_map(|t| match &t.content {
+                TabContent::Listing { id, snapshot } if snapshot.belongs_to(e, c) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+    // The host runs callbacks serially. Deliver snapshots in that order even across tabs.
+    fn poll_extensions(&mut self) {
+        while let Some(front) = self.pending_extensions.front() {
+            let result = match front.rx.try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(e) => Err(e.into()),
+            };
+            let PendingExtension {
+                extension,
+                command,
+                title,
+                target,
+                notify,
+                ..
+            } = self.pending_extensions.pop_front().unwrap();
+            let _ = self.tx.send(Message::ExtensionReply {
+                extension,
+                command,
+                title,
+                target,
+                notify,
+                result,
+            });
+        }
     }
     pub fn ensure_terminal(&mut self, cx: &mut Context<Self>) {
         if self.terminals.is_empty() {
@@ -2779,6 +2844,7 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_extensions();
         self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {
             let pane = &self.panes[self.active];
@@ -3723,69 +3789,102 @@ impl DotDir {
                 }
                 Message::VsCode(event) => self.handle_vscode(event, window, cx),
                 Message::ExtensionReply {
-                    request,
+                    notify,
                     target,
                     extension,
                     command,
                     title,
                     result,
-                } => {
-                    if request != self.extension_request {
-                        continue;
+                } => match result {
+                    Err(e) => {
+                        self.extension_logs.append(&extension, &e.to_string());
+                        self.error(format!("Extension: {e}"), cx);
                     }
-                    match result {
-                        Err(e) => {
-                            self.extension_logs.append(&extension, &e.to_string());
-                            self.error(format!("Extension: {e}"), cx);
+                    Ok(reply) => {
+                        if let Some(message) = reply.message {
+                            self.extension_logs.append(&extension, &message);
+                            self.status = message;
                         }
-                        Ok(reply) => {
-                            if let Some(message) = reply.message {
-                                self.extension_logs.append(&extension, &message);
-                                self.status = message;
-                            }
-                            if let Some(node) = reply.panel {
-                                let existing = if let Some(target) = target {
-                                    let Some(position) = self.tab_position(target) else {
+                        if notify {
+                            for c in reply.refresh {
+                                for id in self.guest_tabs(&extension, &c) {
+                                    if reply.listing.is_some() && target == Some(id) {
                                         continue;
-                                    };
-                                    Some(position)
-                                } else {
-                                    self.panes.iter().enumerate().find_map(|(pane, tabs)| {
-                                        tabs.tabs
-                                            .iter()
-                                            .position(|tab| {
-                                                matches!(&tab.content, TabContent::Panel {
-                                                extension: e, command: c, ..
-                                            } if e == &extension && c == &command)
-                                            })
-                                            .map(|index| (pane, index))
-                                    })
-                                };
-                                if let Some((p, i)) = existing {
-                                    if let TabContent::Panel { node: n, .. } =
-                                        &mut self.panes[p].tabs[i].content
-                                    {
-                                        *n = node;
                                     }
-                                    self.panes[p].active = i;
-                                    self.focus_pane(p, window, cx);
-                                } else {
-                                    let id = self.id();
-                                    let pane = 1 - self.active;
-                                    self.panes[pane].tabs.push(Tab::new(TabContent::Panel {
-                                        id,
-                                        title,
-                                        extension,
-                                        command,
-                                        node,
-                                    }));
-                                    self.panes[pane].active = self.panes[pane].tabs.len() - 1;
-                                    self.focus_pane(pane, window, cx);
+                                    self.invoke_listing(id, None, false);
                                 }
                             }
                         }
+                        if let Some(v) = reply.listing {
+                            let existing = target
+                                .or_else(|| self.guest_tabs(&extension, &command).first().copied());
+                            let next = crate::virtual_panel::Listing::from_guest(
+                                extension, command, title, v,
+                            );
+                            if let Some(id) = existing {
+                                if let Some((p, i)) = self.tab_position(id)
+                                    && let TabContent::Listing { snapshot, .. } =
+                                        &mut self.panes[p].tabs[i].content
+                                {
+                                    snapshot.update_guest(next);
+                                    if target.is_none() {
+                                        self.set_tab(p, i, window, cx);
+                                    }
+                                }
+                            } else {
+                                let p = 1 - self.active;
+                                let id = self.id();
+                                let i = self.panes[p].tabs.len();
+                                self.panes[p]
+                                    .tabs
+                                    .push(Tab::new(TabContent::Listing { id, snapshot: next }));
+                                self.set_tab(p, i, window, cx);
+                            }
+                            cx.notify();
+                            continue;
+                        }
+                        if let Some(node) = reply.panel {
+                            let existing = if let Some(target) = target {
+                                let Some(position) = self.tab_position(target) else {
+                                    continue;
+                                };
+                                Some(position)
+                            } else {
+                                self.panes.iter().enumerate().find_map(|(pane, tabs)| {
+                                    tabs.tabs
+                                        .iter()
+                                        .position(|tab| {
+                                            matches!(&tab.content, TabContent::Panel {
+                                                extension: e, command: c, ..
+                                            } if e == &extension && c == &command)
+                                        })
+                                        .map(|index| (pane, index))
+                                })
+                            };
+                            if let Some((p, i)) = existing {
+                                if let TabContent::Panel { node: n, .. } =
+                                    &mut self.panes[p].tabs[i].content
+                                {
+                                    *n = node;
+                                }
+                                self.panes[p].active = i;
+                                self.focus_pane(p, window, cx);
+                            } else {
+                                let id = self.id();
+                                let pane = 1 - self.active;
+                                self.panes[pane].tabs.push(Tab::new(TabContent::Panel {
+                                    id,
+                                    title,
+                                    extension,
+                                    command,
+                                    node,
+                                }));
+                                self.panes[pane].active = self.panes[pane].tabs.len() - 1;
+                                self.focus_pane(pane, window, cx);
+                            }
+                        }
                     }
-                }
+                },
             }
         }
         let ready = self
@@ -4862,7 +4961,7 @@ pub(crate) struct DotDir {
     pub pending_watch: HashMap<u64, Instant>,
     pub next_id: u64,
     pub open_request: [u64; 2],
-    pub extension_request: u64,
+    pending_extensions: std::collections::VecDeque<PendingExtension>,
     processes: processes::State,
     pub last_typeahead: Instant,
     pub typeahead: String,
@@ -5139,7 +5238,7 @@ impl DotDir {
             pending_watch: HashMap::new(),
             next_id,
             open_request: [0; 2],
-            extension_request: 0,
+            pending_extensions: Default::default(),
             processes: Default::default(),
             last_typeahead: Instant::now(),
             typeahead: String::new(),
