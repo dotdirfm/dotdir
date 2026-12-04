@@ -160,3 +160,6 @@ impl Snapshot {
         })
     }
 }
+
+mod api;
+pub use api::extension_request;

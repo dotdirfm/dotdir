@@ -66,7 +66,12 @@ impl Grammars {
         let mut registry = RegistryBuilder::embedded()
             .without_default_tables()
             .build()
-            .expect("bundled TextMate grammar index");
+            .expect("bundled TextMate grammar index")
+            .with_grammar(
+                "source.ignore",
+                include_bytes!("../../../extensions/git/syntaxes/ignore.json").to_vec(),
+            )
+            .expect("bundled Git ignore grammar");
         for (_, root, manifest) in packages.into_values() {
             let contributes = &manifest["contributes"];
             Arc::get_mut(&mut result.semantics)
@@ -474,6 +479,24 @@ mod tests {
         assert_paint(&grammar, source, "return", "keyword");
         assert_paint(&grammar, source, "note", "comment");
         assert_paint(&grammar, source, "hello", "string");
+    }
+
+    #[test]
+    fn git_files_have_bundled_grammars() {
+        let root = tempfile::tempdir().unwrap();
+        let grams = Grammars::discover(root.path(), |error| panic!("{error}"));
+        for (path, id) in [
+            (".git/COMMIT_EDITMSG", "git-commit"),
+            (".git/rebase-merge/done", "git-rebase"),
+            ("git-rebase-todo", "git-rebase"),
+            (".gitignore", "ignore"),
+            (".git/info/exclude", "ignore"),
+        ] {
+            let (language, scope) = grams.lookup(Path::new(path)).unwrap();
+            assert_eq!(language, id);
+            TextMate::new(language, scope, grams.registry.clone().unwrap(), None).unwrap();
+        }
+        assert!(crate::syntax::bundled_textmate(Path::new("done")).is_none());
     }
 
     #[test]

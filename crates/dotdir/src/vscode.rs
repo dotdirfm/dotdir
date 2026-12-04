@@ -52,6 +52,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("extension_custom.mjs"),
     "\n",
+    include_str!("vscode_git.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -85,6 +87,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_webviews.mjs"),
     "\n",
     include_str!("extension_custom.mjs"),
+    "\n",
+    include_str!("vscode_git.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
@@ -1830,10 +1834,22 @@ impl Process {
             child.stderr.take().expect("piped stderr"),
         );
         let (input, requests) = mpsc::channel();
+        let fs_input = input.clone();
+        let filesystem = Endpoint::new(move |message| {
+            let _ = fs_input.send(Request::Filesystem { message });
+        });
+        let scope = filesystem.git_scope.clone();
         let notify_write = notify.clone();
         std::thread::spawn(move || {
             let mut writer = BufWriter::new(stdin);
             for request in requests {
+                match &request {
+                    Request::Initialize { trusted, .. } => scope.lock().unwrap().1 = *trusted,
+                    Request::Workspace { directory, .. } => {
+                        scope.lock().unwrap().0 = directory.clone()
+                    }
+                    _ => {}
+                }
                 let mut send = || -> Result<()> {
                     serde_json::to_writer(&mut writer, &request)?;
                     writer.write_all(b"\n")?;
@@ -1852,10 +1868,6 @@ impl Process {
         let prompt_input = input.clone();
         let prompts = crate::prompts::Host::new(move |event| {
             let _ = prompt_input.send(Request::PromptEvent { event });
-        });
-        let fs_input = input.clone();
-        let filesystem = Endpoint::new(move |message| {
-            let _ = fs_input.send(Request::Filesystem { message });
         });
         let fs_replies = Arc::downgrade(&filesystem);
         let notify = notify.clone();
@@ -2996,6 +3008,63 @@ mod tests {
             Reply::Done {
                 error: Some(error), ..
             } => panic!("{:#}", anyhow::Error::from(error)),
+            _ => panic!("expected command result"),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer and Git"]
+    fn native_git_dependency_and_commands() -> anyhow::Result<()> {
+        use serde_json::json;
+        use std::fs;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let repo = root.join("repo");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "-b", "main"])
+                .arg(&repo)
+                .status()?
+                .success()
+        );
+        fs::write(repo.join("sample"), "hello")?;
+        let dir = root.join("fixture");
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("package.json"),json!({"publisher":"fixture","name":"client","version":"1.0.0","main":"main.js","extensionDependencies":["vscode.git","vscode.git-base"],"contributes":{"commands":[{"command":"fixture.run","title":"Run"}]}}).to_string())?;
+        fs::write(
+            dir.join("main.js"),
+            include_str!("../tests/fixtures/native-git.cjs"),
+        )?;
+        let settings = Settings {
+            enabled: vec!["fixture.client".into()],
+            ..Default::default()
+        };
+        let packages = discover(&root, &settings);
+        let client = &packages[0];
+        let (send, recv) = mpsc::channel();
+        let mut host = Host::new(
+            root.join("cache"),
+            root.join("state.sqlite3"),
+            ExtensionLogs::default(),
+            move |e| {
+                let _ = send.send(e);
+            },
+        );
+        host.set_workspace(Some(repo.clone()), true, &settings)?;
+        let text = Rope::from("hello");
+        let editor = Snapshot::new(&repo.join("sample"), 1, &text, 0..0, false);
+        host.run(
+            &settings,
+            &packages,
+            client.invocation(&client.commands[0], 1, editor),
+            1,
+            text,
+        )?;
+        match next_command_event(&recv)?.reply? {
+            Reply::Done { error: None, .. } => Ok(()),
+            Reply::Done {
+                error: Some(error), ..
+            } => Err(anyhow::Error::from(error)),
             _ => panic!("expected command result"),
         }
     }
