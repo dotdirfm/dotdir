@@ -820,6 +820,7 @@ impl DotDir {
             processes: self.process_list(self.active).is_some(),
             process_entry: self.current_process().is_some(),
             can_stop: self.current_process().is_some_and(|p| p.id.can_stop()),
+            collect_results: matches!(tab,Some(TabContent::References(page)) if page.has_results()),
             temp: self.temp(self.active).is_some(),
             temp_entry: self.temp(self.active).is_some_and(|l| !l.rows.is_empty()),
             temp_destination: self.temp(1 - self.active).is_some(),

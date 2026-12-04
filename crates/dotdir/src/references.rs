@@ -39,6 +39,19 @@ pub(crate) struct Page {
     selected: Option<(usize, usize)>,
 }
 impl Page {
+    pub(crate) fn has_results(&self) -> bool {
+        self.groups.get().is_some_and(|groups| !groups.is_empty())
+    }
+    pub(crate) fn matching_files(&self, cx: &App) -> Vec<(Location, bool)> {
+        let query = self.search.read(cx).value().to_lowercase();
+        self.groups
+            .get()
+            .into_iter()
+            .flatten()
+            .filter(|group| group.matches(&query))
+            .map(|group| (group.path.clone(), false))
+            .collect()
+    }
     pub fn title(&self) -> String {
         if self.text_search.is_some() {
             return format!("Search · {}", self.symbol);
@@ -358,6 +371,21 @@ impl DotDir {
                 .py_2()
                 .text_color(p.secondary)
                 .child(count)
+                .when(n > 0, |bar| {
+                    bar.child(
+                        div()
+                            .id("send-results")
+                            .cursor_pointer()
+                            .text_color(p.accent)
+                            .child("Send to Temporary Panel")
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if let Some((pane, _)) = this.tab_position(id) {
+                                    this.focus_pane(pane, w, cx);
+                                    this.run("temp-send", w, cx);
+                                }
+                            })),
+                    )
+                })
                 .when(n > 0, |bar| {
                     bar.child(
                         div()

@@ -16,6 +16,7 @@ pub struct CommandState {
     pub processes: bool,
     pub process_entry: bool,
     pub can_stop: bool,
+    pub collect_results: bool,
     pub temp: bool,
     pub temp_entry: bool,
     pub temp_destination: bool,
@@ -243,7 +244,7 @@ pub struct Command {
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
         if self.id == "temp-send" {
-            return state.directory && state.real_entry;
+            return state.collect_results || state.directory && state.real_entry;
         }
         if self.id == "temp-reveal" {
             return state.temp_entry;
