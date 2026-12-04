@@ -34,7 +34,19 @@ impl DotDir {
                 }
             }
         }
-        Terminal::configured(id, cwd, options, &env)
+        let mut options = options.clone();
+        if !options["shell"].is_string()
+            && let Some(shell) = self
+                .settings
+                .vscode
+                .configuration
+                .get("dotdir.shell")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            options["shell"] = shell.into();
+        }
+        Terminal::configured(id, cwd, &options, &env)
     }
     pub(super) fn terminal_event(
         &mut self,

@@ -489,6 +489,27 @@
     }finally{windowEvent=old}
   }
   verified.add('window.createWebviewPanel');
+  {
+    assert.equal(v.env.isAppPortable,false);
+    assert.equal(v.env.remoteName,undefined);
+    assert(v.env.appRoot && v.env.sessionId && v.env.machineId);
+    assert.equal(typeof v.env.isNewAppInstall,'boolean');
+    const changes=[],a=v.env.onDidChangeShell(()=>changes.push(v.env.shell)),b=v.env.onDidChangeLogLevel(n=>changes.push(n));
+    for(let i=0;i<2;i++)receiveWindow({kind:'environment',values:{'dotdir.shell':'example-shell','dotdir.extensionLogLevel':'error'}});
+    assert.deepEqual(changes,['example-shell',v.LogLevel.Error]);
+    assert.equal(v.env.logLevel,v.LogLevel.Error);
+    a.dispose();b.dispose();updateEnvironment();
+  }
+  verified.add('env.isAppPortable');
+  verified.add('env.remoteName');
+  verified.add('env.appRoot');
+  verified.add('env.sessionId');
+  verified.add('env.machineId');
+  verified.add('env.isNewAppInstall');
+  verified.add('env.shell');
+  verified.add('env.logLevel');
+  verified.add('env.onDidChangeShell');
+  verified.add('env.onDidChangeLogLevel');
   function classify(path) {
     let owner,
       value = v;

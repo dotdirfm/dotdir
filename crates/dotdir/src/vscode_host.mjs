@@ -196,10 +196,11 @@ function createOutputChannel(name, options) {
     dispose() { emit('dispose'); disposed = true; }
   };
   if (options?.log) {
-    Object.assign(channel, {logLevel:logLevels.Info, onDidChangeLogLevel:() => new Disposable(() => {})});
+    Object.defineProperty(channel,'logLevel',{get:()=>hostLevel});
+    channel.onDidChangeLogLevel=logChanged.event;
     for (const [level, severity] of Object.entries({trace:1, debug:2, info:3, warn:4, error:5})) {
       channel[level] = (...args) => {
-        if (severity >= channel.logLevel) channel.appendLine('[' + level + '] ' + formatLog(...args));
+        if (channel.logLevel!==logLevels.Off && severity >= channel.logLevel) channel.appendLine('[' + level + '] ' + formatLog(...args));
       };
     }
   }
@@ -920,6 +921,20 @@ async function commandHoverResults(uri, position) {
   } finally { source.dispose(); }
 }
 const inactiveEvent = () => new Disposable(() => {});
+const identity=JSON.parse(process.env.DOTDIR_HOST_IDENTITY||'{}');
+delete process.env.DOTDIR_HOST_IDENTITY;
+const shellChanged=new EventEmitter(),logChanged=new EventEmitter();
+const defaultShell=process.env.SHELL??(process.platform==='win32'?'powershell.exe':'/bin/sh');
+let hostShell=defaultShell,hostLevel=logLevels.Info;
+function updateEnvironment(values={}){
+  const shell=values['dotdir.shell']||defaultShell;
+  const level=['off','trace','debug','info','warning','error'].indexOf(values['dotdir.extensionLogLevel']);
+  const next=level<0?logLevels.Info:level;
+  const shellDiff=shell!==hostShell,levelDiff=next!==hostLevel;
+  hostShell=shell;hostLevel=next;
+  if(shellDiff)shellChanged.fire(undefined);
+  if(levelDiff)logChanged.fire(next);
+}
 const api = {
   version: compatibilityVersion,
   DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
@@ -970,6 +985,12 @@ const api = {
   Selection, TextEdit, WorkspaceEdit,
   EndOfLine: Object.freeze({ LF: 1, CRLF: 2 }),
   env: {
+    appRoot:resolve(process.env.DOTDIR_WEBVIEW_EXE??process.execPath,'..'),
+    isAppPortable:false,remoteName:undefined,
+    sessionId:identity.sessionId??panelUUID(),machineId:identity.machineId??panelUUID(),
+    isNewAppInstall:identity.isNewAppInstall===true,
+    get shell(){return hostShell},onDidChangeShell:shellChanged.event,
+    get logLevel(){return hostLevel},onDidChangeLogLevel:logChanged.event,
     appName:'DotDir', appHost:'desktop', uriScheme:'dotdir', uiKind:1,
     isTelemetryEnabled:false, onDidChangeTelemetryEnabled:inactiveEvent,
     createTelemetryLogger: () => ({
@@ -1349,6 +1370,7 @@ async function run(request) {
 if (languageSession) {
   languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(customProviders.keys(),id=>"dotdir.custom."+id), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), "dotdir.colorPresentation", ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
+    updateEnvironment(request.configurationOverrides);
     installPackages([request,...(request.dependencies ?? [])]);
     publishCommandCatalog();
     for (const dep of request.dependencies ?? []) {
@@ -1367,6 +1389,7 @@ if (languageSession) {
   input.on('line', (line) => {
     const message = JSON.parse(line);
     if (message.type === 'initialize') {
+      updateEnvironment(message.overrides);
       installPackages(message.packages);
       commandConfiguration = message;
       publishCommandCatalog();

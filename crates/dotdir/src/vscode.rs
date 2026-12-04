@@ -237,7 +237,12 @@ impl Settings {
         let mut previous = self.clone();
         previous.updates.clone_from(&next.updates);
         previous.project_layers.clone_from(&next.project_layers);
-        for key in [SHOW_INLAYS, crate::typescript::SETTING] {
+        for key in [
+            SHOW_INLAYS,
+            crate::typescript::SETTING,
+            "dotdir.shell",
+            "dotdir.extensionLogLevel",
+        ] {
             match next.configuration.get(key) {
                 Some(value) => {
                     previous.configuration.insert(key.into(), value.clone());
@@ -963,7 +968,7 @@ impl Extension {
             script: Some(LANGUAGE_HOST),
             command: Box::new(move || {
                 let node = crate::node_runtime::resolve(configured_node.as_deref(), &ranges)?;
-                let mut command = node_command(&node);
+                let mut command = extension_node(&node);
                 command
                     .env("DOTDIR_VSCODE_LANGUAGE", "1")
                     .env("NODE_COMPILE_CACHE", &cache);
@@ -1875,7 +1880,7 @@ impl Process {
             .tempfile()?;
         script.write_all(HOST.as_bytes())?;
         let script = script.into_temp_path();
-        let mut child = node_command(node)
+        let mut child = extension_node(node)
             .env_remove("DOTDIR_VSCODE_LANGUAGE")
             .env("NODE_COMPILE_CACHE", cache)
             .arg(&*script)
@@ -1968,6 +1973,14 @@ impl Process {
     }
 }
 
+pub(crate) static HOST_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+fn extension_node(node: &Path) -> Command {
+    let mut command = node_command(node);
+    if let Some(identity) = HOST_IDENTITY.get() {
+        command.env("DOTDIR_HOST_IDENTITY", identity);
+    }
+    command
+}
 pub(crate) fn node_command(node: &Path) -> Command {
     let mut command = background_command(node);
     command.env_remove("NODE_OPTIONS");

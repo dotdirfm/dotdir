@@ -30,3 +30,19 @@ Pass a local declaration file as the first argument to compare another release o
 4. Update `crates/dotdir/src/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
 
 Run this check locally on host changes. It uses no GitHub Actions minutes.
+
+### Desktop environment
+
+Both extension hosts run locally, including when a panel browses a remote filesystem.
+Consequently `env.remoteName` is undefined. DotDir has no portable distribution mode.
+Choosing another profile directory does not set `env.isAppPortable`.
+`env.appRoot` is the directory containing the DotDir executable.
+
+Windows and hosts in one app process share a session ID. The opaque machine ID
+belongs to the DotDir profile and survives restarts in its SQLite state. It uses
+no hardware identifiers. The first launch that initializes this identity reports
+`isNewAppInstall`, including for existing profiles upgrading to this feature.
+
+F9 user settings `dotdir.shell` and `dotdir.extensionLogLevel` control the default
+for new terminals and the threshold for extension log channels. Changes notify
+running extensions. Existing shells keep running.
