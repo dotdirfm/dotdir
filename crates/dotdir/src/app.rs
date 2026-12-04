@@ -2458,12 +2458,21 @@ impl DotDir {
         let TabContent::Listing { snapshot, .. } = &self.panes[p].tabs[i].content else {
             return;
         };
+        self.invoke_listing_event(id, snapshot.event(action), notify)
+    }
+    pub(crate) fn invoke_listing_event(&mut self, id: u64, event: serde_json::Value, notify: bool) {
+        let Some((p, i)) = self.tab_position(id) else {
+            return;
+        };
+        let TabContent::Listing { snapshot, .. } = &self.panes[p].tabs[i].content else {
+            return;
+        };
         let Some(g) = &snapshot.guest else { return };
         self.queue_extension(
             g.extension.clone(),
             g.command.clone(),
             snapshot.title.clone(),
-            snapshot.event(action),
+            event,
             Some(id),
             notify,
         )

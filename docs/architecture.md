@@ -129,6 +129,15 @@ in the opposite pane. See `examples/virtual-panel` for a working provider.
   weight (default 1). Each of up to 10,000 rows needs a unique stable string
   `id` and one string or number per column in `cells`. Numbers sort numerically.
   IDs are opaque and grant no filesystem access.
+- Optional row `icon` takes a Codicon name such as `check` or `folder` and
+  appears in the first visible column. Optional `color` uses the active palette
+  for `foreground`, `descriptionForeground`, `disabledForeground`, `focusBorder`,
+  `textLink.foreground`, `errorForeground`, editor error and warning colors,
+  and Git decoration colors. Unknown names fall back to ordinary rows.
+- Optional row `actions` (up to 16 unique `{id, label}` entries) populate its
+  context menu. The callback receives an action with `context: "row"`, the
+  clicked ID as `focused`, and only that ID in `selected`. Marks are preserved.
+  DotDir checks that the row and action still exist after live refreshes.
 - To link a row to an original file or folder, copy `context.selected[i].fileRef`
   into its optional `fileRef` field. DotDir resolves only references from this
   invocation or the previous snapshot of the same tab during updates. Treat

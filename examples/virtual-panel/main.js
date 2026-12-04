@@ -14,6 +14,9 @@ dotdir.registerVirtualPanel("review", "Review selected files", {
       columns: [{ label: "File", width: 3 }, { label: "Bytes" }, { label: "Reviewed" }],
       rows: context.selected.map(file => ({
         id: file.path, fileRef: file.fileRef,
+        icon: reviewed.has(file.path) ? "check" : (file.directory ? "folder" : "file"),
+        color: reviewed.has(file.path) ? "gitDecoration.addedResourceForeground" : "foreground",
+        actions: [{ id: "toggle", label: reviewed.has(file.path) ? "Mark unreviewed" : "Mark reviewed" }],
         cells: [file.name, file.directory ? "—" : file.size, reviewed.has(file.path) ? "Yes" : "No"]
       })),
       actions: [{ id: "toggle", label: "Toggle reviewed" }],
@@ -40,6 +43,7 @@ dotdir.registerVirtualPanel("live", "Live selection", {
       rows: context.selected.map(file => ({
         id: file.path,
         fileRef: file.fileRef,
+        icon: file.directory ? "folder" : "file",
         cells: [file.name, file.directory ? "—" : file.size]
       }))
     };
