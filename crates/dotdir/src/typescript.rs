@@ -89,8 +89,14 @@ impl Selection {
 }
 
 pub fn language(path: &std::path::Path) -> Option<&'static str> {
-    match crate::vscode::language_id(path) {
-        id @ ("typescript" | "typescriptreact" | "javascript" | "javascriptreact") => Some(id),
+    by_id(crate::vscode::language_id(path))
+}
+pub fn by_id(id: &str) -> Option<&'static str> {
+    match id {
+        "typescript" => Some("typescript"),
+        "typescriptreact" => Some("typescriptreact"),
+        "javascript" => Some("javascript"),
+        "javascriptreact" => Some("javascriptreact"),
         _ => None,
     }
 }

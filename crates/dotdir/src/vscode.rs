@@ -547,7 +547,7 @@ pub(crate) fn discover_candidate(
         let messages = locale.manifest(root);
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
         catalog
-            .comments
+            .languages
             .register(root, &manifest["contributes"]["languages"]);
         catalog.json.register(root, &manifest["contributes"]);
         let mut schema = manifest["contributes"]["configuration"].clone();
@@ -867,7 +867,12 @@ impl Extension {
         }) {
             return Some((3, &language.id));
         }
-        let language = language_id(path);
+        self.match_id(language_id(path))
+    }
+    pub(crate) fn match_id<'a>(&self, language: &'a str) -> Option<(u8, &'a str)> {
+        if self.languages.iter().any(|l| l.id == language) {
+            return Some((3, language));
+        }
         if self
             .activation_events
             .iter()
@@ -875,7 +880,7 @@ impl Extension {
         {
             // Some clients also activate on their host language to install plugins.
             // Prefer a dedicated client over one contributing other file types.
-            let broad_activation = crate::typescript::language(path).is_some()
+            let broad_activation = crate::typescript::by_id(language).is_some()
                 && self.activation_events.iter().any(|event| {
                     event == "onLanguage"
                         || event.strip_prefix("onLanguage:").is_some_and(|id| {

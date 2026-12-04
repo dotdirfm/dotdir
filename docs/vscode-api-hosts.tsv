@@ -254,7 +254,7 @@ languages	unverified	unverified
 languages.createDiagnosticCollection	unverified	unverified
 languages.createLanguageStatusItem	unverified	unverified
 languages.getDiagnostics	unverified	unverified
-languages.getLanguages	missing	missing
+languages.getLanguages	working (probe)	working (probe)
 languages.match	unverified	unverified
 languages.onDidChangeDiagnostics	unverified	unverified
 languages.registerCallHierarchyProvider	missing	dynamic (unverified)
@@ -290,7 +290,7 @@ languages.registerTypeDefinitionProvider	missing	dynamic (unverified)
 languages.registerTypeHierarchyProvider	missing	dynamic (unverified)
 languages.registerWorkspaceSymbolProvider	missing	unverified
 languages.setLanguageConfiguration	partial	unverified
-languages.setTextDocumentLanguage	missing	missing
+languages.setTextDocumentLanguage	working (probe)	working (probe)
 lm	missing	missing
 lm.invokeTool	missing	missing
 lm.onDidChangeChatModels	missing	missing

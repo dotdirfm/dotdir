@@ -5,6 +5,7 @@ use std::ops::Range;
 
 #[derive(Default)]
 pub(crate) struct Registry {
+    ids: std::collections::BTreeSet<String>,
     rules: HashMap<String, Value>,
     extensions: HashMap<String, String>,
     names: HashMap<String, String>,
@@ -15,6 +16,7 @@ impl Registry {
             let Some(id) = lang["id"].as_str() else {
                 continue;
             };
+            self.ids.insert(id.into());
             for (key, map) in [
                 ("extensions", &mut self.extensions),
                 ("filenames", &mut self.names),
@@ -50,7 +52,12 @@ impl Registry {
             }
         }
     }
-    fn language(&self, path: &Path) -> Option<&str> {
+    pub(super) fn languages(&self) -> std::collections::BTreeSet<String> {
+        let mut ids = self.ids.clone();
+        ids.extend("plaintext rust javascript javascriptreact typescript typescriptreact json jsonc toml yaml css markdown shellscript bash c go python perl html".split_whitespace().map(String::from));
+        ids
+    }
+    pub(super) fn language(&self, path: &Path) -> Option<&str> {
         let name = path.file_name()?.to_str()?.to_lowercase();
         self.names
             .get(&name)
@@ -195,12 +202,12 @@ impl DotDir {
         else {
             return;
         };
-        let registry = &self.config_catalog.comments;
+        let registry = &self.config_catalog.languages;
         let path = doc.path.name_path();
         let id = doc
-            .services
-            .primary()
-            .map(|b| b.language.as_str())
+            .language_override
+            .as_deref()
+            .or_else(|| doc.services.primary().map(|b| b.language.as_str()))
             .or_else(|| registry.language(path))
             .unwrap_or_else(|| vscode::language_id(path));
         let mut rules = registry
