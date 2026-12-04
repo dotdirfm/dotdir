@@ -4,7 +4,7 @@ use gpui_kit::{component::scroll::ScrollableElement, prelude::FluentBuilder, *};
 
 #[path = "file_drag.rs"]
 mod file_drag;
-pub(crate) use file_drag::{FileDrag, FilePress, TabHover};
+pub(crate) use file_drag::{DraggedFiles,FileDrag, FilePress, TabHover};
 
 fn modified(entry: &Entry) -> String {
     if entry.parent || (entry.path.local().is_none() && entry.modified == 0.) {

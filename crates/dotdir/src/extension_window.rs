@@ -77,6 +77,19 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    TransferProviders {
+        docs: Vec<crate::app::transfers::Registration>,
+    },
+    TransferOffers {
+        id: String,
+        offers: Vec<crate::app::transfers::Offer>,
+    },
+    TransferResult {
+        id: String,
+        #[serde(default)]
+        files: Vec<crate::vscode::WorkspaceTextEdit>,
+        error: Option<String>,
+    },
     Review {
         handle: u64,
         value: Option<crate::app::reviews::Thread>,

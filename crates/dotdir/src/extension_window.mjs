@@ -133,6 +133,7 @@ async function reviewAction(event){
 }
 
 function receiveWindow(event) {
+  if(event.kind==='transfer')return receiveTransfer(event);
   if(event.kind==='review')return reviewAction(event);
   if(event.kind==='uriCallback')return deliverCallback(event.extension,event.uri,true);
   if(event.kind==='environment')return updateEnvironment(event.values);

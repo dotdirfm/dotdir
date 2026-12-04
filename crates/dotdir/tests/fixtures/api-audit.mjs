@@ -602,6 +602,49 @@
       info.isStale=true;const pending=invoke();liveEditors={};editorEvents.active.fire(undefined);assert.equal(await pending,undefined);
     }finally{liveEditors=prior;api.commands.registerCommand=register}
   }
+  {
+    const old=windowEvent,prior=liveEditors,events=[],regs=[];
+    windowEvent=e=>events.push(e);
+    liveEditors={visible:[{document:switched}]};
+    const kind=v.DocumentDropOrPasteEditKind.Text.append('test');
+    assert.ok(kind.intersects(v.DocumentDropOrPasteEditKind.Text));
+    assert.equal(v.DocumentPasteTriggerKind.Automatic,0);
+    const point={line:0,character:0},base={uri:switched.uri.toString(),text:'hello',ranges:[{start:point,end:point}]};
+    let cancelled=false;
+    try{
+      for(const title of ['One','Two'])regs.push(commandLog.run('audit.fixture',()=>v.languages.registerDocumentPasteEditProvider('*',{
+        prepareDocumentPaste(d,r,data){assert.ok(data instanceof v.DataTransfer);data.set('X/Test',new v.DataTransferItem('prepared'))},
+        async provideDocumentPasteEdits(d,r,data,c,token){
+          token.onCancellationRequested(()=>cancelled=true);
+          return new v.DocumentPasteEdit(await data.get('x/test').asString(),title,kind);
+        },
+        resolveDocumentPasteEdit(edit){edit.additionalEdit=new v.WorkspaceEdit();edit.additionalEdit.insert(switched.uri,new v.Position(0,2),'extra');return edit}
+      },{pasteMimeTypes:['x/*']})));
+      await receiveTransfer({...base,id:'plain',mode:'paste'});assert.equal(events.at(-1).offers.length,0);
+      await receiveTransfer({...base,id:'copy',mode:'copy'});
+      await receiveTransfer({...base,id:'paste',mode:'paste',copy:'copy'});
+      assert.equal(events.at(-1).offers.length,2);
+      await receiveTransfer({id:'paste',mode:'resolve',index:1});
+      assert.deepEqual(events.at(-1).files[0].edits.map(e=>e.newText),['extra','prepared']);
+      await receiveTransfer({id:'paste',mode:'cancel'});assert.ok(cancelled);
+      regs.push(commandLog.run('audit.fixture',()=>v.languages.registerDocumentDropEditProvider('*',{
+        provideDocumentDropEdits(d,p,data){const file=[...data].map(x=>x[1].asFile()).find(Boolean);return new v.DocumentDropEdit(file.name,file.name,kind)}
+      },{dropMimeTypes:['files']})));
+      await receiveTransfer({...base,id:'file',mode:'drop',paths:[join(root,'drop.txt')]});
+      assert.equal(events.at(-1).offers[0].title,'drop.txt');
+    }finally{
+      for(const id of ['file','plain','paste'])await receiveTransfer({id,mode:'cancel'});
+      for(const r of regs)r.dispose();liveEditors=prior;windowEvent=old;
+    }
+  }
+  verified.add('DataTransfer');
+  verified.add('DataTransferItem');
+  verified.add('DocumentDropEdit');
+  verified.add('DocumentDropOrPasteEditKind');
+  verified.add('DocumentPasteEdit');
+  verified.add('DocumentPasteTriggerKind');
+  verified.add('languages.registerDocumentDropEditProvider');
+  verified.add('languages.registerDocumentPasteEditProvider');
   function classify(path) {
     let owner,
       value = v;

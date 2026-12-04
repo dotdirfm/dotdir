@@ -1104,6 +1104,44 @@ impl DotDir {
                             .font_family("Menlo")
                             .when(!readonly, |editor| {
                                 editor
+                                    .capture_action(cx.listener(
+                                        move |this, _: &gpui_kit::component::input::Copy, _, cx| {
+                                            this.transfer_copy(id, cx)
+                                        },
+                                    ))
+                                    .capture_action(cx.listener(
+                                        move |this,
+                                              _: &gpui_kit::component::input::Paste,
+                                              w,
+                                              cx| {
+                                            this.transfer_paste(id, w, cx)
+                                        },
+                                    ))
+                                    .capture_key_down(cx.listener(
+                                        |this, event: &KeyDownEvent, _, cx| {
+                                            if event.keystroke.key == "escape"
+                                                && this.cancel_transfer()
+                                            {
+                                                cx.stop_propagation()
+                                            }
+                                        },
+                                    ))
+                                    .on_drop(cx.listener(
+                                        move |this, files: &ExternalPaths, w, cx| {
+                                            this.transfer_drop(id, files.paths().to_vec(), w, cx)
+                                        },
+                                    ))
+                                    .on_drop(cx.listener(
+                                        move |this, files: &crate::panels::FileDrag, w, cx| {
+                                            use crate::panels::DraggedFiles;
+                                            let paths = files
+                                                .references()
+                                                .iter()
+                                                .filter_map(|(l, _)| l.local().map(|p|p.to_owned()))
+                                                .collect();
+                                            this.transfer_drop(id, paths, w, cx)
+                                        },
+                                    ))
                                     .capture_action(cx.listener(move |this, _: &Undo, _, cx| {
                                         this.reconcile_after_history(id, cx);
                                     }))
