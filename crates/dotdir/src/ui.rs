@@ -504,7 +504,7 @@ impl DotDir {
             .py(px(3.))
             .rounded(px(3.))
             .border_1()
-            .border_color(if primary { p.accent } else { p.border })
+            .border_color(if primary { p.accent } else { p.button_border })
             .bg(if primary { p.accent } else { p.input })
             .when(primary, |s| s.text_color(p.accent_fg))
             .cursor_pointer()

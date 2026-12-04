@@ -1,4 +1,6 @@
 use super::*;
+#[path = "repository_menu.rs"]
+mod repository_menu;
 use dotdir_git::{Action as GitAction, Change, FileChange, Group, Hunk};
 use gpui_kit::{
     component::input::{Textarea, TextareaState},
@@ -9,6 +11,7 @@ pub(crate) struct Page {
     pub id: u64,
     pub root: PathBuf,
     pub message: Entity<TextareaState>,
+    repository: repository_menu::State,
     confirm: Option<FileChange>,
     hunks: Option<(FileChange, Vec<Hunk>)>,
 }
@@ -28,6 +31,7 @@ impl Page {
             id,
             root,
             message,
+            repository: repository_menu::State::new(window, cx),
             confirm: None,
             hunks: None,
         }
@@ -179,6 +183,9 @@ impl DotDir {
             .text_size(px(13.))
             .gap_2()
             .p_3();
+        if page.repository.visible {
+            return self.render_repository_menu(page, cx);
+        }
         let Some(repo) = self.native_git.snapshot(&page.root) else {
             if let Some(error) = self.native_git.scan_error(&page.root) {
                 return body
@@ -197,6 +204,8 @@ impl DotDir {
                 .child(crate::app::prompt_ui::icon_label("$(git-branch)"))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(repo.branch.clone()),
                 )
@@ -207,6 +216,12 @@ impl DotDir {
                         .text_color(p.muted)
                         .child(label(&page.root)),
                 )
+                .child(self.button(
+                    "git-actions",
+                    "Repository…",
+                    move |this, w, cx| this.repository_action(id, None, w, cx),
+                    cx,
+                ))
                 .child(self.button(
                     "git-history",
                     "History…",
@@ -299,15 +314,7 @@ impl DotDir {
             }
             return body.child(list).into_any_element();
         }
-        body = body.child(
-            div()
-                .bg(p.input)
-                .rounded_md()
-                .border_1()
-                .border_color(p.border)
-                .p_2()
-                .child(Textarea::new(&page.message)),
-        );
+        body = body.child(Textarea::new(&page.message).bg(p.input).rounded_md().p_2());
         let staged = repo
             .files
             .iter()
@@ -459,7 +466,15 @@ impl DotDir {
     ) -> AnyElement {
         let p = self.palette;
         let path = root.join(&file.path);
-        let name = label(&file.path);
+        let full_path = label(&file.path);
+        let name = match (file.path.file_name(), file.path.parent()) {
+            (Some(name), Some(parent))
+                if !parent.as_os_str().is_empty() && file.previous.is_none() =>
+            {
+                format!("{}   {}", label(Path::new(name)), label(parent))
+            }
+            _ => full_path.clone(),
+        };
         let name = file
             .previous
             .as_ref()
@@ -493,6 +508,9 @@ impl DotDir {
                     .truncate()
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.accent))
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(full_path.clone()).build(w, cx)
+                    })
                     .child(name)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if let Some(query) = &comparison {

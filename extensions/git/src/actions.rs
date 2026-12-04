@@ -298,6 +298,10 @@ pub fn commit(root: &Path, message: &str) -> Result<()> {
         current.files.iter().any(|f| f.group == Group::Staged),
         "Stage changes before committing"
     );
+    system_git(root, &["commit", "-m", message]).map(|_| ())
+}
+
+pub(super) fn system_git(root: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
     #[cfg(windows)]
     {
@@ -309,15 +313,22 @@ pub fn commit(root: &Path, message: &str) -> Result<()> {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .args(["commit", "-m", message])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(args)
         .output()
-        .context("Could not start system Git for commit")?;
+        .context("Could not start system Git")?;
     ensure!(
         output.status.success(),
-        "Git commit failed ({})\n{}{}",
+        "Git operation failed ({})\n{}{}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(())
+    Ok(format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+    .trim()
+    .to_owned())
 }

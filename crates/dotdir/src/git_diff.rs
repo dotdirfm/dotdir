@@ -224,13 +224,8 @@ impl DotDir {
             let field = |input: &Entity<InputState>| {
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .bg(p.input)
-                    .border_1()
-                    .border_color(p.border)
-                    .rounded_md()
-                    .p_1()
-                    .child(Input::new(input))
+                    .min_w(px(110.))
+                    .child(Input::new(input).bg(p.input).rounded_md())
             };
             body = body.child(
                 div()

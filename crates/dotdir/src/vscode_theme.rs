@@ -182,7 +182,26 @@ impl ImportedTheme {
             ],
             palette.input,
         );
-        palette.checkbox_border = crate::theme::checkbox_border(
+        let control_border = |keys: &[&str]| {
+            crate::theme::control_border(
+                palette.input,
+                keys.iter()
+                    .filter_map(|key| color(&theme.colors, &[key]))
+                    .chain([palette.muted, palette.fg.opacity(0.65), palette.fg]),
+            )
+        };
+        palette.input_border = control_border(&[
+            "input.border",
+            "contrastBorder",
+            "input.placeholderForeground",
+        ]);
+        palette.button_border = control_border(&[
+            "button.border",
+            "contrastBorder",
+            "input.border",
+            "input.placeholderForeground",
+        ]);
+        palette.checkbox_border = crate::theme::control_border(
             palette.bg,
             ["checkbox.border", "input.border", "contrastBorder"]
                 .into_iter()
@@ -694,6 +713,35 @@ mod tests {
                 .mode
                 .is_dark()
         );
+    }
+
+    #[test]
+    fn control_borders_use_theme_keys_and_visible_fallbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.json");
+        for (surface, input, button, hint, expected_input, expected_button) in [
+            (
+                "#202020", "#888888", "#aaaaaa", "#999999", "#888888", "#aaaaaa",
+            ),
+            (
+                "#ffffff", "#333333", "#ffffff", "#555555", "#333333", "#333333",
+            ),
+            (
+                "#202020",
+                "#202020",
+                "#ffffff01",
+                "#999999",
+                "#999999",
+                "#999999",
+            ),
+        ] {
+            let theme = json!({"colors":{"input.background":surface,"input.border":input,"button.border":button,"input.placeholderForeground":hint}});
+            fs::write(&path, theme.to_string()).unwrap();
+            let source = ThemeSource::discover(&path, None).unwrap().pop().unwrap();
+            let palette = ImportedTheme::load(source).unwrap().palette;
+            assert_eq!(palette.input_border, parse_color(expected_input).unwrap());
+            assert_eq!(palette.button_border, parse_color(expected_button).unwrap());
+        }
     }
 
     #[test]
