@@ -69,6 +69,8 @@ mod extension_decorations;
 pub(crate) mod extension_documents;
 #[path = "extension_terminals.rs"]
 mod extension_terminals;
+#[path = "git_diff.rs"]
+pub(crate) mod git_diff;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
 #[path = "language_editing.rs"]
@@ -2803,6 +2805,7 @@ impl DotDir {
         self.prune_interactions(cx);
         changed |= self.extension_status.refresh();
         changed |= self.poll_native_git(cx);
+        changed |= self.poll_git_diffs(cx);
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);
         if self.modal.is_none()
@@ -4086,6 +4089,7 @@ impl Document {
 pub(crate) enum TabContent {
     Webview(Box<webview_tabs::View>),
     Custom(Box<custom_editors::View>),
+    GitDiff(Box<git_diff::Page>),
     SourceControl(Box<source_control::Page>),
     References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
@@ -4137,6 +4141,7 @@ impl TabContent {
         match self {
             Self::Webview(v) => v.id,
             Self::Custom(v) => v.id,
+            Self::GitDiff(page) => page.id,
             Self::SourceControl(page) => page.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
@@ -5428,6 +5433,7 @@ impl DotDir {
         {
             Some(TabContent::Webview(view)) => view.location.clone(),
             Some(TabContent::Custom(v)) => v.path.parent().unwrap_or_else(|| PathBuf::new().into()),
+            Some(TabContent::GitDiff(page)) => page.root.clone().into(),
             Some(TabContent::SourceControl(page)) => page.root.clone().into(),
             Some(TabContent::Settings(page)) if page.root.is_some() => {
                 page.root.clone().unwrap().into()
@@ -6093,6 +6099,10 @@ impl DotDir {
             TabContent::Webview(_) | TabContent::Custom(_) => {
                 unreachable!("custom views are duplicated by their provider")
             }
+            TabContent::GitDiff(page) => (
+                TabContent::GitDiff(Box::new(page.duplicate(id, window, cx))),
+                None,
+            ),
             TabContent::SourceControl(page) => (
                 TabContent::SourceControl(Box::new(page.duplicate(id, window, cx))),
                 None,

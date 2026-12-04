@@ -1,4 +1,7 @@
-use dotdir_git::{Action, Change, FileChange, Group, Snapshot, commit, discover, perform};
+use dotdir_git::{
+    Action, Change, Comparison, FileChange, Group, Line, Snapshot, commit, compare, discover,
+    perform,
+};
 use std::{fs, path::Path, process::Command};
 
 fn git(root: &Path, args: &[&str]) {
@@ -281,4 +284,127 @@ fn rejected_commit_reports_hook_output_and_keeps_staged_changes() {
     );
     assert_eq!(staged(r, "a"), "saved");
     file(r, Group::Staged, "a");
+}
+
+fn revisions(base: &str, target: &str) -> Comparison {
+    Comparison::Revisions {
+        base: base.into(),
+        target: target.into(),
+    }
+}
+
+#[test]
+fn comparisons_refresh_saved_and_staged_changes_independently() {
+    let t = fixture();
+    let r = t.path();
+    let path = r.join("[a]");
+    let working = Comparison::Working("[a]".into());
+    let index = Comparison::Staged {
+        path: "[a]".into(),
+        previous: None,
+    };
+    fs::write(&path, "initial\n").unwrap();
+    fs::write(r.join("a"), "unrelated\n").unwrap();
+    let first = compare(r, &working).unwrap();
+    assert_eq!(first.stops, vec![0]);
+    assert!(
+        first.lines.iter().any(
+            |l| matches!(l,Line::Text{old:None,new:Some(1),origin:'+',text} if text=="initial")
+        )
+    );
+    perform(r, &file(r, Group::Untracked, "[a]"), Action::Stage).unwrap();
+    assert!(compare(r, &working).unwrap().lines.is_empty());
+    assert_eq!(compare(r, &index).unwrap().lines, first.lines);
+    commit(r, "initial").unwrap();
+    fs::write(&path, "staged\n").unwrap();
+    git(r, &["--literal-pathspecs", "add", "[a]"]);
+    fs::write(&path, "working\n").unwrap();
+    let index_before = fs::read(r.join(".git/index")).unwrap();
+    let changes = compare(r, &working).unwrap();
+    assert!(
+        changes
+            .lines
+            .iter()
+            .any(|l| matches!(l,Line::Text{origin:'-',text,..} if text=="staged"))
+    );
+    assert!(
+        changes
+            .lines
+            .iter()
+            .any(|l| matches!(l,Line::Text{origin:'+',text,..} if text=="working"))
+    );
+    let staged = compare(r, &index).unwrap();
+    assert!(
+        staged
+            .lines
+            .iter()
+            .any(|l| matches!(l,Line::Text{origin:'+',text,..} if text=="staged"))
+    );
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(
+        &compare(r, &working).unwrap().lines[0],
+        Line::File { new: None, .. }
+    ));
+    assert_eq!(compare(r, &index).unwrap(), staged);
+    assert_eq!(fs::read(r.join(".git/index")).unwrap(), index_before);
+}
+
+#[test]
+fn history_tracks_parent_renames_binary_and_change_navigation() {
+    let t = fixture();
+    let r = t.path();
+    fs::write(r.join("old"), "same\n").unwrap();
+    let lines = (0..30).map(|n| format!("line {n}\n")).collect::<String>();
+    fs::write(r.join("text"), &lines).unwrap();
+    git(r, &["add", "."]);
+    commit(r, "initial").unwrap();
+    git(r, &["tag", "base"]);
+    let initial = compare(r, &revisions("", "HEAD")).unwrap();
+    assert!(initial.parent.is_none());
+    git(r, &["mv", "old", "new"]);
+    let renamed = compare(
+        r,
+        &Comparison::Staged {
+            path: "new".into(),
+            previous: Some("old".into()),
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(&renamed.lines[0],Line::File{old:Some(a),new:Some(b),status} if a==Path::new("old") && b==Path::new("new") && status=="Renamed")
+    );
+    fs::write(r.join("image"), b"\0binary").unwrap();
+    fs::write(
+        r.join("text"),
+        lines.replace("line 0", "first").replace("line 29", "last"),
+    )
+    .unwrap();
+    git(r, &["add", "."]);
+    commit(r, "second").unwrap();
+    let current = compare(r, &revisions("", "HEAD")).unwrap();
+    assert_eq!(current, compare(r, &revisions("base", "main")).unwrap());
+    assert_eq!(
+        initial,
+        compare(r, &revisions("", current.parent.as_ref().unwrap())).unwrap()
+    );
+    assert!(
+        current
+            .lines
+            .iter()
+            .any(|l| matches!(l,Line::Note(n) if n.contains("Binary")))
+    );
+    assert_eq!(current.stops.len(), 4);
+    assert!(
+        current
+            .stops
+            .iter()
+            .all(|&i| matches!(current.lines[i], Line::File { .. } | Line::Hunk(_)))
+    );
+    assert!(compare(r, &revisions("missing", "HEAD")).is_err());
+    assert!(
+        compare(r, &revisions("HEAD", "HEAD"))
+            .unwrap()
+            .lines
+            .is_empty()
+    );
 }

@@ -713,6 +713,9 @@ impl DotDir {
                     (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
                 }
                 TabContent::Custom(v) => (v.path.label(), TabIcon::Glyph(IconName::Settings)),
+                TabContent::GitDiff(page) => {
+                    (page.title(), TabIcon::Glyph(IconName::LayoutDashboard))
+                }
                 TabContent::SourceControl(page) => {
                     (page.title(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
@@ -1225,6 +1228,7 @@ impl DotDir {
                     )
                     .into_any_element()
             }
+            TabContent::GitDiff(page) => self.render_git_diff(page, cx),
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
             TabContent::References(page) => self.render_references(page, cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
@@ -1527,7 +1531,7 @@ impl DotDir {
             "Open in New Window",
             matches!(
                 tab.content,
-                TabContent::References(_) | TabContent::SourceControl(_)
+                TabContent::References(_) | TabContent::GitDiff(_) | TabContent::SourceControl(_)
             ) || (!has_path && matches!(tab.content, TabContent::Pending { .. })),
             |this, _, id, window, cx| {
                 this.open_new_window(Some(id), window, cx);
