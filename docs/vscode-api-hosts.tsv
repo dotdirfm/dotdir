@@ -243,9 +243,9 @@ env.shell	missing	missing
 env.uiKind	unverified	unverified
 env.uriScheme	unverified	unverified
 extensions	unverified	unverified
-extensions.all	unverified	unverified
-extensions.getExtension	unverified	unverified
-extensions.onDidChange	unverified	unverified
+extensions.all	working (probe)	working (probe)
+extensions.getExtension	working (probe)	working (probe)
+extensions.onDidChange	working (probe)	working (probe)
 l10n	unverified	unverified
 l10n.bundle	unverified	unverified
 l10n.t	working (probe)	working (probe)

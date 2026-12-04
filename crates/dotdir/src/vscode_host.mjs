@@ -484,6 +484,25 @@ async function updateCommandConfiguration(directory, key, value, target, languag
   if (!global && directory === workspaceDirectory) setCommandWorkspace(directory, result.values);
 }
 
+const registryChanged=new EventEmitter();
+let registry,registryKey;
+function updateRegistry({entries,retiring}){
+  const key=JSON.stringify(entries);
+  if(key===registryKey)return;
+  const notify=registry!==undefined || retiring;
+  registryKey=key;
+  registry=new Map(entries.map(({id,root,packageJSON})=>{
+    const local=extensions.get(id);
+    if(local?.request.root===root && local.metadata.packageJSON.version===packageJSON.version)
+      return [id,local.metadata];
+    return [id,{id,packageJSON,extensionPath:root,extensionUri:Uri.file(root),extensionKind:2,
+      isActive:false,exports:undefined,async activate(){
+        if(packageJSON.main)throw Error(id+' is outside this extension host');
+      }}];
+  }));
+  if(notify)registryChanged.fire(undefined);
+}
+
 function installPackages(packages) {
   for (const request of packages) {
     const id = request.extension;
@@ -942,10 +961,9 @@ const api = {
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   extensions: {
-    get all() { return [...new Set([...extensions.keys(),'vscode.git','vscode.git-base'])].map(extensionMetadata).filter(Boolean); },
+    get all() { return [...new Set([...(registry??extensions).keys(),'vscode.git','vscode.git-base'])].map(extensionMetadata).filter(Boolean); },
     getExtension(id) { return extensionMetadata(id); },
-    // Reloading the installed set restarts the host.
-    onDidChange() { return { dispose() {} }; }
+    onDidChange:registryChanged.event
   },
   Position,
   Range,
@@ -1376,7 +1394,7 @@ if (languageSession) {
       visibleQuickInput?.receive(message.event);
     } else if (message.type === 'window') {receiveWindow(message.event);
       // The replacement host starts with the newly enabled extensions.
-      if(message.event.kind==='grantTrust')setImmediate(()=>process.exit(0));
+      if(message.event.kind==='grantTrust'||(message.event.kind==='registry'&&message.event.retiring))setImmediate(()=>process.exit(0));
     } else if (message.type === 'cancel_progress') {
       progressTasks.get(message.id)?.();
     } else if (message.type === 'message_choice') {

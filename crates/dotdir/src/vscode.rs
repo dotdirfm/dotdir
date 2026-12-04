@@ -597,6 +597,17 @@ pub(crate) fn discover_candidate(
             break;
         }
     }
+    for (id, (_, root, manifest)) in &packages {
+        if manifest["main"].is_string() && !settings.enabled(id) {
+            continue;
+        }
+        let mut package = manifest.clone();
+        locale.manifest(root).localize(&mut package);
+        catalog.registry.push((
+            blocked.contains_key(id),
+            serde_json::json!({"id":id,"root":root,"packageJSON":package}),
+        ));
+    }
     let catalog = Arc::new(catalog);
     let mut extensions: Vec<_> = packages
         .into_iter()
@@ -1784,9 +1795,9 @@ impl Host {
         self.initialized = false;
         pending
     }
-    // A command host normally dies immediately on reset. Let the queued grant
+    // A command host normally dies immediately on reset. Let the queued lifecycle event
     // reach its listeners before retiring it. Revocations never take this path.
-    pub fn finish_grants(&mut self, peers: &[crate::extension_window::Peer]) {
+    pub fn finish_transitions(&mut self, peers: &[crate::extension_window::Peer]) {
         let retiring: Vec<_> = self
             .processes
             .extract_if(.., |_, p| {

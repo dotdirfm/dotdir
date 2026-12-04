@@ -1151,6 +1151,7 @@ impl DotDir {
         self.refresh_grammar_highlighters(cx);
         (self.vscode_extensions, self.config_catalog) =
             vscode::discover_with_catalog(directory, &self.settings.vscode);
+        self.retiring_registry();
         if !self.vscode_extensions.is_empty() || crate::node_runtime::has_downloads() {
             self.scan_runtimes(cx);
         }

@@ -827,6 +827,7 @@ impl DotDir {
 
 #[derive(Default)]
 struct Published {
+    registry_sent: bool,
     project: Option<PathBuf>,
     window: Option<(bool, bool, u8, String)>,
     layout: Value,
@@ -834,6 +835,23 @@ struct Published {
 }
 
 impl DotDir {
+    pub(super) fn retiring_registry(&mut self) {
+        let mut peers = Vec::new();
+        for (peer, catalog) in self.command_router.editor_peers() {
+            if let Some(endpoint) = peer.upgrade() {
+                let entries = self
+                    .config_catalog
+                    .registry
+                    .iter()
+                    .filter(|(restricted, _)| !*restricted || catalog.trusted_root().is_some())
+                    .map(|(_, entry)| entry)
+                    .collect::<Vec<_>>();
+                (endpoint.0)(json!({"kind":"registry","entries":entries,"retiring":true}));
+                peers.push(peer.clone());
+            }
+        }
+        self.vscode_host.finish_transitions(&peers);
+    }
     pub(super) fn trust_transition(&mut self, next: &Settings, revoked: bool) {
         for (_, last) in &mut self.extension_documents.published {
             last.project = None
@@ -855,7 +873,7 @@ impl DotDir {
                 retiring.push(peer.clone());
             }
         }
-        self.vscode_host.finish_grants(&retiring);
+        self.vscode_host.finish_transitions(&retiring);
     }
     pub(super) fn publish_editors(&mut self, focused: bool, cx: &App) {
         let now = Instant::now();
@@ -901,6 +919,17 @@ impl DotDir {
                     cache.len() - 1
                 });
             let last = &mut cache[index].1;
+            if !last.registry_sent {
+                let entries = self
+                    .config_catalog
+                    .registry
+                    .iter()
+                    .filter(|(restricted, _)| !*restricted || catalog.trusted_root().is_some())
+                    .map(|(_, entry)| entry)
+                    .collect::<Vec<_>>();
+                (endpoint.0)(json!({"kind":"registry","entries":entries}));
+                last.registry_sent = true;
+            }
             if last.project.as_deref() != catalog.project() {
                 last.project = catalog.project().map(Path::to_owned);
                 if let Some(root) = catalog.project() {
