@@ -63,6 +63,7 @@ mod typescript;
 mod ui;
 mod updates;
 mod viewer_presentation;
+mod virtual_panel;
 mod vscode;
 mod vscode_nls;
 mod vscode_theme;

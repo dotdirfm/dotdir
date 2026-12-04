@@ -1,6 +1,6 @@
 use crate::{
     app::{DotDir, Tab, TabContent},
-    model::Entry,
+    virtual_panel::{Cell, Key, Listing, PanelAction, Provider, Row},
 };
 use gpui_kit::{Context, Window};
 
@@ -9,26 +9,38 @@ pub(crate) const SUMMARY_TITLE: &str = "Selection: Show Summary";
 pub(crate) const INSPECT: &str = "selection.inspect";
 pub(crate) const SUMMARY: &str = "selection.summary";
 
-#[derive(Clone)]
-pub(crate) struct SelectionSnapshot {
-    pub path: String,
-    pub entries: Vec<Entry>,
-}
-
-impl SelectionSnapshot {
-    pub fn summary(&self) -> String {
-        format!("{} item(s) selected in {}", self.entries.len(), self.path)
-    }
-}
-
+static PROVIDER: Provider = Provider {
+    title: TITLE,
+    columns: &["Name", "Kind", "Size"],
+    actions: &[PanelAction {
+        label: "Refresh selection",
+        run: |app, pane, _, cx| app.refresh_selection_inspector(pane, cx),
+    }],
+};
 impl DotDir {
-    pub(crate) fn selection_snapshot(&self) -> SelectionSnapshot {
+    pub(crate) fn selection_snapshot(&self) -> Listing {
         let (pane, entries) = self.extension_selection();
         let location = self.pane_location(pane);
         let path = location
             .local()
             .map_or_else(|| location.display(), crate::archive::display_local_path);
-        SelectionSnapshot { path, entries }
+        Listing::new(
+            &PROVIDER,
+            path,
+            entries
+                .into_iter()
+                .map(|entry| Row {
+                    key: Key::File(entry.path),
+                    cells: vec![
+                        crate::display_name::display_name(&entry.name)
+                            .into_owned()
+                            .into(),
+                        String::from(if entry.directory { "Folder" } else { "File" }).into(),
+                        Cell::number(entry.size, entry.size.to_string()),
+                    ],
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn open_selection_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -37,22 +49,23 @@ impl DotDir {
             panel
                 .tabs
                 .iter()
-                .position(|tab| matches!(tab.content, TabContent::SelectionInspector { .. }))
+                .position(|tab| matches!(&tab.content, TabContent::Listing { snapshot,.. } if std::ptr::eq(snapshot.provider,&PROVIDER)))
                 .map(|index| (pane, index))
         });
         let (pane, index) = if let Some((pane, index)) = existing {
-            if let TabContent::SelectionInspector {
+            if let TabContent::Listing {
                 snapshot: current, ..
             } = &mut self.panes[pane].tabs[index].content
             {
-                *current = snapshot;
+                current.path = snapshot.path;
+                current.refresh(snapshot.rows);
             }
             (pane, index)
         } else {
             let pane = 1 - self.active;
             let id = self.id();
             let tabs = &mut self.panes[pane].tabs;
-            tabs.push(Tab::new(TabContent::SelectionInspector { id, snapshot }));
+            tabs.push(Tab::new(TabContent::Listing { id, snapshot }));
             (pane, tabs.len() - 1)
         };
         self.set_tab(pane, index, window, cx);
@@ -61,11 +74,12 @@ impl DotDir {
     pub(crate) fn refresh_selection_inspector(&mut self, pane: usize, cx: &mut Context<Self>) {
         let snapshot = self.selection_snapshot();
         let panel = &mut self.panes[pane];
-        if let TabContent::SelectionInspector {
+        if let TabContent::Listing {
             snapshot: current, ..
         } = &mut panel.tabs[panel.active].content
         {
-            *current = snapshot;
+            current.path = snapshot.path;
+            current.refresh(snapshot.rows);
             cx.notify();
         }
     }

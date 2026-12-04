@@ -24,7 +24,7 @@ use crate::{
     path_input::{PathInput, PathMode},
     quick_actions::QuickActions,
     remote_connections::ConnectionForm,
-    selection_inspector::{self, SelectionSnapshot},
+    selection_inspector,
     syntax::language_for,
     terminal::Terminal,
     text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
@@ -4137,9 +4137,9 @@ pub(crate) enum TabContent {
         command: String,
         node: PanelNode,
     },
-    SelectionInspector {
+    Listing {
         id: u64,
-        snapshot: SelectionSnapshot,
+        snapshot: crate::virtual_panel::Listing,
     },
 }
 impl TabContent {
@@ -4155,7 +4155,7 @@ impl TabContent {
             Self::Document(id) => *id,
             Self::Virtual { id, .. }
             | Self::Panel { id, .. }
-            | Self::SelectionInspector { id, .. }
+            | Self::Listing { id, .. }
             | Self::Hex { id, .. }
             | Self::Image { id, .. }
             | Self::Media { id, .. }
@@ -6175,10 +6175,10 @@ impl DotDir {
                     None,
                 )
             }
-            TabContent::SelectionInspector { snapshot, .. } => (
-                TabContent::SelectionInspector {
+            TabContent::Listing { snapshot, .. } => (
+                TabContent::Listing {
                     id,
-                    snapshot: snapshot.clone(),
+                    snapshot: snapshot.duplicate(),
                 },
                 None,
             ),
@@ -7091,7 +7091,10 @@ impl DotDir {
                 self.navigate_history(id == "navigate-back", window, cx)
             }
             selection_inspector::INSPECT => self.open_selection_inspector(window, cx),
-            selection_inspector::SUMMARY => self.status = self.selection_snapshot().summary(),
+            selection_inspector::SUMMARY => {
+                let s = self.selection_snapshot();
+                self.status = format!("{} item(s) selected in {}", s.rows.len(), s.path)
+            }
             "left-panel-menu" => self.open_panel_menu(0, window, cx),
             "right-panel-menu" => self.open_panel_menu(1, window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),
@@ -9812,12 +9815,10 @@ Selected entries will be permanently removed from the archive."
                         command: command.clone(),
                         node: node.clone(),
                     }),
-                    TabContent::SelectionInspector { snapshot, .. } => {
-                        Some(TabContent::SelectionInspector {
-                            id: 0,
-                            snapshot: snapshot.clone(),
-                        })
-                    }
+                    TabContent::Listing { snapshot, .. } => Some(TabContent::Listing {
+                        id: 0,
+                        snapshot: snapshot.duplicate(),
+                    }),
                     _ => None,
                 };
             }
