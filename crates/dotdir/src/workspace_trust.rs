@@ -94,6 +94,7 @@ impl DotDir {
                     .or_else(|| doc.services.primary().map(|b| b.workspace_root()))
                     .or_else(|| local.parent())?
             }
+            TabContent::GitDiff(page) => &page.root,
             TabContent::SourceControl(page) => &page.root,
             TabContent::Settings(page) => page.root.as_deref()?,
             TabContent::Hex { path, .. }

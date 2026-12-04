@@ -13,7 +13,7 @@ pub(crate) struct Page {
     hunks: Option<(FileChange, Vec<Hunk>)>,
 }
 
-fn label(path: &Path) -> String {
+pub(super) fn label(path: &Path) -> String {
     crate::display_name::display_name(&path.to_string_lossy()).into_owned()
 }
 
@@ -128,19 +128,20 @@ impl DotDir {
         self.native_git.busy = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (job, result) = cx
+            let (root, job, result) = cx
                 .background_executor()
                 .spawn(async move {
                     let result = match &job {
                         Job::Commit(text) => dotdir_git::commit(&root, text).map(|_| vec![]),
                         Job::File(file, action) => dotdir_git::perform(&root, file, action.clone()),
                     };
-                    (job, result)
+                    (root, job, result)
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.native_git.busy = false;
                 this.native_git.invalidate();
+                this.refresh_git_diffs(&root);
                 match result {
                     Err(e) => this.report_error("Git", &e, cx),
                     Ok(hunks) => match job {
@@ -206,6 +207,22 @@ impl DotDir {
                         .text_color(p.muted)
                         .child(label(&page.root)),
                 )
+                .child(self.button(
+                    "git-history",
+                    "History…",
+                    move |this, w, cx| {
+                        this.open_git_diff(
+                            id,
+                            dotdir_git::Comparison::Revisions {
+                                base: String::new(),
+                                target: "HEAD".into(),
+                            },
+                            w,
+                            cx,
+                        )
+                    },
+                    cx,
+                ))
                 .child(self.button(
                     "refresh-git",
                     "Refresh",
@@ -451,7 +468,17 @@ impl DotDir {
             .documents
             .values()
             .any(|d| d.dirty() && d.path.local() == Some(path.as_path()));
+        let comparison = match file.group {
+            Group::Staged => Some(dotdir_git::Comparison::Staged {
+                path: file.path.clone(),
+                previous: file.previous.clone(),
+            }),
+            Group::Conflict => None,
+            _ => Some(dotdir_git::Comparison::Working(file.path.clone())),
+        };
+        let edit_path = path.clone();
         let mut row = div()
+            .w_full()
             .h(px(36.))
             .px_2()
             .flex()
@@ -468,7 +495,9 @@ impl DotDir {
                     .hover(|s| s.text_color(p.accent))
                     .child(name)
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        if let Some((pane, _)) = this.tab_position(id) {
+                        if let Some(query) = &comparison {
+                            this.open_git_diff(id, query.clone(), w, cx);
+                        } else if let Some((pane, _)) = this.tab_position(id) {
                             this.open_definition_preview(
                                 1 - pane,
                                 path.clone().into(),
@@ -492,6 +521,24 @@ impl DotDir {
                 cx,
             )
         };
+        if file.group != Group::Conflict && file.change != Change::Deleted {
+            row = row.child(self.button(
+                ("git-edit", i),
+                "Open",
+                move |this, w, cx| {
+                    if let Some((pane, _)) = this.tab_position(id) {
+                        this.open_definition_preview(
+                            1 - pane,
+                            edit_path.clone().into(),
+                            None,
+                            w,
+                            cx,
+                        );
+                    }
+                },
+                cx,
+            ));
+        }
         if file.change == Change::Modified {
             row = row.child(action("hunks", "Hunks…", GitAction::Hunks));
         }

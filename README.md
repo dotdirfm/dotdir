@@ -65,6 +65,16 @@ the index version or sends an untracked file to Trash. Save or close dirty
 editors before discarding. Commits require a trusted workspace and system Git
 so hooks and signing use your Git configuration.
 
+Click a changed filename to open a read-only diff in the opposite panel.
+Staged files compare HEAD with the index. Other changes compare the index with
+the saved working file. These comparisons refresh automatically. Use **Open**
+to edit a file, or double-click a diff tab to keep it open.
+
+**History…** compares HEAD with its first parent. Enter commit IDs, branches
+or tags in **From** and **To** and select **Compare**. An empty **From** uses
+the first parent, or an empty tree for the initial commit. Use **Previous** and
+**Next** to move between changes and **Refresh** to resolve revisions again.
+
 If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
 Keep Git and Git Base enabled if another extension needs their JavaScript APIs.

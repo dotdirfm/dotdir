@@ -1,4 +1,6 @@
 //! Local Git integration. Repository handles stay on background workers.
+mod comparison;
+pub use comparison::*;
 mod actions;
 pub use actions::*;
 use git2::{Branch, Error, ErrorCode, Repository, Status, StatusOptions};
