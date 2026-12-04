@@ -238,6 +238,7 @@ impl DotDir {
             method,
             "textDocument/references"
                 | "textDocument/implementation"
+                | "textDocument/declaration"
                 | "textDocument/typeDefinition"
         ) {
             doc.services.locations(text, offset, method, cx)
@@ -287,6 +288,7 @@ impl DotDir {
                     match method {
                         "textDocument/references"
                         | "textDocument/implementation"
+                        | "textDocument/declaration"
                         | "textDocument/typeDefinition" => {
                             let results: Vec<lsp_types::Location> = serde_json::from_value(value)?;
                             if method == "textDocument/references" {
@@ -297,7 +299,7 @@ impl DotDir {
                                     .unwrap_or_default();
                                 this.show_references(symbol, &buffer, results, window, cx);
                             } else {
-                                this.show_symbol_locations(method, &buffer, results, window, cx);
+                                this.show_symbol_locations(method, id, results, window, cx);
                             }
                         }
                         "textDocument/prepareRename" => {
@@ -333,6 +335,7 @@ impl DotDir {
                         match method {
                             "textDocument/references" => "Find References",
                             "textDocument/implementation" => "Go to Implementation",
+                            "textDocument/declaration" => "Go to Declaration",
                             "textDocument/typeDefinition" => "Go to Type Definition",
                             _ => "Rename Symbol",
                         },
@@ -350,22 +353,65 @@ impl DotDir {
         }
     }
 
-    fn show_symbol_locations(
+    pub(super) fn open_symbol_target(
         &mut self,
-        method: &str,
-        buffer: &lsp::Buffer,
-        results: Vec<lsp_types::Location>,
+        id: u64,
+        target: lsp_types::Location,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut locations: Vec<_> = results
-            .into_iter()
-            .filter_map(|r| Some((buffer.source_location(&r.uri)?, r.range.start)))
-            .collect();
-        locations.sort_by_cached_key(|(path, position)| (path.display(), *position));
-        locations.dedup();
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        if let Some(path) = doc
+            .services
+            .buffers
+            .iter()
+            .find_map(|b| b.source_location(&target.uri))
+        {
+            self.open_definition_preview(self.active, path, Some(target.range.start), window, cx);
+            return;
+        }
+        let buffers = doc.services.buffers.clone();
+        cx.spawn(async move |this, cx| {
+            for b in buffers {
+                let Ok(Some(task)) = this.update(cx, |this, cx| {
+                    let doc = this.documents.get(&id)?;
+                    Some(b.query(
+                        doc.input.read(cx).text(),
+                        "dotdir/openNavigationTarget",
+                        serde_json::json!(target),
+                        cx,
+                    ))
+                }) else {
+                    return;
+                };
+                if matches!(task.await, Ok(serde_json::Value::Bool(true))) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.status = format!("Cannot open {}", target.uri.as_str());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_symbol_locations(
+        &mut self,
+        method: &str,
+        id: u64,
+        mut locations: Vec<lsp_types::Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        locations
+            .sort_by(|a, b| (a.uri.as_str(), a.range.start).cmp(&(b.uri.as_str(), b.range.start)));
+        locations.dedup_by(|a, b| a.uri == b.uri && a.range.start == b.range.start);
         let title = match method {
             "textDocument/implementation" => "Implementations",
+            "textDocument/declaration" => "Declarations",
             "textDocument/typeDefinition" => "Type definitions",
             _ => unreachable!(),
         };
@@ -373,22 +419,32 @@ impl DotDir {
             self.status = format!("No {} found", title.to_lowercase());
             return;
         }
-        if let [(path, position)] = locations.as_slice() {
-            self.open_definition_preview(self.active, path.clone(), Some(*position), window, cx);
+        if let [target] = locations.as_slice() {
+            self.open_symbol_target(id, target.clone(), window, cx);
             return;
         }
         let items = locations
             .iter()
-            .map(|(path, pos)| vscode::QuickPickItem {
-                label: format!(
-                    "{}:{}:{}",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    pos.line + 1,
-                    pos.character + 1
-                ),
-                description: None,
-                detail: Some(path.display()),
-                separator: false,
+            .map(|target| {
+                let pos = target.range.start;
+                let path = self.documents[&id]
+                    .services
+                    .buffers
+                    .iter()
+                    .find_map(|b| b.source_location(&target.uri))
+                    .map(|p| p.display())
+                    .unwrap_or_else(|| target.uri.as_str().to_owned());
+                vscode::QuickPickItem {
+                    label: format!(
+                        "{}:{}:{}",
+                        path.rsplit(['/', '\\']).next().unwrap_or(&path),
+                        pos.line + 1,
+                        pos.character + 1
+                    ),
+                    description: None,
+                    detail: Some(path),
+                    separator: false,
+                }
             })
             .collect();
         self.show_modal(
@@ -400,7 +456,7 @@ impl DotDir {
                     match_on_description: false,
                     match_on_detail: true,
                 },
-                action: QuickPickAction::Locations(locations),
+                action: QuickPickAction::Locations(id, locations),
             },
             window,
             cx,

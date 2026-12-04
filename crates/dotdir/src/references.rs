@@ -12,6 +12,7 @@ use std::{cell::OnceCell, collections::HashSet, ops::Range};
 #[action(namespace=dotdir)]
 pub(crate) struct FindAt {
     pub offset: usize,
+    pub declaration: bool,
 }
 
 struct Hit {
@@ -141,6 +142,7 @@ pub(crate) fn editor_menu(
     state: &Entity<EditorState>,
     readonly: bool,
     has_refs: bool,
+    has_declarations: bool,
     app: WeakEntity<DotDir>,
     pane: usize,
     id: u64,
@@ -163,9 +165,20 @@ pub(crate) fn editor_menu(
                 Box::new(edit::GoToDefinition),
             )
             .menu_with_disabled(
+                "Go to Declaration",
+                !has_declarations,
+                Box::new(FindAt {
+                    offset,
+                    declaration: true,
+                }),
+            )
+            .menu_with_disabled(
                 "Find All References",
                 !has_refs,
-                Box::new(FindAt { offset }),
+                Box::new(FindAt {
+                    offset,
+                    declaration: false,
+                }),
             )
             .menu_with_disabled(
                 "Show Code Actions",
@@ -186,8 +199,9 @@ pub(crate) fn editor_menu(
 }
 
 impl DotDir {
-    pub(crate) fn find_references_at(
+    pub(crate) fn find_at(
         &mut self,
+        declaration: bool,
         pane: usize,
         id: u64,
         offset: usize,
@@ -211,7 +225,11 @@ impl DotDir {
         self.request_symbol(
             id,
             offset,
-            "textDocument/references",
+            if declaration {
+                "textDocument/declaration"
+            } else {
+                "textDocument/references"
+            },
             None,
             None,
             window,

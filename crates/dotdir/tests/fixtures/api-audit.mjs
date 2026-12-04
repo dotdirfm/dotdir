@@ -366,6 +366,29 @@
   verified.add('InlineCompletionItem');
   verified.add('InlineCompletionList');
   verified.add('InlineCompletionTriggerKind');
+  {
+    if(languageSession){
+      const s=languageSession,send=s.send,uri=doc.uri.toString();
+      s.send=()=>{};
+      s.documents.set(uri,doc);
+      const range=new v.Range(0,0,0,1),targetUri=v.Uri.parse('generated:/types');
+      const other=v.languages.registerDeclarationProvider('unmatched',{provideDeclaration(){throw Error('wrong selector')}});
+      const reg=v.languages.registerDeclarationProvider(doc.languageId,{async provideDeclaration(d,p,t){
+        assert.equal(d,doc);
+        await Promise.resolve();
+        return [new v.Location(d.uri,range),{targetUri,targetRange:range,targetSelectionRange:range}];
+      }});
+      const request=token=>s.handle('textDocument/declaration',{textDocument:{uri},position:range.start},token);
+      assert.deepEqual((await request({})).map(x=>x.uri),[uri,targetUri.toString()]);
+      const token={},pending=request(token);
+      token.isCancellationRequested=true;
+      assert.deepEqual(await pending,[]);
+      reg.dispose();other.dispose();
+      assert.deepEqual(await request({}),[]);
+      s.documents.delete(uri);s.send=send;
+      verified.add('languages.registerDeclarationProvider');
+    }
+  }
   function classify(path) {
     let owner,
       value = v;

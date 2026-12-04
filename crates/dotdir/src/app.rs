@@ -917,6 +917,7 @@ impl DotDir {
             type_hierarchy: supports(|p| p.type_hierarchy),
             references: supports(|p| p.references),
             implementation: supports(|p| p.implementation),
+            declaration: supports(|p| p.declaration),
             type_definition: supports(|p| p.type_definition),
             rename_symbol: supports(|p| p.rename) && document.is_some_and(|d| !d.readonly),
             native_typescript: document.is_some_and(|d| {
@@ -5048,7 +5049,7 @@ pub(crate) enum QuickPickAction {
     Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
     Appearance(Vec<appearance::ThemeChoice>),
-    Locations(Vec<(Location, lsp_types::Position)>),
+    Locations(u64, Vec<lsp_types::Location>),
 }
 pub(crate) struct SearchState {
     pub id: u64,
@@ -7384,9 +7385,9 @@ impl DotDir {
                     self.open_collection(id, window, cx)
                 }
             }
-            QuickPickAction::Locations(locations) => {
-                if let Some((path, position)) = locations.into_iter().nth(index) {
-                    self.open_definition_preview(self.active, path, Some(position), window, cx);
+            QuickPickAction::Locations(id, locations) => {
+                if let Some(target) = locations.into_iter().nth(index) {
+                    self.open_symbol_target(id, target, window, cx);
                 }
             }
             QuickPickAction::Symbols(search) => self.jump_to_symbol(search, index, window, cx),
@@ -7841,7 +7842,8 @@ impl DotDir {
                     }
                 }
             }
-            "references" | "rename-symbol" | "implementation" | "type-definition" => {
+            "references" | "rename-symbol" | "implementation" | "declaration"
+            | "type-definition" => {
                 if let Some(document) = self.active_document() {
                     let editor = self.documents[&document].input.read(cx);
                     let selection = editor.selected_range();
@@ -7852,6 +7854,7 @@ impl DotDir {
                     };
                     let method = match id {
                         "implementation" => "textDocument/implementation",
+                        "declaration" => "textDocument/declaration",
                         "type-definition" => "textDocument/typeDefinition",
                         "references" => "textDocument/references",
                         _ => "textDocument/prepareRename",
