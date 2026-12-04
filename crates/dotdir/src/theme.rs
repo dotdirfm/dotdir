@@ -158,7 +158,7 @@ impl Palette {
             // GPUI uses popovers for dropdown and context menus.
             t.colors.popover = self.dropdown_bg;
             t.colors.popover_foreground = self.dropdown_fg;
-            t.colors.border = self.border;
+            t.colors.border = self.inactive_outline();
             t.colors.input = self.inactive_outline();
             t.colors.primary = self.accent;
             t.colors.primary_foreground = self.accent_fg;

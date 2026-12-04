@@ -719,7 +719,7 @@ impl DotDir {
             156.
         };
         let stacked = display == Display::LabelsBelow;
-        let separator = p.fg.opacity(0.19);
+        let separator = p.inactive_outline();
         let show_views = matches!(scope, "Files" | "Archive" | "Remote");
         let mut room = f32::from(workspace::content_bounds(w).size.width)
             - controls
