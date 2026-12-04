@@ -140,6 +140,8 @@ pub struct ListingAction {
 #[serde(rename_all = "camelCase")]
 pub struct VirtualPanel {
     #[serde(default)]
+    pub refresh_interval_ms: Option<u64>,
+    #[serde(default)]
     pub description: String,
     pub columns: Vec<ListingColumn>,
     pub rows: Vec<ListingRow>,
@@ -151,6 +153,12 @@ pub struct VirtualPanel {
 impl VirtualPanel {
     fn validate(&self) -> Result<()> {
         use std::collections::HashSet;
+        if self
+            .refresh_interval_ms
+            .is_some_and(|ms| !(250..=86_400_000).contains(&ms))
+        {
+            bail!("refreshIntervalMs must be between 250 and 86400000")
+        }
         let valid = |id: &str| {
             !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
         };
@@ -212,8 +220,24 @@ const __commands = new Map();
 const __contributions = [];
 const __providers = new Set();
 const __refresh = new Set();
+let __timers = [];
+globalThis.__wake = () => {
+  const now = Date.now();
+  let wait = Infinity;
+  __timers = __timers.filter(({at, resolve}) => {
+    wait = Math.min(wait, at - now);
+    if (at > now) return true;
+    resolve();
+    return false;
+  });
+  return wait === Infinity ? -1 : Math.max(0, wait);
+};
 globalThis.dotdir = Object.freeze({
   apiVersion: 1,
+  sleep(ms) {
+    if (!Number.isInteger(ms) || ms < 0 || ms > 10000) throw new RangeError('Invalid delay');
+    return new Promise(resolve => __timers.push({at: Date.now() + ms, resolve}));
+  },
   registerCommand(id, title, callback) {
     if (typeof id !== 'string' || !id || typeof callback !== 'function' || __commands.has(id) || __contributions.some(c => c.id === id))
       throw new Error('Invalid or duplicate command: ' + id);
@@ -226,9 +250,9 @@ globalThis.dotdir = Object.freeze({
   },
   registerVirtualPanel(id, title, provider) {
     if (!provider || typeof provider.provideRows !== 'function') throw new Error('Expected provideRows');
-    this.registerPanel(id, title, (context, event) => {
-      const listing = provider.provideRows(context, event || {type: 'open', focused: null, selected: []});
-      if (!listing || typeof listing.then === 'function') throw new Error('Expected a synchronous virtual panel result');
+    this.registerPanel(id, title, async (context, event) => {
+      const listing = await provider.provideRows(context, event || {type: 'open', focused: null, selected: []});
+      if (!listing) throw new Error('Expected a virtual panel result');
       return {listing};
     });
     __providers.add(id);
@@ -246,12 +270,12 @@ globalThis.dotdir = Object.freeze({
   }
 });
 globalThis.__list = () => JSON.stringify(__contributions);
-globalThis.__invoke = (id, context, event) => {
+globalThis.__invoke = async (id, context, event) => {
   const handler = __commands.get(id);
   if (!handler) throw new Error('Unknown command: ' + id);
   __refresh.clear();
-  const reply = handler(JSON.parse(context), JSON.parse(event));
-  if (reply && typeof reply.then === 'function') throw new Error('Async callbacks are not supported in API v1');
+  __timers = [];
+  const reply = await handler(JSON.parse(context), JSON.parse(event));
   return JSON.stringify({...reply, refresh: [...__refresh]});
 };
 "#;
@@ -353,16 +377,52 @@ impl Guest {
         ))
     }
 
-    fn invoke(&self, id: &str, context: Value, event: Value) -> Result<ExtensionReply> {
-        *self.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(250);
-        let reply = self.context.with(|ctx| -> Result<ExtensionReply> {
-            let invoke: Function = ctx.globals().get("__invoke")?;
-            let raw: String = invoke.call((id, context.to_string(), event.to_string()))?;
-            if raw.len() > 2 * 1024 * 1024 {
-                bail!("Extension result is too large");
+    // Drive only runnable promise jobs. A sleeping guest yields the worker
+    // to other extensions and keeps its remaining execution budget.
+    fn advance(&self, call: &mut Call) -> Result<Option<ExtensionReply>> {
+        let now = Instant::now();
+        let end = *call.end.get_or_insert(now + Duration::from_secs(10));
+        let deadline = (now + call.remaining).min(end);
+        *self.deadline.lock().unwrap() = deadline;
+        let raw = self.context.with(|ctx| -> Result<Option<String>> {
+            use rquickjs::{CatchResultExt, Promise};
+            if let Some((id, context, event)) = call.input.take() {
+                let invoke: Function = ctx.globals().get("__invoke")?;
+                let promise: Promise = invoke.call((id, context.to_string(), event.to_string()))?;
+                ctx.globals().set("__pending", promise)?;
             }
-            Ok(serde_json::from_str(&raw)?)
+            let promise: Promise = ctx.globals().get("__pending")?;
+            loop {
+                if Instant::now() >= deadline {
+                    bail!("Extension callback timed out")
+                }
+                if let Some(result) = promise.result::<String>() {
+                    return result
+                        .catch(&ctx)
+                        .map(Some)
+                        .map_err(|e| anyhow::anyhow!("{e}"));
+                }
+                if ctx.execute_pending_job() {
+                    continue;
+                }
+                let wake: Function = ctx.globals().get("__wake")?;
+                let ms: i64 = wake.call(())?;
+                if ms < 0 {
+                    bail!("Extension promise has no remaining work")
+                }
+                if ms > 0 {
+                    call.remaining = deadline.saturating_duration_since(Instant::now());
+                    call.wake =
+                        (Instant::now() + Duration::from_millis(ms.min(10000) as u64)).min(end);
+                    return Ok(None);
+                }
+            }
         })?;
+        let Some(raw) = raw else { return Ok(None) };
+        if raw.len() > 2 * 1024 * 1024 {
+            bail!("Extension result is too large");
+        }
+        let reply: ExtensionReply = serde_json::from_str(&raw)?;
         if let Some(panel) = &reply.panel {
             panel.validate()?;
         }
@@ -372,7 +432,34 @@ impl Guest {
             }
             list.validate()?;
         }
-        Ok(reply)
+        Ok(Some(reply))
+    }
+}
+
+struct Call {
+    input: Option<(String, Value, Value)>,
+    reply: mpsc::Sender<Result<ExtensionReply>>,
+    remaining: Duration,
+    end: Option<Instant>,
+    wake: Instant,
+}
+struct WorkerGuest {
+    guest: Guest,
+    calls: std::collections::VecDeque<Call>,
+}
+impl WorkerGuest {
+    fn advance(&mut self) -> Option<Instant> {
+        let call = self.calls.front_mut()?;
+        if call.wake <= Instant::now() {
+            let result = match self.guest.advance(call) {
+                Ok(None) => return Some(call.wake),
+                Ok(Some(reply)) => Ok(reply),
+                Err(e) => Err(e),
+            };
+            let _ = call.reply.send(result);
+            self.calls.pop_front();
+        }
+        self.calls.front().map(|c| c.wake)
     }
 }
 
@@ -398,22 +485,45 @@ impl ExtensionHost {
         std::thread::Builder::new()
             .name("dotdir-quickjs".into())
             .spawn(move || {
-                let mut guests = std::collections::HashMap::new();
-                while let Ok(request) = rx.recv() {
+                let mut guests = std::collections::HashMap::<String, WorkerGuest>::new();
+                loop {
+                    let next = guests.values_mut().filter_map(WorkerGuest::advance).min();
+                    let request = if let Some(next) = next {
+                        match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                            Ok(r) => r,
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(_) => break,
+                        }
+                    } else {
+                        let Ok(r) = rx.recv() else { break };
+                        r
+                    };
                     match request {
                         Request::Load(path, reply) => {
                             let result = Guest::load(&path, &cache).map(|(guest, loaded)| {
-                                guests.insert(loaded.manifest.id.clone(), guest);
+                                guests.insert(
+                                    loaded.manifest.id.clone(),
+                                    WorkerGuest {
+                                        guest,
+                                        calls: Default::default(),
+                                    },
+                                );
                                 loaded
                             });
                             let _ = reply.send(result);
                         }
                         Request::Invoke(extension, command, context, event, reply) => {
-                            let result = guests
-                                .get(&extension)
-                                .context("Extension is not loaded")
-                                .and_then(|guest| guest.invoke(&command, context, event));
-                            let _ = reply.send(result);
+                            if let Some(guest) = guests.get_mut(&extension) {
+                                guest.calls.push_back(Call {
+                                    input: Some((command, context, event)),
+                                    reply,
+                                    remaining: Duration::from_millis(250),
+                                    end: None,
+                                    wake: Instant::now(),
+                                });
+                            } else {
+                                let _ = reply.send(Err(anyhow::anyhow!("Extension is not loaded")));
+                            }
                         }
                     }
                 }
@@ -614,5 +724,75 @@ mod tests {
         v.rows.clear();
         v.default_action = Some("missing".into());
         assert!(v.validate().is_err());
+    }
+    #[test]
+    fn sleeping_panel_yields_to_other_guests_and_preserves_order() {
+        let (_a, dir, cache) = fixture(
+            r#"
+            let done=false;
+            dotdir.registerVirtualPanel('slow','Slow',{async provideRows(){
+                await dotdir.sleep(350);
+                await Promise.resolve();
+                done=true;
+                dotdir.refreshVirtualPanel('slow');
+                return {columns:[{label:'Name'}],rows:[],refreshIntervalMs:1000};
+            }});
+            dotdir.registerCommand('after','After',()=>({message:String(done)}));
+        "#,
+        );
+        let (_b, other, _) =
+            fixture("dotdir.registerCommand('fast','Fast',()=>({message:'ready'}));");
+        fs::write(
+            other.join("extension.json"),
+            r#"{"id":"other","name":"Other","version":"1","api_version":1,"main":"main.js"}"#,
+        )
+        .unwrap();
+        let host = ExtensionHost::new(cache);
+        for path in [dir, other] {
+            host.load(path).recv().unwrap().unwrap();
+        }
+        let call = |e: &str, c: &str| host.invoke(e.into(), c.into(), Value::Null, Value::Null);
+        let slow = call("test", "slow");
+        let after = call("test", "after");
+        let fast = call("other", "fast")
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fast.message.as_deref(), Some("ready"));
+        assert!(matches!(slow.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let reply = slow.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+        assert_eq!(reply.refresh, ["slow"]);
+        assert_eq!(reply.listing.unwrap().refresh_interval_ms, Some(1000));
+        let next = after.recv().unwrap().unwrap();
+        assert!(next.refresh.is_empty());
+        assert_eq!(next.message.as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn rejected_and_stalled_providers_leave_worker_usable() {
+        let (_tmp, dir, cache) = fixture(
+            r#"
+            dotdir.registerVirtualPanel('reject','Reject',{async provideRows(){await dotdir.sleep(1);throw Error('provider failed')}});
+            dotdir.registerVirtualPanel('stall','Stall',{provideRows(){return new Promise(()=>{})}});
+            dotdir.registerVirtualPanel('spin','Spin',{provideRows(){return {columns:[{label:'X'}],rows:[],refreshIntervalMs:0}}});
+            dotdir.registerCommand('ok','OK',()=>({message:'ready'}));
+        "#,
+        );
+        let host = ExtensionHost::new(cache);
+        host.load(dir).recv().unwrap().unwrap();
+        let run = |c: &str| {
+            host.invoke("test".into(), c.into(), Value::Null, Value::Null)
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+        };
+        for (id, expected) in [
+            ("reject", "provider failed"),
+            ("stall", "no remaining work"),
+            ("spin", "refreshIntervalMs"),
+        ] {
+            let err = run(id).unwrap_err().to_string();
+            assert!(err.contains(expected), "{err}");
+        }
+        assert_eq!(run("ok").unwrap().message.as_deref(), Some("ready"));
     }
 }

@@ -27,3 +27,21 @@ dotdir.registerCommand("clear", "Clear review marks", () => {
   dotdir.refreshVirtualPanel("review");
   return { message: "Review marks cleared" };
 });
+
+// Follow the file selection while this tab is visible. Waiting yields the
+// QuickJS worker so other extensions can respond independently.
+dotdir.registerVirtualPanel("live", "Live selection", {
+  async provideRows(context) {
+    await dotdir.sleep(100);
+    return {
+      description: context.path + " · Updated " + new Date().toISOString(),
+      refreshIntervalMs: 1000,
+      columns: [{ label: "File", width: 3 }, { label: "Bytes" }],
+      rows: context.selected.map(file => ({
+        id: file.path,
+        fileRef: file.fileRef,
+        cells: [file.name, file.directory ? "—" : file.size]
+      }))
+    };
+  }
+});

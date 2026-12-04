@@ -159,6 +159,7 @@ struct PendingExtension {
     title: String,
     target: Option<u64>,
     notify: bool,
+    opening: bool,
     files: crate::virtual_panel::FileRefs,
     rx: std::sync::mpsc::Receiver<anyhow::Result<ExtensionReply>>,
 }
@@ -203,6 +204,7 @@ pub(crate) enum Message {
     VsCode(vscode::Event),
     ExtensionReply {
         notify: bool,
+        opening: bool,
         files: crate::virtual_panel::FileRefs,
         target: Option<u64>,
         extension: String,
@@ -2416,6 +2418,12 @@ impl DotDir {
         let Some(host) = &self.extension_host else {
             return;
         };
+        let opening = event.is_null();
+        let target = if opening {
+            self.guest_tabs(&extension, &command).first().copied()
+        } else {
+            target
+        };
         let (context, files) = self.extension_context(target);
         let rx = host.invoke(extension.clone(), command.clone(), context, event);
         self.pending_extensions.push_back(PendingExtension {
@@ -2424,6 +2432,7 @@ impl DotDir {
             title,
             target,
             notify,
+            opening,
             files,
             rx,
         });
@@ -2455,12 +2464,28 @@ impl DotDir {
             })
             .collect()
     }
-    // The host runs callbacks serially. Deliver snapshots in that order even across tabs.
+    // Preserve order within each guest while allowing other guests to finish.
     fn poll_extensions(&mut self) {
-        while let Some(front) = self.pending_extensions.front() {
-            let result = match front.rx.try_recv() {
+        let mut waiting = std::collections::HashSet::new();
+        for _ in 0..self.pending_extensions.len() {
+            let pending = self.pending_extensions.pop_front().unwrap();
+            if pending
+                .target
+                .is_some_and(|id| self.tab_position(id).is_none())
+            {
+                continue;
+            }
+            if waiting.contains(&pending.extension) {
+                self.pending_extensions.push_back(pending);
+                continue;
+            }
+            let result = match pending.rx.try_recv() {
                 Ok(r) => r,
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    waiting.insert(pending.extension.clone());
+                    self.pending_extensions.push_back(pending);
+                    continue;
+                }
                 Err(e) => Err(e.into()),
             };
             let PendingExtension {
@@ -2469,18 +2494,51 @@ impl DotDir {
                 title,
                 target,
                 notify,
+                opening,
                 files,
                 ..
-            } = self.pending_extensions.pop_front().unwrap();
+            } = pending;
             let _ = self.tx.send(Message::ExtensionReply {
                 extension,
                 command,
                 title,
                 target,
                 notify,
+                opening,
                 files,
                 result,
             });
+        }
+    }
+
+    fn refresh_visible_listings(&mut self) {
+        if !self.panels_visible {
+            return;
+        }
+        let now = Instant::now();
+        for pane in 0..self.panes.len() {
+            let panel = &mut self.panes[pane];
+            let Some(TabContent::Listing { id, snapshot }) =
+                panel.tabs.get_mut(panel.active).map(|t| &mut t.content)
+            else {
+                continue;
+            };
+            let Some(guest) = &mut snapshot.guest else {
+                continue;
+            };
+            if guest.next_refresh.is_none_or(|due| now < due)
+                || self
+                    .pending_extensions
+                    .iter()
+                    .any(|p| p.target == Some(*id))
+            {
+                continue;
+            }
+            // Only a successful snapshot arms the next timer. A failed provider
+            // leaves the old rows visible and can be retried with Refresh.
+            guest.next_refresh = None;
+            let id = *id;
+            self.invoke_listing(id, None, true);
         }
     }
     pub fn ensure_terminal(&mut self, cx: &mut Context<Self>) {
@@ -3821,7 +3879,11 @@ impl DotDir {
                 }
                 Message::VsCode(event) => self.handle_vscode(event, window, cx),
                 Message::ExtensionReply {
+                    target: Some(id), ..
+                } if self.tab_position(id).is_none() => continue,
+                Message::ExtensionReply {
                     notify,
+                    opening,
                     files,
                     target,
                     extension,
@@ -3866,7 +3928,7 @@ impl DotDir {
                                         &mut self.panes[p].tabs[i].content
                                 {
                                     snapshot.update_guest(next);
-                                    if target.is_none() {
+                                    if opening {
                                         self.set_tab(p, i, window, cx);
                                     }
                                 }
@@ -3926,6 +3988,7 @@ impl DotDir {
                 },
             }
         }
+        self.refresh_visible_listings();
         let ready = self
             .pending_watch
             .iter()
