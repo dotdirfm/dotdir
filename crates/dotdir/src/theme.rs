@@ -160,6 +160,7 @@ impl Palette {
             t.colors.popover_foreground = self.dropdown_fg;
             t.colors.border = self.inactive_outline();
             t.colors.input = self.inactive_outline();
+            t.colors.ring = self.accent;
             t.colors.primary = self.accent;
             t.colors.primary_foreground = self.accent_fg;
             t.colors.accent = self.selected;

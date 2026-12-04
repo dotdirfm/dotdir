@@ -497,7 +497,7 @@ impl DotDir {
             .rounded(px(3.))
             .border_1()
             .border_color(if primary {
-                p.accent
+                p.accent.opacity(0.)
             } else {
                 p.inactive_outline()
             })
@@ -1831,6 +1831,7 @@ impl DotDir {
                 s.bg(p.accent)
                     .child(icon(IconName::Check, p.accent_fg).size(rems(0.75)))
             });
+        let focus_border = component::Theme::global(cx).colors.ring;
         Checkbox::new(id)
             .accessibility_label(label)
             .flex()
@@ -1838,14 +1839,12 @@ impl DotDir {
             .gap_2()
             .text_sm()
             .line_height(line_height)
-            .px(px(4.))
-            .py(px(2.))
+            .px(px(3.))
+            .py(px(1.))
             .rounded(px(4.))
-            .focus_visible(|s| {
-                s.shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), p.checkbox_border).spread_radius(px(1.)),
-                ])
-            })
+            .border_1()
+            .border_color(p.accent.opacity(0.))
+            .focus_visible(move |s| s.border_color(focus_border))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             // Center on the first line even when the label wraps.
             .child(
@@ -1944,7 +1943,7 @@ impl DotDir {
                             .px(px(8.))
                             .py(px(2.))
                             .border_l_2()
-                            .border_color(gpui_kit::transparent_black())
+                            .border_color(p.accent.opacity(0.))
                             .when(input.cursor == Some(i), |s| {
                                 s.bg(p.selected).border_color(p.accent)
                             })
@@ -2466,16 +2465,12 @@ impl DotDir {
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
-                        .child(
-                            self.button(
-                                "password-unlock",
-                                "Unlock",
-                                |this, window, cx| this.accept_modal(window, cx),
-                                cx,
-                            )
-                            .bg(p.accent)
-                            .text_color(p.accent_fg),
-                        ),
+                        .child(self.primary_button(
+                            "password-unlock",
+                            "Unlock",
+                            |this, window, cx| this.accept_modal(window, cx),
+                            cx,
+                        )),
                 );
             }
             Modal::CreateArchive(dialog) => {
@@ -2557,16 +2552,12 @@ impl DotDir {
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
-                        .child(
-                            self.button(
-                                "create",
-                                "Create Archive",
-                                |this, window, cx| this.accept_modal(window, cx),
-                                cx,
-                            )
-                            .bg(p.accent)
-                            .text_color(p.accent_fg),
-                        ),
+                        .child(self.primary_button(
+                            "create",
+                            "Create Archive",
+                            |this, window, cx| this.accept_modal(window, cx),
+                            cx,
+                        )),
                 );
             }
             Modal::Toolbar(draft) => {
@@ -2807,16 +2798,12 @@ impl DotDir {
                             |this, window, cx| this.dismiss(window, cx),
                             cx,
                         ))
-                        .child(
-                            self.button(
-                                "confirm",
-                                confirm,
-                                |this, window, cx| this.accept_modal(window, cx),
-                                cx,
-                            )
-                            .bg(p.accent)
-                            .text_color(p.accent_fg),
-                        ),
+                        .child(self.primary_button(
+                            "confirm",
+                            confirm,
+                            |this, window, cx| this.accept_modal(window, cx),
+                            cx,
+                        )),
                 );
             }
             Modal::RemoteConnections { form, busy } => {

@@ -548,16 +548,12 @@ impl DotDir {
                     |this, window, cx| this.open_remote_connections(window, cx),
                     cx,
                 ))
-                .child(
-                    self.button(
-                        "save-remote",
-                        "Save and Connect",
-                        |this, window, cx| this.save_remote_connection(window, cx),
-                        cx,
-                    )
-                    .bg(p.accent)
-                    .text_color(p.accent_fg),
-                );
+                .child(self.primary_button(
+                    "save-remote",
+                    "Save and Connect",
+                    |this, window, cx| this.save_remote_connection(window, cx),
+                    cx,
+                ));
         }
         *footer = Some(buttons);
         view.into_any_element()
