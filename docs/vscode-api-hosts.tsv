@@ -78,9 +78,9 @@ IndentAction	missing	unverified
 InlayHint	unverified	unverified
 InlayHintKind	unverified	unverified
 InlayHintLabelPart	unverified	unverified
-InlineCompletionItem	missing	missing
-InlineCompletionList	missing	missing
-InlineCompletionTriggerKind	missing	missing
+InlineCompletionItem	working (probe)	working (probe)
+InlineCompletionList	working (probe)	working (probe)
+InlineCompletionTriggerKind	working (probe)	working (probe)
 InlineValueEvaluatableExpression	missing	missing
 InlineValueText	missing	missing
 InlineValueVariableLookup	missing	missing
@@ -278,7 +278,7 @@ languages.registerFoldingRangeProvider	missing	dynamic (unverified)
 languages.registerHoverProvider	unverified	dynamic (unverified)
 languages.registerImplementationProvider	missing	dynamic (unverified)
 languages.registerInlayHintsProvider	missing	dynamic (unverified)
-languages.registerInlineCompletionItemProvider	missing	dynamic (unverified)
+languages.registerInlineCompletionItemProvider	missing	working (probe)
 languages.registerInlineValuesProvider	missing	dynamic (unverified)
 languages.registerLinkedEditingRangeProvider	missing	dynamic (unverified)
 languages.registerOnTypeFormattingEditProvider	missing	dynamic (unverified)

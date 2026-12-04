@@ -48,6 +48,8 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct EditorProviders {
     pub hover: Option<bool>,
     pub definition: Option<bool>,
+    #[serde(default)]
+    pub inline_completion: bool,
     pub completion: Option<bool>,
     #[serde(skip)]
     pub completion_resolve: bool,
@@ -1724,6 +1726,68 @@ impl DefinitionProvider for EditorProvider {
 }
 
 impl CompletionProvider for EditorProvider {
+    fn inline_completion(
+        &self,
+        text: &Rope,
+        offset: usize,
+        trigger: lsp_types::InlineCompletionContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<lsp_types::InlineCompletionResponse>> {
+        let mut params = self.0.position_params(text, offset);
+        params["context"] = json!(trigger);
+        let tasks = self
+            .1
+            .iter()
+            .filter(|b| b.providers.borrow().inline_completion)
+            .map(|b| {
+                (
+                    b.session(),
+                    b.query(text, "textDocument/inlineCompletion", params.clone(), cx),
+                )
+            })
+            .collect::<Vec<_>>();
+        let text = text.clone();
+        cx.spawn(async move |_| {
+            let mut items = vec![];
+            for (session, task) in tasks {
+                let Ok(value) = task.await else { continue };
+                let Ok(candidates) =
+                    serde_json::from_value::<Vec<lsp_types::InlineCompletionItem>>(value)
+                else {
+                    continue;
+                };
+                for mut item in candidates {
+                    if let Some(r) = &mut item.range {
+                        r.start = editor_position(&text, r.start);
+                        r.end = editor_position(&text, r.end);
+                    }
+                    if let Some(c) = &mut item.command {
+                        c.arguments.get_or_insert_default().push(json!(session));
+                    }
+                    items.push(item);
+                }
+            }
+            Ok(lsp_types::InlineCompletionResponse::Array(items))
+        })
+    }
+    fn accepted_inline(&self, command: lsp_types::Command, text: &Rope, cx: &mut App) {
+        let Some(args) = command.arguments else {
+            return;
+        };
+        if let Some(buffer) = self
+            .1
+            .iter()
+            .find(|b| Some(b.session()) == args.get(1).and_then(Value::as_u64))
+        {
+            let request = buffer.query(text, "dotdir/acceptInline", json!({"id":args.first()}), cx);
+            cx.spawn(async move |_| {
+                let _ = request.await;
+            })
+            .detach();
+        }
+    }
+
     fn completions(
         &self,
         text: &Rope,

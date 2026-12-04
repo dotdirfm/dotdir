@@ -1183,6 +1183,27 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::LanguageServer,
     },
     Command {
+        id: "inline-trigger",
+        title: "Language: Trigger Inline Suggestion",
+        key: "",
+        context: "TextEditor",
+        availability: Availability::LanguageServer,
+    },
+    Command {
+        id: "inline-next",
+        title: "Language: Next Inline Suggestion",
+        key: "alt-]",
+        context: "TextEditor",
+        availability: Availability::LanguageServer,
+    },
+    Command {
+        id: "inline-previous",
+        title: "Language: Previous Inline Suggestion",
+        key: "alt-[",
+        context: "TextEditor",
+        availability: Availability::LanguageServer,
+    },
+    Command {
         id: "completions",
         title: "Language: Show Completions",
         key: "ctrl-space",

@@ -7859,6 +7859,21 @@ impl DotDir {
                     self.request_symbol(document, offset, method, None, None, window, cx);
                 }
             }
+            "inline-trigger" | "inline-next" | "inline-previous" => {
+                if let Some(doc) = self
+                    .active_document()
+                    .and_then(|id| self.documents.get(&id))
+                {
+                    doc.input.update(cx, |s, cx| {
+                        s.focus(window, cx);
+                        if id == "inline-trigger" {
+                            s.trigger_inline(window, cx)
+                        } else {
+                            s.cycle_inline(id == "inline-previous", window, cx)
+                        }
+                    });
+                }
+            }
             "definition" | "completions" => {
                 if let Some(doc) = self
                     .active_document()

@@ -1,4 +1,5 @@
 use crate::input::EditorMode;
+use crate::input::RopeExt as _;
 use anyhow::Result;
 use gpui::{App, Context, EntityInputHandler, Pixels, Task, Window, px};
 use lsp_types::{
@@ -144,6 +145,7 @@ impl Default for CompletionMenuOptions {
 
 /// A trait for providing code completions based on the current input state and context.
 pub trait CompletionProvider {
+    fn accepted_inline(&self, _command: lsp_types::Command, _text: &Rope, _cx: &mut App) {}
     /// Fetches completions based on the given byte offset.
     ///
     /// - The `offset` is in bytes of current cursor.
@@ -219,6 +221,8 @@ pub trait CompletionProvider {
 }
 
 pub(crate) struct InlineCompletion {
+    candidates: Vec<(InlineCompletionItem, String)>,
+    index: usize,
     /// Completion item to display as an inline completion suggestion
     pub(crate) item: Option<InlineCompletionItem>,
     /// Task for debouncing inline completion requests
@@ -228,6 +232,8 @@ pub(crate) struct InlineCompletion {
 impl Default for InlineCompletion {
     fn default() -> Self {
         Self {
+            candidates: vec![],
+            index: 0,
             item: None,
             task: Task::ready(Ok(InlineCompletionResponse::Array(vec![]))),
         }
@@ -567,6 +573,41 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.request_inline(false, 0, window, cx)
+    }
+    pub fn trigger_inline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_completion_overlay(cx);
+        self.focus(window, cx);
+        self.request_inline(true, 0, window, cx);
+    }
+    pub fn cycle_inline(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let step = if back { -1 } else { 1 };
+        if self.extras.inline_completion.candidates.is_empty() {
+            self.request_inline(true, step, window, cx)
+        } else {
+            self.select_inline(step, cx)
+        }
+    }
+    fn select_inline(&mut self, step: isize, cx: &mut Context<Self>) {
+        let state = &mut self.extras.inline_completion;
+        let n = state.candidates.len();
+        if n == 0 {
+            return;
+        }
+        state.index = (state.index as isize + step).rem_euclid(n as isize) as usize;
+        let (mut item, preview) = state.candidates[state.index].clone();
+        item.insert_text = preview;
+        state.item = Some(item);
+        cx.notify();
+    }
+    fn request_inline(
+        &mut self,
+        explicit: bool,
+        step: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.document_revision();
         // Clear any existing inline completion on text change
         self.clear_inline_completion(cx);
 
@@ -576,7 +617,11 @@ impl InputBaseState<EditorMode> {
 
         let offset = self.cursor();
         let text = self.text.clone();
-        let debounce = provider.inline_completion_debounce();
+        let debounce = if explicit {
+            Duration::ZERO
+        } else {
+            provider.inline_completion_debounce()
+        };
         let background_executor = cx.background_executor().clone();
 
         self.extras.inline_completion.task = cx.spawn_in(window, async move |editor, cx| {
@@ -596,7 +641,11 @@ impl InputBaseState<EditorMode> {
                 }
 
                 let trigger = InlineCompletionContext {
-                    trigger_kind: InlineCompletionTriggerKind::Automatic,
+                    trigger_kind: if explicit {
+                        InlineCompletionTriggerKind::Invoked
+                    } else {
+                        InlineCompletionTriggerKind::Automatic
+                    },
                     selected_completion_info: None,
                 };
 
@@ -609,26 +658,61 @@ impl InputBaseState<EditorMode> {
 
             let response = task.await?;
 
-            editor.update_in(cx, |editor, _window, cx| {
-                // Only apply if cursor still hasn't moved
-                if editor.cursor() != offset {
+            editor.update_in(cx, |editor, window, cx| {
+                if editor.cursor() != offset
+                    || editor.document_revision() != revision
+                    || !editor.focus_handle.is_focused(window)
+                    || editor.is_context_menu_open(cx)
+                {
                     return;
                 }
-
-                // Don't show if completion menu opened while we were fetching
-                if editor.is_context_menu_open(cx) {
-                    return;
+                let items = match response.clone() {
+                    InlineCompletionResponse::Array(v) => v,
+                    InlineCompletionResponse::List(v) => v.items,
+                };
+                for item in items {
+                    let range = item
+                        .range
+                        .map(|r| {
+                            editor.text.position_to_offset(&r.start)
+                                ..editor.text.position_to_offset(&r.end)
+                        })
+                        .unwrap_or(offset..offset);
+                    if range.start > offset || range.end < offset {
+                        continue;
+                    }
+                    let prefix = editor.text.slice(range.start..offset).to_string();
+                    let expanded =
+                        if item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET) {
+                            Self::snippet_text(&item.insert_text, &Default::default())
+                        } else {
+                            item.insert_text.clone()
+                        };
+                    if !item
+                        .filter_text
+                        .as_ref()
+                        .unwrap_or(&expanded)
+                        .starts_with(&prefix)
+                    {
+                        continue;
+                    }
+                    let preview = expanded
+                        .strip_prefix(&prefix)
+                        .unwrap_or(&expanded)
+                        .to_owned();
+                    if !preview.is_empty() {
+                        editor
+                            .extras
+                            .inline_completion
+                            .candidates
+                            .push((item, preview))
+                    }
                 }
-
-                if let Some(item) = match response.clone() {
-                    InlineCompletionResponse::Array(items) => items.into_iter().next(),
-                    InlineCompletionResponse::List(comp_list) => comp_list.items.into_iter().next(),
-                } {
-                    editor.extras.inline_completion.item = Some(item);
-                    cx.notify();
+                if !editor.extras.inline_completion.candidates.is_empty() {
+                    editor.extras.inline_completion.index = 0;
+                    editor.select_inline(step, cx);
                 }
             })?;
-
             Ok(response)
         });
     }
@@ -656,10 +740,37 @@ impl InputBaseState<EditorMode> {
             return false;
         };
 
-        let cursor = self.cursor();
-        let range_utf16 = self.range_to_utf16(&(cursor..cursor));
-        let completion_text = completion_item.insert_text;
-        self.replace_text_in_range_silent(Some(range_utf16), &completion_text, window, cx);
+        let state = &self.extras.inline_completion;
+        let item = state
+            .candidates
+            .get(state.index)
+            .map(|v| v.0.clone())
+            .unwrap_or(completion_item);
+        let range = item
+            .range
+            .map(|r| self.text.position_to_offset(&r.start)..self.text.position_to_offset(&r.end))
+            .unwrap_or(self.cursor()..self.cursor());
+        self.clear_inline_completion(cx);
+        if item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET) {
+            if !self.insert_snippets(
+                vec![(range, item.insert_text, Default::default())],
+                vec![],
+                true,
+                true,
+                window,
+                cx,
+            ) {
+                return false;
+            }
+        } else {
+            let range = self.range_to_utf16(&range);
+            self.replace_text_in_range_silent(Some(range), &item.insert_text, window, cx);
+        }
+        if let (Some(command), Some(provider)) =
+            (item.command, self.extras.lsp.completion_provider.clone())
+        {
+            provider.accepted_inline(command, &self.text, cx)
+        }
         true
     }
 }

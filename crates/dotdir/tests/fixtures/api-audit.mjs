@@ -341,6 +341,31 @@
   verified.add('TextEditorLineNumbersStyle');
   verified.add('TextEditorRevealType');
   verified.add('window.onDidChangeTextEditorOptions');
+  {
+    const item=new v.InlineCompletionItem(new v.SnippetString('hello'),new v.Range(0,0,0,0));
+    const list=new v.InlineCompletionList([item]);
+    assert.equal(list.items[0],item);
+    assert.equal(v.InlineCompletionTriggerKind.Automatic,1);
+    if(languageSession){
+      const s=languageSession,send=s.send,uri=doc.uri.toString();
+      s.send=()=>{};
+      s.documents.set(uri,doc);
+      const registration=v.languages.registerInlineCompletionItemProvider(doc.languageId,{
+        provideInlineCompletionItems(d,p,c){assert.equal(c.triggerKind,v.InlineCompletionTriggerKind.Invoke);return list}
+      });
+      const request=token=>s.handle('textDocument/inlineCompletion',{textDocument:{uri},position:{line:0,character:0},context:{triggerKind:1}},token);
+      assert.equal((await request({}))[0].insertTextFormat,2);
+      assert.deepEqual(await request({isCancellationRequested:true}),[]);
+      registration.dispose();
+      assert.deepEqual(await request({}),[]);
+      s.documents.delete(uri);
+      s.send=send;
+      verified.add('languages.registerInlineCompletionItemProvider');
+    }
+  }
+  verified.add('InlineCompletionItem');
+  verified.add('InlineCompletionList');
+  verified.add('InlineCompletionTriggerKind');
   function classify(path) {
     let owner,
       value = v;
