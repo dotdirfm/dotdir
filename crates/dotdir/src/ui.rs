@@ -741,8 +741,8 @@ impl DotDir {
                 TabContent::Panel { title, .. } => {
                     (title.clone(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
-                TabContent::SelectionInspector { .. } => (
-                    selection_inspector::TITLE.into(),
+                TabContent::Listing { snapshot, .. } => (
+                    snapshot.provider.title.into(),
                     TabIcon::Glyph(IconName::LayoutDashboard),
                 ),
                 TabContent::Pending { path, .. } => path
@@ -1318,42 +1318,7 @@ impl DotDir {
                     )
                 })
                 .into_any_element(),
-            TabContent::SelectionInspector { snapshot, .. } => div()
-                .id(("selection-inspector", pane))
-                .when(active, |s| s.track_focus(&self.focus))
-                .key_context("ExtensionPane")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .gap(px(12.))
-                .p(px(16.))
-                .child(text(selection_inspector::TITLE))
-                .child(text(snapshot.path.clone()).text_color(p.muted))
-                .child(
-                    self.render_panel_table(
-                        ["Name", "Kind", "Size"].map(str::to_owned).into(),
-                        snapshot
-                            .entries
-                            .iter()
-                            .map(|entry| {
-                                vec![
-                                    entry.name.clone(),
-                                    if entry.directory { "Folder" } else { "File" }.into(),
-                                    entry.size.to_string(),
-                                ]
-                            })
-                            .collect(),
-                    ),
-                )
-                .child(self.button(
-                    "refresh-selection-inspector",
-                    "Refresh selection",
-                    move |this, _, cx| this.refresh_selection_inspector(pane, cx),
-                    cx,
-                ))
-                .into_any_element(),
+            TabContent::Listing { id, snapshot } => self.render_listing(pane, *id, snapshot, cx),
             TabContent::Panel {
                 node,
                 extension,
