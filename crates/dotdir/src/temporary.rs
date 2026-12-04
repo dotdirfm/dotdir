@@ -1,0 +1,324 @@
+//! A collection owns references only. File operations always receive original locations.
+use super::*;
+use crate::virtual_panel::{Cell, Key, Listing, PanelAction, Provider, Row};
+use std::collections::HashSet;
+
+static TEMP: Provider = Provider {
+    title: "Temporary Panel",
+    columns: &["Name", "Kind", "Original path"],
+    actions: &[
+        PanelAction {
+            label: "Reveal original",
+            run: |a, _, w, c| a.run("temp-reveal", w, c),
+        },
+        PanelAction {
+            label: "Remove references",
+            run: |a, _, w, c| a.run("trash", w, c),
+        },
+    ],
+};
+impl Listing {
+    pub(crate) fn temporary(&self) -> bool {
+        std::ptr::eq(self.provider, &TEMP)
+    }
+    fn collection() -> Self {
+        Listing::new(
+            &TEMP,
+            "temp://  ·  F5 adds references. Delete removes references only.".into(),
+            vec![],
+        )
+    }
+    fn collect_paths(&mut self, entries: impl IntoIterator<Item = (Location, bool)>) {
+        let mut seen: HashSet<_> = self.rows.iter().map(|r| r.key.clone()).collect();
+        let mut rows = self.rows.clone();
+        for (path, folder) in entries {
+            let key = Key::File(path.clone());
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let missing = path
+                .local()
+                .is_some_and(|p| matches!(p.try_exists(), Ok(false)));
+            let kind = if missing {
+                "Missing"
+            } else if folder {
+                "Folder"
+            } else {
+                "File"
+            };
+            let display =
+                |s: String| Cell::from(crate::display_name::display_name(&s).into_owned());
+            rows.push(Row {
+                key,
+                folder,
+                cells: vec![
+                    display(path.label()),
+                    Cell::from(kind.to_owned()),
+                    display(path.display()),
+                ],
+            });
+        }
+        self.refresh(rows);
+    }
+    pub(crate) fn originals(&self, selected: bool) -> impl Iterator<Item = (Location, bool)> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(move |(i, r)| {
+                !selected
+                    || if self.marked.is_empty() {
+                        *i == self.cursor
+                    } else {
+                        self.marked.contains(&r.key)
+                    }
+            })
+            .map(|(_, r)| {
+                let Key::File(path) = &r.key;
+                (path.clone(), r.folder)
+            })
+    }
+    pub(crate) fn saved_collection(&self) -> SavedTab {
+        SavedTab::Temporary {
+            entries: self
+                .originals(false)
+                .map(|(p, d)| (SavedLocation::from(&p), d))
+                .collect(),
+        }
+    }
+    pub(crate) fn restored_collection(entries: Vec<(SavedLocation, bool)>) -> Self {
+        let mut list = Self::collection();
+        list.collect_paths(entries.into_iter().filter_map(|(p, d)| {
+            Some((
+                match p {
+                    SavedLocation::Local(path) => Location::Local(path),
+                    other => other.restore_file(&ARCHIVE_FORMATS)?,
+                },
+                d,
+            ))
+        }));
+        list
+    }
+    fn remove_refs(&mut self, paths: &HashSet<Location>) {
+        self.refresh(
+            self.rows
+                .iter()
+                .filter(|r| {
+                    let Key::File(p) = &r.key;
+                    !paths.contains(p)
+                })
+                .cloned()
+                .collect(),
+        );
+    }
+}
+impl DotDir {
+    pub(crate) fn temp(&self, pane: usize) -> Option<&Listing> {
+        let panel = &self.panes[pane];
+        match &panel.tabs.get(panel.active)?.content {
+            TabContent::Listing { snapshot, .. } if snapshot.temporary() => Some(snapshot),
+            _ => None,
+        }
+    }
+    pub(crate) fn open_temp(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id();
+        let tabs = &mut self.panes[pane].tabs;
+        tabs.push(Tab::new(TabContent::Listing {
+            id,
+            snapshot: Listing::collection(),
+        }));
+        self.set_tab(pane, self.panes[pane].tabs.len() - 1, w, cx);
+    }
+    pub(crate) fn collect_into(
+        &mut self,
+        pane: usize,
+        entries: Vec<(Location, bool)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_dialog() {
+            return;
+        }
+        if let Some(list) = self.listing_mut(pane).filter(|l| l.temporary()) {
+            list.collect_paths(entries);
+            self.persist(cx);
+            cx.notify();
+        }
+    }
+    pub(super) fn forget_moved(&mut self, sources: &[Location], cx: &mut Context<Self>) {
+        if sources.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for panel in &mut self.panes {
+            for tab in &mut panel.tabs {
+                if let TabContent::Listing { snapshot, .. } = &mut tab.content
+                    && snapshot.temporary()
+                {
+                    let paths = snapshot
+                        .originals(false)
+                        .filter(|(p, _)| sources.iter().any(|source| p.is_within(source)))
+                        .map(|(p, _)| p)
+                        .collect::<HashSet<_>>();
+                    if !paths.is_empty() {
+                        snapshot.remove_refs(&paths);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.persist(cx);
+            cx.notify();
+        }
+    }
+    pub(super) fn temp_command(
+        &mut self,
+        id: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let pane = self.active;
+        let other = 1 - pane;
+        if id == "temp-new" {
+            self.open_temp(pane, w, cx);
+            return true;
+        }
+        if id == "temp-send"
+            || matches!(id, "copy" | "copy-cursor")
+                && self.temp(other).is_some()
+                && self.directory(pane).is_some()
+        {
+            let Some(dir) = self.directory(pane) else {
+                return true;
+            };
+            let entries = if id == "copy-cursor" {
+                dir.focused()
+                    .filter(|e| !e.parent)
+                    .cloned()
+                    .into_iter()
+                    .collect()
+            } else {
+                dir.selected()
+            };
+            if self.temp(other).is_none() {
+                self.open_temp(other, w, cx);
+                self.focus_pane(pane, w, cx);
+            }
+            self.collect_into(
+                other,
+                entries.into_iter().map(|e| (e.path, e.directory)).collect(),
+                cx,
+            );
+            return true;
+        }
+        let Some(list) = self.temp(pane) else {
+            return false;
+        };
+        let Some(row) = list.rows.get(list.cursor) else {
+            return false;
+        };
+        let Key::File(path) = row.key.clone();
+        let folder = row.folder;
+        let sources: Vec<_> = list.originals(true).map(|(p, _)| p).collect();
+        match id {
+            "trash" | "delete-permanently" => {
+                self.listing_mut(pane)
+                    .unwrap()
+                    .remove_refs(&sources.into_iter().collect());
+                self.persist(cx);
+                cx.notify();
+            }
+            "copy" | "move" => {
+                if self.temp(other).is_some() {
+                    if id == "copy" {
+                        let entries = list.originals(true).collect();
+                        self.collect_into(other, entries, cx);
+                    }
+                    return true;
+                }
+                let Some(dest) = self.directory(other).map(|d| d.path.clone()) else {
+                    return true;
+                };
+                let Some(from) = sources.first().and_then(Location::parent) else {
+                    return true;
+                };
+                if let Err(e) = self.drop_files(&sources, &from, dest, id == "move", w, cx) {
+                    self.report_error("Could Not Transfer Files", &e, cx);
+                }
+            }
+            "temp-reveal" => {
+                if let Some(parent) = path.parent() {
+                    self.navigate(other, parent, w, cx);
+                    if let Some(d) = self.directory_mut(other) {
+                        if let Some(i) = d.entries.iter().position(|e| e.path == path) {
+                            d.cursor = i;
+                        } else {
+                            d.restore_name = Some(path.label());
+                        }
+                    }
+                    self.reveal_column(other, false);
+                    cx.notify();
+                }
+            }
+            "open" | "view" | "edit" => {
+                if folder {
+                    self.navigate(pane, path, w, cx)
+                } else {
+                    self.open_document_into(
+                        pane,
+                        path,
+                        id != "edit",
+                        FileTab::Preview {
+                            after: self.preview_origin(pane),
+                        },
+                        w,
+                        cx,
+                    )
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Listing, Location, SavedTab};
+    #[test]
+    fn removing_references_leaves_originals_and_other_collections_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("original");
+        std::fs::write(&file, "before").unwrap();
+        let path = Location::Local(file.clone());
+        let mut list = Listing::collection();
+        list.collect_paths([(path.clone(), false), (path.clone(), false)]);
+        assert_eq!(list.rows.len(), 1);
+        let other = list.duplicate();
+        let original = list.originals(true).next().unwrap().0;
+        std::fs::write(original.local().unwrap(), "after").unwrap();
+        list.remove_refs(&[path].into_iter().collect());
+        assert!(list.rows.is_empty());
+        assert_eq!(other.rows.len(), 1);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "after");
+    }
+    #[test]
+    fn session_round_trip_keeps_missing_paths_and_same_named_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut list = Listing::collection();
+        let entries =
+            ["one/file", "two/file"].map(|name| (Location::Local(dir.path().join(name)), false));
+        list.collect_paths(entries.clone());
+        let json = serde_json::to_vec(&list.saved_collection()).unwrap();
+        let SavedTab::Temporary { entries: stored } = serde_json::from_slice(&json).unwrap() else {
+            panic!()
+        };
+        let mut restored = Listing::restored_collection(stored);
+        assert_eq!(restored.originals(false).collect::<Vec<_>>(), entries);
+        assert_eq!(restored.rows[0].cells[1].text, "Missing");
+        restored.move_cursor("down");
+        assert_eq!(restored.originals(true).next().unwrap(), entries[1]);
+        restored.move_cursor("mark");
+        restored.move_cursor("up");
+        assert_eq!(restored.originals(true).next().unwrap(), entries[1]);
+    }
+}

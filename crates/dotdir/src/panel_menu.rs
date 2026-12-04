@@ -31,6 +31,7 @@ impl PanelMenu {
 }
 
 enum Action {
+    Temporary,
     Duplicate,
     Locations,
     Jump,
@@ -129,6 +130,7 @@ impl DotDir {
                 dirs::home_dir().map(|path| Action::Location(path.into())),
             ),
             Item::new("Enter Path…", Some(Action::EnterPath)),
+            Item::new("New Temporary Panel", Some(Action::Temporary)),
         ];
         for (index, (alias, path)) in self
             .settings
@@ -189,6 +191,10 @@ impl DotDir {
                 window,
                 cx,
             ),
+            Action::Temporary => {
+                self.modal = None;
+                self.open_temp(pane, window, cx);
+            }
             Action::EnterPath => {
                 self.modal = None;
                 self.run("location", window, cx);

@@ -778,7 +778,7 @@ impl DotDir {
                     .text_color(tab_fg)
                     .text_size(px(12.))
                     .cursor_pointer()
-                    .when(matches!(tab.content, TabContent::Directory(_)), |header| {
+                    .when(matches!(tab.content, TabContent::Directory(_))||matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.temporary()), |header| {
                         header
                             .on_drop(cx.listener(
                                 move |this, files: &crate::panels::FileDrag, w, cx| {
@@ -2813,6 +2813,13 @@ impl DotDir {
                     );
                 }
                 for (title, actions) in [
+                    (
+                        "Temporary Panel",
+                        &[
+                            ("New Temporary Panel", "temp-new"),
+                            ("Send to Temporary Panel", "temp-send"),
+                        ][..],
+                    ),
                     (VIEWER_TITLE, &[("View selected file", "view")][..]),
                     (
                         selection_inspector::TITLE,

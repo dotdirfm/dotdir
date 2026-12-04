@@ -11,6 +11,7 @@ pub(crate) struct FilePress {
 
 #[derive(Clone)]
 pub(crate) struct Transfer {
+    folders: HashSet<Location>,
     sources: Vec<Location>,
     directory: Location,
 }
@@ -30,6 +31,7 @@ pub(crate) struct TabHover {
 }
 
 pub(crate) trait DraggedFiles {
+    fn references(&self) -> Vec<(Location, bool)>;
     fn transfer_for(&self, destination: &Location) -> Option<Cow<'_, Transfer>>;
 
     fn moving(&self, window: &Window) -> bool {
@@ -38,12 +40,30 @@ pub(crate) trait DraggedFiles {
 }
 
 impl DraggedFiles for FileDrag {
+    fn references(&self) -> Vec<(Location, bool)> {
+        self.transfer
+            .get()
+            .map(|t| {
+                t.sources
+                    .iter()
+                    .map(|p| (p.clone(), t.folders.contains(p)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     fn transfer_for(&self, _: &Location) -> Option<Cow<'_, Transfer>> {
         self.transfer.get().map(Cow::Borrowed)
     }
 }
 
 impl DraggedFiles for ExternalPaths {
+    fn references(&self) -> Vec<(Location, bool)> {
+        self.paths()
+            .iter()
+            .filter(|p| p.is_absolute() && p.file_name().is_some())
+            .map(|p| (Location::from(p.as_path()), p.is_dir()))
+            .collect()
+    }
     // GPUI normalizes native file drops to mouse events without modifier flags.
     fn moving(&self, _window: &Window) -> bool {
         #[cfg(target_os = "windows")]
@@ -85,7 +105,11 @@ impl DraggedFiles for ExternalPaths {
             .map(|p| Location::from(p.as_path()))
             .collect();
         let directory = sources.first()?.parent()?;
-        Some(Cow::Owned(Transfer { sources, directory }))
+        Some(Cow::Owned(Transfer {
+            folders: HashSet::new(),
+            sources,
+            directory,
+        }))
     }
 }
 
@@ -170,6 +194,11 @@ impl DotDir {
         };
         Some((
             Transfer {
+                folders: entries
+                    .iter()
+                    .filter(|e| e.directory)
+                    .map(|e| e.path.clone())
+                    .collect(),
                 sources,
                 directory: dir.path.clone(),
             },
@@ -178,6 +207,73 @@ impl DotDir {
         ))
     }
 
+    pub(crate) fn collection_drop(
+        item: Stateful<Div>,
+        pane: usize,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        item.on_drop(cx.listener(move |this, drag: &FileDrag, _, cx| {
+            this.collect_into(pane, drag.references(), cx)
+        }))
+        .on_drop(cx.listener(move |this, drag: &ExternalPaths, _, cx| {
+            this.collect_into(pane, drag.references(), cx)
+        }))
+    }
+    pub(crate) fn collection_drag(
+        item: Stateful<Div>,
+        pane: usize,
+        key: crate::virtual_panel::Key,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let app = cx.weak_entity();
+        item.on_drag(FileDrag::default(), move |drag, offset, _, cx| {
+            let label = app.upgrade().and_then(|app| {
+                let list = app.read(cx).temp(pane)?;
+                let entries = if list.marked.contains(&key) {
+                    list.originals(true).collect::<Vec<_>>()
+                } else {
+                    let row = list.rows.iter().find(|r| r.key == key)?;
+                    let crate::virtual_panel::Key::File(path) = &key;
+                    vec![(path.clone(), row.folder)]
+                };
+                let directory = entries.first()?.0.parent()?;
+                let label = if entries.len() == 1 {
+                    crate::display_name::display_name(&entries[0].0.label()).into_owned()
+                } else {
+                    format!("{} items", entries.len())
+                };
+                if entries.iter().all(|(p, _)| p.local().is_some()) {
+                    let _ = drag.native_paths.set(FileDragPaths::new(
+                        entries
+                            .iter()
+                            .filter_map(|(p, d)| Some((p.local()?.to_owned(), *d))),
+                    ));
+                }
+                let _ = drag.transfer.set(Transfer {
+                    directory,
+                    folders: entries
+                        .iter()
+                        .filter(|(_, d)| *d)
+                        .map(|(p, _)| p.clone())
+                        .collect(),
+                    sources: entries.into_iter().map(|(p, _)| p).collect(),
+                });
+                Some(label)
+            });
+            cx.new(|_| Preview {
+                label,
+                offset,
+                palette,
+            })
+        })
+        .external_drag_payload(|drag: &FileDrag, _, _| {
+            drag.native_paths
+                .get()
+                .cloned()
+                .map(ExternalDragPayload::Files)
+        })
+    }
     pub(super) fn file_drag_source(
         &self,
         item: Stateful<Div>,
@@ -321,6 +417,11 @@ impl DotDir {
         else {
             return;
         };
+        if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.temporary()) {
+            self.set_tab(pane, index, w, cx);
+            self.collect_into(pane, drag.references(), cx);
+            return;
+        }
         let TabContent::Directory(browser) = &tab.content else {
             return;
         };

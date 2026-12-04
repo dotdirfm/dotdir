@@ -1799,6 +1799,7 @@ mod tests {
                     false,
                     policy,
                     &crate::archive_ops::TransferContext {
+                        removed: &|_| {},
                         moved: &|_| {},
                         root_name: None,
                         filesystems: &Filesystems::new(Default::default()),
@@ -1848,6 +1849,7 @@ mod tests {
                     false,
                     ConflictPolicy::Overwrite,
                     &crate::archive_ops::TransferContext {
+                        removed: &|_| {},
                         moved: &|_| {},
                         root_name: None,
                         filesystems: &Filesystems::new(Default::default()),
@@ -1959,6 +1961,7 @@ mod mixed_format_tests {
                 false,
                 ConflictPolicy::Ask,
                 &crate::archive_ops::TransferContext {
+                    removed: &|_| {},
                     moved: &|_| {},
                     root_name: None,
                     filesystems: &filesystems,

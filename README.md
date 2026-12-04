@@ -22,6 +22,15 @@ icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
 
+## Temporary Panel
+
+Use **F1 → Send to Temporary Panel** to collect files in the opposite panel.
+**New Temporary Panel** creates an independent collection. Open collections
+are saved with the window. F5 or dropping onto a collection adds references.
+F3 views the original and F4 edits it in place. Delete and F8 only remove
+references. With a real folder opposite the collection, F5 copies the originals
+and F6 moves them. Transfer local, remote and archive groups separately.
+
 ## Run
 
 ```sh

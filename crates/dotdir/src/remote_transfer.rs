@@ -456,7 +456,8 @@ pub(crate) fn transfer(
         }
         _ => bail!("Choose a local or remote destination"),
     };
-    let moved = |target: Location| {
+    let moved = |source: &Location, target: Location| {
+        (ctx.removed)(source.clone());
         let target = match (requested.local(), destination.local(), target.local()) {
             (Some(original), Some(base), Some(path))
                 if let Ok(relative) = path.strip_prefix(base) =>
@@ -548,7 +549,7 @@ pub(crate) fn transfer(
                 )?
             {
                 if job.relative.len() == 1 {
-                    moved(target);
+                    moved(&job.source, target);
                 }
                 moved_collection = Some(job.relative);
                 progress.files_done = progress.files_done.saturating_add(1);
@@ -597,10 +598,12 @@ pub(crate) fn transfer(
                         )
                     })?;
                     if job.relative.len() == 1 {
-                        moved(target);
+                        moved(&job.source, target);
                     }
                 }
-                FileTransfer::Moved(target) if job.relative.len() == 1 => moved(target),
+                FileTransfer::Moved(target) if job.relative.len() == 1 => {
+                    moved(&job.source, target)
+                }
                 FileTransfer::Skipped => {
                     progress.bytes_total = progress.bytes_total.saturating_sub(job.size)
                 }
@@ -625,7 +628,7 @@ pub(crate) fn transfer(
         if empty {
             remove(&job, ctx)?;
             if job.relative.len() == 1 {
-                moved(target);
+                moved(&job.source, target);
             }
         }
     }
@@ -974,6 +977,7 @@ mod download_tests {
         let file = Location::Provider(folder.child("sample.bin".into()));
         let cancel = CancelToken::new();
         let ctx = TransferContext {
+            removed: &|_| {},
             moved: &|_| {},
             root_name: None,
             remove_quarantine: false,
