@@ -60,6 +60,7 @@ impl OperationKind {
     }
 }
 pub enum OperationEvent {
+    RemovedSource(Location),
     PrepareChange(FileChange, PathBuf, mpsc::Sender<MovePreparation>),
     Committed(FileChange, PathBuf, Vec<PreparedRename>),
     PrepareLocalMove {
@@ -383,7 +384,7 @@ impl Operation {
             }
             _ => kind,
         };
-        Self::spawn_located(id, label, move |cancel, emit, conflict, _events| {
+        Self::spawn_located(id, label, move |cancel, emit, conflict, events| {
             let filesystems = filesystems.archive_operation();
             let mut directory = destination;
             let mut root_name = None;
@@ -457,6 +458,9 @@ impl Operation {
             }
             let moved = std::cell::OnceCell::new();
             let ctx = TransferContext {
+                removed: &|path| {
+                    let _ = events.send(OperationEvent::RemovedSource(path));
+                },
                 moved: &|path| {
                     let _ = moved.set(path);
                 },
@@ -522,6 +526,7 @@ impl Operation {
                 remote_transfer::delete(
                     sources,
                     &TransferContext {
+                        removed: &|_| {},
                         moved: &|_| {},
                         root_name: None,
                         remove_quarantine: false,
@@ -568,6 +573,7 @@ impl Operation {
             move |cancel, emit, conflict| {
                 let filesystems = filesystems.archive_operation();
                 let ctx = TransferContext {
+                    removed: &|_| {},
                     moved: &|_| {},
                     root_name: None,
                     remove_quarantine: false,

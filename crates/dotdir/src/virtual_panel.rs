@@ -33,6 +33,7 @@ impl Cell {
 #[derive(Clone)]
 pub(crate) struct Row {
     pub key: Key,
+    pub folder: bool,
     pub cells: Vec<Cell>,
 }
 pub(crate) struct PanelAction {
@@ -107,6 +108,32 @@ impl Listing {
                 .scroll_to_item(self.cursor, ScrollStrategy::Nearest)
         }
     }
+    pub(crate) fn move_cursor(&mut self, id: &str) -> bool {
+        let key = id.strip_prefix("mark-").unwrap_or(id);
+        let last = self.rows.len().saturating_sub(1);
+        let next = match key {
+            "up" => self.cursor.saturating_sub(1),
+            "down" => (self.cursor + 1).min(last),
+            "first" => 0,
+            "last" => last,
+            "page-up" => self.cursor.saturating_sub(10),
+            "page-down" => (self.cursor + 10).min(last),
+            "mark" | "next" => {
+                self.select(self.cursor, true, false);
+                if id == "mark-next" {
+                    self.select((self.cursor + 1).min(last), false, false)
+                }
+                return true;
+            }
+            "select-all" => {
+                self.marked = self.rows.iter().map(|r| r.key.clone()).collect();
+                return true;
+            }
+            _ => return false,
+        };
+        self.select(next, false, key != id);
+        true
+    }
     fn select(&mut self, index: usize, toggle: bool, range: bool) {
         if index >= self.rows.len() {
             return;
@@ -176,8 +203,13 @@ impl DotDir {
         }
         div()
             .id(("listing", id))
+            .when(list.temporary(), |s| Self::collection_drop(s, pane, cx))
             .when(self.active == pane, |s| s.track_focus(&self.focus))
-            .key_context("ExtensionPane")
+            .key_context(if list.temporary() {
+                "FilePane"
+            } else {
+                "ExtensionPane"
+            })
             .flex()
             .flex_col()
             .flex_1()
@@ -242,6 +274,10 @@ impl DotDir {
                                     Some(
                                         div()
                                             .id(("row", index))
+                                            .w_full()
+                                            .when(list.temporary(), |s| {
+                                                Self::collection_drag(s, pane, key.clone(), p, cx)
+                                            })
                                             .flex()
                                             .items_center()
                                             .gap_2()
@@ -272,6 +308,11 @@ impl DotDir {
                                                                 e.modifiers.shift,
                                                             );
                                                         }
+                                                        if e.click_count == 2
+                                                            && this.temp(pane).is_some()
+                                                        {
+                                                            this.run("open", w, cx);
+                                                        }
                                                         cx.notify();
                                                     },
                                                 ),
@@ -282,6 +323,7 @@ impl DotDir {
                         })
                     },
                 )
+                .w_full()
                 .track_scroll(&list.scroll)
                 .flex_1()
                 .min_h_0(),
@@ -309,6 +351,7 @@ mod tests {
     };
     fn row(path: &str, size: u64) -> Row {
         Row {
+            folder: false,
             key: Key::File(Location::Local(path.into())),
             cells: vec![Cell::number(size, size.to_string())],
         }

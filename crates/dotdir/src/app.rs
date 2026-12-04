@@ -813,6 +813,18 @@ impl DotDir {
         let editable = document.filter(|d| !d.readonly && !d.saving);
         let location = self.pane_location(self.active);
         CommandState {
+            temp: self.temp(self.active).is_some(),
+            temp_entry: self.temp(self.active).is_some_and(|l| !l.rows.is_empty()),
+            temp_destination: self.temp(1 - self.active).is_some(),
+            real_destination: self.directory(1 - self.active).is_some(),
+            temp_editable: self
+                .temp(self.active)
+                .and_then(|l| l.rows.get(l.cursor))
+                .is_some_and(|r| {
+                    let crate::virtual_panel::Key::File(p) = &r.key;
+                    !r.folder
+                        && (p.local().is_some() || p.editable() || self.can_edit_remote_document(p))
+                }),
             panels_visible: self.panels_visible,
             directory: directory.is_some(),
             archive: matches!(location, Location::Archive { .. }),
@@ -3773,6 +3785,7 @@ impl DotDir {
         }
         let mut settled = None;
         let mut focus_conflict = false;
+        let mut removed = vec![];
         let mut moves = Vec::new();
         let mut preparation = None;
         let mut changes = vec![];
@@ -3791,6 +3804,7 @@ impl DotDir {
                 };
                 changed = true;
                 match event {
+                    OperationEvent::RemovedSource(path) => removed.push(path),
                     OperationEvent::PrepareChange(kind, path, ready) => {
                         prepare_change = Some((kind, path, ready));
                         break;
@@ -3846,8 +3860,10 @@ impl DotDir {
             self.prepare_change(kind, &path, ready, cx);
         }
         for (source, destination, edits) in moves {
+            removed.push(Location::from(source.as_path()));
             self.local_file_moved(&source, &destination, edits, window, cx);
         }
+        self.forget_moved(&removed, cx);
         if let Some((source, destination, ready)) = preparation {
             self.prepare_local_move(&source, &destination, ready, cx);
         }
@@ -4321,6 +4337,8 @@ impl TabStripScroll {
     }
 }
 
+#[path = "temporary.rs"]
+mod temporary;
 impl Pane {
     fn restore_tabs(saved: SavedPane, next_id: &mut u64) -> Self {
         let mut tabs = Vec::new();
@@ -4328,6 +4346,10 @@ impl Pane {
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let id = *next_id;
             let tab = match tab {
+                SavedTab::Temporary { entries } => Tab::new(TabContent::Listing {
+                    id,
+                    snapshot: crate::virtual_panel::Listing::restored_collection(entries),
+                }),
                 SavedTab::Directory {
                     path,
                     columns,
@@ -6480,7 +6502,18 @@ impl DotDir {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        if from == &to {
+        anyhow::ensure!(
+            sources.iter().all(
+                |s| std::mem::discriminant(s) == std::mem::discriminant(from)
+                    && (!matches!(s, Location::Archive { .. })
+                        || s.parent().as_ref() == Some(from))
+            ),
+            "Transfer local, remote and archive entries in separate groups."
+        );
+        if from == &to
+            && sources.iter().all(|s| s.parent().as_ref() == Some(from))
+            && self.temp(self.active).is_none()
+        {
             return Ok(());
         }
         let remote_source = matches!(from, Location::Provider(_));
@@ -7063,6 +7096,13 @@ impl DotDir {
         {
             return;
         }
+        if !self.has_dialog()
+            && let Some(list) = self.listing_mut(self.active)
+            && list.move_cursor(id)
+        {
+            cx.notify();
+            return;
+        }
         if !self.command_available(id, window, cx) {
             return;
         }
@@ -7076,6 +7116,9 @@ impl DotDir {
             if view.update(cx, |view, cx| view.command(id, window, cx)) {
                 return;
             }
+        }
+        if self.temp_command(id, window, cx) {
+            return;
         }
         let movement = id.strip_prefix("mark-").unwrap_or(id);
         let is_movement = matches!(
@@ -9705,6 +9748,11 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn saved_tab(&self, tab: &Tab, cx: &App) -> Option<SavedTab> {
+        if let TabContent::Listing { snapshot, .. } = &tab.content
+            && snapshot.temporary()
+        {
+            return Some(snapshot.saved_collection());
+        }
         let path = SavedLocation::from(self.tab_location(&tab.content)?);
         let (readonly, byte_mode) = match &tab.content {
             TabContent::Directory(browser) => {

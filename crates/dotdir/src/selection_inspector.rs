@@ -31,6 +31,7 @@ impl DotDir {
                 .into_iter()
                 .map(|entry| Row {
                     key: Key::File(entry.path),
+                    folder: entry.directory,
                     cells: vec![
                         crate::display_name::display_name(&entry.name)
                             .into_owned()

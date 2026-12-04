@@ -18,6 +18,7 @@ use std::{
 };
 
 pub(crate) struct TransferContext<'a> {
+    pub removed: &'a dyn Fn(Location),
     pub moved: &'a dyn Fn(Location),
     pub root_name: Option<&'a str>,
     pub remove_quarantine: bool,
@@ -702,7 +703,13 @@ pub(crate) fn transfer_into(
                     updated.check(destination_host)?;
                 }
                 trash::delete(root.location.local().unwrap())?;
+                (ctx.removed)(root.location.clone());
             }
+        }
+    }
+    if moving && archive_source.is_some() && !ctx.cancel.is_cancelled() {
+        for root in &moved {
+            (ctx.removed)(root.location.clone());
         }
     }
     if moving && let Some(root) = moved.first() {
@@ -717,7 +724,7 @@ pub(crate) fn transfer_into(
 }
 
 pub(crate) fn extract(
-    archive: &Archive,
+    archive: &Arc<Archive>,
     members: Vec<PathBuf>,
     destination: &Path,
     moving: bool,
@@ -746,6 +753,9 @@ pub(crate) fn extract(
             ctx.filesystems,
             ctx.cancel,
         )?;
+        for member in extracted {
+            (ctx.removed)(archive.location(member));
+        }
     }
     Ok(())
 }
@@ -785,6 +795,7 @@ mod tests {
 
     fn context<'a>(filesystems: &'a Filesystems, cancel: &'a CancelToken) -> TransferContext<'a> {
         TransferContext {
+            removed: &|_| {},
             moved: &|_| {},
             root_name: None,
             remove_quarantine: false,

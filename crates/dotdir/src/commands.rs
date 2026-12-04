@@ -13,6 +13,11 @@ pub struct RunCommand {
 /// moves focus into an input without changing this command target.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    pub temp: bool,
+    pub temp_entry: bool,
+    pub temp_destination: bool,
+    pub real_destination: bool,
+    pub temp_editable: bool,
     pub panels_visible: bool,
     pub directory: bool,
     pub archive: bool,
@@ -234,11 +239,36 @@ pub struct Command {
 }
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
+        if self.id == "temp-send" {
+            return state.directory && state.real_entry;
+        }
+        if self.id == "temp-reveal" {
+            return state.temp_entry;
+        }
+        if state.temp {
+            match self.id {
+                "open" | "view" | "trash" | "delete-permanently" => return state.temp_entry,
+                "edit" => return state.temp_editable,
+                "copy" => {
+                    return state.temp_entry && (state.real_destination || state.temp_destination);
+                }
+                "move" => return state.temp_entry && state.real_destination,
+                _ => {}
+            }
+        } else if state.temp_destination && state.directory {
+            match self.id {
+                "copy" | "copy-cursor" => return state.real_entry,
+                "move" => return false,
+                _ => {}
+            }
+        }
         self.availability.matches(state)
     }
 
     pub fn title(&self, state: &CommandState) -> &'static str {
         match self.id {
+            "trash" | "delete-permanently" if state.temp => "Remove references",
+            "copy" if state.temp_destination => "Add to Temporary Panel",
             "view" if state.directory && state.real_entry && !state.file => "Calculate Folder Size",
             "copy" if state.archive && !state.opposite_archive_writable => "Extract Archive",
             "copy" if state.remote_download => "Copy Remote Entries",
@@ -580,6 +610,27 @@ pub const COMMANDS: &[Command] = &[
         id: "extensions",
         title: "Extensions",
         key: "f11",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "temp-new",
+        title: "New Temporary Panel",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "temp-send",
+        title: "Send to Temporary Panel",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "temp-reveal",
+        title: "Reveal Original in Opposite Panel",
+        key: "",
         context: "DotDir",
         availability: Availability::Always,
     },

@@ -172,6 +172,7 @@ fn defaults(scope: &str) -> Vec<String> {
         "Archive" | "Remote" => {
             "parent | new-file view edit | copy move rename mkdir trash | refresh"
         }
+        "Temporary" => "view edit | copy move trash",
         "Editor" => {
             "save undo redo | editor-find toggle-line-wrap | format-document code-actions definition references rename-symbol"
         }
@@ -383,6 +384,7 @@ impl DotDir {
         }
         let pane = &self.panes[self.active];
         match pane.tabs.get(pane.active).map(|t| &t.content) {
+            Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
             Some(TabContent::Directory(_)) => match self.pane_location(self.active) {
                 Location::Archive { .. } => "Archive",
                 Location::Provider(_) => "Remote",
