@@ -171,9 +171,9 @@ TestTag	missing	missing
 TextDocumentChangeReason	missing	unverified
 TextDocumentSaveReason	unverified	unverified
 TextEdit	unverified	unverified
-TextEditorCursorStyle	missing	missing
-TextEditorLineNumbersStyle	missing	missing
-TextEditorRevealType	missing	missing
+TextEditorCursorStyle	working (probe)	working (probe)
+TextEditorLineNumbersStyle	working (probe)	working (probe)
+TextEditorRevealType	working (probe)	working (probe)
 TextEditorSelectionChangeKind	unverified	unverified
 ThemeColor	unverified	unverified
 ThemeIcon	unverified	unverified
@@ -339,7 +339,7 @@ window.onDidChangeNotebookEditorSelection	missing	missing
 window.onDidChangeNotebookEditorVisibleRanges	missing	missing
 window.onDidChangeTerminalShellIntegration	placeholder	placeholder
 window.onDidChangeTerminalState	missing	missing
-window.onDidChangeTextEditorOptions	missing	missing
+window.onDidChangeTextEditorOptions	working (probe)	working (probe)
 window.onDidChangeTextEditorSelection	unverified	unverified
 window.onDidChangeTextEditorViewColumn	unverified	unverified
 window.onDidChangeTextEditorVisibleRanges	unverified	unverified

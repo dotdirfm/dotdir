@@ -240,7 +240,9 @@ class LanguageSession {
   textEditor(document, selection) {
     const session = this;
     return {
-      document, selection, viewColumn: 1, setDecorations, insertSnippet,
+      document, selection, viewColumn: 1, setDecorations, insertSnippet, revealRange,
+    get options(){return editorOptions(this)},
+    set options(values){setEditorOptions(this,values)},
       get selections() { return [this.selection]; },
       async edit(callback) {
         const command = session.commandRequest;

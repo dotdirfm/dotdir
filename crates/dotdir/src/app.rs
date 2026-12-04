@@ -3052,6 +3052,7 @@ impl DotDir {
                     .is_some_and(|b| b.uri() == uri && b.revision() == revision)
             })
         });
+        self.sync_editor_options(window, cx);
         self.publish_editors(window.is_window_active(), cx);
         self.sync_custom(window, cx);
         self.poll_webview_tabs(window, cx);
@@ -4288,6 +4289,7 @@ pub(crate) struct Document {
     pub readonly: bool,
     forced_text: bool,
     line_wrap: Option<bool>,
+    editor_options: extension_documents::Options,
     line_numbers: bool,
     pub saving: bool,
     edited: bool,
@@ -8133,6 +8135,7 @@ Selected entries will be permanently removed from the archive."
                     return;
                 };
                 doc.line_numbers = !doc.line_numbers;
+                doc.editor_options.lines = Some(doc.line_numbers);
                 let shown = doc.line_numbers;
                 for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
                     editor.update(cx, |state, cx| state.set_line_number(shown, window, cx));
@@ -8591,6 +8594,7 @@ Selected entries will be permanently removed from the archive."
                 saved_version: 1,
                 readonly,
                 line_wrap: Some(false),
+                editor_options: Default::default(),
                 line_numbers: false,
                 saving: false,
                 edited: false,

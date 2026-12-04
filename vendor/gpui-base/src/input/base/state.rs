@@ -3821,6 +3821,34 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Authoritative vertical scroll offset in `f64` pixels (`<= 0.0`).
+    pub fn reveal_offsets(
+        &mut self,
+        range: Range<usize>,
+        alignment: u8,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(h) = self.line_height().map(f32::from).filter(|h| *h > 0.) else {
+            return false;
+        };
+        let height = f32::from(self.input_bounds().size.height);
+        if height <= 0. {
+            return false;
+        }
+        let top = self.display_map.offset_to_display_row(range.start, false) as f32 * h;
+        let bottom = (self.display_map.offset_to_display_row(range.end, false) + 1) as f32 * h;
+        let current = -self.scroll_y_f64() as f32;
+        let visible = current <= top && bottom <= current + height;
+        let target = match alignment {
+            3 => top,
+            2 if visible => return true,
+            1 | 2 => ((top + bottom - height) * 0.5).min(top),
+            _ if visible => return true,
+            _ if top < current => top,
+            _ => (bottom - height).min(top),
+        };
+        self.set_scroll_y_f64(-f64::from(target.max(0.)), cx);
+        true
+    }
     pub fn scroll_y_f64(&self) -> f64 {
         self.effective_scroll_y_f64()
     }

@@ -316,6 +316,31 @@
       verified.add('workspace.' + name);
   }
 
+  {
+    assert.equal(v.TextEditorCursorStyle.BlockOutline,5);
+    assert.equal(v.TextEditorLineNumbersStyle.On,1);
+    assert.equal(v.TextEditorRevealType.AtTop,3);
+    const calls=[];
+    windowRequest=async request=>calls.push(request);
+    const point={line:0,character:0};
+    const editor=managedEditor(doc,{anchor:point,active:point,column:1,options:{tabSize:2}});
+    assert.equal(editor.options.tabSize,2);
+    editor.options.tabSize=4;
+    editor.revealRange(new v.Range(2,0,2,0),v.TextEditorRevealType.AtTop);
+    assert.deepEqual(calls.map(c=>c.action),['options','reveal']);
+    assert.equal(calls[0].values.tabSize,4);
+    assert.equal(calls[1].alignment,3);
+    let count=0;
+    const listener=v.window.onDidChangeTextEditorOptions(()=>count++);
+    editorEvents.options.fire({textEditor:editor,options:editor.options});
+    listener.dispose();
+    assert.equal(count,1);
+    windowRequest=savedRequest;
+  }
+  verified.add('TextEditorCursorStyle');
+  verified.add('TextEditorLineNumbersStyle');
+  verified.add('TextEditorRevealType');
+  verified.add('window.onDidChangeTextEditorOptions');
   function classify(path) {
     let owner,
       value = v;
