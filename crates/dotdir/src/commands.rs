@@ -377,6 +377,13 @@ macro_rules! primary {
 
 pub const COMMANDS: &[Command] = &[
     Command {
+        id: "customize-toolbar",
+        title: "Customize Toolbar…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "keep-preview",
         title: "Keep Preview Tab",
         key: primary!("shift-enter"),

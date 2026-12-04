@@ -52,6 +52,7 @@ impl Page {
 }
 
 enum Job {
+    StageAll(Vec<FileChange>),
     File(FileChange, GitAction),
     Commit(String),
 }
@@ -136,6 +137,7 @@ impl DotDir {
                 .background_executor()
                 .spawn(async move {
                     let result = match &job {
+                        Job::StageAll(files) => dotdir_git::stage_all(&root, files).map(|_| vec![]),
                         Job::Commit(text) => dotdir_git::commit(&root, text).map(|_| vec![]),
                         Job::File(file, action) => dotdir_git::perform(&root, file, action.clone()),
                     };
@@ -580,5 +582,61 @@ impl DotDir {
             row = row.child(action("stage", "Stage", GitAction::Stage));
         }
         row.into_any_element()
+    }
+}
+
+impl DotDir {
+    pub(super) fn git_toolbar_enabled(&self, id: &str) -> bool {
+        let pane = &self.panes[self.active];
+        let Some(TabContent::SourceControl(page)) = pane.tabs.get(pane.active).map(|t| &t.content)
+        else {
+            return false;
+        };
+        if id == "git-stage-all" {
+            return !self.native_git.busy
+                && self.native_git.snapshot(&page.root).is_some_and(|repo| {
+                    repo.files.iter().any(|f| f.group != Group::Staged)
+                        && !repo.files.iter().any(|f| f.group == Group::Conflict)
+                });
+        }
+        !self.native_git.busy
+            && (id != "git-commit"
+                || self.native_git.snapshot(&page.root).is_some_and(|repo| {
+                    repo.files.iter().any(|f| f.group == Group::Staged)
+                        && !repo.files.iter().any(|f| f.group == Group::Conflict)
+                }))
+    }
+    pub(super) fn git_toolbar_run(&mut self, action: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.git_toolbar_enabled(action) {
+            return;
+        }
+        let pane = &self.panes[self.active];
+        let TabContent::SourceControl(page) = &pane.tabs[pane.active].content else {
+            return;
+        };
+        let id = page.id;
+        match action {
+            "git-stage-all" => {
+                if let Some(repo) = self.native_git.snapshot(&page.root) {
+                    self.run_git(id, Job::StageAll(repo.files.clone()), w, cx)
+                }
+            }
+            "git-refresh" => self.native_git.invalidate(),
+            "git-repository" => self.repository_action(id, None, w, cx),
+            "git-history" => self.open_git_diff(
+                id,
+                dotdir_git::Comparison::Revisions {
+                    base: String::new(),
+                    target: "HEAD".into(),
+                },
+                w,
+                cx,
+            ),
+            "git-commit" => {
+                let message = page.message.read(cx).value().to_string();
+                self.run_git(id, Job::Commit(message), w, cx)
+            }
+            _ => {}
+        }
     }
 }

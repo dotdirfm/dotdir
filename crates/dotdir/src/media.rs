@@ -165,6 +165,7 @@ pub struct MediaViewer {
     visible: bool,
     generation: u64,
     image_epoch: usize,
+    zoom: f32,
     status: String,
     watched_path: Arc<Mutex<Option<PathBuf>>>,
     _watcher: Option<FsWatcher>,
@@ -227,6 +228,7 @@ impl MediaViewer {
             visible: true,
             generation: 0,
             image_epoch: 0,
+            zoom: 1.,
             status: String::new(),
             watched_path,
             _watcher: watcher,
@@ -295,6 +297,7 @@ impl MediaViewer {
         self.file_cancel.cancel();
         self.file_task = None;
         self.video_task = None;
+        self.zoom = 1.;
         self.image_epoch = self.image_epoch.wrapping_add(1);
         *self.watched_path.lock().unwrap() = self.path.host_path().map(Path::to_path_buf);
         if let Backend::Image(source) = &self.backend {
@@ -499,6 +502,15 @@ impl MediaViewer {
                     n.toggle_play();
                 }
             }
+            "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-actual" => {
+                self.zoom = match id {
+                    "zoom-fit" => 1.,
+                    "zoom-actual" => 0.,
+                    "zoom-in" => (self.zoom.max(0.125) * 1.25).min(8.),
+                    _ => (self.zoom / 1.25).max(0.125),
+                };
+                cx.notify();
+            }
             "media-refresh" => {
                 self.load_current(window, cx);
                 self.load_gallery(window, cx);
@@ -552,18 +564,30 @@ impl Render for MediaViewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.backend {
             Backend::Loading => div().child(self.status.clone()).into_any_element(),
-            Backend::Image(source) => img(source.clone())
-                .id(("media-image", self.image_epoch))
-                .max_w_full()
-                .max_h_full()
-                .object_fit(ObjectFit::Contain)
-                .with_fallback(|| {
-                    div()
-                        .p(px(24.))
-                        .text_color(rgb(0xffffff))
-                        .child("This image could not be decoded.")
-                        .into_any_element()
+            Backend::Image(source) => div()
+                .id(("zoom-scroll", self.image_epoch))
+                .size_full()
+                .overflow_scroll()
+                .flex()
+                .when(self.zoom > 0. && self.zoom <= 1., |s| {
+                    s.items_center().justify_center()
                 })
+                .child(
+                    img(source.clone())
+                        .id(("media-image", self.image_epoch))
+                        .flex_shrink_0()
+                        .when(self.zoom > 0., |s| {
+                            s.w(relative(self.zoom)).h(relative(self.zoom))
+                        })
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(|| {
+                            div()
+                                .p(px(24.))
+                                .text_color(rgb(0xffffff))
+                                .child("This image could not be decoded.")
+                                .into_any_element()
+                        }),
+                )
                 .into_any_element(),
             Backend::Native(native) => native.view().into_any_element(),
             Backend::Error(error) => div()

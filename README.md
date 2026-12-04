@@ -2,8 +2,23 @@
 
 A native Rust/GPUI port of DotDir. The interface follows the existing app's
 Ayu colors, compact column-based file panes, tabs, breadcrumbs, command line and
-function-key bar. Built-in extensions are compiled into the app. DotDir
+contextual toolbar. Built-in extensions are compiled into the app. DotDir
 JavaScript extensions use QuickJS.
+
+## Toolbar
+
+The top bar follows the focused panel or terminal. Hover for the current shortcut
+or hold Alt (Option on macOS) to reveal shortcuts. Arrows beside actions open
+related commands. The overflow menu holds actions that do not fit.
+
+Choose **Customize Toolbar** from F1 or the overflow menu. Click to add or
+remove commands, including extension commands, and drag to reorder them.
+Edit **Everywhere** for shared actions and the position of the panel group.
+Use the current panel category for its own actions. Separators and flexible
+space can be repeated.
+
+Choose icons, text, both, or hide the toolbar. The classic bottom F-key bar
+can be enabled independently. Keyboard shortcuts work with either bar hidden.
 
 ## Run
 
@@ -217,7 +232,7 @@ off. The overlay starts off each time you launch DotDir.
 
 F1 lists commands available for the active pane. The same capability rules are
 checked again when executing a command, including through custom keybindings
-and the function-key bar. Keyboard contexts still control where shortcuts match;
+and the contextual toolbar. Keyboard contexts still control where shortcuts match;
 opening the palette does not change the pane those commands target.
 Play/Pause requires a playable video, media navigation requires a neighboring
 file, file operations require a selection and no running transfer, and Save

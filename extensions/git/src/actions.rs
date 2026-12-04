@@ -211,6 +211,39 @@ fn hunks(repo: &Repository, file: &FileChange, selected: Option<&Hunk>) -> Resul
         .collect()
 }
 
+/// Stage the displayed saved changes in one index write. A rejected path
+/// leaves the on-disk index untouched, including previously staged changes.
+pub fn stage_all(root: &Path, expected: &[FileChange]) -> Result<()> {
+    let snapshot = Snapshot::read(root)?;
+    ensure!(
+        snapshot.files == expected,
+        "Git status changed. Review the files again."
+    );
+    ensure!(
+        !expected.iter().any(|f| f.group == Group::Conflict),
+        "Resolve conflicts individually before staging all changes"
+    );
+    let repo = Repository::open(root)?;
+    let mut index = repo.index()?;
+    for file in expected.iter().filter(|f| f.group != Group::Staged) {
+        check_path(root, &file.path)?;
+        check_filters(&repo, &file.path)?;
+        match fs::symlink_metadata(root.join(&file.path)) {
+            Ok(m) => {
+                ensure!(
+                    !m.is_dir(),
+                    "Use Git directly for directories and submodules"
+                );
+                index.add_path(&file.path)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => index.remove_path(&file.path)?,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    index.write()?;
+    Ok(())
+}
+
 /// The caller confirms discard before submitting it. Always recheck group membership.
 pub fn perform(root: &Path, file: &FileChange, action: Action) -> Result<Vec<Hunk>> {
     check_path(root, &file.path)?;

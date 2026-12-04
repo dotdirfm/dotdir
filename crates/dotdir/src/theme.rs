@@ -29,6 +29,8 @@ pub struct Palette {
     pub input: Hsla,
     pub command_bg: Hsla,
     pub dropdown_bg: Hsla,
+    pub dropdown_fg: Hsla,
+    pub hover_colors: Option<(Hsla, Hsla)>,
     pub folder: Hsla,
     pub error: Hsla,
 }
@@ -123,6 +125,8 @@ impl Palette {
             selected_fg: None,
             marked,
             input,
+            dropdown_fg: fg,
+            hover_colors: None,
             dropdown_bg: match name {
                 "light" => secondary,
                 "mocha" => selected,
@@ -151,6 +155,9 @@ impl Palette {
             t.font_family = ".AppleSystemUIFont".into();
             t.colors.background = self.bg;
             t.colors.foreground = self.fg;
+            // GPUI uses popovers for dropdown and context menus.
+            t.colors.popover = self.dropdown_bg;
+            t.colors.popover_foreground = self.dropdown_fg;
             t.colors.border = self.border;
             t.colors.input = self.inactive_outline();
             t.colors.primary = self.accent;

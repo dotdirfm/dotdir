@@ -500,3 +500,23 @@ fn local_remote_publish_fetch_pull_track_and_refuse_divergence() {
     assert!(Push(origin()).run(r, Some("main")).is_err());
     assert!(r.join("ours").exists() && !r.join("theirs").exists());
 }
+
+#[test]
+fn stage_all_rechecks_list_and_stages_additions_and_deletions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    git(&root, &["init", "-b", "main"]);
+    fs::write(root.join("old"), "old").unwrap();
+    git(&root, &["add", "old"]);
+    git(&root, &["commit", "-m", "initial"]);
+    fs::remove_file(root.join("old")).unwrap();
+    let stale = Snapshot::read(&root).unwrap();
+    fs::write(root.join("new"), "new").unwrap();
+    assert!(dotdir_git::stage_all(&root, &stale.files).is_err());
+    let current = Snapshot::read(&root).unwrap();
+    assert!(current.files.iter().all(|f| f.group != Group::Staged));
+    dotdir_git::stage_all(&root, &current.files).unwrap();
+    let staged = Snapshot::read(&root).unwrap();
+    assert_eq!(staged.files.len(), 2);
+    assert!(staged.files.iter().all(|f| f.group == Group::Staged));
+}
