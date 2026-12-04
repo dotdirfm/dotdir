@@ -39,6 +39,7 @@ impl StateDb {
 
     fn initialize(db: Connection) -> Result<Self> {
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS panel_layouts (provider TEXT PRIMARY KEY, layout TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS git_fetch_prompt (id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
@@ -51,6 +52,24 @@ impl StateDb {
         Ok(Self(db))
     }
 
+    pub fn layout(&self, key: &str) -> Result<Option<crate::virtual_panel::Layout>> {
+        self.0
+            .query_row(
+                "SELECT layout FROM panel_layouts WHERE provider=?",
+                [key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|s| serde_json::from_str(&s).map_err(Into::into))
+            .transpose()
+    }
+    pub fn save_layout(&self, key: &str, value: &crate::virtual_panel::Layout) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO panel_layouts VALUES (?,?)",
+            params![key, serde_json::to_string(value)?],
+        )?;
+        Ok(())
+    }
     pub fn claim_fetch_prompt(&self) -> Result<bool> {
         Ok(self
             .0

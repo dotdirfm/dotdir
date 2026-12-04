@@ -2933,6 +2933,7 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.restore_listing_layouts(cx);
         self.poll_extensions();
         self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {

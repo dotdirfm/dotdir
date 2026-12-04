@@ -285,6 +285,17 @@ struct State {
 }
 
 impl Workspace {
+    pub fn with_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> Option<T> {
+        let state = self.0.borrow();
+        f(&state.db)
+            .map_err(|e| {
+                state
+                    .logs
+                    .source("dotdir", "DotDir")
+                    .error(&format!("Panel storage: {e:#}"))
+            })
+            .ok()
+    }
     pub fn load(settings_path: PathBuf, cx: &mut App) -> Self {
         let mut settings = Settings::load(&settings_path);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
