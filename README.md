@@ -11,6 +11,8 @@ DotDir runs natively on macOS, Windows, and Linux. Built with Rust and GPUI.
 
 ![DotDir browsing its own Rust source, with the file list and editor side by side](docs/screenshots/dotdir.png)
 
+*Shown with [Material Icon Theme by Philipp Kief](https://github.com/material-extensions/vscode-material-icon-theme).*
+
 ## Two panels. You decide what goes in them.
 
 **Browse and edit.** Walk through a folder with a live preview beside it.
