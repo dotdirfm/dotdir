@@ -610,7 +610,7 @@
     assert.ok(kind.intersects(v.DocumentDropOrPasteEditKind.Text));
     assert.equal(v.DocumentPasteTriggerKind.Automatic,0);
     const point={line:0,character:0},base={uri:switched.uri.toString(),text:'hello',ranges:[{start:point,end:point}]};
-    let cancelled=false;
+    let cancelled=false,additional;
     try{
       for(const title of ['One','Two'])regs.push(commandLog.run('audit.fixture',()=>v.languages.registerDocumentPasteEditProvider('*',{
         prepareDocumentPaste(d,r,data){assert.ok(data instanceof v.DataTransfer);data.set('X/Test',new v.DataTransferItem('prepared'))},
@@ -618,14 +618,18 @@
           token.onCancellationRequested(()=>cancelled=true);
           return new v.DocumentPasteEdit(await data.get('x/test').asString(),title,kind);
         },
-        resolveDocumentPasteEdit(edit){edit.additionalEdit=new v.WorkspaceEdit();edit.additionalEdit.insert(switched.uri,new v.Position(0,2),'extra');return edit}
+        resolveDocumentPasteEdit(edit){additional=edit.additionalEdit=new v.WorkspaceEdit();edit.additionalEdit.insert(switched.uri,new v.Position(0,2),'extra');return edit}
       },{pasteMimeTypes:['x/*']})));
       await receiveTransfer({...base,id:'plain',mode:'paste'});assert.equal(events.at(-1).offers.length,0);
       await receiveTransfer({...base,id:'copy',mode:'copy'});
+      await receiveTransfer({...base,id:'plain',mode:'cancel'});
+      await receiveTransfer({...base,id:'plain',mode:'paste',copy:'stale'});
+      assert.equal(events.at(-1).offers.length,0);
       await receiveTransfer({...base,id:'paste',mode:'paste',copy:'copy'});
       assert.equal(events.at(-1).offers.length,2);
       await receiveTransfer({id:'paste',mode:'resolve',index:1});
       assert.deepEqual(events.at(-1).files[0].edits.map(e=>e.newText),['extra','prepared']);
+      assert.equal(additional.get(switched.uri).length,1);
       await receiveTransfer({id:'paste',mode:'cancel'});assert.ok(cancelled);
       regs.push(commandLog.run('audit.fixture',()=>v.languages.registerDocumentDropEditProvider('*',{
         provideDocumentDropEdits(d,p,data){const file=[...data].map(x=>x[1].asFile()).find(Boolean);return new v.DocumentDropEdit(file.name,file.name,kind)}
