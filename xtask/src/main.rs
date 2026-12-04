@@ -1,5 +1,7 @@
+mod notices;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::{
     env, fs,
     io::{BufRead, BufReader},
@@ -66,7 +68,7 @@ fn main() -> Result<()> {
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
-    let executable = build(workspace, mode.as_deref() != Some("debug"))?;
+    let (executable, manifests) = build(workspace, mode.as_deref() != Some("debug"))?;
 
     let dist = workspace.join("dist");
     fs::create_dir_all(&dist)?;
@@ -74,7 +76,8 @@ fn main() -> Result<()> {
         .prefix(".dotdir-")
         .tempdir_in(&dist)?;
     let package = staging.path().join("package");
-    stage_package(platform, workspace, &executable, &package)?;
+    let licenses = notices::generate(workspace, &manifests)?;
+    stage_package(platform, workspace, &executable, &package, &licenses)?;
     if platform == Platform::Macos {
         let status = Command::new("codesign")
             .args(["--force", "--deep", "--sign", "-"])
@@ -90,7 +93,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
+fn build(workspace: &Path, release: bool) -> Result<(PathBuf, BTreeSet<PathBuf>)> {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
@@ -110,6 +113,7 @@ fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
         .stdout(Stdio::piped())
         .spawn()
         .with_context(|| format!("Could not start Cargo in {}", workspace.display()))?;
+    let mut manifests = BTreeSet::new();
     let mut executable = None;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let line = line?;
@@ -117,6 +121,13 @@ fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
             println!("{line}");
             continue;
         };
+        if message["reason"] == "compiler-artifact" {
+            manifests.insert(PathBuf::from(
+                message["manifest_path"]
+                    .as_str()
+                    .context("Missing Cargo manifest path")?,
+            ));
+        }
         if message["reason"] == "compiler-artifact"
             && message["target"]["name"] == "dotdir"
             && let Some(path) = message["executable"].as_str()
@@ -125,7 +136,10 @@ fn build(workspace: &Path, release: bool) -> Result<PathBuf> {
         }
     }
     ensure!(child.wait()?.success(), "DotDir build failed");
-    executable.context("Cargo did not report a DotDir executable")
+    Ok((
+        executable.context("Cargo did not report a DotDir executable")?,
+        manifests,
+    ))
 }
 
 fn stage_package(
@@ -133,6 +147,7 @@ fn stage_package(
     workspace: &Path,
     executable: &Path,
     package: &Path,
+    licenses: &str,
 ) -> Result<()> {
     let artifact = package.join(platform.artifact());
     let binary = if platform == Platform::Macos {
@@ -151,6 +166,22 @@ fn stage_package(
     };
 
     fs::create_dir_all(binary.parent().unwrap())?;
+    let docs = if platform == Platform::Macos {
+        package.join(platform.artifact()).join("Contents/Resources")
+    } else {
+        package.to_owned()
+    };
+    fs::write(docs.join(notices::FILE), licenses)?;
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let sysroot = Command::new(rustc).args(["--print", "sysroot"]).output()?;
+    ensure!(
+        sysroot.status.success(),
+        "Cannot locate Rust standard library notices"
+    );
+    let copyright = Path::new(std::str::from_utf8(&sysroot.stdout)?.trim())
+        .join("share/doc/rust/COPYRIGHT-library.html");
+    fs::copy(&copyright, docs.join("RUST-STD-NOTICES.html"))
+        .with_context(|| format!("Copying {}", copyright.display()))?;
     fs::copy(executable, &binary)
         .with_context(|| format!("Could not stage {}", binary.display()))?;
     Ok(())
@@ -212,7 +243,17 @@ mod tests {
             (Platform::Linux, "dotdir"),
         ] {
             let package = temp.path().join(platform.directory());
-            stage_package(platform, workspace, &binary, &package)?;
+            stage_package(platform, workspace, &binary, &package, "sample notices")?;
+            let docs = if platform == Platform::Macos {
+                package.join("DotDir Native.app/Contents/Resources")
+            } else {
+                package.clone()
+            };
+            assert_eq!(
+                fs::read_to_string(docs.join(notices::FILE))?,
+                "sample notices"
+            );
+            assert!(docs.join("RUST-STD-NOTICES.html").is_file());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
             assert!(!package.join("extensions").exists());
         }

@@ -107,6 +107,6 @@ cargo dist
 
 Keep the files in the output directory together. If you want to package a
 DMG, Windows installer, or AppImage, the [release build workflow](.github/workflows/build-packages.yml)
-contains the exact packaging steps.
+contains the exact packaging steps. Each package includes [third-party notices and source information](packaging/notices/README.md).
 
 [User guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Report an issue](https://github.com/dotdirfm/dotdir2/issues/new)

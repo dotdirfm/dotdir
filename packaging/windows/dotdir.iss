@@ -16,6 +16,8 @@ SolidCompression=yes
 
 [Files]
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\windows\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dotdir.ico"; DestDir: "{app}"
 
 [Registry]

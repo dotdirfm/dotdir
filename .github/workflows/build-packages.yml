@@ -25,6 +25,12 @@ jobs:
       - name: Build application
         run: cargo dist
 
+      - name: Verify bundled notices
+        run: |
+          resources="dist/macos/DotDir Native.app/Contents/Resources"
+          grep -q 'alacritty_terminal' "$resources/THIRD-PARTY-NOTICES.txt"
+          test -s "$resources/RUST-STD-NOTICES.html"
+
       - name: Verify packaged TypeScript server without Node
         run: python3 scripts/test-native-typescript.py "dist/macos/DotDir Native.app/Contents/MacOS/dotdir"
 
@@ -97,6 +103,8 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP dotdir-test-install
           $setup = Start-Process dist/installers/DotDir-Windows-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "DotDir installation failed with exit code $($setup.ExitCode)" }
+          if ((Get-FileHash "$installDir\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash dist/windows/THIRD-PARTY-NOTICES.txt).Hash) { throw 'Installed notices mismatch' }
+          if ((Get-FileHash "$installDir\RUST-STD-NOTICES.html").Hash -ne (Get-FileHash dist/windows/RUST-STD-NOTICES.html).Hash) { throw 'Installed notices mismatch' }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash
           if ((Get-FileHash "$installDir\dotdir.exe").Hash -ne $expected) { throw 'Installed executable checksum mismatch' }
           $uninstall = Start-Process "$installDir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
@@ -151,6 +159,8 @@ jobs:
 
           export LDAI_OUTPUT="$PWD/dist/installers/DotDir-Linux-x86_64.AppImage"
           mkdir -p dist/installers
+          install -Dm644 dist/linux/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt"
+          install -Dm644 dist/linux/RUST-STD-NOTICES.html "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/RUST-STD-NOTICES.html"
           "$tool" --appdir "$RUNNER_TEMP/DotDir.AppDir" \
             --executable dist/linux/dotdir \
             --desktop-file packaging/linux/dev.dotdir.native.desktop \
@@ -160,6 +170,8 @@ jobs:
           cd "$RUNNER_TEMP"
           "$LDAI_OUTPUT" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/dotdir
+          cmp "$GITHUB_WORKSPACE/dist/linux/THIRD-PARTY-NOTICES.txt" squashfs-root/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt
+          cmp "$GITHUB_WORKSPACE/dist/linux/RUST-STD-NOTICES.html" squashfs-root/usr/share/doc/dotdir/RUST-STD-NOTICES.html
           test -x squashfs-root/AppRun
           test -f squashfs-root/dev.dotdir.native.desktop
 
