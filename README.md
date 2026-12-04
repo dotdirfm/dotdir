@@ -27,6 +27,10 @@ Function keys still work with the toolbar hidden.
 Use **Columns** to choose visible fields, drag a header divider to resize,
 and click a heading to sort. DotDir remembers these choices per provider.
 
+**Filter** (Cmd+F or Ctrl+F) searches all columns, including hidden ones.
+Enter and Shift+Enter cycle through matches. Escape restores the full list.
+Hidden marks survive filtering and stay out of file operations.
+
 ## Temporary Panel
 
 Use **F1 → Send to Temporary Panel** to collect files in the opposite panel.

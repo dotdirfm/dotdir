@@ -1353,6 +1353,17 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
             Some("FilePane"),
         ),
     ]);
+    use crate::virtual_panel::FilterAction;
+    cx.bind_keys(
+        [
+            ("enter", FilterAction::Next),
+            ("down", FilterAction::Next),
+            ("shift-enter", FilterAction::Previous),
+            ("up", FilterAction::Previous),
+            ("escape", FilterAction::Close),
+        ]
+        .map(|(key, action)| KeyBinding::new(key, action, Some("ListingFilter > Input"))),
+    );
     cx.bind_keys(COMMANDS.iter().filter_map(Command::binding));
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new(

@@ -29,8 +29,8 @@ impl Listing {
         )
     }
     fn collect_paths(&mut self, entries: impl IntoIterator<Item = (Location, bool)>) {
-        let mut seen: HashSet<_> = self.rows.iter().map(|r| r.key.clone()).collect();
-        let mut rows = self.rows.clone();
+        let mut seen: HashSet<_> = self.all_rows().iter().map(|r| r.key.clone()).collect();
+        let mut rows = self.all_rows().to_vec();
         for (path, folder) in entries {
             let key = Key::File(path.clone());
             if !seen.insert(key.clone()) {
@@ -62,21 +62,26 @@ impl Listing {
     }
     pub(crate) fn originals(&self, selected: bool) -> impl Iterator<Item = (Location, bool)> + '_ {
         let mut seen = HashSet::new();
-        self.rows
-            .iter()
-            .enumerate()
-            .filter(move |(i, r)| {
-                !selected
-                    || if self.marked.is_empty() {
-                        *i == self.cursor
-                    } else {
-                        self.marked.contains(&r.key)
-                    }
-            })
-            .filter_map(move |(_, r)| {
-                let path = self.original(&r.key)?;
-                seen.insert(path).then(|| (path.clone(), r.folder))
-            })
+        let marked = self.visible_marks() > 0;
+        (if selected {
+            self.rows.as_slice()
+        } else {
+            self.all_rows()
+        })
+        .iter()
+        .enumerate()
+        .filter(move |(i, r)| {
+            !selected
+                || if !marked {
+                    *i == self.cursor
+                } else {
+                    self.marked.contains(&r.key)
+                }
+        })
+        .filter_map(move |(_, r)| {
+            let path = self.original(&r.key)?;
+            seen.insert(path).then(|| (path.clone(), r.folder))
+        })
     }
     pub(crate) fn saved_collection(&self) -> SavedTab {
         SavedTab::Temporary {
@@ -101,7 +106,7 @@ impl Listing {
     }
     fn remove_refs(&mut self, paths: &HashSet<Location>) {
         self.refresh(
-            self.rows
+            self.all_rows()
                 .iter()
                 .filter(|r| self.original(&r.key).is_none_or(|p| !paths.contains(p)))
                 .cloned()
@@ -335,6 +340,19 @@ mod tests {
         assert!(list.rows.is_empty());
         assert_eq!(other.rows.len(), 1);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "after");
+    }
+    #[test]
+    fn hidden_references_survive_edits_but_are_excluded_from_operations() {
+        let mut l = Listing::collection();
+        let a = Location::Local("/one/alpha".into());
+        let b = Location::Local("/two/bravo".into());
+        l.collect_paths([(a.clone(), false), (b.clone(), false)]);
+        l.marked.insert(crate::virtual_panel::Key::File(a.clone()));
+        l.filter_by("BRAVO");
+        assert_eq!(l.originals(true).collect::<Vec<_>>(), [(b.clone(), false)]);
+        l.remove_refs(&[b].into_iter().collect());
+        assert!(l.rows.is_empty());
+        assert_eq!(l.originals(false).next(), Some((a, false)));
     }
     #[test]
     fn session_round_trip_keeps_missing_paths_and_same_named_files() {
