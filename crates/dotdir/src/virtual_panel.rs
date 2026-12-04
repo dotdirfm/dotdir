@@ -4,8 +4,25 @@ use crate::{
     archive::Location,
     ui::text,
 };
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{prelude::FluentBuilder, *};
 use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace=dotdir)]
+pub(crate) enum FilterAction {
+    Previous,
+    Next,
+    Close,
+}
+
+#[derive(Clone, Default)]
+struct Filter {
+    field: Option<(Entity<InputState>, std::rc::Rc<Subscription>)>,
+    query: String,
+    full: Option<Vec<Row>>,
+    last_focus: Option<Key>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
@@ -69,6 +86,7 @@ impl Render for Resize {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
+    filter: Filter,
     layout: Columns,
     provider: Option<&'static Provider>,
     pub title: String,
@@ -131,6 +149,7 @@ impl Listing {
         }
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
+            filter: Filter::default(),
             layout: Default::default(),
             provider: None,
             title,
@@ -192,7 +211,7 @@ impl Listing {
             Key::Guest(k) => Some(k),
             _ => None,
         });
-        let selected = if self.marked.is_empty() {
+        let selected = if self.visible_marks() == 0 {
             focused.into_iter().collect::<Vec<_>>()
         } else {
             self.rows
@@ -207,6 +226,7 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
+            filter: Filter::default(),
             layout: Default::default(),
             provider: Some(provider),
             title: provider.title.into(),
@@ -225,19 +245,72 @@ impl Listing {
         }
     }
     pub fn duplicate(&self) -> Self {
-        Self {
+        let mut copy = Self {
             scroll: Default::default(),
             ..self.clone()
+        };
+        copy.filter.field = None;
+        if copy.filter.full.is_some() {
+            copy.filter_by("");
+        }
+        copy
+    }
+    pub(crate) fn all_rows(&self) -> &[Row] {
+        self.filter.full.as_deref().unwrap_or(&self.rows)
+    }
+    pub(crate) fn visible_marks(&self) -> usize {
+        if self.filter.full.is_none() {
+            self.marked.len()
+        } else {
+            self.rows
+                .iter()
+                .filter(|r| self.marked.contains(&r.key))
+                .count()
+        }
+    }
+    pub(crate) fn filter_by(&mut self, query: &str) {
+        self.filter.query = query.trim().to_lowercase();
+        let rows = self.filter.full.take().unwrap_or_else(|| self.rows.clone());
+        self.refresh(rows);
+        self.reveal();
+    }
+    fn step_match(&mut self, back: bool) {
+        let n = self.rows.len();
+        if n > 0 {
+            self.select(
+                (self.cursor + if back { n - 1 } else { 1 }) % n,
+                false,
+                false,
+            )
         }
     }
     pub fn refresh(&mut self, rows: Vec<Row>) {
-        let key = self.rows.get(self.cursor).map(|r| r.key.clone());
-        self.rows = rows;
-        self.reorder(key.as_ref());
+        let key = self
+            .rows
+            .get(self.cursor)
+            .map(|r| r.key.clone())
+            .or_else(|| self.filter.last_focus.take());
         if !self.marked.is_empty() {
-            let present: HashSet<_> = self.rows.iter().map(|r| &r.key).collect();
+            let present: HashSet<_> = rows.iter().map(|r| &r.key).collect();
             self.marked.retain(|k| present.contains(k));
         }
+        if self.filter.query.is_empty() {
+            self.filter.full = None;
+            self.rows = rows;
+        } else {
+            self.rows = rows
+                .iter()
+                .filter(|r| {
+                    r.cells
+                        .iter()
+                        .any(|c| c.text.to_lowercase().contains(&self.filter.query))
+                })
+                .cloned()
+                .collect();
+            self.filter.full = Some(rows);
+        }
+        self.reorder(key.as_ref());
+        self.filter.last_focus = if self.rows.is_empty() { key } else { None };
     }
     fn reorder(&mut self, key: Option<&Key>) {
         if let Some((i, desc)) = self.sort {
@@ -434,6 +507,35 @@ impl DotDir {
             _ => None,
         }
     }
+    fn open_filter(&mut self, pane: usize, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        self.active = pane;
+        let Some(list) = self.listing_mut(pane) else {
+            return;
+        };
+        let (field, _) = list.filter.field.get_or_insert_with(|| {
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder("Filter all columns"));
+            let sub = cx.subscribe(&input, move |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some((p, t)) = this.tab_position(id)
+                    && let TabContent::Listing { snapshot, .. } = &mut this.panes[p].tabs[t].content
+                    && snapshot.filter.field.as_ref().is_some_and(|f| f.0 == input)
+                {
+                    snapshot.filter_by(&input.read(cx).value());
+                    cx.notify()
+                }
+            });
+            (input, std::rc::Rc::new(sub))
+        });
+        field.update(cx, |s, cx| s.focus(w, cx));
+        cx.notify();
+    }
+    fn close_filter(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(l) = self.listing_mut(pane) {
+            l.filter.field = None;
+            l.filter_by("");
+        }
+        self.focus_pane(pane, w, cx);
+    }
     pub(crate) fn render_listing(
         &self,
         pane: usize,
@@ -535,20 +637,48 @@ impl DotDir {
         div()
             .id(("listing", id))
             .when(list.temporary(), |s| Self::collection_drop(s, pane, cx))
-            .when(self.active == pane, |s| s.track_focus(&self.focus))
-            .key_context(if list.file_panel() || list.processes() {
-                "FilePane"
-            } else {
-                "ExtensionPane"
-            })
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .gap_2()
             .p_2()
-            .on_key_down(cx.listener(Self::pane_key))
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                let key = e.keystroke.key.as_str();
+                let m = e.keystroke.modifiers;
+                if key == "f" && (m.platform || m.control) && !m.shift && !m.alt {
+                    this.open_filter(pane, id, w, cx)
+                } else if key == "escape"
+                    && this
+                        .listing_mut(pane)
+                        .is_some_and(|l| l.filter.field.is_some())
+                {
+                    this.close_filter(pane, w, cx)
+                } else if this
+                    .listing_mut(pane)
+                    .and_then(|l| l.filter.field.as_ref())
+                    .is_some_and(|f| f.0.read(cx).focus_handle(cx).is_focused(w))
+                    && matches!(key, "enter" | "return" | "up" | "down")
+                {
+                    if let Some(l) = this.listing_mut(pane) {
+                        l.step_match(key == "up" || m.shift)
+                    }
+                } else {
+                    return;
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                if this
+                    .listing_mut(pane)
+                    .and_then(|l| l.filter.field.as_ref())
+                    .is_some_and(|f| f.0.read(cx).focus_handle(cx).is_focused(w))
+                {
+                    return;
+                }
+                this.pane_key(e, w, cx);
                 let Some(list) = this.listing_mut(pane) else {
                     return;
                 };
@@ -583,6 +713,12 @@ impl DotDir {
                     .gap_2()
                     .flex_wrap()
                     .child(text(list.title.clone()))
+                    .child(self.button(
+                        ("filter", id),
+                        "Filter",
+                        move |this, w, cx| this.open_filter(pane, id, w, cx),
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(self.button(
                         ("columns", id),
@@ -663,21 +799,82 @@ impl DotDir {
                     }),
                 ))
             })
+            .when_some(list.filter.field.as_ref(), |s, (field, _)| {
+                s.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .key_context("ListingFilter")
+                                .on_action(cx.listener(
+                                    move |this, action: &FilterAction, w, cx| {
+                                        if *action == FilterAction::Close {
+                                            this.close_filter(pane, w, cx)
+                                        } else if let Some(l) = this.listing_mut(pane) {
+                                            l.step_match(*action == FilterAction::Previous)
+                                        }
+                                        cx.stop_propagation();
+                                        cx.notify()
+                                    },
+                                ))
+                                .child(Input::new(field).aria_label("Filter all columns")),
+                        )
+                        .child(format!("{} / {}", list.rows.len(), list.all_rows().len()))
+                        .children([("Previous", true), ("Next", false)].into_iter().map(
+                            |(label, back)| {
+                                self.button(
+                                    (label, id),
+                                    label,
+                                    move |this, w, cx| {
+                                        if let Some(l) = this.listing_mut(pane) {
+                                            l.step_match(back)
+                                        }
+                                        this.open_filter(pane, id, w, cx)
+                                    },
+                                    cx,
+                                )
+                            },
+                        ))
+                        .child(self.button(
+                            ("clear-filter", id),
+                            "Close",
+                            move |this, w, cx| this.close_filter(pane, w, cx),
+                            cx,
+                        )),
+                )
+            })
             .child(header)
             .child(
-                uniform_list(
-                    ("listing-rows", id),
-                    list.rows.len(),
-                    move |range, _, cx| {
-                        view.update(cx, |this, cx| {
-                            let Some(list) = this.listing_mut(pane) else {
-                                return Vec::new();
-                            };
-                            range
-                                .filter_map(|index| {
-                                    let row = list.rows.get(index)?;
-                                    let key = row.key.clone();
-                                    Some(
+                div()
+                    .id("listing-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .when(self.active == pane, |s| s.track_focus(&self.focus))
+                    .key_context(if list.file_panel() || list.processes() {
+                        "FilePane"
+                    } else {
+                        "ExtensionPane"
+                    })
+                    .child(
+                        uniform_list(
+                            ("listing-rows", id),
+                            list.rows.len(),
+                            move |range, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    let Some(list) = this.listing_mut(pane) else {
+                                        return Vec::new();
+                                    };
+                                    range
+                                        .filter_map(|index| {
+                                            let row = list.rows.get(index)?;
+                                            let key = row.key.clone();
+                                            Some(
                                         div()
                                             .id(("row", index))
                                             .w_full()
@@ -745,21 +942,25 @@ impl DotDir {
                                                 ),
                                             ),
                                     )
+                                        })
+                                        .collect()
                                 })
-                                .collect()
-                        })
-                    },
-                )
-                .w_full()
-                .track_scroll(&list.scroll)
-                .flex_1()
-                .min_h_0(),
+                            },
+                        )
+                        .w_full()
+                        .track_scroll(&list.scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    ),
             )
             .child(
                 text(if list.guest.is_some() {
                     {
-                        let mut status =
-                            format!("{} items · {} marked", list.rows.len(), list.marked.len());
+                        let mut status = format!(
+                            "{} items · {} marked",
+                            list.rows.len(),
+                            list.visible_marks()
+                        );
                         if let Some(path) = list.focused_original() {
                             status.push_str(" · ");
                             status.push_str(&crate::display_name::display_name(&path.display()))
@@ -778,7 +979,7 @@ impl DotDir {
                 } else if let Some(row) = list.rows.get(list.cursor)
                     && let Key::File(path) = &row.key
                 {
-                    format!("{} marked · {}", list.marked.len(), path.display())
+                    format!("{} marked · {}", list.visible_marks(), path.display())
                 } else {
                     "No items".into()
                 })
@@ -828,6 +1029,29 @@ mod tests {
         assert_eq!(restored.visible().count(), 1);
     }
     #[test]
+    fn filter_survives_refresh_and_wraps_without_losing_hidden_marks() {
+        let mut l = Listing::new(
+            &TEST,
+            String::new(),
+            vec![row("a", 10), row("b", 21), row("c", 22)],
+        );
+        l.select(0, true, false);
+        l.select(1, false, false);
+        l.filter_by("2");
+        assert_eq!(l.visible_marks(), 0);
+        l.step_match(true);
+        assert_eq!(l.cursor, 1);
+        l.step_match(false);
+        assert_eq!(l.cursor, 0);
+        l.refresh(vec![row("c", 22), row("a", 10), row("b", 21)]);
+        assert_eq!(l.cursor, 1);
+        l.filter_by("absent");
+        assert!(l.rows.is_empty());
+        l.filter_by("");
+        assert_eq!(l.cursor, 2);
+        assert_eq!(l.visible_marks(), 1);
+    }
+    #[test]
     fn numeric_sort_and_refresh_follow_identity_even_for_duplicate_names() {
         let mut list = Listing::new(
             &TEST,
@@ -856,7 +1080,7 @@ mod tests {
         let mut other = list.duplicate();
         other.select(0, true, false);
         assert_eq!(other.marked.len(), 1);
-        assert_eq!(list.marked.len(), 2);
+        assert_eq!(list.visible_marks(), 2);
         assert_eq!(list.cursor, 1);
     }
     #[test]

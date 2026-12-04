@@ -6188,7 +6188,7 @@ impl DotDir {
         self.persist(cx);
     }
 
-    fn tab_position(&self, id: u64) -> Option<(usize, usize)> {
+    pub(crate) fn tab_position(&self, id: u64) -> Option<(usize, usize)> {
         self.panes.iter().enumerate().find_map(|(pane, tabs)| {
             tabs.tabs
                 .iter()
