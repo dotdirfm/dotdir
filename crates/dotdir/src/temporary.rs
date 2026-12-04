@@ -187,6 +187,21 @@ impl DotDir {
                 && self.temp(other).is_some()
                 && self.directory(pane).is_some()
         {
+            if let Some(TabContent::References(page)) = self.panes[pane]
+                .tabs
+                .get(self.panes[pane].active)
+                .map(|t| &t.content)
+            {
+                let entries = page.matching_files(cx);
+                if !entries.is_empty() {
+                    if self.temp(other).is_none() {
+                        self.open_temp(other, w, cx);
+                        self.focus_pane(pane, w, cx);
+                    }
+                    self.collect_into(other, entries, cx);
+                }
+                return true;
+            }
             let Some(dir) = self.directory(pane) else {
                 return true;
             };

@@ -25,6 +25,8 @@ Function keys still work with the toolbar hidden.
 ## Temporary Panel
 
 Use **F1 → Send to Temporary Panel** to collect files in the opposite panel.
+Search and reference results also offer **Send to Temporary Panel**, which
+collects each matching file once and respects the path filter.
 **New Temporary Panel** creates an independent collection. Open collections
 are saved with the window. F5 or dropping onto a collection adds references.
 F3 views the original and F4 edits it in place. Delete and F8 only remove
