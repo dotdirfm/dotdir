@@ -356,7 +356,7 @@ class LanguageSession {
       onDidChangeVisibleTextEditors: this.visibleEditorsChanged.event,
 
 
-      onDidStartTerminalShellExecution: emptyEvent, onDidEndTerminalShellExecution: emptyEvent,
+
 
 
       showTextDocument: (value, options, preserveFocus) => this.showTextDocument(value, options, preserveFocus),

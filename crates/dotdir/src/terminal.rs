@@ -48,7 +48,12 @@ impl Dimensions for Size {
         self.cols
     }
 }
+mod integration;
 pub struct Terminal {
+    stream: Arc<Mutex<integration::Stream>>,
+    _hooks: Option<tempfile::TempDir>,
+    pub interacted: bool,
+    pub origin: std::path::PathBuf,
     pub id: u64,
     pub shell: String,
     pub title: Arc<Mutex<String>>,
@@ -129,12 +134,24 @@ impl Terminal {
             };
             cmd.env(key, next);
         }
+        let mut stream = integration::Stream::default();
+        let name = shell.rsplit('/').next().unwrap_or("");
+        let hooks = if options["args"].is_null() || options["args"] == serde_json::json!([]) {
+            stream.install(&mut cmd, name)?
+        } else {
+            None
+        };
+        let stream = Arc::new(Mutex::new(stream));
         if let Some(args) = options["args"].as_array() {
             cmd.args(args.iter().filter_map(|a| a.as_str()));
         } else if let Some(arg) = options["args"].as_str() {
             cmd.arg(arg);
         } else if !cfg!(windows) && options["shell"].is_null() {
-            cmd.arg("-l");
+            if name == "bash" && hooks.is_some() {
+                cmd.env("DOTDIR_LOGIN", "1");
+            } else {
+                cmd.arg("-l");
+            }
         }
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
@@ -159,6 +176,7 @@ impl Terminal {
         let mut reader = pair.master.try_clone_reader()?;
         let (tx, notifications) = mpsc::channel();
         let (grid, changed, exited) = (term.clone(), dirty.clone(), closed.clone());
+        let capture = stream.clone();
         std::thread::spawn(move || {
             let mut parser: Processor = Processor::new();
             let mut bytes = [0; 16384];
@@ -166,6 +184,7 @@ impl Terminal {
                 match reader.read(&mut bytes) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        capture.lock().unwrap().feed(&bytes[..n]);
                         parser.advance(&mut *grid.lock().unwrap(), &bytes[..n]);
                         changed.store(true, Ordering::Relaxed);
                     }
@@ -176,6 +195,10 @@ impl Terminal {
         });
         Ok(Self {
             id,
+            stream,
+            _hooks: hooks,
+            interacted: false,
+            origin: cwd.into(),
             shell,
             title,
             term,
@@ -189,7 +212,15 @@ impl Terminal {
             _notifications: notifications,
         })
     }
+    pub fn shell_events(&self) -> (Option<String>, Vec<serde_json::Value>) {
+        let mut s = self.stream.lock().unwrap();
+        (s.cwd.clone(), s.drain())
+    }
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.interacted = true;
+        self.send(bytes)
+    }
+    pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.term.lock().unwrap().scroll_display(Scroll::Bottom);
         self.writer.lock().unwrap().write_all(bytes)?;
         Ok(())
