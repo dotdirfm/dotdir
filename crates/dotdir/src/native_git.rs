@@ -39,9 +39,17 @@ pub(crate) struct NativeGit {
     pub(super) busy: bool,
     next: Option<Instant>,
     next_poll: Option<Instant>,
+    next_fetch_check: Option<Instant>,
 }
 
 impl NativeGit {
+    pub(super) fn remote_roots(&self) -> impl Iterator<Item = &PathBuf> {
+        self.results
+            .values()
+            .filter_map(|(_, v)| v.as_ref().ok())
+            .filter(|s| s.has_remote)
+            .map(|s| &s.root)
+    }
     pub(super) fn invalidate(&mut self) {
         self.pending = None;
         self.next = None;
@@ -143,5 +151,311 @@ impl DotDir {
                 .detach();
         }
         changed
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn network_allows_fetch() -> bool {
+    unsafe extern "C" {
+        fn dotdir_network_allows_fetch() -> bool;
+    }
+    // The process-wide Network.framework monitor returns an atomic snapshot.
+    unsafe { dotdir_network_allows_fetch() }
+}
+#[cfg(target_os = "linux")]
+fn network_allows_fetch() -> bool {
+    use gtk::gio::{NetworkMonitor, prelude::NetworkMonitorExt};
+    !NetworkMonitor::default().is_network_metered()
+}
+#[cfg(windows)]
+fn network_allows_fetch() -> bool {
+    use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    NetworkInformation::GetInternetConnectionProfile()
+        .and_then(|p| p.GetConnectionCost())
+        .is_ok_and(|c| {
+            !matches!(
+                c.NetworkCostType(),
+                Ok(NetworkCostType::Fixed | NetworkCostType::Variable)
+            ) && !c.Roaming().unwrap_or(false)
+                && !c.OverDataLimit().unwrap_or(false)
+        })
+}
+
+#[derive(Default)]
+struct Timer {
+    running: bool,
+    finished: Option<Instant>,
+    auth_failed: bool,
+}
+impl Timer {
+    fn due(&self, now: Instant, period: Duration) -> bool {
+        !self.running
+            && !self.auth_failed
+            && self
+                .finished
+                .is_none_or(|t| now.saturating_duration_since(t) >= period)
+    }
+    fn finish(&mut self, now: Instant, auth_failed: bool) {
+        self.running = false;
+        self.finished = Some(now);
+        self.auth_failed = auth_failed;
+    }
+}
+
+// Shared by windows so switching focus never starts a second fetch of the same work tree.
+#[derive(Default)]
+pub(crate) struct Schedule {
+    timers: HashMap<PathBuf, Timer>,
+    recorded_auto_fetch: bool,
+}
+
+fn policy(
+    mode: Option<serde_json::Value>,
+    period: Option<serde_json::Value>,
+) -> Option<(bool, Duration)> {
+    let all = match mode? {
+        serde_json::Value::Bool(true) => false,
+        serde_json::Value::String(s) if s == "all" => true,
+        _ => return None,
+    };
+    let seconds = period.and_then(|v| v.as_f64()).unwrap_or(180.).max(1.);
+    Some((
+        all,
+        Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX),
+    ))
+}
+
+fn fetch_policy(
+    settings: &Settings,
+    catalog: &crate::configuration::Catalog,
+    root: &Path,
+) -> Option<(bool, Duration)> {
+    settings.trust_source(root)?;
+    let get = |key| catalog.effective(key, &settings.vscode, Some(root), None);
+    policy(get("git.autofetch"), get("git.autofetchPeriod"))
+}
+
+impl DotDir {
+    pub(super) fn poll_auto_fetch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        if self.native_git.next_fetch_check.is_some_and(|t| now < t) {
+            return;
+        }
+        self.native_git.next_fetch_check = Some(now + Duration::from_secs(1));
+        if !w.is_window_active() || self.native_git.busy {
+            return;
+        }
+        let schedule = self.workspace.fetches();
+        let roots = self
+            .native_git
+            .remote_roots()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        for root in roots {
+            // Wait for the workspace layer, including an explicit local opt-out.
+            if !self.project_revisions.contains_key(&root)
+                || !self.settings.vscode.project_layers.contains_key(&root)
+            {
+                continue;
+            }
+            let Some((all, period)) = fetch_policy(&self.settings, &self.config_catalog, &root)
+            else {
+                schedule
+                    .borrow_mut()
+                    .timers
+                    .retain(|p, t| p != &root || t.running);
+                continue;
+            };
+            if schedule
+                .borrow()
+                .timers
+                .get(&root)
+                .is_some_and(|t| !t.due(now, period))
+            {
+                continue;
+            }
+            if self
+                .workspace
+                .other_windows(self.window_id)
+                .into_iter()
+                .filter_map(|w| w.upgrade())
+                .any(|w| w.read(cx).native_git.busy)
+                || !network_allows_fetch()
+            {
+                return;
+            }
+            if !self.settings.trusts(&root) {
+                continue;
+            }
+            schedule
+                .borrow_mut()
+                .timers
+                .entry(root.clone())
+                .or_default()
+                .running = true;
+            let schedule = schedule.clone();
+            cx.spawn(async move |this, cx| {
+                let path = root.clone();
+                let result = cx.background_executor()
+                    .spawn(async move { dotdir_git::auto_fetch(&path, all) }).await;
+                let auth = result.as_ref().is_err_and(dotdir_git::authentication_failed);
+                schedule.borrow_mut().timers.entry(root.clone()).or_default().finish(Instant::now(), auth);
+                let _ = this.update(cx, |this, cx| {
+                    // A successful background fetch already answers the opt-in question.
+                    if result.is_ok() && !schedule.borrow().recorded_auto_fetch {
+                        schedule.borrow_mut().recorded_auto_fetch = this.workspace.claim_fetch_prompt().is_ok();
+                    }
+                    // A partially successful multi-remote fetch can also update refs.
+                    this.native_git.invalidate();
+                    if result.is_err() {
+                        let reason = if auth {
+                            "Authentication failed. Auto-fetch paused until a successful manual remote operation or re-enabling auto-fetch."
+                        } else {
+                            "Auto-fetch failed. Will retry after the configured interval."
+                        };
+                        this.extension_logs.append("dotdir.git", &format!("{} · {reason}", root.display()));
+                    }
+                    cx.notify();
+                });
+            }).detach();
+        }
+    }
+
+    pub(crate) fn remote_succeeded(&mut self, root: &Path, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.trusts(root) {
+            return;
+        }
+        {
+            let schedule = self.workspace.fetches();
+            let mut state = schedule.borrow_mut();
+            let timer = state.timers.entry(root.to_owned()).or_default();
+            timer.auth_failed = false;
+            timer.finished = Some(Instant::now());
+        }
+        match self.workspace.claim_fetch_prompt() {
+            Ok(false) => return,
+            Err(e) => {
+                self.report_error("Git", &e, cx);
+                return;
+            }
+            Ok(true) => {}
+        }
+        if fetch_policy(&self.settings, &self.config_catalog, root).is_some() {
+            return;
+        }
+        use crate::notifications::{MessageRequest, Severity, Toast};
+        let (choice, answer) = async_channel::bounded(1);
+        let request = MessageRequest {
+            id: 0,
+            command: None,
+            activating: false,
+            severity: Severity::Info,
+            extension: "Git".into(),
+            message: "Would you like DotDir to periodically run `git fetch` in trusted repositories?".into(),
+            detail: Some("This updates incoming and outgoing commit counts without changing your working files. You can adjust Auto Fetch in Settings.".into()),
+            actions: ["Yes", "No", "Ask Me Later"].map(String::from).to_vec(),
+        };
+        Toast { choice, request }.present(&self.notifications, w, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.recv().await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                let result = match answer {
+                    Some(0) => this.save_setting(
+                        crate::configuration::Target {
+                            key: "git.autofetch".into(),
+                            workspace: None,
+                            language: None,
+                        },
+                        Some(json!(true)),
+                        cx,
+                    ),
+                    Some(2) => this.workspace.defer_fetch_prompt(),
+                    _ => Ok(()),
+                };
+                if let Err(e) = result {
+                    this.report_error("Git", &e, cx);
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Timer, policy};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn trust_is_required_even_with_global_or_workspace_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let catalog = crate::configuration::Catalog::builtin();
+        let mut settings = super::Settings::default();
+        settings
+            .vscode
+            .configuration
+            .insert("git.autofetch".into(), json!(true));
+        let get = |s: &super::Settings| super::fetch_policy(s, &catalog, &root);
+        assert_eq!(get(&settings), None);
+        settings.trusted_folders.push(root.clone());
+        assert_eq!(get(&settings), Some((false, Duration::from_secs(180))));
+        settings
+            .vscode
+            .project_layers
+            .entry(root.clone())
+            .or_default()
+            .insert("git.autofetch".into(), json!(false));
+        assert_eq!(get(&settings), None);
+        settings
+            .vscode
+            .project_layers
+            .get_mut(&root)
+            .unwrap()
+            .insert("git.autofetch".into(), json!("all"));
+        assert_eq!(get(&settings), Some((true, Duration::from_secs(180))));
+        settings.trusted_folders.clear();
+        assert_eq!(get(&settings), None);
+    }
+
+    #[test]
+    fn auto_fetch_modes_and_cadence() {
+        assert_eq!(policy(None, None), None);
+        assert_eq!(policy(Some(json!(false)), None), None);
+        assert_eq!(policy(Some(json!("true")), None), None);
+        assert_eq!(
+            policy(Some(json!(true)), None),
+            Some((false, Duration::from_secs(180)))
+        );
+        assert_eq!(
+            policy(Some(json!("all")), Some(json!(12))),
+            Some((true, Duration::from_secs(12)))
+        );
+        let mut t = Timer::default();
+        let now = Instant::now();
+        let period = Duration::from_secs(180);
+        assert!(t.due(now, period));
+        t.running = true;
+        assert!(!t.due(now + period, period));
+        t.finish(now, false);
+        assert!(!t.due(now + period - Duration::from_secs(1), period));
+        assert!(t.due(now + period, period));
+        t.finish(now, true);
+        assert!(!t.due(now + period, period));
+    }
+
+    #[test]
+    fn prompt_is_shared_and_remembered_unless_deferred() {
+        use crate::state_db::StateDb;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.sqlite3");
+        let first = StateDb::open(&file).unwrap();
+        let second = StateDb::open(&file).unwrap();
+        assert!(first.claim_fetch_prompt().unwrap());
+        assert!(!second.claim_fetch_prompt().unwrap());
+        first.defer_fetch_prompt().unwrap();
+        assert!(second.claim_fetch_prompt().unwrap());
+        assert!(!StateDb::open(&file).unwrap().claim_fetch_prompt().unwrap());
     }
 }

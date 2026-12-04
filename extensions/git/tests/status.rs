@@ -520,3 +520,51 @@ fn stage_all_rechecks_list_and_stages_additions_and_deletions() {
     assert_eq!(staged.files.len(), 2);
     assert!(staged.files.iter().all(|f| f.group == Group::Staged));
 }
+
+#[test]
+fn automatic_fetch_tracks_default_or_all_without_touching_local_work() {
+    let upstream = fixture();
+    let other = fixture();
+    let local = fixture();
+    let root = local.path();
+    for dir in [upstream.path(), other.path(), root] {
+        fs::write(dir.join("file"), "initial").unwrap();
+        git(dir, &["add", "file"]);
+        git(dir, &["commit", "-m", "base"]);
+    }
+    for (name, dir) in [("origin", other.path()), ("team", upstream.path())] {
+        git(root, &["remote", "add", name, dir.to_str().unwrap()]);
+    }
+    git(root, &["fetch", "team"]);
+    git(root, &["reset", "--hard", "team/main"]);
+    git(root, &["branch", "--set-upstream-to=team/main"]);
+    fs::write(root.join("file"), "local edits").unwrap();
+    fs::write(upstream.path().join("file"), "new").unwrap();
+    git(upstream.path(), &["commit", "-am", "incoming"]);
+    assert_eq!(Snapshot::read(root).unwrap().tracking, Some((0, 0)));
+    dotdir_git::auto_fetch(root, false).unwrap();
+    assert_eq!(Snapshot::read(root).unwrap().tracking, Some((0, 1)));
+    let repo = git2::Repository::open(root).unwrap();
+    assert!(repo.find_reference("refs/remotes/origin/main").is_err());
+    dotdir_git::auto_fetch(root, true).unwrap();
+    repo.find_reference("refs/remotes/origin/main").unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("file")).unwrap(),
+        "local edits"
+    );
+    assert_eq!(Snapshot::read(root).unwrap().tracking, Some((0, 1)));
+}
+
+#[test]
+fn auth_errors_pause_but_transient_network_errors_retry() {
+    for message in [
+        "Authentication failed",
+        "Permission denied (publickey).",
+        "could not read Username: terminal prompts disabled",
+    ] {
+        assert!(dotdir_git::authentication_failed(&anyhow::anyhow!(message)));
+    }
+    assert!(!dotdir_git::authentication_failed(&anyhow::anyhow!(
+        "Could not resolve host"
+    )));
+}

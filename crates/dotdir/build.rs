@@ -13,6 +13,14 @@ fn main() {
             ),
             _ => return,
         };
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/network_cost.c");
+        println!("cargo:rustc-link-lib=framework=Network");
+        cc::Build::new()
+            .file("src/network_cost.c")
+            .flag("-fblocks")
+            .compile("dotdir_network_cost");
+    }
     let source = format!("src/mnemonics/{layout_source}");
     println!("cargo:rerun-if-changed={source}");
     cc::Build::new()

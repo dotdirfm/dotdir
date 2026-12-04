@@ -335,7 +335,19 @@ pub fn commit(root: &Path, message: &str) -> Result<()> {
 }
 
 pub(super) fn system_git(root: &Path, args: &[&str]) -> Result<String> {
+    run_git(root, args, false)
+}
+
+pub(super) fn run_git(root: &Path, args: &[&str], background: bool) -> Result<String> {
     let mut command = Command::new("git");
+    if background {
+        command
+            .env("LC_ALL", "C")
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS_REQUIRE", "never")
+            .env("GCM_INTERACTIVE", "never")
+            .args(["-c", "credential.interactive=false"]);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

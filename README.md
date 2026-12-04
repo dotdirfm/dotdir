@@ -99,8 +99,20 @@ workspace trust or run repository hooks. It uses libgit2 and works without
 Node.js or a Git executable. File panels mark untracked (U), added (A), modified
 (M), deleted (D), renamed (R) and conflicted (!) entries. Folders summarize
 their descendants, with a dot for mixed changes. Status refreshes periodically
-and uses locally known upstream refs without fetching. Disable **Bundled Git
+and compares against the last fetched upstream refs. Disable **Bundled Git
 Status** in F9 to turn it off.
+
+Automatic fetching is off by default. After your first successful Fetch, Pull
+or Push, DotDir offers to enable it across trusted repositories. **No** or
+dismissal remembers your decision. **Ask Me Later** allows another prompt.
+
+In F9, search for `git.autofetch`. Choose `true` for Git's default remote or
+`"all"` for all remotes. Set `git.autofetchPeriod` in seconds (default 180).
+Repository settings can override these preferences. DotDir only starts background
+fetches for visible, trusted repositories while the window is focused and Git
+is idle. It skips metered connections and submodule recursion. Authentication
+failures pause retries for that repository until a successful manual remote
+operation, toggling auto-fetch, or restarting DotDir.
 
 Click the branch indicator or run **Git: Open Source Control** from F1.
 The panel groups staged, unstaged, conflicted and untracked files. Stage or
