@@ -125,7 +125,18 @@ fn unit_width() -> u16 {
     1
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RowPresentation {
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<ListingAction>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListingRow {
+    #[serde(flatten)]
+    pub presentation: RowPresentation,
     #[serde(rename = "fileRef", default)]
     pub file_ref: Option<String>,
     pub id: String,
@@ -174,6 +185,17 @@ impl VirtualPanel {
         }
         let mut ids = HashSet::new();
         for row in &self.rows {
+            let style = &row.presentation;
+            let mut actions = HashSet::new();
+            if style.icon.iter().chain(&style.color).any(|v| !valid(v))
+                || style.actions.len() > 16
+                || style
+                    .actions
+                    .iter()
+                    .any(|a| !valid(&a.id) || !valid(&a.label) || !actions.insert(&a.id))
+            {
+                bail!("Invalid virtual panel row presentation or duplicate row action")
+            }
             if !valid(&row.id)
                 || !ids.insert(&row.id)
                 || row.cells.len() != self.columns.len()
@@ -689,10 +711,11 @@ mod tests {
                 .as_deref(),
             Some("token")
         );
-        assert_eq!(
-            call("review", Value::Null).listing.unwrap().rows[0].cells[2],
-            "No"
-        );
+        let table = call("review", Value::Null).listing.unwrap();
+        let row = &table.rows[0];
+        assert_eq!(row.cells[2], "No");
+        assert_eq!(row.presentation.icon.as_deref(), Some("file"));
+        assert_eq!(row.presentation.actions[0].label, "Mark reviewed");
         assert_eq!(
             call(
                 "review",
@@ -715,6 +738,14 @@ mod tests {
             serde_json::json!({"columns":[{"label":"A"}],"rows":[{"id":"a","cells":[1]}]}),
         )
         .unwrap();
+        v.validate().unwrap();
+        let action = ListingAction {
+            id: "toggle".into(),
+            label: "Toggle".into(),
+        };
+        v.rows[0].presentation.actions = vec![action.clone(), action];
+        assert!(v.validate().is_err());
+        v.rows[0].presentation.actions.pop();
         v.validate().unwrap();
         v.rows.push(v.rows[0].clone());
         assert!(v.validate().is_err());

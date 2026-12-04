@@ -4,9 +4,27 @@ use crate::{
     archive::Location,
     ui::text,
 };
+use dotdir_extension_host::RowPresentation;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::{prelude::FluentBuilder, *};
 use std::collections::HashSet;
+
+fn row_color(name: &str, p: crate::theme::Palette) -> Option<Hsla> {
+    Some(match name {
+        "foreground" | "editor.foreground" => p.fg,
+        "descriptionForeground" | "disabledForeground" => p.muted,
+        "focusBorder" | "textLink.foreground" => p.accent,
+        "errorForeground" | "editorError.foreground" => p.error,
+        "gitDecoration.addedResourceForeground" | "testing.iconPassed" => p.git.added,
+        "gitDecoration.modifiedResourceForeground" | "editorWarning.foreground" => p.git.modified,
+        "gitDecoration.untrackedResourceForeground" => p.git.untracked,
+        "gitDecoration.deletedResourceForeground" => p.git.deleted,
+        "gitDecoration.conflictingResourceForeground" => p.git.conflict,
+        "gitDecoration.renamedResourceForeground" => p.git.renamed,
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, Action)]
 #[action(namespace=dotdir)]
@@ -108,6 +126,7 @@ pub(crate) struct Listing {
 pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
 pub(crate) struct Guest {
+    styles: std::collections::HashMap<String, RowPresentation>,
     pub next_refresh: Option<std::time::Instant>,
     pub files: std::collections::HashMap<String, (String, Location, bool)>,
     pub extension: String,
@@ -153,6 +172,7 @@ impl Listing {
                 files.insert(row.id.clone(), (token.clone(), path.clone(), *folder));
             }
         }
+        let mut styles = std::collections::HashMap::new();
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
             tree: false,
@@ -172,24 +192,31 @@ impl Listing {
             rows: v
                 .rows
                 .into_iter()
-                .map(|r| Row {
-                    folder: files.get(&r.id).is_some_and(|f| f.2),
-                    key: Key::Guest(r.id),
-                    cells: r
-                        .cells
-                        .into_iter()
-                        .map(|v| match v {
-                            serde_json::Value::String(t) => t.into(),
-                            serde_json::Value::Number(n) => Cell {
-                                text: n.to_string(),
-                                number: Some(n),
-                            },
-                            _ => unreachable!("validated guest cell"),
-                        })
-                        .collect(),
+                .map(|r| {
+                    let style = r.presentation;
+                    if style.icon.is_some() || style.color.is_some() || !style.actions.is_empty() {
+                        styles.insert(r.id.clone(), style);
+                    }
+                    Row {
+                        folder: files.get(&r.id).is_some_and(|f| f.2),
+                        key: Key::Guest(r.id),
+                        cells: r
+                            .cells
+                            .into_iter()
+                            .map(|v| match v {
+                                serde_json::Value::String(t) => t.into(),
+                                serde_json::Value::Number(n) => Cell {
+                                    text: n.to_string(),
+                                    number: Some(n),
+                                },
+                                _ => unreachable!("validated guest cell"),
+                            })
+                            .collect(),
+                    }
                 })
                 .collect(),
             guest: Some(Guest {
+                styles,
                 next_refresh: v
                     .refresh_interval_ms
                     .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms)),
@@ -215,6 +242,21 @@ impl Listing {
         self.path = next.path;
         self.title = next.title;
         self.refresh(next.rows);
+    }
+    fn style(&self, key: &Key) -> Option<&RowPresentation> {
+        let Key::Guest(k) = key else { return None };
+        self.guest.as_ref()?.styles.get(k)
+    }
+    fn context_event(&mut self, key: &Key, action: &str) -> Option<serde_json::Value> {
+        let Key::Guest(k) = key else { return None };
+        if !self.style(key)?.actions.iter().any(|a| a.id == action) {
+            return None;
+        }
+        let i = self.rows.iter().position(|r| &r.key == key)?;
+        self.select(i, false, false);
+        Some(
+            serde_json::json!({"type":"action","id":action,"focused":k,"selected":[k],"context":"row"}),
+        )
     }
     pub fn event(&self, action: Option<&str>) -> serde_json::Value {
         let focused = self.rows.get(self.cursor).and_then(|r| match &r.key {
@@ -569,6 +611,124 @@ impl DotDir {
         }
         self.focus_pane(pane, w, cx);
     }
+    fn listing_row(
+        pane: usize,
+        id: u64,
+        index: usize,
+        list: &Listing,
+        p: crate::theme::Palette,
+        total: f32,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let row = list.rows.get(index)?;
+        let key = row.key.clone();
+        let style = list.style(&key);
+        let color = style.and_then(|s| row_color(s.color.as_deref()?, p));
+        let icon = style.and_then(|s| crate::app::prompt_ui::icon_character(s.icon.as_deref()?));
+        let target = key.clone();
+        let element = div()
+            .id(("row", index))
+            .w_full()
+            .when(list.original(&key).is_some(), |s| {
+                Self::collection_drag(s, pane, key.clone(), p, cx)
+            })
+            .flex()
+            .items_center()
+            .h(px(26.))
+            .when(list.marked.contains(&key), |s| s.bg(p.marked))
+            .when(index == list.cursor, |s| {
+                s.border_1().border_color(p.accent)
+            })
+            .when_some(color, |s, c| s.text_color(c))
+            .children(list.visible().enumerate().map(|(pos, i)| {
+                let c = &row.cells[i];
+                let label = match list.depths.get(index) {
+                    Some(&depth) if depth > 0 && pos == 0 => format!(
+                        "{}└ {}",
+                        "  ".repeat(depth.saturating_sub(1).min(16)),
+                        c.text
+                    ),
+                    _ => c.text.clone(),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .w(relative(list.width(i) / total))
+                    .px_2()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when_some(icon.filter(|_| pos == 0), |s, g| {
+                        s.child(text(g).font_family("codicon"))
+                    })
+                    .child(text(label).min_w_0().truncate())
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.focus_pane(pane, w, cx);
+                    if let Some(list) = this.listing_mut(pane)
+                        && let Some(i) = list.rows.iter().position(|r| r.key == key)
+                    {
+                        list.select(
+                            i,
+                            e.modifiers.platform || e.modifiers.control,
+                            e.modifiers.shift,
+                        );
+                    }
+                    if e.click_count == 2
+                        && let Some(action) = this
+                            .listing_mut(pane)
+                            .and_then(|l| l.guest.as_ref()?.default_action.clone())
+                    {
+                        this.invoke_listing(id, Some(&action), true);
+                    } else if e.click_count == 2
+                        && (this.file_listing(pane).is_some() || this.process_list(pane).is_some())
+                    {
+                        this.run("open", w, cx);
+                    }
+                    cx.notify();
+                }),
+            );
+        let Some(style) = style.filter(|s| !s.actions.is_empty()) else {
+            return Some(element.into_any_element());
+        };
+        let actions = style.actions.clone();
+        let app = cx.weak_entity();
+        Some(
+            element
+                .context_menu(move |mut menu, _, _| {
+                    for action in &actions {
+                        let app = app.clone();
+                        let key = target.clone();
+                        let action_id = action.id.clone();
+                        menu = menu.item(PopupMenuItem::new(action.label.clone()).on_click(
+                            move |_, w, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    if this.has_dialog()
+                                        || this.panes[pane]
+                                            .tabs
+                                            .get(this.panes[pane].active)
+                                            .is_none_or(|t| t.id() != id)
+                                    {
+                                        return;
+                                    }
+                                    if let Some(event) = this
+                                        .listing_mut(pane)
+                                        .and_then(|l| l.context_event(&key, &action_id))
+                                    {
+                                        this.focus_pane(pane, w, cx);
+                                        this.invoke_listing_event(id, event, true);
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
+    }
     pub(crate) fn render_listing(
         &self,
         pane: usize,
@@ -747,15 +907,24 @@ impl DotDir {
                     .flex_wrap()
                     .child(text(list.title.clone()))
                     .when(list.processes(), |s| {
-                        let label = if list.tree { "Flat list" } else { "Process tree" };
-                        s.child(self.button(("tree", id), label, move |this, w, cx| {
-                            this.focus_pane(pane, w, cx);
-                            if let Some(list) = this.listing_mut(pane) {
-                                list.toggle_tree();
-                                this.save_listing_layout(pane);
-                            }
-                            cx.notify();
-                        }, cx))
+                        let label = if list.tree {
+                            "Flat list"
+                        } else {
+                            "Process tree"
+                        };
+                        s.child(self.button(
+                            ("tree", id),
+                            label,
+                            move |this, w, cx| {
+                                this.focus_pane(pane, w, cx);
+                                if let Some(list) = this.listing_mut(pane) {
+                                    list.toggle_tree();
+                                    this.save_listing_layout(pane);
+                                }
+                                cx.notify();
+                            },
+                            cx,
+                        ))
                     })
                     .when(list.collection_id.is_some(), |s| {
                         s.child(self.button(
@@ -924,79 +1093,7 @@ impl DotDir {
                                     };
                                     range
                                         .filter_map(|index| {
-                                            let row = list.rows.get(index)?;
-                                            let key = row.key.clone();
-                                            Some(
-                                        div()
-                                            .id(("row", index))
-                                            .w_full()
-                                            .when(list.original(&key).is_some(), |s| {
-                                                Self::collection_drag(s, pane, key.clone(), p, cx)
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .h(px(26.))
-                                            .when(list.marked.contains(&key), |s| s.bg(p.marked))
-                                            .when(index == list.cursor, |s| {
-                                                s.border_1().border_color(p.accent)
-                                            })
-                                            .children(list.visible().map(|i| {
-                                                let c = &row.cells[i];
-                                                text(match list.depths.get(index){
-                                                    Some(&depth) if depth>0 && Some(i)==list.visible().next()=>format!("{}└ {}","  ".repeat(depth.saturating_sub(1).min(16)),c.text),
-                                                    _=>c.text.clone()
-                                                })
-                                                    .w(relative(list.width(i) / total))
-                                                    .px_2()
-                                                    .min_w_0()
-                                                    .truncate()
-                                            }))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(
-                                                    move |this, e: &MouseDownEvent, w, cx| {
-                                                        this.focus_pane(pane, w, cx);
-                                                        if let Some(list) = this.listing_mut(pane)
-                                                            && let Some(i) = list
-                                                                .rows
-                                                                .iter()
-                                                                .position(|r| r.key == key)
-                                                        {
-                                                            list.select(
-                                                                i,
-                                                                e.modifiers.platform
-                                                                    || e.modifiers.control,
-                                                                e.modifiers.shift,
-                                                            );
-                                                        }
-                                                        if e.click_count == 2
-                                                            && let Some(action) = this
-                                                                .listing_mut(pane)
-                                                                .and_then(|l| {
-                                                                    l.guest
-                                                                        .as_ref()?
-                                                                        .default_action
-                                                                        .clone()
-                                                                })
-                                                        {
-                                                            this.invoke_listing(
-                                                                id,
-                                                                Some(&action),
-                                                                true,
-                                                            );
-                                                        } else if e.click_count == 2
-                                                            && (this.file_listing(pane).is_some()
-                                                                || this
-                                                                    .process_list(pane)
-                                                                    .is_some())
-                                                        {
-                                                            this.run("open", w, cx);
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                ),
-                                            ),
-                                    )
+                                            Self::listing_row(pane, id, index, list, p, total, cx)
                                         })
                                         .collect()
                                 })
@@ -1137,6 +1234,21 @@ mod tests {
         assert_eq!(other.marked.len(), 1);
         assert_eq!(list.visible_marks(), 2);
         assert_eq!(list.cursor, 1);
+    }
+    #[test]
+    fn context_targets_only_the_clicked_identity_and_rechecks_refresh() {
+        let make = |actions: serde_json::Value| {
+            Listing::from_guest("e".into(),"c".into(),"t".into(),serde_json::from_value(serde_json::json!({"columns":[{"label":"A"}],"rows":[{"id":"a","cells":[1]},{"id":"b","cells":[2],"icon":"check","color":"foreground","actions":actions}]})).unwrap(),&Default::default()).unwrap()
+        };
+        let mut l = make(serde_json::json!([{"id":"toggle","label":"Toggle"}]));
+        l.select(0, true, false);
+        let key = Key::Guest("b".into());
+        assert_eq!(l.style(&key).unwrap().icon.as_deref(), Some("check"));
+        let event = l.context_event(&key, "toggle").unwrap();
+        assert_eq!(event["selected"], serde_json::json!(["b"]));
+        assert_eq!(event["focused"], "b");
+        l.update_guest(make(serde_json::json!([])));
+        assert!(l.context_event(&key, "toggle").is_none());
     }
     #[test]
     fn guest_selection_survives_reordering_and_schema_changes() {
