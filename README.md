@@ -7,7 +7,7 @@ stage a change, or drop into a shell without losing your place.
 
 DotDir runs natively on macOS, Windows, and Linux. Built with Rust and GPUI.
 
-**[Download .dir](https://github.com/dotdirfm/dotdir2/releases/latest)** · [Keyboard shortcuts](docs/guide.md#keyboard) · [Build from source](docs/guide.md#run)
+**[Download .dir](https://github.com/dotdirfm/dotdir2/releases/latest)** · [Keyboard shortcuts](docs/guide.md#keyboard) · [Build from source](#build-from-source)
 
 ![DotDir browsing its own Rust source, with the file list and editor side by side](docs/screenshots/dotdir.png)
 
@@ -53,5 +53,60 @@ Hold **Alt** or **Option** to reveal shortcuts.
 Browse Open VSX for themes, file icons, and language tools. DotDir supports
 a growing subset of the VS Code extension API. See the
 [compatibility guide](docs/vscode-api-audit.md) for details.
+
+## Build from source
+
+Want to run the code you reviewed? Install Git and [Rust via rustup](https://rustup.rs/),
+then clone the repository. To build a particular release, check out its tag before building.
+
+```sh
+git clone https://github.com/dotdirfm/dotdir2.git
+cd dotdir2
+```
+
+Run the commands below from the repository root. `cargo dist` is a
+[project alias](.cargo/config.toml) that builds the app with the
+[pinned Rust toolchain](rust-toolchain.toml) and [locked dependencies](Cargo.lock).
+Use `cargo dist debug` for faster local builds.
+
+### macOS
+
+Install the full Xcode app, open it once to finish setup, and make sure
+`xcode-select -p` points into Xcode. Install the Metal Toolchain in Xcode’s
+Components settings if your version ships it separately.
+
+```sh
+cargo dist
+open "dist/macos/DotDir Native.app"
+```
+
+### Windows
+
+Install Visual Studio Build Tools with **Desktop development with C++**,
+including MSVC, the Windows SDK, and CMake tools. Use the MSVC Rust toolchain.
+In Developer PowerShell, run
+
+```powershell
+cargo dist
+.\dist\windows\dotdir.exe
+```
+
+### Linux
+
+On Ubuntu 24.04, install the native dependencies below. On other distributions,
+use the equivalent development packages.
+
+```sh
+sudo apt update
+sudo apt install build-essential clang cmake pkg-config \
+  libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
+  libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libvulkan1 desktop-file-utils
+cargo dist
+./dist/linux/dotdir
+```
+
+Keep the files in the output directory together. If you want to package a
+DMG, Windows installer, or AppImage, the [release build workflow](.github/workflows/build-packages.yml)
+contains the exact packaging steps.
 
 [User guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Report an issue](https://github.com/dotdirfm/dotdir2/issues/new)
