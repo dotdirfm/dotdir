@@ -7,7 +7,7 @@ stage a change, or drop into a shell without losing your place.
 
 DotDir runs natively on macOS, Windows, and Linux. Built with Rust and GPUI.
 
-**[Download .dir](https://github.com/dotdirfm/dotdir2/releases/latest)** · [Keyboard shortcuts](docs/guide.md#keyboard) · [Build from source](#build-from-source)
+**[Download .dir](https://github.com/dotdirfm/dotdir2/releases/latest)** · [Manual](https://dotdir.dev/docs/) · [Feature guides](https://dotdir.dev/features/) · [Keyboard shortcuts](https://dotdir.dev/docs/#keyboard) · [Build from source](#build-from-source)
 
 ![DotDir browsing its own Rust source, with the file list and editor side by side](docs/screenshots/dotdir.png)
 
