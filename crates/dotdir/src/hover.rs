@@ -492,6 +492,9 @@ impl DotDir {
             .role(Role::Tooltip)
             .occlude()
             .popover_style(cx)
+            .when_some(self.palette.hover_colors, |popup, (bg, fg)| {
+                popup.bg(bg).text_color(fg)
+            })
             .shadow_md()
             .flex()
             .flex_col()

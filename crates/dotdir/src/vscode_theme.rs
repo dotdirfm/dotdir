@@ -198,6 +198,24 @@ impl ImportedTheme {
             ],
             palette.dropdown_bg,
         );
+        palette.dropdown_fg = imported(
+            &[
+                "dropdown.foreground",
+                "editorSuggestWidget.foreground",
+                "menu.foreground",
+            ],
+            palette.fg,
+        );
+        palette.hover_colors = Some((
+            imported(
+                &["editorHoverWidget.background", "editorWidget.background"],
+                palette.input,
+            ),
+            imported(
+                &["editorHoverWidget.foreground", "editorWidget.foreground"],
+                editor_foreground.unwrap_or(palette.fg),
+            ),
+        ));
         palette.command_bg = palette.input;
         palette.folder = imported(
             &["symbolIcon.folderForeground", "icon.foreground"],
@@ -276,16 +294,6 @@ impl ImportedTheme {
             colors.selection =
                 color(&self.colors, &["editor.selectionBackground"]).unwrap_or(palette.selected);
             colors.ring = color(&self.colors, &["focusBorder"]).unwrap_or(palette.accent);
-            colors.popover = color(
-                &self.colors,
-                &["editorHoverWidget.background", "editorWidget.background"],
-            )
-            .unwrap_or(palette.input);
-            colors.popover_foreground = color(
-                &self.colors,
-                &["editorHoverWidget.foreground", "editorWidget.foreground"],
-            )
-            .unwrap_or(colors.foreground);
             colors.scrollbar_thumb = color(&self.colors, &["scrollbarSlider.background"])
                 .unwrap_or(colors.scrollbar_thumb);
             colors.scrollbar_thumb_hover =
@@ -693,6 +701,31 @@ mod tests {
                 .palette
                 .mode
                 .is_dark()
+        );
+    }
+
+    #[test]
+    fn dropdowns_use_list_colors_independently_of_editor_hovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.json");
+        let theme = json!({"colors": {
+            "dropdown.listBackground": "#242936",
+            "dropdown.background": "#111111",
+            "dropdown.foreground": "#eeeeee",
+            "editorHoverWidget.background": "#090909",
+            "editorHoverWidget.foreground": "#cccccc",
+        }});
+        fs::write(&path, theme.to_string()).unwrap();
+        let source = ThemeSource::discover(&path, None).unwrap().pop().unwrap();
+        let palette = ImportedTheme::load(source).unwrap().palette;
+        assert_eq!(palette.dropdown_bg, parse_color("#242936").unwrap());
+        assert_eq!(palette.dropdown_fg, parse_color("#eeeeee").unwrap());
+        assert_eq!(
+            palette.hover_colors,
+            Some((
+                parse_color("#090909").unwrap(),
+                parse_color("#cccccc").unwrap()
+            ))
         );
     }
 
