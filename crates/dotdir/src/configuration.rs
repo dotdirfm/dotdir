@@ -101,6 +101,7 @@ pub(crate) fn merge(base: &mut Value, next: &Value) {
 impl Catalog {
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
+        catalog.declare("files","Files",&json!({"properties":{"files.encoding":{"type":"string","default":"utf8","scope":"language-overridable","description":"Default text encoding for local files. A byte order mark takes precedence."}}}));
         catalog.declare("dotdir.environment","Environment",&json!({"properties":{
           "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Leave empty for the system default."},
           "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}

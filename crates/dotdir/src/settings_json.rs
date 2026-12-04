@@ -158,6 +158,7 @@ impl DotDir {
                 target: FileTab::Permanent,
                 byte_mode: Default::default(),
                 result: Ok(OpenedFile::Text {
+                    codec: Default::default(),
                     forced_text: false,
                     hash: ContentHash::new(text.as_bytes()),
                     text,

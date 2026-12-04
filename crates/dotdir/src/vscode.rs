@@ -2658,6 +2658,7 @@ mod tests {
                             uri,
                             content,
                             language,
+                            encoding: None,
                         },
                 },
         } = next_command_event(&recv)?.reply?

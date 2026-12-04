@@ -26,6 +26,7 @@ function documentFromSnapshot(snapshot, existing, switching = false) {
   const uri = Uri.parse(snapshot.uri);
   const key = uri.toString();
   const document = existing ?? managedDocuments.get(key)?.deref() ?? new TextDocument({ ...snapshot, uri });
+  document.encoding=snapshot.encoding??document.encoding;
   documentRevisions.set(document, snapshot.revision);
   // LanguageSession applies incremental changes against its own synchronized version.
   if (!switching && languageSession?.documents.get(key) === document) return document;
@@ -65,7 +66,11 @@ function registerTextDocumentContentProvider(scheme, provider) {
   return registerOwnedProvider(commandContentProviders, scheme, provider, 'Content provider');
 }
 
-async function managedOpenTextDocument(value = {}) {
+async function transcode(encode,content,options={}){
+  const result=await windowRequest({kind:'document',action:'transcode',encode,content:encode?content:Buffer.from(content).toString('base64'),encoding:options.encoding,uri:options.uri?.toString()});
+  return encode?Uint8Array.from(Buffer.from(result,'base64')):result;
+}
+async function managedOpenTextDocument(value = {},options={}) {
   let uri, content, language;
   if (typeof value === 'string') uri = Uri.file(value);
   else if (value instanceof Uri) uri = value;
@@ -78,7 +83,7 @@ async function managedOpenTextDocument(value = {}) {
     const text = await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token);
     return new TextDocument({fileName:uri.fsPath, uri, text, version:1, languageId:'plaintext'});
   }
-  const snapshot = await windowRequest({kind:'document',action:'open',uri:uri.toString(),content,language});
+  const snapshot = await windowRequest({kind:'document',action:'open',uri:uri.toString(),content,language,encoding:options.encoding??value.encoding});
   return documentFromSnapshot(snapshot);
 }
 

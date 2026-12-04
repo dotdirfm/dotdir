@@ -110,6 +110,7 @@ pub(crate) fn check_for_update(
     filesystems: &Filesystems,
     readonly: bool,
     forced_text: bool,
+    codec: crate::encoding::Codec,
 ) -> Option<(DiskRevision, Result<Option<TextUpdate>>)> {
     let host = path.host_path()?;
     let revision = disk_revision(host);
@@ -119,7 +120,7 @@ pub(crate) fn check_for_update(
     let result = revision
         .map_err(io::Error::from)
         .map_err(Into::into)
-        .and_then(|_| reload(path, previous, filesystems, readonly, forced_text));
+        .and_then(|_| reload(path, previous, filesystems, readonly, forced_text, codec));
     // A writer may still be modifying the file. Read the next stable revision.
     (disk_revision(host) == revision).then_some((revision, result))
 }
@@ -130,6 +131,7 @@ fn reload(
     filesystems: &Filesystems,
     readonly: bool,
     forced_text: bool,
+    codec: crate::encoding::Codec,
 ) -> Result<Option<TextUpdate>> {
     let bytes = match path.local() {
         Some(local) => read_local(local)?,
@@ -141,7 +143,9 @@ fn reload(
     }
 
     let appended_lines = readonly && previous.appended_lines(&bytes);
-    let text = if forced_text {
+    let text = if codec != Default::default() {
+        codec.decode(&bytes)?
+    } else if forced_text {
         String::from_utf8_lossy(&bytes).into_owned()
     } else {
         ensure!(!bytes.contains(&0), "The file now contains binary data");

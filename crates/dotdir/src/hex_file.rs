@@ -21,6 +21,7 @@ pub const PAGE_BYTES: u64 = 64 * 1024;
 
 pub enum OpenedFile {
     Text {
+        codec: crate::encoding::Codec,
         forced_text: bool,
         text: String,
         hash: ContentHash,
@@ -74,11 +75,21 @@ fn is_binary(bytes: &[u8], complete: bool) -> bool {
         || std::str::from_utf8(bytes).is_err_and(|error| complete || error.error_len().is_some())
 }
 
+#[cfg(test)]
 pub fn open(
     path: &Location,
     readonly: bool,
     mode: Presentation,
     filesystems: &Filesystems,
+) -> Result<OpenedFile> {
+    open_encoded(path, readonly, mode, filesystems, None)
+}
+pub fn open_encoded(
+    path: &Location,
+    readonly: bool,
+    mode: Presentation,
+    filesystems: &Filesystems,
+    encoding: Option<&str>,
 ) -> Result<OpenedFile> {
     let force_bytes = mode.bytes().is_some();
     let force_text = readonly && mode == Presentation::Text;
@@ -127,9 +138,31 @@ pub fn open(
     if force_bytes {
         return Ok(OpenedFile::Hex(file));
     }
+    if path.local().is_some() && len <= PREVIEW_LIMIT {
+        let prefix = file.source.read(0, 3)?;
+        let fallback =
+            crate::encoding::Codec::named(encoding.unwrap_or("utf8")).unwrap_or_default();
+        let codec = crate::encoding::Codec::detect(&prefix, fallback);
+        if codec != Default::default() || encoding.is_some() {
+            let bytes = file.source.read(0, len)?;
+            if let Ok(text) = codec.decode(&bytes)
+                && !text.contains('\0')
+            {
+                return Ok(OpenedFile::Text {
+                    codec,
+                    forced_text: force_text,
+                    hash: ContentHash::new(&bytes),
+                    text,
+                    disk_revision,
+                    remote_edit,
+                });
+            }
+        }
+    }
     if force_text && len <= PREVIEW_LIMIT {
         let bytes = file.source.read(0, len)?;
         return Ok(OpenedFile::Text {
+            codec: Default::default(),
             forced_text: true,
             hash: ContentHash::new(&bytes),
             text: String::from_utf8_lossy(&bytes).into_owned(),
@@ -183,6 +216,7 @@ pub fn open(
             "The S3 server did not provide a usable ETag for editing. Use F3 to preview the object."
         );
         Ok(OpenedFile::Text {
+            codec: Default::default(),
             forced_text: false,
             hash: ContentHash::new(&bytes),
             text: String::from_utf8(bytes)?,

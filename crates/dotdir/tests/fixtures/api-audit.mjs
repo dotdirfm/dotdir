@@ -510,6 +510,21 @@
   verified.add('env.logLevel');
   verified.add('env.onDidChangeShell');
   verified.add('env.onDidChangeLogLevel');
+  {
+    const saved=windowRequest;
+    try{
+      const uri=v.Uri.file(join(root,'encoded.txt'));
+      windowRequest=async e=>{
+        assert.equal(e.action,'transcode');
+        assert.equal(e.uri,uri.toString());
+        return e.content;
+      };
+      assert.deepEqual([...await v.workspace.encode('w6k=',{uri})],[195,169]);
+      assert.equal(await v.workspace.decode(Uint8Array.of(195,169),{uri}),'w6k=');
+    }finally{windowRequest=saved}
+  }
+  verified.add('workspace.encode');
+  verified.add('workspace.decode');
   function classify(path) {
     let owner,
       value = v;
