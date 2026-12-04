@@ -1186,6 +1186,7 @@ class LanguageSession {
     }
     if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
     if (method === 'dotdir/didRenameFiles') return this.didRenameFiles(messageContext.getStore().command, params.files);
+    if(method==='dotdir/restorePanel')return restorePanel(params,()=>this.activate(activateExtension));
     if(method==='dotdir/uriCallback'){
       await this.activate(activateExtension);
       return deliverCallback(params.extension,params.uri);

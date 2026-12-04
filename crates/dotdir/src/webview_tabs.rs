@@ -19,7 +19,12 @@ pub(crate) struct Panel {
     pub view_type: String,
     host: String,
     peer: Peer,
-    pub surface: Rc<Surface>,
+    pub surface: Option<Rc<Surface>>,
+    owner: Option<String>,
+    saved: Value,
+    restore: Option<String>,
+    requested: bool,
+    pub(crate) failed: bool,
     state: Cell<Option<(bool, bool, usize)>>,
 }
 
@@ -31,17 +36,56 @@ fn reply(peer: &Peer, host: &str, data: Value) {
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        self.surface.hide();
+        if let Some(surface) = &self.surface {
+            surface.hide()
+        }
         reply(&self.peer, &self.host, json!({"event":"closed"}));
     }
 }
 
 impl Panel {
+    pub fn pending(owner: String, title: String, view_type: String, saved: Value) -> Self {
+        Self {
+            owner: Some(owner),
+            title,
+            view_type,
+            saved,
+            restore: Some(crate::callback::token()),
+            requested: false,
+            failed: false,
+            host: String::new(),
+            peer: Peer::new(),
+            surface: None,
+            state: Cell::new(None),
+            icon: None,
+        }
+    }
+    pub fn saved(&self, path: crate::archive::SavedLocation) -> Option<crate::workspace::SavedTab> {
+        Some(crate::workspace::SavedTab::Webview {
+            path,
+            owner: self.owner.clone()?,
+            title: self.title.clone(),
+            view_type: self.view_type.clone(),
+            state: self.saved.clone(),
+        })
+    }
+    pub fn restore_message(&self) -> String {
+        if self.failed {
+            format!(
+                "Could not restore {}. Check that {} is enabled and available in this workspace.",
+                self.title,
+                self.owner.as_deref().unwrap_or("the extension")
+            )
+        } else {
+            format!("Restoring {}…", self.title)
+        }
+    }
     pub fn layout(&self, visible: bool, active: bool, pane: usize, obscured: bool) {
+        let Some(surface) = &self.surface else { return };
         if !visible {
-            self.surface.hide();
-        } else if !obscured || self.surface.composed() {
-            self.surface.resume(active && !obscured);
+            surface.hide();
+        } else if !obscured || surface.composed() {
+            surface.resume(active && !obscured);
         }
         let state = (visible, active, pane);
         if self.state.replace(Some(state)) != Some(state) {
@@ -73,21 +117,78 @@ impl TabContent {
 }
 
 impl DotDir {
+    pub(crate) fn retry_webview(&mut self, id: u64, cx: &mut Context<Self>) {
+        for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            if tab.id() == id
+                && let Some(panel) = tab.content.webview_mut()
+                && panel.failed
+            {
+                panel.restore = Some(crate::callback::token());
+                panel.failed = false;
+                panel.requested = false;
+                cx.notify();
+                return;
+            }
+        }
+    }
     pub(crate) fn poll_webview_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut pending = Vec::new();
+        for (pane, p) in self.panes.iter().enumerate() {
+            for (index, tab) in p.tabs.iter().enumerate() {
+                if let Some(view) = tab.content.webview()
+                    && !view.requested
+                    && let (Some(token), Some(owner)) = (&view.restore, &view.owner)
+                {
+                    pending.push((pane,index,owner.clone(),json!({"restore":token,"extension":owner,"viewType":view.view_type,"title":view.title,"column":pane+1,"state":view.saved})));
+                }
+            }
+        }
+        if !pending.is_empty() {
+            self.check_extension_workspace(cx)
+        }
+        for (pane, index, id, data) in pending {
+            let trusted = self.vscode_host.trusted;
+            let ext = self
+                .vscode_extensions
+                .iter()
+                .find(|e| e.id == id && self.settings.vscode.enabled(&id) && e.available(trusted));
+            let ok = match ext {
+                Some(e) if e.provides_language() => {
+                    self.vscode_host.callback_root().is_some_and(|root| {
+                        self.language_servers
+                            .restore_panel(e, root, trusted, &self.settings.vscode, data)
+                            .is_ok()
+                    })
+                }
+                Some(_) => self
+                    .vscode_host
+                    .restore_panel(&self.settings.vscode, &self.vscode_extensions, &id, data)
+                    .is_ok(),
+                None => false,
+            };
+            if let Some(view) = self.panes[pane].tabs[index].content.webview_mut() {
+                view.failed = !ok;
+                view.requested = true;
+                cx.notify();
+            }
+        }
         let mut closed = Vec::new();
         let mut interaction = None;
         for (pane, panel) in self.panes.iter().enumerate() {
             for (index, tab) in panel.tabs.iter().enumerate() {
                 if let Some(view) = tab.content.webview() {
+                    let Some(surface) = &view.surface else {
+                        continue;
+                    };
                     if panel.active == index && self.panels_visible && !self.has_dialog() {
-                        view.surface.apply_theme(self.palette);
+                        surface.apply_theme(self.palette);
                     }
                     if view.peer.strong_count() == 0
                         && matches!(tab.content, TabContent::Webview(_))
                     {
                         closed.push((pane, tab.id()));
                     }
-                    if let Some(action) = view.surface.interaction.take()
+                    if let Some(action) = surface.interaction.take()
                         && panel.active == index
                         && self.panels_visible
                         && !self.has_dialog()
@@ -138,7 +239,41 @@ impl DotDir {
             })?;
             Some((pane, index))
         });
+        let restore = if action == "restoreFailed" {
+            Some(host.as_str())
+        } else {
+            data["restore"].as_str()
+        };
+        let slot = restore.and_then(|key| {
+            self.panes.iter().enumerate().find_map(|(p, pane)| {
+                pane.tabs
+                    .iter()
+                    .position(|tab| {
+                        tab.content
+                            .webview()
+                            .is_some_and(|v| v.restore.as_deref() == Some(key))
+                    })
+                    .map(|i| (p, i))
+            })
+        });
+        if action == "restoreFailed" {
+            if let Some((p, i)) = slot
+                && let Some(v) = self.panes[p].tabs[i].content.webview_mut()
+            {
+                if let Some(surface) = v.surface.take() {
+                    surface.hide()
+                }
+                v.peer = Peer::new();
+                v.failed = true;
+                cx.notify();
+            }
+            return;
+        }
         if action == "open" {
+            if restore.is_some() && position.is_none() && slot.is_none() {
+                reply(&peer, &host, json!({"event":"closed"}));
+                return;
+            }
             let config = &data["config"];
             if config["host"].as_str() != Some(&host) {
                 return;
@@ -162,8 +297,9 @@ impl DotDir {
             let icon = serde_json::from_value(data["icon"].clone()).ok();
             if let Some((pane, index)) = position {
                 if let Some(view) = self.panes[pane].tabs[index].content.webview_mut() {
-                    view.surface.hide();
-                    view.surface = surface;
+                    if let Some(old) = view.surface.replace(surface) {
+                        old.hide()
+                    }
                     view.icon = icon;
                 }
                 cx.notify();
@@ -173,11 +309,31 @@ impl DotDir {
                 icon,
                 view_type: data["viewType"].as_str().unwrap_or_default().into(),
                 title: config["title"].as_str().unwrap_or("Webview").into(),
-                host,
+                host: host.clone(),
                 peer,
-                surface,
+                surface: Some(surface),
+                owner: if data["serializable"] == true {
+                    data["owner"].as_str().map(str::to_owned)
+                } else {
+                    None
+                },
+                saved: config["savedState"].clone(),
+                restore: restore.map(str::to_owned),
+                requested: true,
+                failed: false,
                 state: Cell::new(None),
             };
+            if let Some((p, i)) = slot {
+                if let Some(v) = self.panes[p].tabs[i].content.webview_mut()
+                    && v.owner == panel.owner
+                    && v.view_type == panel.view_type
+                {
+                    *v = panel;
+                    self.persist(cx);
+                    cx.notify()
+                }
+                return;
+            }
             if let Some(handle) = data["customHandle"].as_u64() {
                 for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
                     if let TabContent::Custom(view) = &mut tab.content
@@ -191,10 +347,11 @@ impl DotDir {
                 }
                 return;
             }
-            let pane = if data["column"].as_i64() == Some(-2) {
-                1 - self.active
-            } else {
-                self.active
+            let pane = match data["column"].as_i64() {
+                Some(-2) => 1 - self.active,
+                Some(1) => 0,
+                Some(2) => 1,
+                _ => self.active,
             };
             let view = View {
                 id: self.id(),
@@ -213,6 +370,18 @@ impl DotDir {
             return;
         };
         match action.as_str() {
+            "serializer" => {
+                view.owner = data["owner"]
+                    .as_str()
+                    .filter(|_| data["serializable"] == true)
+                    .map(str::to_owned);
+                view.saved = data["value"].clone();
+                self.persist(cx);
+            }
+            "saveState" if view.owner.is_some() => {
+                view.saved = data["value"].clone();
+                self.persist(cx);
+            }
             "icon" => {
                 view.icon = serde_json::from_value(data["value"].clone()).ok();
                 cx.notify();
@@ -220,6 +389,7 @@ impl DotDir {
             "title" => {
                 if let Some(title) = data["value"].as_str() {
                     view.title = title.into();
+                    self.persist(cx);
                 }
                 cx.notify();
             }
@@ -236,7 +406,9 @@ impl DotDir {
                 self.close_tab(pane, id, window, cx);
             }
             "post" | "html" => {
-                if let Err(error) = view.surface.update(&action, &data["value"]) {
+                if let Some(surface) = &view.surface
+                    && let Err(error) = surface.update(&action, &data["value"])
+                {
                     self.error(error, cx);
                 }
             }
