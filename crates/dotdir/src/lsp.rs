@@ -79,6 +79,8 @@ pub struct EditorProviders {
     pub type_definition: bool,
     pub rename: bool,
     #[serde(default)]
+    pub document_colors: bool,
+    #[serde(default)]
     pub call_hierarchy: bool,
     #[serde(default)]
     pub type_hierarchy: bool,

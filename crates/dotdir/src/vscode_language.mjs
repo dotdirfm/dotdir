@@ -118,6 +118,51 @@ let linkStyle;
 function matchingProviders(kind,doc) {
   return [...(languageSession.providers.get(kind) ?? [])].filter(p=>documentMatches(p.selector,doc)).map(p=>p.provider);
 }
+function paintColors(state, entries) {
+  const groups=new Map();
+  for(const {range,color} of entries){
+    const channels=[color.red,color.green,color.blue,color.alpha];
+    if(!channels.every(n=>Number.isFinite(n)&&n>=0&&n<=1))continue;
+    const hex='#'+channels.map(n=>Math.round(n*255).toString(16).padStart(2,'0')).join('');
+    if(!groups.has(hex))groups.set(hex,{color,ranges:[]});
+    groups.get(hex).ranges.push({range,hoverMessage:hex});
+  }
+  for(const [backgroundColor,{color,ranges}] of groups){
+    const light=color.red*.299+color.green*.587+color.blue*.114>.5;
+    const style=createTextEditorDecorationType({backgroundColor,color:color.alpha>.6?(light?'#000000':'#ffffff'):undefined});
+    state.colors.push(style);
+    state.editor.setDecorations(style,ranges);
+  }
+}
+
+async function chooseColor(editor,token){
+  const doc=editor.document, version=doc.version, position=editor.selection.active;
+  const current=p=>!token.isCancellationRequested && doc.version===version && matchingProviders('Color',doc).includes(p);
+  const choices=[];
+  for(const p of matchingProviders('Color',doc)){
+    const colors=await p.provideDocumentColors(doc,token);
+    if(!current(p))continue;
+    for(const {range,color} of colors??[]){
+      if(!range.contains(position))continue;
+      const formats=await p.provideColorPresentations(color,{document:doc,range},token);
+      if(!current(p))break;
+      for(const format of formats??[])choices.push({label:format.label,format,range,p});
+    }
+  }
+  if(token.isCancellationRequested)return;
+  if(!choices.length){
+    languageSession.commandRequest.result={type:'status',message:'No color presentations at the cursor'};
+    return;
+  }
+  const choice=await showQuickPick(choices,{placeHolder:'Select a color presentation'},token);
+  if(!choice || !current(choice.p))return;
+  const {format,range}=choice;
+  const primary=format.textEdit??{range,newText:format.label};
+  await editor.edit(builder=>{
+    for(const edit of [primary,...(format.additionalTextEdits??[])])builder.replace(edit.range,edit.newText);
+  });
+}
+
 function refreshInteractions(force=false) {
   if (!liveEditors) return;
   highlightStyle ??= createTextEditorDecorationType({backgroundColor:{id:'editor.selectionBackground'}});
@@ -126,7 +171,7 @@ function refreshInteractions(force=false) {
   for (const editor of liveEditors.visible) {
     const doc=editor.document, uri=doc.uri.toString();
     if (languageSession.documents.get(uri)!==doc) continue;
-    if (!interactions.has(uri) && !['DocumentLink','DocumentHighlight','FoldingRange'].some(kind=>matchingProviders(kind,doc).length)) continue;
+    if (!interactions.has(uri) && !['Color','DocumentLink','DocumentHighlight','FoldingRange'].some(kind=>matchingProviders(kind,doc).length)) continue;
     visible.add(uri);
     const revision=documentRevisions.get(doc);
     const key=JSON.stringify([revision,doc.version]);
@@ -134,7 +179,8 @@ function refreshInteractions(force=false) {
     if (force || state?.key!==key) {
       state?.source.cancel();
       state?.cursor?.cancel();
-      state={key,editor,source:new CancellationTokenSource(),links:[]};
+      state?.colors.forEach(style=>style.dispose());
+      state={key,editor,colors:[],source:new CancellationTokenSource(),links:[]};
       interactions.set(uri,state);
       const token=state.source.token;
       const run=async(kind,provide,apply)=>{
@@ -148,6 +194,7 @@ function refreshInteractions(force=false) {
         if (!token.isCancellationRequested && doc.version===version) apply(values);
       };
       const version=doc.version;
+      void run('Color',async(p,t)=>await p.provideDocumentColors(doc,t)??[],entries=>paintColors(state,entries));
       void run('DocumentLink',async(p,t)=>(await p.provideDocumentLinks(doc,t) ?? []).map(link=>({p,link})),links=>{
         state.links=links;
         editor.setDecorations(linkStyle,links.map(({link})=>({range:link.range,hoverMessage:link.tooltip})));
@@ -175,6 +222,7 @@ function refreshInteractions(force=false) {
   }
   for (const [uri,state] of interactions) if (!visible.has(uri)) {
     state.source.cancel(); state.cursor?.cancel();
+    state.colors.forEach(style=>style.dispose());
     state.editor.setDecorations(highlightStyle,[]);
     state.editor.setDecorations(linkStyle,[]);
     windowEvent({kind:'folds',uri,ranges:[]});
@@ -581,9 +629,9 @@ class LanguageSession {
     if (semantic) this.semanticGeneration++;
     const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
     if (editing) this.editingGeneration++;
-    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'Declaration', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['Color','DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'Declaration', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
-    if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
+    if (["Color","DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
@@ -591,7 +639,7 @@ class LanguageSession {
       if (semantic) this.semanticGeneration++;
       if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
-      if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
+      if (["Color","DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     });
   }
 
@@ -612,7 +660,7 @@ class LanguageSession {
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
         implementation: supports('Implementation'), declaration: supports('Declaration'), typeDefinition: supports('TypeDefinition'),
-        callHierarchy:supports('CallHierarchy'), typeHierarchy:supports('TypeHierarchy'), languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
+        documentColors:supports('Color'), callHierarchy:supports('CallHierarchy'), typeHierarchy:supports('TypeHierarchy'), languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
         willSave: willSave.listeners.size > 0, formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
   }
@@ -1205,6 +1253,7 @@ class LanguageSession {
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
+      else if (params.command==='dotdir.colorPresentation') await chooseColor(this.editor,token);
       else if (params.command.startsWith('dotdir.hierarchy.') && Object.hasOwn(hierarchyDirections,params.command.slice(17)))
         await browseHierarchy(this,params.command.slice(17),document,selection.active,token);
       else await this.commands.executeCommand(params.command, ...desktopCommandArguments(params.arguments ?? []));

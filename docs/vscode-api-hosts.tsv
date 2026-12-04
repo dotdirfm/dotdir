@@ -19,9 +19,9 @@ CodeAction	unverified	unverified
 CodeActionKind	unverified	unverified
 CodeActionTriggerKind	unverified	unverified
 CodeLens	missing	unverified
-Color	missing	missing
-ColorInformation	missing	missing
-ColorPresentation	missing	missing
+Color	working (probe)	working (probe)
+ColorInformation	working (probe)	working (probe)
+ColorPresentation	working (probe)	working (probe)
 ColorThemeKind	working (probe)	working (probe)
 CommentMode	unverified	unverified
 CommentThreadCollapsibleState	unverified	unverified
@@ -260,7 +260,7 @@ languages.onDidChangeDiagnostics	unverified	unverified
 languages.registerCallHierarchyProvider	missing	dynamic (unverified)
 languages.registerCodeActionsProvider	placeholder	dynamic (unverified)
 languages.registerCodeLensProvider	placeholder	dynamic (unverified)
-languages.registerColorProvider	missing	dynamic (unverified)
+languages.registerColorProvider	missing	working (probe)
 languages.registerCompletionItemProvider	placeholder	dynamic (unverified)
 languages.registerDeclarationProvider	missing	working (probe)
 languages.registerDefinitionProvider	missing	dynamic (unverified)
