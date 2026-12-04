@@ -129,6 +129,13 @@ in the opposite pane. See `examples/virtual-panel` for a working provider.
   weight (default 1). Each of up to 10,000 rows needs a unique stable string
   `id` and one string or number per column in `cells`. Numbers sort numerically.
   IDs are opaque and grant no filesystem access.
+- To link a row to an original file or folder, copy `context.selected[i].fileRef`
+  into its optional `fileRef` field. DotDir resolves only references from this
+  invocation or the previous snapshot of the same tab during updates. Treat
+  tokens as opaque and keep row IDs stable independently. Unknown tokens
+  reject the snapshot. F3/F4, F5/F6 and dragging use the original location.
+  Multiple rows can reference one file. Transfers include each original once.
+  Delete does not delete originals. The provider never receives file contents.
 - Optional fields include `description`, up to 16 `actions` with unique IDs
   and labels, and a `defaultAction` ID for Enter and double-click. Return the
   updated table after an action. Refresh preserves marks and focus by ID.

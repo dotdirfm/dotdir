@@ -18,6 +18,7 @@ pub struct CommandState {
     pub can_stop: bool,
     pub collect_results: bool,
     pub temp: bool,
+    pub file_listing: bool,
     pub temp_entry: bool,
     pub temp_destination: bool,
     pub real_destination: bool,
@@ -257,9 +258,10 @@ impl Command {
                 _ => {}
             }
         }
-        if state.temp {
+        if state.file_listing {
             match self.id {
-                "open" | "view" | "trash" | "delete-permanently" => return state.temp_entry,
+                "open" | "view" => return state.temp_entry,
+                "trash" | "delete-permanently" => return state.temp && state.temp_entry,
                 "edit" => return state.temp_editable,
                 "copy" => {
                     return state.temp_entry && (state.real_destination || state.temp_destination);

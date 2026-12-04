@@ -13,7 +13,7 @@ dotdir.registerVirtualPanel("review", "Review selected files", {
       description: context.path,
       columns: [{ label: "File", width: 3 }, { label: "Bytes" }, { label: "Reviewed" }],
       rows: context.selected.map(file => ({
-        id: file.path,
+        id: file.path, fileRef: file.fileRef,
         cells: [file.name, file.directory ? "—" : file.size, reviewed.has(file.path) ? "Yes" : "No"]
       })),
       actions: [{ id: "toggle", label: "Toggle reviewed" }],

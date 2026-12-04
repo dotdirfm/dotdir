@@ -159,6 +159,7 @@ struct PendingExtension {
     title: String,
     target: Option<u64>,
     notify: bool,
+    files: crate::virtual_panel::FileRefs,
     rx: std::sync::mpsc::Receiver<anyhow::Result<ExtensionReply>>,
 }
 pub(crate) enum Message {
@@ -202,6 +203,7 @@ pub(crate) enum Message {
     VsCode(vscode::Event),
     ExtensionReply {
         notify: bool,
+        files: crate::virtual_panel::FileRefs,
         target: Option<u64>,
         extension: String,
         command: String,
@@ -830,19 +832,20 @@ impl DotDir {
             can_stop: self.current_process().is_some_and(|p| p.id.can_stop()),
             collect_results: matches!(tab,Some(TabContent::References(page)) if page.has_results()),
             temp: self.temp(self.active).is_some(),
-            temp_entry: self.temp(self.active).is_some_and(|l| !l.rows.is_empty()),
+            file_listing: self.file_listing(self.active).is_some(),
+            temp_entry: self
+                .file_listing(self.active)
+                .and_then(|l| l.focused_original())
+                .is_some(),
             temp_destination: self.temp(1 - self.active).is_some(),
             real_destination: self.directory(1 - self.active).is_some(),
-            temp_editable: self
-                .temp(self.active)
-                .and_then(|l| l.rows.get(l.cursor))
-                .is_some_and(|r| {
-                    let crate::virtual_panel::Key::File(p) = &r.key else {
-                        return false;
-                    };
-                    !r.folder
-                        && (p.local().is_some() || p.editable() || self.can_edit_remote_document(p))
-                }),
+            temp_editable: self.file_listing(self.active).is_some_and(|l| {
+                let Some(p) = l.focused_original() else {
+                    return false;
+                };
+                !l.rows[l.cursor].folder
+                    && (p.local().is_some() || p.editable() || self.can_edit_remote_document(p))
+            }),
             panels_visible: self.panels_visible,
             directory: directory.is_some(),
             archive: matches!(location, Location::Archive { .. }),
@@ -2355,9 +2358,32 @@ impl DotDir {
             .unwrap_or_default();
         (source, selected)
     }
-    pub fn extension_context(&self) -> serde_json::Value {
+    fn extension_context(
+        &self,
+        target: Option<u64>,
+    ) -> (serde_json::Value, crate::virtual_panel::FileRefs) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let mut files = crate::virtual_panel::FileRefs::default();
+        if let Some((p, i)) = target.and_then(|id| self.tab_position(id))
+            && let TabContent::Listing { snapshot, .. } = &self.panes[p].tabs[i].content
+            && let Some(g) = &snapshot.guest
+        {
+            for (token, path, folder) in g.files.values() {
+                files.insert(token.clone(), (path.clone(), *folder));
+            }
+        }
         let (source, selected) = self.extension_selection();
-        json!({"path":self.pane_location(source).display(),"oppositePath":self.pane_location(1-source).display(),"selected":selected.iter().map(|e|json!({"name":e.name,"path":e.path.display(),"size":e.size,"directory":e.directory})).collect::<Vec<_>>()})
+        let entries=selected.into_iter().map(|e|{
+            let token=NEXT.fetch_add(1,Ordering::Relaxed).to_string();
+            let value=json!({"name":e.name,"path":e.path.display(),"size":e.size,"directory":e.directory,"fileRef":token});
+            files.insert(token,(e.path,e.directory));
+            value
+        }).collect::<Vec<_>>();
+        (
+            json!({"path":self.pane_location(source).display(),"oppositePath":self.pane_location(1-source).display(),"selected":entries}),
+            files,
+        )
     }
     pub fn invoke_extension(
         &mut self,
@@ -2390,18 +2416,15 @@ impl DotDir {
         let Some(host) = &self.extension_host else {
             return;
         };
-        let rx = host.invoke(
-            extension.clone(),
-            command.clone(),
-            self.extension_context(),
-            event,
-        );
+        let (context, files) = self.extension_context(target);
+        let rx = host.invoke(extension.clone(), command.clone(), context, event);
         self.pending_extensions.push_back(PendingExtension {
             extension,
             command,
             title,
             target,
             notify,
+            files,
             rx,
         });
     }
@@ -2446,6 +2469,7 @@ impl DotDir {
                 title,
                 target,
                 notify,
+                files,
                 ..
             } = self.pending_extensions.pop_front().unwrap();
             let _ = self.tx.send(Message::ExtensionReply {
@@ -2454,6 +2478,7 @@ impl DotDir {
                 title,
                 target,
                 notify,
+                files,
                 result,
             });
         }
@@ -3797,6 +3822,7 @@ impl DotDir {
                 Message::VsCode(event) => self.handle_vscode(event, window, cx),
                 Message::ExtensionReply {
                     notify,
+                    files,
                     target,
                     extension,
                     command,
@@ -3825,9 +3851,15 @@ impl DotDir {
                         if let Some(v) = reply.listing {
                             let existing = target
                                 .or_else(|| self.guest_tabs(&extension, &command).first().copied());
-                            let next = crate::virtual_panel::Listing::from_guest(
-                                extension, command, title, v,
-                            );
+                            let next = match crate::virtual_panel::Listing::from_guest(
+                                extension, command, title, v, &files,
+                            ) {
+                                Ok(list) => list,
+                                Err(e) => {
+                                    self.error(format!("Extension: {e}"), cx);
+                                    continue;
+                                }
+                            };
                             if let Some(id) = existing {
                                 if let Some((p, i)) = self.tab_position(id)
                                     && let TabContent::Listing { snapshot, .. } =
@@ -6647,7 +6679,7 @@ impl DotDir {
         );
         if from == &to
             && sources.iter().all(|s| s.parent().as_ref() == Some(from))
-            && self.temp(self.active).is_none()
+            && self.file_listing(self.active).is_none()
         {
             return Ok(());
         }
