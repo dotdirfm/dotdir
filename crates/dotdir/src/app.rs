@@ -5706,6 +5706,17 @@ impl DotDir {
             .requires_host_reload(&shared.settings.vscode);
         let cache_changed = self.settings.archive_password_cache_minutes
             != shared.settings.archive_password_cache_minutes;
+        let revoked = self
+            .settings
+            .trusted_folders
+            .iter()
+            .any(|root| !shared.settings.trusted_folders.contains(root));
+        // Recency changes reorder grants without changing permissions.
+        let trust_changed =
+            revoked || self.settings.trusted_folders.len() != shared.settings.trusted_folders.len();
+        if trust_changed {
+            self.trust_transition(&shared.settings, revoked);
+        }
         self.settings.toolbar = shared.settings.toolbar;
         self.settings.viewer_presentations = shared.settings.viewer_presentations;
         self.settings.theme = shared.settings.theme;
@@ -5715,14 +5726,6 @@ impl DotDir {
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
         self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
-        let revoked = self
-            .settings
-            .trusted_folders
-            .iter()
-            .any(|root| !shared.settings.trusted_folders.contains(root));
-        // Recency changes reorder grants without changing permissions.
-        let trust_changed =
-            revoked || self.settings.trusted_folders.len() != shared.settings.trusted_folders.len();
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.trust_usage = shared.settings.trust_usage;
         self.settings.path_aliases = shared.settings.path_aliases;

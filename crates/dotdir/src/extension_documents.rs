@@ -2,6 +2,11 @@ use super::*;
 use crate::extension_window::Peer;
 use serde_json::Value;
 use url::Url;
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Folder {
+    path: PathBuf,
+    name: String,
+}
 type Variables = std::collections::BTreeMap<String, String>;
 #[derive(serde::Deserialize)]
 pub(crate) struct SnippetEntry {
@@ -30,6 +35,11 @@ pub(crate) enum Request {
     },
     WorkspaceText {
         files: Vec<vscode::WorkspaceTextEdit>,
+    },
+    Folders {
+        root: PathBuf,
+        folders: Vec<Folder>,
+        previous: Option<Vec<Folder>>,
     },
     Languages,
     SetLanguage {
@@ -103,6 +113,7 @@ impl Reply {
 
 #[derive(Default)]
 pub(super) struct Requests {
+    folders: HashMap<PathBuf, Vec<Folder>>,
     focused: bool,
     next_publish: Option<Instant>,
     published: Vec<(Peer, Published)>,
@@ -214,7 +225,48 @@ impl DotDir {
                         .is_ok()
             ));
         }
+        if let Request::Folders {
+            root,
+            mut folders,
+            previous,
+        } = request
+        {
+            let Some((_, owner)) = self
+                .command_router
+                .editor_peers()
+                .find(|(p, c)| p.ptr_eq(&reply.peer) && c.project() == Some(root.as_path()))
+            else {
+                return reply.error("Workspace changed");
+            };
+            let trusted = owner.trusted_root().is_some();
+            let mut seen = std::collections::HashSet::new();
+            for folder in &mut folders {
+                let Ok(path) = folder.path.canonicalize() else {
+                    return reply.error("Folder unavailable");
+                };
+                if !path.is_dir()
+                    || !seen.insert(path.clone())
+                    || trusted && !self.settings.trusts(&path)
+                {
+                    return reply.error("Duplicate or unavailable workspace folder");
+                }
+                folder.path = path;
+            }
+            let state = &mut self.extension_documents;
+            if state.folders.get(&root) == previous.as_ref() {
+                state.folders.insert(root.clone(), folders);
+                for (_, last) in &mut state.published {
+                    if last.project.as_ref() == Some(&root) {
+                        last.project = None
+                    }
+                }
+            }
+            let event = json!({"kind":"folders","root":root,"folders":state.folders.get(&root),"grants":self.settings.trusted_folders});
+            reply.send(event);
+            return;
+        }
         let uri = match &request {
+            Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
                 return reply.send(json!(EditorState::snippet_text(&source, &vars)));
@@ -490,6 +542,7 @@ impl DotDir {
                 }
             }
             Request::WorkspaceText { .. }
+            | Request::Folders { .. }
             | Request::ExpandSnippet { .. }
             | Request::Languages
             | Request::ReadClipboard
@@ -724,12 +777,36 @@ impl DotDir {
 
 #[derive(Default)]
 struct Published {
+    project: Option<PathBuf>,
     window: Option<(bool, bool, u8, String)>,
     layout: Value,
     revisions: HashMap<u64, String>,
 }
 
 impl DotDir {
+    pub(super) fn trust_transition(&mut self, next: &Settings, revoked: bool) {
+        for (_, last) in &mut self.extension_documents.published {
+            last.project = None
+        }
+        self.extension_documents.folders.retain(|root, folders| {
+            !next.trusts(root) || folders.iter().all(|f| next.trusts(&f.path))
+        });
+        if revoked {
+            return;
+        }
+        let mut retiring = Vec::new();
+        for (peer, catalog) in self.command_router.editor_peers() {
+            if let Some(root) = catalog.project()
+                && !self.settings.trusts(root)
+                && next.trusts(root)
+                && let Some(endpoint) = peer.upgrade()
+            {
+                (endpoint.0)(json!({"kind":"grantTrust","root":root}));
+                retiring.push(peer.clone());
+            }
+        }
+        self.vscode_host.finish_grants(&retiring);
+    }
     pub(super) fn publish_editors(&mut self, focused: bool, cx: &App) {
         let now = Instant::now();
         if self
@@ -755,6 +832,7 @@ impl DotDir {
             .color_theme_name
             .as_deref()
             .unwrap_or(self.palette.builtin_name);
+        let folders = &self.extension_documents.folders;
         let cache = &mut self.extension_documents.published;
         cache.retain(|(peer, _)| peer.strong_count() > 0);
         for (peer, catalog) in self.command_router.editor_peers() {
@@ -769,6 +847,13 @@ impl DotDir {
                     cache.len() - 1
                 });
             let last = &mut cache[index].1;
+            if last.project.as_deref() != catalog.project() {
+                last.project = catalog.project().map(Path::to_owned);
+                if let Some(root) = catalog.project() {
+                    let event = json!({"kind":"folders","root":root,"folders":folders.get(root),"grants":self.settings.trusted_folders});
+                    (endpoint.0)(event);
+                }
+            }
             if !last.window.as_ref().is_some_and(|(f, a, k, t)| {
                 (*f, *a, *k, t.as_str()) == (focused, active, kind, theme)
             }) {

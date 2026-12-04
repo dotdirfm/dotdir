@@ -308,7 +308,7 @@ class LanguageSession {
       onDidCloseTextDocument: this.close.event,
       onDidSaveTextDocument: this.save.event,
       onDidChangeConfiguration: this.configurationChanged.event,
-      onDidChangeWorkspaceFolders: emptyEvent,
+
       onDidCreateFiles: this.fileOperationEvent(this.created),
       onDidDeleteFiles: this.fileOperationEvent(this.deleted),
       onDidRenameFiles: this.fileOperationEvent(this.renamed),
@@ -322,13 +322,6 @@ class LanguageSession {
         (key, value, target, language) => session.updateConfiguration(key, value, target, language),
         session.request?.excludedWorkspaceKeys ?? (session.request?.isTrusted ? [] : session.request?.restrictedConfigurations)
       ),
-      getWorkspaceFolder: uri => session.folders.find(folder => {
-        if (uri.scheme !== folder.uri.scheme) return false;
-        const path = relative(folder.uri.fsPath, uri.fsPath);
-        return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
-      }),
-
-
       registerTextDocumentContentProvider(scheme, provider) {
         if (session.contentProviders.has(scheme)) throw new Error('Content provider already registered for ' + scheme);
         session.contentProviders.set(scheme, provider);
@@ -362,8 +355,6 @@ class LanguageSession {
 
     });
     Object.defineProperties(api.workspace, {
-      workspaceFolders: { get: () => session.folders },
-      rootPath: { get: () => session.folders[0]?.uri.fsPath },
       textDocuments: { get: () => knownTextDocuments(session.documents.values()) }
     });
 

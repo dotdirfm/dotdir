@@ -1784,6 +1784,30 @@ impl Host {
         self.initialized = false;
         pending
     }
+    // A command host normally dies immediately on reset. Let the queued grant
+    // reach its listeners before retiring it. Revocations never take this path.
+    pub fn finish_grants(&mut self, peers: &[crate::extension_window::Peer]) {
+        let retiring: Vec<_> = self
+            .processes
+            .extract_if(.., |_, p| {
+                peers
+                    .iter()
+                    .any(|peer| peer.ptr_eq(&Arc::downgrade(&p.window)))
+            })
+            .collect();
+        if !retiring.is_empty() {
+            std::thread::spawn(move || {
+                let mut retiring = retiring;
+                for _ in 0..100 {
+                    retiring.retain_mut(|(_, p)| matches!(p.child.try_wait(), Ok(None)));
+                    if retiring.is_empty() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            });
+        }
+    }
     pub fn reset(&mut self) {
         self.listeners.clear();
         self.save_reply = None;

@@ -1,7 +1,7 @@
 import { format as formatLog } from 'node:util';
 import { createHash } from 'node:crypto';
 import { readFile, stat, lstat } from 'node:fs/promises';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createRequire, flushCompileCache, registerHooks, syncBuiltinESMExports } from 'node:module';
 import childProcess from 'node:child_process';
@@ -340,17 +340,131 @@ const commandFoldersChanged = new EventEmitter();
 const commandConfigurationChanged = new EventEmitter();
 const configurationReplies = new Map();
 
+// Keep routing anchored to the project that owns the host even if the extension
+// removes or reorders the first visible folder.
+const trustGranted = new EventEmitter();
+let folderOverride,
+  pendingFolders,
+  grants = [];
+function projectRoot() {
+  return languageSession ? languageSession.folders[0]?.uri.fsPath : workspaceDirectory;
+}
+function visibleFolders() {
+  if (folderOverride) return folderOverride;
+  if (languageSession) return languageSession.folders;
+  const folder = commandWorkspace();
+  return folder ? [folder] : [];
+}
+function containsPath(root, path) {
+  const rel = relative(root, path);
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+}
+function containingFolder(uri) {
+  if (uri.scheme !== 'file') return undefined;
+  return visibleFolders()
+    .filter((f) => containsPath(f.uri.fsPath, uri.fsPath))
+    .sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0];
+}
+function fireFolderDiff(old, next) {
+  const difference = (a, b) =>
+    a.filter(
+      (f) =>
+        !b.some(
+          (g) => g.uri.toString() === f.uri.toString() && g.name === f.name && g.index === f.index,
+        ),
+    );
+  const added = difference(next, old),
+    removed = difference(old, next);
+  if (added.length || removed.length) commandFoldersChanged.fire({ added, removed });
+}
+function receiveFolders(event) {
+  if (event.root !== projectRoot()) return;
+  if (event.kind === 'grantTrust') {
+    const settings = languageSession?.request ?? commandConfiguration;
+    if (!settings.isTrusted) {
+      settings.isTrusted = true;
+      trustGranted.fire(undefined);
+    }
+    return;
+  }
+  grants = event.grants;
+  const old = visibleFolders();
+  folderOverride = event.folders?.map(({ path, name }, index) => ({
+    uri: Uri.file(path),
+    name,
+    index,
+  }));
+  fireFolderDiff(old, visibleFolders());
+}
+function updateWorkspaceFolders(start, count, ...added) {
+  const root = projectRoot(),
+    old = visibleFolders();
+  count ??= 0;
+  if (
+    !root ||
+    pendingFolders ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(count) ||
+    start < 0 ||
+    count < 0 ||
+    start + count > old.length
+  )
+    return false;
+  const next = old.slice();
+  next.splice(start, count, ...added);
+  const seen = new Set(),
+    folders = [];
+  try {
+    for (const f of next) {
+      if (f.uri.scheme !== 'file' || !isAbsolute(f.uri.fsPath)) return false;
+      const path = realpathSync(f.uri.fsPath),
+        key = process.platform === 'win32' ? path.toLowerCase() : path;
+      if (seen.has(key) || !statSync(path).isDirectory()) return false;
+      if (api.workspace.isTrusted && path !== root && !grants.some((g) => containsPath(g, path)))
+        return false;
+      seen.add(key);
+      folders.push({ path, name: f.name || basename(path) || path });
+    }
+  } catch {
+    return false;
+  }
+  if (
+    folders.length === old.length &&
+    folders.every((f, i) => f.path === old[i].uri.fsPath && f.name === old[i].name)
+  )
+    return false;
+  const token = (pendingFolders = {});
+  windowRequest({
+    kind: 'document',
+    action: 'folders',
+    root,
+    folders,
+    previous: folderOverride?.map((f) => ({ path: f.uri.fsPath, name: f.name })),
+  }).then(
+    (event) => {
+      if (token === pendingFolders) {
+        pendingFolders = undefined;
+        receiveFolders(event);
+      }
+    },
+    (error) => {
+      if (token === pendingFolders) pendingFolders = undefined;
+      console.error(error);
+    },
+  );
+  return true;
+}
+
 function setCommandWorkspace(directory, values) {
   const previous = commandWorkspaceValues;
-  const oldFolder = commandWorkspace();
+  const oldFolders = visibleFolders();
   const changedRoot = workspaceDirectory !== directory;
+  if(changedRoot){folderOverride=undefined;pendingFolders=undefined;grants=[];}
   workspaceDirectory = directory;
   if(changedRoot) for(const provider of decorationProviders.values()) provider.register();
   publishCommandCatalog();
   commandWorkspaceValues = values;
-  const folder = commandWorkspace();
-  if (oldFolder?.uri.toString() !== folder?.uri.toString())
-    commandFoldersChanged.fire({added:folder ? [folder] : [], removed:oldFolder ? [oldFolder] : []});
+  fireFolderDiff(oldFolders,visibleFolders());
   changedWorkspaceSettings(previous, values, commandConfigurationChanged,
     commandConfiguration.configuration, commandConfiguration.overrides, commandConfiguration.restrictedConfigurations);
 }
@@ -931,11 +1045,14 @@ const api = {
     onWillSaveTextDocument: onWillSave,
     fs: workspaceFs, registerFileSystemProvider, findFiles, createFileSystemWatcher,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
-    // DotDir starts a fresh host when trust changes.
-    onDidGrantWorkspaceTrust: () => new Disposable(() => {}),
+    onDidGrantWorkspaceTrust:trustGranted.event,
     onDidChangeWorkspaceFolders:commandFoldersChanged.event,
-    get workspaceFolders() { const folder = commandWorkspace(); return folder && [folder]; },
-    get rootPath() { return commandWorkspace()?.uri.fsPath; },
+    updateWorkspaceFolders,
+    get workspaceFolders() { const folders=visibleFolders();return folders.length?folders.slice():undefined; },
+    get rootPath() { return visibleFolders()[0]?.uri.fsPath; },
+    get name() { const folders=visibleFolders();return folders.length>1?'Untitled (Workspace)':folders[0]?.name; },
+    // Folder windows and transient multi-root workspaces have no backing file.
+    workspaceFile:undefined,
     asRelativePath(pathOrUri, includeWorkspaceFolder = (api.workspace.workspaceFolders?.length ?? 0) > 1) {
       const uri = typeof pathOrUri === 'string' ? Uri.file(pathOrUri) : pathOrUri;
       const folder = api.workspace.getWorkspaceFolder(uri);
@@ -943,12 +1060,7 @@ const api = {
       const path = relative(folder.uri.fsPath, uri.fsPath).split(sep).join('/');
       return includeWorkspaceFolder ? posix.join(folder.name, path) : path;
     },
-    getWorkspaceFolder(uri) {
-      const folder = commandWorkspace();
-      if (!folder || uri.scheme !== 'file') return undefined;
-      const path = relative(folder.uri.fsPath, uri.fsPath);
-      if (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path)) return folder;
-    },
+    getWorkspaceFolder:containingFolder,
     applyEdit(edit) {
       const job = current;
       if (!job?.editor && edit.operations?.every(op=>op.text) &&
@@ -1260,6 +1372,8 @@ if (languageSession) {
     } else if (message.type === 'prompt_event') {
       visibleQuickInput?.receive(message.event);
     } else if (message.type === 'window') {receiveWindow(message.event);
+      // The replacement host starts with the newly enabled extensions.
+      if(message.event.kind==='grantTrust')setImmediate(()=>process.exit(0));
     } else if (message.type === 'cancel_progress') {
       progressTasks.get(message.id)?.();
     } else if (message.type === 'message_choice') {

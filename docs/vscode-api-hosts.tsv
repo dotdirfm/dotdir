@@ -385,19 +385,19 @@ workspace.encode	missing	missing
 workspace.findFiles	unverified	unverified
 workspace.fs	unverified	unverified
 workspace.getConfiguration	unverified	unverified
-workspace.getWorkspaceFolder	unverified	unverified
+workspace.getWorkspaceFolder	working (probe)	working (probe)
 workspace.isTrusted	unverified	unverified
-workspace.name	missing	missing
+workspace.name	working (probe)	working (probe)
 workspace.notebookDocuments	missing	unverified
 workspace.onDidChangeConfiguration	unverified	unverified
 workspace.onDidChangeNotebookDocument	missing	unverified
 workspace.onDidChangeTextDocument	unverified	unverified
-workspace.onDidChangeWorkspaceFolders	unverified	unverified
+workspace.onDidChangeWorkspaceFolders	working (probe)	working (probe)
 workspace.onDidCloseNotebookDocument	missing	unverified
 workspace.onDidCloseTextDocument	unverified	unverified
 workspace.onDidCreateFiles	missing	unverified
 workspace.onDidDeleteFiles	missing	unverified
-workspace.onDidGrantWorkspaceTrust	unverified	unverified
+workspace.onDidGrantWorkspaceTrust	working (probe)	working (probe)
 workspace.onDidOpenNotebookDocument	missing	unverified
 workspace.onDidOpenTextDocument	unverified	unverified
 workspace.onDidRenameFiles	missing	unverified
@@ -416,11 +416,11 @@ workspace.registerTaskProvider	missing	missing
 workspace.registerTextDocumentContentProvider	unverified	unverified
 workspace.registerTimelineProvider	working (probe)	working (probe)
 workspace.registerWorkspaceTimelineProvider	working (probe)	working (probe)
-workspace.rootPath	unverified	unverified
+workspace.rootPath	working (probe)	working (probe)
 workspace.save	unverified	unverified
 workspace.saveAll	unverified	unverified
 workspace.saveAs	unverified	unverified
 workspace.textDocuments	unverified	unverified
-workspace.updateWorkspaceFolders	missing	missing
-workspace.workspaceFile	missing	missing
-workspace.workspaceFolders	unverified	unverified
+workspace.updateWorkspaceFolders	working (probe)	working (probe)
+workspace.workspaceFile	working (probe)	working (probe)
+workspace.workspaceFolders	working (probe)	working (probe)

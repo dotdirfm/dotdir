@@ -263,6 +263,59 @@
     assert.equal(languageSession.semanticGeneration, disposed);
     verified.add(key);
   }
+  {
+    const a = fs.realpathSync(root),
+      b = fs.realpathSync(dirname(a));
+    const initial = { uri: v.Uri.file(a), name: basename(a), index: 0 };
+    if (languageSession) {
+      languageSession.folders = [initial];
+      languageSession.request = { isTrusted: false };
+    } else {
+      workspaceDirectory = a;
+      commandConfiguration.isTrusted = false;
+    }
+    const events = [];
+    const listeners = [];
+    v.workspace.onDidChangeWorkspaceFolders(
+      ({ added, removed }) => events.push([v.workspace.name, added.length, removed.length]),
+      null,
+      listeners,
+    );
+    v.workspace.onDidGrantWorkspaceTrust(() => events.push(v.workspace.isTrusted), null, listeners);
+    windowRequest = async (e) => ({ ...e, kind: 'folders', grants: [b] });
+    assert.equal(v.workspace.workspaceFile, undefined);
+    assert.equal(v.workspace.rootPath, a);
+    assert.equal(v.workspace.name, initial.name);
+    assert.equal(v.workspace.updateWorkspaceFolders(1, 0, initial), false);
+    assert.equal(v.workspace.updateWorkspaceFolders(1, 0, { uri: v.Uri.file(b) }), true);
+    assert.equal(v.workspace.updateWorkspaceFolders(0, 1), false);
+    await Promise.resolve();
+    assert.equal(v.workspace.getWorkspaceFolder(v.Uri.file(join(a, 'file'))).index, 0);
+    assert.equal(v.workspace.workspaceFolders[1].index, 1);
+    receiveWindow({ kind: 'grantTrust', root: b });
+    assert.equal(v.workspace.isTrusted, false);
+    receiveWindow({ kind: 'grantTrust', root: a });
+    receiveWindow({ kind: 'grantTrust', root: a });
+    assert.equal(v.workspace.updateWorkspaceFolders(1, 1), true);
+    await Promise.resolve();
+    for (const listener of listeners) listener.dispose();
+    receiveWindow({ kind: 'folders', root: a, folders: [], grants: [] });
+    assert.equal(v.workspace.workspaceFolders, undefined);
+    assert.deepEqual(events, [['Untitled (Workspace)', 1, 0], true, [initial.name, 0, 1]]);
+    windowRequest = savedRequest;
+    for (const name of [
+      'name',
+      'workspaceFile',
+      'workspaceFolders',
+      'rootPath',
+      'getWorkspaceFolder',
+      'updateWorkspaceFolders',
+      'onDidChangeWorkspaceFolders',
+      'onDidGrantWorkspaceTrust',
+    ])
+      verified.add('workspace.' + name);
+  }
+
   function classify(path) {
     let owner,
       value = v;
