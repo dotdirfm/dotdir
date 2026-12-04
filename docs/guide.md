@@ -17,6 +17,13 @@ icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
 
+## Interface font
+
+Open **F9 → DotDir → Interface Font**. Choose **Monospace** or search for
+an installed font. Use the arrow keys to preview, Enter to keep the choice
+across windows, or Escape to cancel. Choose **System Default** to reset.
+Code and terminal text keep their own fonts.
+
 ## Virtual panels
 
 Use **Columns** to choose visible fields, drag a header divider to resize,

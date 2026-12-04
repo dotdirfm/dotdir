@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 const HEX_ROW_BYTES: u64 = 16;
 const ROW_HEIGHT: f32 = 20.;
 const FONT_SIZE: f32 = 12.;
-const MONO_FONT: &str = if cfg!(target_os = "windows") {
+pub(crate) const MONO_FONT: &str = if cfg!(target_os = "windows") {
     "Consolas"
 } else if cfg!(target_os = "macos") {
     "Menlo"

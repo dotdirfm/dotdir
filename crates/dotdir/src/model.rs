@@ -766,6 +766,8 @@ pub struct Settings {
     /// Preferred read-only viewer for each file extension or extensionless filename.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub viewer_presentations: BTreeMap<String, crate::viewer_presentation::Presentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_font_family: Option<String>,
     pub font_size: f32,
     pub left: Vec<SavedLocation>,
     pub right: Vec<SavedLocation>,
@@ -807,6 +809,7 @@ impl Default for Settings {
             brief: true,
             presentations: None,
             viewer_presentations: BTreeMap::new(),
+            ui_font_family: None,
             font_size: 13.,
             left: vec![SavedLocation::Local(home.clone())],
             right: vec![SavedLocation::Local(home)],

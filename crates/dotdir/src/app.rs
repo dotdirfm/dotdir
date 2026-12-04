@@ -5722,6 +5722,7 @@ impl DotDir {
         if trust_changed {
             self.trust_transition(&shared.settings, revoked);
         }
+        self.settings.ui_font_family = shared.settings.ui_font_family;
         self.settings.toolbar = shared.settings.toolbar;
         self.settings.viewer_presentations = shared.settings.viewer_presentations;
         self.settings.theme = shared.settings.theme;

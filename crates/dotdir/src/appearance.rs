@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone)]
 pub(crate) enum ThemeChoice {
     Builtin(&'static str, &'static str),
+    Font(Option<String>),
     DefaultIcons,
     Color(ThemeSource),
     Icons {
@@ -18,6 +19,11 @@ impl ThemeChoice {
     fn label(&self) -> String {
         match self {
             Self::Builtin(_, name) => (*name).into(),
+            Self::Font(None) => "System Default".into(),
+            Self::Font(Some(name)) if name == crate::hex_view::MONO_FONT => {
+                format!("Monospace ({name})")
+            }
+            Self::Font(Some(name)) => name.clone(),
             Self::DefaultIcons => "Built-in file icons".into(),
             Self::Color(source) => source.label.clone().unwrap_or_else(|| {
                 source
@@ -35,6 +41,25 @@ impl ThemeChoice {
 }
 
 impl DotDir {
+    pub(crate) fn choose_interface_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mono = crate::hex_view::MONO_FONT;
+        let mut names = cx.text_system().all_font_names();
+        names.retain(|name| {
+            !name.is_empty()
+                && !name.starts_with('.')
+                && name != mono
+                && !name.eq_ignore_ascii_case("codicon")
+        });
+        names.sort_by_cached_key(|name| name.to_lowercase());
+        names.dedup();
+        let mut choices = vec![
+            ThemeChoice::Font(None),
+            ThemeChoice::Font(Some(mono.into())),
+        ];
+        choices.extend(names.into_iter().map(|name| ThemeChoice::Font(Some(name))));
+        self.show_theme_choices("Interface Font", choices, window, cx);
+    }
+
     pub(crate) fn choose_icon_theme(
         &mut self,
         path: PathBuf,
@@ -159,6 +184,7 @@ impl DotDir {
                         .icon_theme
                         .as_ref()
                         .is_some_and(|t| t.root == *root && t.id == *id),
+                    ThemeChoice::Font(name) => name == &self.settings.ui_font_family,
                     ThemeChoice::DefaultIcons => self.icon_theme.is_none(),
                     _ => false,
                 };
@@ -219,6 +245,7 @@ impl DotDir {
                 .spawn(async move {
                     Ok::<_, anyhow::Error>(match choice {
                         ThemeChoice::Builtin(id, _) => ThemePreview::Builtin(Palette::named(id)),
+                        ThemeChoice::Font(name) => ThemePreview::Font(name),
                         ThemeChoice::DefaultIcons => ThemePreview::Icons(None),
                         ThemeChoice::Color(source) => {
                             ThemePreview::Color(Box::new(ImportedTheme::load(source)?))
@@ -268,6 +295,11 @@ impl DotDir {
     ) {
         match choice {
             ThemeChoice::Builtin(id, _) => self.use_builtin_theme(id, cx),
+            ThemeChoice::Font(name) => {
+                if let Err(error) = self.update_shared_settings(|s| s.ui_font_family = name, cx) {
+                    self.error(error, cx);
+                }
+            }
             ThemeChoice::DefaultIcons => self.clear_icon_theme(cx),
             ThemeChoice::Color(source) => self.load_color_theme(source, cx),
             ThemeChoice::Icons { root, id, .. } => self.load_icon_choice(root, Some(id), cx),

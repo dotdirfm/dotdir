@@ -260,6 +260,7 @@ pub(crate) struct SharedState {
 pub(crate) struct Workspace(Rc<RefCell<State>>);
 
 pub(crate) enum ThemePreview {
+    Font(Option<String>),
     Builtin(Palette),
     Color(Box<ImportedTheme>),
     Icons(Option<Arc<IconTheme>>),
@@ -267,7 +268,7 @@ pub(crate) enum ThemePreview {
 
 impl ThemePreview {
     fn is_color(&self) -> bool {
-        !matches!(self, Self::Icons(_))
+        matches!(self, Self::Builtin(_) | Self::Color(_))
     }
 }
 
@@ -470,6 +471,7 @@ impl Workspace {
                 shared.palette = theme.palette;
                 shared.color_theme_name = Some(theme.name.clone());
             }
+            Some(ThemePreview::Font(name)) => shared.settings.ui_font_family = name.clone(),
             Some(ThemePreview::Icons(icons)) => shared.icon_theme = icons.clone(),
             None => {}
         }
@@ -487,8 +489,8 @@ impl Workspace {
         match &preview {
             ThemePreview::Builtin(palette) => palette.apply(cx),
             ThemePreview::Color(theme) => theme.apply(cx),
-            ThemePreview::Icons(_) if had_color => state.restore_color(cx),
-            ThemePreview::Icons(_) => {}
+            ThemePreview::Icons(_) | ThemePreview::Font(_) if had_color => state.restore_color(cx),
+            ThemePreview::Icons(_) | ThemePreview::Font(_) => {}
         }
         if had_color || preview.is_color() {
             state.shared.appearance_revision += 1;

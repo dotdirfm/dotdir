@@ -350,6 +350,19 @@ impl DotDir {
                 .child(text("Active pane presentation"))
                 .child(self.panel_view_selector(self.active, cx));
         }
+        if matches("appearance interface font family typeface monospace") {
+            let name = self
+                .settings
+                .ui_font_family
+                .as_deref()
+                .unwrap_or("System Default");
+            content = content.child(self.button(
+                "interface-font",
+                format!("Interface Font · {name}…"),
+                |this, window, cx| this.choose_interface_font(window, cx),
+                cx,
+            ));
+        }
         if matches("appearance font size") {
             content = content.child(
                 div()
@@ -3628,7 +3641,12 @@ impl Render for DotDir {
             .bg(p.bg)
             .text_color(p.fg)
             .text_size(px(self.settings.font_size))
-            .font_family(".AppleSystemUIFont")
+            .font_family(
+                self.settings
+                    .ui_font_family
+                    .clone()
+                    .unwrap_or_else(|| ".AppleSystemUIFont".into()),
+            )
             .on_action(cx.listener(Self::on_command))
             .on_action(cx.listener(Self::on_extension_shortcut))
             .on_action(cx.listener(Self::run_resource_menu))
