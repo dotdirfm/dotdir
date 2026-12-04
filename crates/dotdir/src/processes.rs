@@ -23,7 +23,7 @@ impl Listing {
         )
     }
     pub(crate) fn processes(&self) -> bool {
-        std::ptr::eq(self.provider, &PROVIDER)
+        self.is_provider(&PROVIDER)
     }
 }
 #[derive(Default)]

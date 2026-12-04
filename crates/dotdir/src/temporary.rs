@@ -19,7 +19,7 @@ static TEMP: Provider = Provider {
 };
 impl Listing {
     pub(crate) fn temporary(&self) -> bool {
-        std::ptr::eq(self.provider, &TEMP)
+        self.is_provider(&TEMP)
     }
     fn collection() -> Self {
         Listing::new(

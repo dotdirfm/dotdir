@@ -11,12 +11,13 @@ use std::collections::HashSet;
 pub(crate) enum Key {
     Process(dotdir_processes::Identity),
     File(Location),
+    Guest(String),
 }
 
 #[derive(Clone)]
 pub(crate) struct Cell {
     pub text: String,
-    number: Option<u64>,
+    number: Option<serde_json::Number>,
 }
 impl From<String> for Cell {
     fn from(text: String) -> Self {
@@ -27,7 +28,7 @@ impl Cell {
     pub fn number(n: u64, text: String) -> Self {
         Self {
             text,
-            number: Some(n),
+            number: Some(n.into()),
         }
     }
 }
@@ -48,7 +49,10 @@ pub(crate) struct Provider {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
-    pub provider: &'static Provider,
+    provider: Option<&'static Provider>,
+    pub title: String,
+    columns: Vec<(String, f32)>,
+    pub guest: Option<Guest>,
     pub path: String,
     pub rows: Vec<Row>,
     pub cursor: usize,
@@ -56,10 +60,108 @@ pub(crate) struct Listing {
     sort: Option<(usize, bool)>,
     scroll: UniformListScrollHandle,
 }
+#[derive(Clone)]
+pub(crate) struct Guest {
+    pub extension: String,
+    pub command: String,
+    actions: Vec<dotdir_extension_host::ListingAction>,
+    default_action: Option<String>,
+}
 impl Listing {
+    pub fn is_provider(&self, p: &Provider) -> bool {
+        self.provider.is_some_and(|v| std::ptr::eq(v, p))
+    }
+    pub fn belongs_to(&self, e: &str, c: &str) -> bool {
+        self.guest
+            .as_ref()
+            .is_some_and(|g| g.extension == e && g.command == c)
+    }
+    pub fn from_guest(
+        extension: String,
+        command: String,
+        title: String,
+        v: dotdir_extension_host::VirtualPanel,
+    ) -> Self {
+        let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
+        Self {
+            provider: None,
+            title,
+            columns: v
+                .columns
+                .into_iter()
+                .map(|c| (c.label, f32::from(c.width) / total))
+                .collect(),
+            guest: Some(Guest {
+                extension,
+                command,
+                actions: v.actions,
+                default_action: v.default_action,
+            }),
+            path: v.description,
+            rows: v
+                .rows
+                .into_iter()
+                .map(|r| Row {
+                    key: Key::Guest(r.id),
+                    folder: false,
+                    cells: r
+                        .cells
+                        .into_iter()
+                        .map(|v| match v {
+                            serde_json::Value::String(t) => t.into(),
+                            serde_json::Value::Number(n) => Cell {
+                                text: n.to_string(),
+                                number: Some(n),
+                            },
+                            _ => unreachable!("validated guest cell"),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            cursor: 0,
+            marked: Default::default(),
+            sort: None,
+            scroll: Default::default(),
+        }
+    }
+    pub fn update_guest(&mut self, next: Self) {
+        if self.columns != next.columns {
+            self.sort = None
+        }
+        self.columns = next.columns;
+        self.guest = next.guest;
+        self.path = next.path;
+        self.title = next.title;
+        self.refresh(next.rows);
+    }
+    pub fn event(&self, action: Option<&str>) -> serde_json::Value {
+        let focused = self.rows.get(self.cursor).and_then(|r| match &r.key {
+            Key::Guest(k) => Some(k),
+            _ => None,
+        });
+        let selected = if self.marked.is_empty() {
+            focused.into_iter().collect::<Vec<_>>()
+        } else {
+            self.rows
+                .iter()
+                .filter_map(|r| match &r.key {
+                    Key::Guest(k) if self.marked.contains(&r.key) => Some(k),
+                    _ => None,
+                })
+                .collect()
+        };
+        serde_json::json!({"type":if action.is_some(){"action"}else{"refresh"},"id":action,"focused":focused,"selected":selected})
+    }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
-            provider,
+            provider: Some(provider),
+            title: provider.title.into(),
+            columns: provider
+                .columns
+                .iter()
+                .map(|&(l, w)| (l.into(), w))
+                .collect(),
+            guest: None,
             path,
             rows,
             cursor: 0,
@@ -87,7 +189,14 @@ impl Listing {
         if let Some((i, desc)) = self.sort {
             self.rows.sort_by(|a, b| {
                 let (a, b) = (&a.cells[i], &b.cells[i]);
-                let order = a.number.cmp(&b.number).then_with(|| a.text.cmp(&b.text));
+                let order = match (&a.number, &b.number) {
+                    (Some(a), Some(b)) => match (a.as_u64(), b.as_u64()) {
+                        (Some(a), Some(b)) => a.cmp(&b),
+                        _ => a.as_f64().unwrap().total_cmp(&b.as_f64().unwrap()),
+                    },
+                    _ => a.number.is_some().cmp(&b.number.is_some()),
+                }
+                .then_with(|| a.text.cmp(&b.text));
                 if desc { order.reverse() } else { order }
             });
         }
@@ -188,7 +297,7 @@ impl DotDir {
         let p = self.palette;
         let view = cx.entity();
         let mut header = div().flex().px_2().gap_2().bg(p.input);
-        for (i, &(label, width)) in list.provider.columns.iter().enumerate() {
+        for (i, (label, width)) in list.columns.iter().enumerate() {
             let arrow = match list.sort {
                 Some((j, desc)) if j == i => {
                     if desc {
@@ -202,7 +311,7 @@ impl DotDir {
             header = header.child(
                 div()
                     .id(("column", i))
-                    .w(relative(width))
+                    .w(relative(*width))
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
@@ -240,6 +349,13 @@ impl DotDir {
                 if m.platform || m.control || m.alt {
                     return;
                 }
+                if matches!(e.keystroke.key.as_str(), "enter" | "return")
+                    && let Some(action) = list.guest.as_ref().and_then(|g| g.default_action.clone())
+                {
+                    this.invoke_listing(id, Some(&action), true);
+                    cx.stop_propagation();
+                    return;
+                }
                 let last = list.rows.len().saturating_sub(1);
                 let (i, toggle) = match e.keystroke.key.as_str() {
                     "up" => (list.cursor.saturating_sub(1), false),
@@ -258,19 +374,49 @@ impl DotDir {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(text(list.provider.title))
+                    .flex_wrap()
+                    .child(text(list.title.clone()))
                     .child(div().flex_1())
-                    .children(list.provider.actions.iter().enumerate().map(|(i, action)| {
-                        self.button(
-                            ("listing-action", i),
-                            action.label,
-                            move |this, w, cx| {
-                                this.focus_pane(pane, w, cx);
-                                (action.run)(this, pane, w, cx)
-                            },
-                            cx,
-                        )
-                    })),
+                    .children(
+                        list.guest
+                            .iter()
+                            .flat_map(|g| {
+                                std::iter::once(("Refresh".to_owned(), None)).chain(
+                                    g.actions
+                                        .iter()
+                                        .map(|a| (a.label.clone(), Some(a.id.clone()))),
+                                )
+                            })
+                            .enumerate()
+                            .map(|(i, (label, action))| {
+                                self.button(
+                                    ("guest-action", i),
+                                    label,
+                                    move |this, w, cx| {
+                                        this.focus_pane(pane, w, cx);
+                                        this.invoke_listing(id, action.as_deref(), true)
+                                    },
+                                    cx,
+                                )
+                            }),
+                    )
+                    .children(
+                        list.provider
+                            .into_iter()
+                            .flat_map(|p| p.actions)
+                            .enumerate()
+                            .map(|(i, action)| {
+                                self.button(
+                                    ("listing-action", i),
+                                    action.label,
+                                    move |this, w, cx| {
+                                        this.focus_pane(pane, w, cx);
+                                        (action.run)(this, pane, w, cx)
+                                    },
+                                    cx,
+                                )
+                            }),
+                    ),
             )
             .child(text(list.path.clone()).truncate().text_color(p.muted))
             .child(header)
@@ -305,7 +451,7 @@ impl DotDir {
                                             })
                                             .children(row.cells.iter().enumerate().map(|(i, c)| {
                                                 text(c.text.clone())
-                                                    .w(relative(list.provider.columns[i].1))
+                                                    .w(relative(list.columns[i].1))
                                                     .min_w_0()
                                                     .truncate()
                                             }))
@@ -325,6 +471,22 @@ impl DotDir {
                                                                 e.modifiers.platform
                                                                     || e.modifiers.control,
                                                                 e.modifiers.shift,
+                                                            );
+                                                        }
+                                                        if e.click_count == 2
+                                                            && let Some(action) = this
+                                                                .listing_mut(pane)
+                                                                .and_then(|l| {
+                                                                    l.guest
+                                                                        .as_ref()?
+                                                                        .default_action
+                                                                        .clone()
+                                                                })
+                                                        {
+                                                            this.invoke_listing(
+                                                                id,
+                                                                Some(&action),
+                                                                true,
                                                             );
                                                         }
                                                         if e.click_count == 2
@@ -351,7 +513,9 @@ impl DotDir {
                 .min_h_0(),
             )
             .child(
-                text(if list.processes() {
+                text(if list.guest.is_some() {
+                    format!("{} items · {} marked", list.rows.len(), list.marked.len())
+                } else if list.processes() {
                     format!(
                         "{} processes  ·  {}",
                         list.rows.len(),
@@ -421,5 +585,28 @@ mod tests {
         assert_eq!(other.marked.len(), 1);
         assert_eq!(list.marked.len(), 2);
         assert_eq!(list.cursor, 1);
+    }
+    #[test]
+    fn guest_selection_survives_reordering_and_schema_changes() {
+        let make = |v| {
+            Listing::from_guest(
+                "example".into(),
+                "list".into(),
+                "List".into(),
+                serde_json::from_value(v).unwrap(),
+            )
+        };
+        let mut list = make(
+            serde_json::json!({"columns":[{"label":"Name"},{"label":"Score"}],"rows":[{"id":"a","cells":["same",12]},{"id":"b","cells":["same",-1.5]}]}),
+        );
+        list.select(0, true, false);
+        list.sort_by(1);
+        assert_eq!(list.cursor, 1);
+        list.update_guest(make(serde_json::json!({"columns":[{"label":"Name"}],"rows":[{"id":"b","cells":["other"]},{"id":"a","cells":["same"]}]})));
+        assert_eq!(
+            list.event(Some("run")),
+            serde_json::json!({"type":"action","id":"run","focused":"a","selected":["a"]})
+        );
+        assert!(list.sort.is_none());
     }
 }

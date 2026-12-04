@@ -50,7 +50,7 @@ impl DotDir {
             panel
                 .tabs
                 .iter()
-                .position(|tab| matches!(&tab.content, TabContent::Listing { snapshot,.. } if std::ptr::eq(snapshot.provider,&PROVIDER)))
+                .position(|tab| matches!(&tab.content, TabContent::Listing { snapshot,.. } if snapshot.is_provider(&PROVIDER)))
                 .map(|index| (pane, index))
         });
         let (pane, index) = if let Some((pane, index)) = existing {

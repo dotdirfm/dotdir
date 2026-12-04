@@ -742,7 +742,7 @@ impl DotDir {
                     (title.clone(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
                 TabContent::Listing { snapshot, .. } => (
-                    snapshot.provider.title.into(),
+                    snapshot.title.clone().into(),
                     TabIcon::Glyph(IconName::LayoutDashboard),
                 ),
                 TabContent::Pending { path, .. } => path
@@ -3746,7 +3746,9 @@ impl Render for DotDir {
                 .map(|(ahead, behind)| format!("  ↑{ahead} ↓{behind}"))
                 .unwrap_or_default();
             let mut tip = format!("Bundled Git · {}", repo.root.display());
- if repo.tracking.is_some(){tip.push_str("\nAhead and behind reflect the last fetch. Use Repository → Fetch to check the remote.");}
+            if repo.tracking.is_some() {
+                tip.push_str("\nAhead and behind reflect the last fetch. Use Repository → Fetch to check the remote.");
+            }
             terminal_tabs = terminal_tabs.child(
                 div()
                     .id("native-git-status")
