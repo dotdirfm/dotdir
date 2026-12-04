@@ -1,4 +1,4 @@
-use dotdir_git::{Change, Snapshot, discover};
+use dotdir_git::{Action, Change, FileChange, Group, Snapshot, commit, discover, perform};
 use std::{fs, path::Path, process::Command};
 
 fn git(root: &Path, args: &[&str]) {
@@ -123,6 +123,11 @@ fn diverged_branches_and_conflicted_folders() {
     assert_eq!(status.tracking, Some((1, 1)));
     assert_eq!(status.change(&file), Some(Change::Conflict));
     assert_eq!(status.change(&root.join("src")), Some(Change::Conflict));
+    assert_eq!(status.files[0].group, Group::Conflict);
+    assert!(commit(&root, "unresolved").is_err());
+    fs::write(&file, "resolved").unwrap();
+    perform(&root, &status.files[0], Action::Stage).unwrap();
+    assert_eq!(Snapshot::read(&root).unwrap().files[0].group, Group::Staged);
 }
 
 #[cfg(unix)]
@@ -155,4 +160,125 @@ fn reading_status_leaves_external_helpers_and_index_alone() {
     assert_eq!(status.change(&root.join("tracked")), Some(Change::Modified));
     assert!(!root.join(".git/helper-ran").exists());
     assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+}
+
+fn fixture() -> tempfile::TempDir {
+    let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let r = t.path();
+    git(r, &["init", "-b", "main"]);
+    for (k, v) in [
+        ("user.name", "Fixture"),
+        ("user.email", "test@example.org"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+        ("core.hooksPath", ".git/hooks"),
+    ] {
+        git(r, &["config", k, v]);
+    }
+    t
+}
+
+fn file(r: &Path, g: Group, p: &str) -> FileChange {
+    Snapshot::read(r)
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|f| f.group == g && f.path == Path::new(p))
+        .unwrap()
+}
+fn staged(r: &Path, p: &str) -> String {
+    let repo = git2::Repository::open(r).unwrap();
+    let id = repo.index().unwrap().get_path(Path::new(p), 0).unwrap().id;
+    String::from_utf8(repo.find_blob(id).unwrap().content().to_vec()).unwrap()
+}
+
+#[test]
+fn stages_and_unstages_individual_hunks_and_rejects_stale_patches() {
+    let t = fixture();
+    let r = t.path();
+    let original = (0..30).map(|n| format!("line {n}\n")).collect::<String>();
+    fs::write(r.join("a"), &original).unwrap();
+    git(r, &["add", "a"]);
+    commit(r, "base").unwrap();
+    let first = original.replace("line 0", "first");
+    let both = first.replace("line 29", "last");
+    fs::write(r.join("a"), &both).unwrap();
+    let f = file(r, Group::Unstaged, "a");
+    let h = perform(r, &f, Action::Hunks).unwrap();
+    assert_eq!(h.len(), 2);
+    perform(r, &f, Action::Apply(h[0].clone())).unwrap();
+    assert_eq!(staged(r, "a"), first);
+    assert!(perform(r, &f, Action::Apply(h[1].clone())).is_err());
+    perform(r, &f, Action::Stage).unwrap();
+    let f = file(r, Group::Staged, "a");
+    let h = perform(r, &f, Action::Hunks).unwrap();
+    perform(r, &f, Action::Apply(h[1].clone())).unwrap();
+    assert_eq!(staged(r, "a"), first);
+    commit(r, "only first").unwrap();
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), both);
+    assert_eq!(staged(r, "a"), first);
+}
+
+#[test]
+fn discard_restores_index_literally_and_unstage_preserves_worktree() {
+    let t = fixture();
+    let r = t.path();
+    for p in ["[a]", "a"] {
+        fs::write(r.join(p), p).unwrap();
+    }
+    let f = file(r, Group::Untracked, "[a]");
+    perform(r, &f, Action::Stage).unwrap();
+    assert!(perform(r, &f, Action::Discard).is_err());
+    perform(r, &file(r, Group::Staged, "[a]"), Action::Unstage).unwrap();
+    assert!(commit(r, "empty").is_err());
+    git(r, &["add", "."]);
+    commit(r, "base").unwrap();
+    fs::write(r.join("[a]"), "index").unwrap();
+    perform(r, &file(r, Group::Unstaged, "[a]"), Action::Stage).unwrap();
+    for p in ["[a]", "a"] {
+        fs::write(r.join(p), "later").unwrap();
+    }
+    perform(r, &file(r, Group::Unstaged, "[a]"), Action::Discard).unwrap();
+    assert_eq!(fs::read_to_string(r.join("[a]")).unwrap(), "index");
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "later");
+    perform(r, &file(r, Group::Staged, "[a]"), Action::Unstage).unwrap();
+    assert_eq!(staged(r, "[a]"), "[a]");
+    assert_eq!(fs::read_to_string(r.join("[a]")).unwrap(), "index");
+}
+
+#[test]
+fn unstaging_rename_restores_both_index_paths() {
+    let t = fixture();
+    let r = t.path();
+    fs::write(r.join("old"), "content").unwrap();
+    git(r, &["add", "."]);
+    commit(r, "base").unwrap();
+    git(r, &["mv", "old", "new"]);
+    perform(r, &file(r, Group::Staged, "new"), Action::Unstage).unwrap();
+    assert_eq!(staged(r, "old"), "content");
+    file(r, Group::Untracked, "new");
+    perform(r, &file(r, Group::Unstaged, "old"), Action::Stage).unwrap();
+    file(r, Group::Staged, "old");
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_commit_reports_hook_output_and_keeps_staged_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = fixture();
+    let r = t.path();
+    fs::write(r.join("a"), "saved").unwrap();
+    git(r, &["add", "a"]);
+    let hook = r.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho rejected-by-fixture >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        commit(r, "attempt")
+            .unwrap_err()
+            .to_string()
+            .contains("rejected-by-fixture")
+    );
+    assert_eq!(staged(r, "a"), "saved");
+    file(r, Group::Staged, "a");
 }

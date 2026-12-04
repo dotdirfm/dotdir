@@ -95,6 +95,8 @@ mod save_participants;
 pub(crate) mod semantic_highlights;
 #[path = "settings_page.rs"]
 pub(crate) mod settings_page;
+#[path = "source_control.rs"]
+pub(crate) mod source_control;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
 #[path = "update_ui.rs"]
@@ -4084,6 +4086,7 @@ impl Document {
 pub(crate) enum TabContent {
     Webview(Box<webview_tabs::View>),
     Custom(Box<custom_editors::View>),
+    SourceControl(Box<source_control::Page>),
     References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
     Pending {
@@ -4134,6 +4137,7 @@ impl TabContent {
         match self {
             Self::Webview(v) => v.id,
             Self::Custom(v) => v.id,
+            Self::SourceControl(page) => page.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
             Self::Directory(d) => d.id,
@@ -5424,6 +5428,7 @@ impl DotDir {
         {
             Some(TabContent::Webview(view)) => view.location.clone(),
             Some(TabContent::Custom(v)) => v.path.parent().unwrap_or_else(|| PathBuf::new().into()),
+            Some(TabContent::SourceControl(page)) => page.root.clone().into(),
             Some(TabContent::Settings(page)) if page.root.is_some() => {
                 page.root.clone().unwrap().into()
             }
@@ -5775,6 +5780,9 @@ impl DotDir {
                 }
             }
             TabContent::Custom(ref v) if v.webview.is_none() => v.send("show"),
+            TabContent::SourceControl(ref page) => {
+                page.message.update(cx, |s, cx| s.focus(window, cx))
+            }
             TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
@@ -6085,6 +6093,10 @@ impl DotDir {
             TabContent::Webview(_) | TabContent::Custom(_) => {
                 unreachable!("custom views are duplicated by their provider")
             }
+            TabContent::SourceControl(page) => (
+                TabContent::SourceControl(Box::new(page.duplicate(id, window, cx))),
+                None,
+            ),
             TabContent::References(page) => (
                 TabContent::References(Box::new(page.duplicate(id, window, cx))),
                 None,
@@ -7632,6 +7644,7 @@ Selected entries will be permanently removed from the archive."
             "palette" => self.show_modal(Modal::Palette, window, cx),
             "select-color-theme" => self.pick_appearance(false, window, cx),
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
+            "source-control" => self.open_source_control(window, cx),
             "manage-workspace-trust" => {
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);

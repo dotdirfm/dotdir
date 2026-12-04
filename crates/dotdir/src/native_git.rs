@@ -7,7 +7,7 @@ struct Request {
     folders: Vec<PathBuf>,
 }
 
-type Results = HashMap<PathBuf, (PathBuf, Arc<Snapshot>)>;
+type Results = HashMap<PathBuf, (PathBuf, std::result::Result<Arc<Snapshot>, String>)>;
 
 impl Request {
     fn scan(&self) -> Results {
@@ -20,12 +20,12 @@ impl Request {
             let Some(root) = dotdir_git::discover(&dir) else {
                 continue;
             };
-            let snapshot = repos
-                .entry(root.clone())
-                .or_insert_with(|| Snapshot::read(&root).ok().map(Arc::new));
-            if let Some(snapshot) = snapshot {
-                results.insert(folder.clone(), (dir, snapshot.clone()));
-            }
+            let snapshot = repos.entry(root.clone()).or_insert_with(|| {
+                Snapshot::read(&root)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            });
+            results.insert(folder.clone(), (dir, snapshot.clone()));
         }
         results
     }
@@ -36,13 +36,30 @@ pub(crate) struct NativeGit {
     request: Request,
     results: Results,
     pending: Option<mpsc::Receiver<(Request, Results, bool, Duration)>>,
+    pub(super) busy: bool,
     next: Option<Instant>,
     next_poll: Option<Instant>,
 }
 
 impl NativeGit {
+    pub(super) fn invalidate(&mut self) {
+        self.pending = None;
+        self.next = None;
+        self.next_poll = None;
+    }
+    pub(super) fn snapshot(&self, folder: &Path) -> Option<Arc<Snapshot>> {
+        self.results.get(folder)?.1.as_ref().ok().cloned()
+    }
+    pub(super) fn scan_error(&self, folder: &Path) -> Option<&str> {
+        self.results
+            .get(folder)?
+            .1
+            .as_ref()
+            .err()
+            .map(String::as_str)
+    }
     pub fn repository(&self, folder: &Path) -> Option<&Snapshot> {
-        self.results.get(folder).map(|(_, repo)| repo.as_ref())
+        self.results.get(folder)?.1.as_ref().ok().map(Arc::as_ref)
     }
 
     pub fn change(&self, directory: &Directory, entry: &Entry) -> Option<Change> {
@@ -50,7 +67,9 @@ impl NativeGit {
             return None;
         }
         let (dir, repo) = self.results.get(directory.path.local()?)?;
-        repo.change(&dir.join(entry.path.local()?.file_name()?))
+        repo.as_ref()
+            .ok()?
+            .change(&dir.join(entry.path.local()?.file_name()?))
     }
 }
 
