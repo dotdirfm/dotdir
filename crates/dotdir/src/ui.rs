@@ -548,7 +548,7 @@ impl DotDir {
             .flex_shrink_0()
             .px(px(12.))
             .border_b_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .text_size(px(12.))
             .overflow_hidden();
         let mut ancestors = div()
@@ -1153,7 +1153,7 @@ impl DotDir {
                             .px(px(12.))
                             .py(px(4.))
                             .border_t_1()
-                            .border_color(p.border)
+                            .border_color(p.inactive_outline())
                             .text_size(px(12.))
                             .text_color(p.muted)
                             .flex()

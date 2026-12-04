@@ -437,7 +437,7 @@ impl DotDir {
                     .flex_1()
                     .min_w_0()
                     .when(col + 1 < layout.columns, |s| {
-                        s.border_r_1().border_color(p.border)
+                        s.border_r_1().border_color(p.inactive_outline())
                     });
                 for row in 0..layout.rows {
                     let index = directory.top + col * layout.rows + row;
@@ -549,7 +549,7 @@ impl DotDir {
                         .flex()
                         .items_center()
                         .border_b_1()
-                        .border_color(p.border)
+                        .border_color(p.inactive_outline())
                         .role(Role::Button)
                         .flex_none()
                         .aria_label(if direction < 0 {
@@ -612,7 +612,7 @@ impl DotDir {
                         .flex()
                         .flex_col()
                         .border_r_1()
-                        .border_color(p.border)
+                        .border_color(p.inactive_outline())
                         .child(
                             div()
                                 .id(("column-header", directory.id))
@@ -789,7 +789,7 @@ impl DotDir {
                     .flex_shrink_0()
                     .px(px(12.))
                     .border_t_1()
-                    .border_color(p.border)
+                    .border_color(p.inactive_outline())
                     .text_size(px(11.))
                     .text_color(p.muted)
                     .child(
@@ -821,7 +821,7 @@ impl DotDir {
                     .flex_shrink_0()
                     .px(px(12.))
                     .border_t_1()
-                    .border_color(p.border)
+                    .border_color(p.inactive_outline())
                     .text_size(px(11.))
                     .text_color(p.muted)
                     .flex()
