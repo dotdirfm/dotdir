@@ -3018,7 +3018,7 @@ impl DotDir {
                         .child(
                             self.button(
                                 "browse-open-vsx",
-                                "Browse Open VSX…",
+                                "Browse extensions…",
                                 |this, window, cx| this.open_marketplace(window, cx),
                                 cx,
                             )

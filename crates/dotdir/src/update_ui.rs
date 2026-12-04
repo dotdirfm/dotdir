@@ -34,7 +34,7 @@ impl DotDir {
             return;
         }
         state.checking = true;
-        state.status = "Checking Open VSX…".into();
+        state.status = "Checking registries…".into();
         let dir = self.extensions_directory();
         let prefs = self.settings.vscode.updates.clone();
         let tx = state.tx.clone();
