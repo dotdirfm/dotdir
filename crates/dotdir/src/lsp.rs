@@ -2459,7 +2459,7 @@ impl Server {
                         "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
                         "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                         "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
-                        "completion": {"contextSupport": true,"completionItem":{"documentationFormat":["markdown","plaintext"]}},
+                        "completion": {"contextSupport": true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"]}},
                         "definition": {"linkSupport": true},
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
                         "diagnostic": {"dynamicRegistration": false}

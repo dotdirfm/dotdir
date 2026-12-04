@@ -240,7 +240,7 @@ class LanguageSession {
   textEditor(document, selection) {
     const session = this;
     return {
-      document, selection, viewColumn: 1, setDecorations,
+      document, selection, viewColumn: 1, setDecorations, insertSnippet,
       get selections() { return [this.selection]; },
       async edit(callback) {
         const command = session.commandRequest;
@@ -294,6 +294,7 @@ class LanguageSession {
     Object.assign(api.workspace, {
       applyEdit: edit => {
         const owner = messageContext.getStore()?.rename ?? this.commandRequest;
+        if (!owner) return applyBackgroundText(edit).catch(error=>{console.error(error);return false;});
         return this.trackRenameTask(this.applyWorkspaceEdit(edit, owner?.baseline)
           .then(() => true, error => { console.error(error); return false; }));
       },

@@ -7,6 +7,11 @@
   installPackages([{ extension: 'audit.fixture', root, localization: { packageJson: {} } }]);
   const requireFixture = (await import('node:module')).createRequire(import.meta.url);
   const v = commandLog.run('audit.fixture', () => requireFixture('vscode'));
+  assert.equal(
+    new v.SnippetString().appendText('$}').appendPlaceholder(n => n.appendTabstop())
+      .appendChoice(['a,b', '|']).appendVariable('TM_FILENAME', 'x').appendTabstop(0).value,
+    '\\$\\}${1:$2}${3|a\\,b,\\||}${TM_FILENAME:x}$0',
+  );
   assert.equal(v.version, process.env.EXPECTED_VERSION);
   assert.equal(
     v.l10n.t('{name} {count} {flag}', { name: 'ok', count: 2, flag: false }),
@@ -145,6 +150,12 @@
   close.dispose();
   open.dispose();
   windowRequest = savedRequest;
+  const literal = new v.SnippetString('hello');
+  const insertion = v.SnippetTextEdit.insert(new v.Position(0,0), literal);
+  assert.equal(insertion.snippet,literal);
+  assert.deepEqual(insertion.range.start,insertion.range.end);
+  verified.add('SnippetString');
+  verified.add('SnippetTextEdit');
   verified.add('languages.getLanguages');
   verified.add('languages.setTextDocumentLanguage');
   const states = [],
