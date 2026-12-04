@@ -64,7 +64,13 @@ test('credential isolation, consent, cancellation, session changes and sign-out'
   await a.delete('same');
   assert.deepEqual(events, ['same', 'same']);
   let sessions = [
-    { id: 'one', accessToken: 'fixture', account: { id: 'user', label: 'User' }, scopes: ['read'] },
+    {
+      id: 'one',
+      accessToken: 'fixture',
+      idToken: 'fixture-id',
+      account: { id: 'user', label: 'User' },
+      scopes: ['read'],
+    },
   ];
   const registration = auth('provider').registerAuthenticationProvider('p', 'Fixture', {
     onDidChangeSessions: changed.event,
@@ -78,7 +84,7 @@ test('credential isolation, consent, cancellation, session changes and sign-out'
   answers.push('Cancel', 'Allow');
   assert.equal(await get('a'), undefined);
   assert.equal(await get('a'), sessions[0]);
-  assert.equal(await get('a', { silent: true }), sessions[0]);
+  assert.equal((await get('a', { silent: true })).idToken, 'fixture-id');
   assert.equal(await get('b', { silent: true }), undefined);
   changed.fire();
   assert.equal(await get('a', { silent: true }), undefined);

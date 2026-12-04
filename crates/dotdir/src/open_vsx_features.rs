@@ -253,6 +253,39 @@ pub(crate) fn features(manifest: &Value) -> Features {
             collect(key, value);
         }
     }
+    if let Some(required) = manifest["engines"]["vscode"].as_str() {
+        let target = crate::vscode::API_VERSION;
+        let version = node_semver::Version::parse(target).expect("valid bundled API version");
+        let (support, detail) = match node_semver::Range::parse(required) {
+            Ok(range) if version.satisfies(&range) => (
+                Support::Supported,
+                format!(
+                    "DotDir advertises {target}, within the requested range. Individual APIs may vary."
+                ),
+            ),
+            Ok(_) => (
+                Support::Partial,
+                format!(
+                    "Version mismatch. DotDir advertises {target}. This extension may use unavailable APIs."
+                ),
+            ),
+            Err(_) => (
+                Support::Partial,
+                format!("Could not interpret this requirement. DotDir advertises {target}."),
+            ),
+        };
+        groups
+            .entry("Extension Host".into())
+            .or_default()
+            .push(Feature {
+                section: "Compatibility".into(),
+                label: format!("engines.vscode {required}"),
+                detail,
+                support,
+                setting_id: None,
+                markdown: false,
+            });
+    }
     // Keep headings together even when the publisher contributed multiple settings sections.
     for rows in groups.values_mut() {
         rows.sort_by(|a, b| a.section.cmp(&b.section));
@@ -263,6 +296,17 @@ pub(crate) fn features(manifest: &Value) -> Features {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn engine_requirements_warn_without_blocking() {
+        for (range, status) in [
+            ("^1.80.0", Support::Supported),
+            ("^1.149.0", Support::Partial),
+            ("invalid", Support::Partial),
+        ] {
+            let groups = features(&serde_json::json!({"engines":{"vscode":range}}));
+            assert_eq!(groups["Extension Host"][0].support, status);
+        }
+    }
     #[test]
     fn lists_declarations_and_marks_individual_menu_locations() {
         let catalog = features(&serde_json::json!({"contributes":{

@@ -764,6 +764,7 @@ async function commandHoverResults(uri, position) {
 }
 const inactiveEvent = () => new Disposable(() => {});
 const api = {
+  version: compatibilityVersion,
   DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
   CancellationError:class CancellationError extends Error {constructor(){super('Canceled');this.name='Canceled';}},
   comments:{createCommentController(id,label) {
