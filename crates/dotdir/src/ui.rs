@@ -1076,7 +1076,14 @@ impl DotDir {
                             })
                             .on_action(cx.listener(
                                 move |this, action: &references::FindAt, window, cx| {
-                                    this.find_references_at(pane, id, action.offset, window, cx);
+                                    this.find_at(
+                                        action.declaration,
+                                        pane,
+                                        id,
+                                        action.offset,
+                                        window,
+                                        cx,
+                                    );
                                 },
                             ))
                             .child(
@@ -1087,6 +1094,10 @@ impl DotDir {
                                             &state,
                                             readonly,
                                             has_refs,
+                                            doc.services
+                                                .buffers
+                                                .iter()
+                                                .any(|b| b.providers.borrow().declaration),
                                             cx.weak_entity(),
                                             pane,
                                             id,

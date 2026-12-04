@@ -104,6 +104,7 @@ impl EditorProviders {
             completion_resolve: capabilities["completionProvider"]["resolveProvider"] == true,
             references: supports("referencesProvider"),
             implementation: supports("implementationProvider"),
+            declaration: supports("declarationProvider"),
             type_definition: supports("typeDefinitionProvider"),
             formatting: supports("documentFormattingProvider"),
             range_formatting: supports("documentRangeFormattingProvider"),

@@ -100,7 +100,7 @@ const providerKinds = new Map([
 
 const navigationProviders = {
   'textDocument/implementation': ['Implementation', 'provideImplementation'],
-  'textDocument/typeDefinition': ['TypeDefinition', 'provideTypeDefinition']
+  'textDocument/declaration': ['Declaration', 'provideDeclaration'], 'textDocument/typeDefinition': ['TypeDefinition', 'provideTypeDefinition']
 };
 
 function editingPattern(value) {
@@ -581,7 +581,7 @@ class LanguageSession {
     if (semantic) this.semanticGeneration++;
     const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
     if (editing) this.editingGeneration++;
-    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'Declaration', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
@@ -611,7 +611,7 @@ class LanguageSession {
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
         documentSymbols: supports('DocumentSymbol'), workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
-        implementation: supports('Implementation'), typeDefinition: supports('TypeDefinition'),
+        implementation: supports('Implementation'), declaration: supports('Declaration'), typeDefinition: supports('TypeDefinition'),
         callHierarchy:supports('CallHierarchy'), typeHierarchy:supports('TypeHierarchy'), languageConfiguration, onTypeTriggers, linkedEditing: supports('LinkedEditingRange'), editingGeneration: this.editingGeneration,
         willSave: willSave.listeners.size > 0, formatting: supports('DocumentFormattingEdit') || rangeFormatting, rangeFormatting } });
     }
@@ -1091,7 +1091,7 @@ class LanguageSession {
       return { capabilities: {
         textDocumentSync: { openClose: true, change: 2, save: { includeText: false } },
         hoverProvider: true, completionProvider: {}, definitionProvider: true,
-        implementationProvider: true, typeDefinitionProvider: true
+        implementationProvider: true, declarationProvider: true, typeDefinitionProvider: true
       } };
     }
     if (method === 'dotdir/configurationChanged') {
@@ -1210,6 +1210,13 @@ class LanguageSession {
       else await this.commands.executeCommand(params.command, ...desktopCommandArguments(params.arguments ?? []));
       const result = this.commandRequest.result;
       return result && { ...result, documentVersion: document.version };
+    }
+    if(method==='dotdir/openNavigationTarget'){
+      const uri=Uri.parse(params.uri);
+      if(!this.contentProviders.has(uri.scheme))return false;
+      const {line,character}=params.range.start;
+      await this.showTextDocument(uri,{viewColumn:-2,preserveFocus:false,selection:new Range(line,character,line,character)});
+      return true;
     }
     if(method==='dotdir/acceptInline'){
       const command=this.inlineCommands.get(params.id);

@@ -74,6 +74,8 @@ pub struct EditorProviders {
     pub workspace_symbols: bool,
     pub references: bool,
     pub implementation: bool,
+    #[serde(default)]
+    pub declaration: bool,
     pub type_definition: bool,
     pub rename: bool,
     #[serde(default)]
@@ -1631,6 +1633,7 @@ impl Services {
                 match method {
                     "textDocument/references" => p.references,
                     "textDocument/implementation" => p.implementation,
+                    "textDocument/declaration" => p.declaration,
                     "textDocument/typeDefinition" => p.type_definition,
                     _ => false,
                 }
@@ -2774,6 +2777,7 @@ impl Server {
                             | "dotdir/workspaceSymbols"
                             | "dotdir/renameSymbol"
                             | "textDocument/implementation"
+                            | "textDocument/declaration"
                             | "textDocument/typeDefinition"
                     ) {
                         self.flush_pending_documents()?;

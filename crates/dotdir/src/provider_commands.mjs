@@ -16,7 +16,7 @@ const providerCommands = Object.fromEntries([
   ['Hover', 'hover'], ['Definition','definition'], ['Reference','references'],
   ['CompletionItem','completions'], ['CodeAction','codeActions'], ['InlayHint','inlayHints'],
   ['SignatureHelp','signatureHelp'], ['DocumentSymbol','symbols'], ['WorkspaceSymbol','workspaceSymbols'],
-  ['Implementation','implementation'], ['TypeDefinition','typeDefinition'],
+  ['Implementation','implementation'], ['Declaration','declaration'], ['TypeDefinition','typeDefinition'],
   ['FormatDocument','format'], ['FormatRange','formatRange']
 ].map(([name,method]) => ['vscode.execute'+name+'Provider',method]));
 
@@ -42,7 +42,7 @@ async function runProviderCommand(id, args) {
     if (method==='inlayHints') return await session.inlayHints(uri,position,token);
     if (method==='signatureHelp') return await session.signatureHelp(uri,position,token,{triggerKind:option?2:1,triggerCharacter:option,isRetrigger:false});
     if (method==='format' || method==='formatRange') return await session.formatDocument(uri,method==='formatRange'?position:undefined,method==='formatRange'?option:position,token);
-    if (method==='implementation' || method==='typeDefinition') return await session.navigationTargets('textDocument/'+method,uri,position,token);
+    if (method==='implementation' || method==='declaration' || method==='typeDefinition') return await session.navigationTargets('textDocument/'+method,uri,position,token);
     if (method==='codeActions') {
       const only=typeof option==='string' ? new api.CodeActionKind(option) : option;
       const entries=await session.collectCodeActions(document,position,token,only);
