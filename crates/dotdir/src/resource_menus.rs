@@ -186,20 +186,30 @@ fn append(mut menu: NativeMenu, items: Vec<Row>, pane: usize, target: Target) ->
 }
 
 impl DotDir {
+    pub(super) fn comment_actions(
+        &self,
+        owner: &str,
+        menu: &str,
+        values: &Map<String, Value>,
+    ) -> Vec<(String, String)> {
+        self.contributed_actions(Some(owner), menu, values)
+    }
     pub(super) fn timeline_actions(&self, values: &Map<String, Value>) -> Vec<(String, String)> {
+        self.contributed_actions(None, "timeline/item/context", values)
+    }
+    fn contributed_actions(
+        &self,
+        owner: Option<&str>,
+        menu: &str,
+        values: &Map<String, Value>,
+    ) -> Vec<(String, String)> {
         let mut result = vec![];
         for ext in self
             .vscode_extensions
             .iter()
-            .filter(|e| self.settings.vscode.enabled(&e.id))
+            .filter(|e| owner.is_none_or(|id| id == e.id) && self.settings.vscode.enabled(&e.id))
         {
-            for entry in ext
-                .menus
-                .entries
-                .get("timeline/item/context")
-                .into_iter()
-                .flatten()
-            {
+            for entry in ext.menus.entries.get(menu).into_iter().flatten() {
                 if entry.when.test(values)
                     && let Some(id) = &entry.command
                     && let Some(cmd) = ext

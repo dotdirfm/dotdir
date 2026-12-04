@@ -1159,6 +1159,7 @@ impl DotDir {
                                     }),
                             ),
                     )
+                    .children(self.review_panel(id,window,cx))
                     .child(
                         div()
                             .h(px(26.))

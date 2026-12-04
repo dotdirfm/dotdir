@@ -200,7 +200,7 @@ commands.getCommands	unverified	unverified
 commands.registerCommand	unverified	unverified
 commands.registerTextEditorCommand	unverified	unverified
 comments	unverified	unverified
-comments.createCommentController	partial	partial
+comments.createCommentController	working (probe)	working (probe)
 debug	missing	unverified
 debug.activeDebugConsole	missing	missing
 debug.activeDebugSession	missing	missing

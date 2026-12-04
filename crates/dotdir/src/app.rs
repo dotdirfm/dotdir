@@ -93,6 +93,8 @@ pub(crate) mod prompt_ui;
 pub(crate) mod references;
 #[path = "resource_menus.rs"]
 pub(crate) mod resource_menus;
+#[path = "reviews.rs"]
+pub(crate) mod reviews;
 #[path = "save_participants.rs"]
 mod save_participants;
 #[path = "semantic_highlights.rs"]
@@ -1843,6 +1845,12 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Review { handle, value } => {
+                self.review_update(peer, handle, value, window, cx)
+            }
+            crate::extension_window::Event::ReviewSent { handle, text } => {
+                self.review_sent(peer, handle, text, window, cx)
+            }
             crate::extension_window::Event::Timeline { page } => {
                 if let Some(Modal::Timeline(view)) = &mut self.modal {
                     view.update(peer, page);
@@ -3004,6 +3012,11 @@ impl DotDir {
         self.restore_listing_layouts(cx);
         self.poll_extensions();
         self.poll_callback(window, cx);
+        let before = self.reviews.len();
+        self.reviews.retain(reviews::Review::live);
+        if before != self.reviews.len() {
+            cx.notify()
+        }
         self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {
             let pane = &self.panes[self.active];
@@ -5176,6 +5189,7 @@ pub(crate) struct DotDir {
     pub error_messages: VecDeque<ErrorMessage>,
     pub output_channels: Vec<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
+    reviews: Vec<reviews::Review>,
     extension_documents: extension_documents::Requests,
     command_router: crate::extension_commands::Router,
     interactions: language_interactions::State,
@@ -5455,6 +5469,7 @@ impl DotDir {
             error_messages: VecDeque::new(),
             output_channels: Vec::new(),
             output_view: None,
+            reviews: vec![],
             extension_documents: Default::default(),
             command_router: Default::default(),
             interactions: Default::default(),
@@ -6213,7 +6228,10 @@ impl DotDir {
         let view = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = view.update(cx, |this, cx| {
-                if this.active != pane || this.has_dialog() {
+                if this.active != pane
+                    || this.has_dialog()
+                    || this.reviews.iter().any(|r| r.focused(window, cx))
+                {
                     return;
                 }
                 this.focus_active_content(window, cx);

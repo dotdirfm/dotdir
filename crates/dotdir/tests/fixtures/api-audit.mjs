@@ -564,6 +564,27 @@
     }finally{registration.dispose();for(const p of panels)p.dispose();windowEvent=saved}
   }
   verified.add('window.registerWebviewPanelSerializer');
+  {
+    const saved=windowEvent,execute=executeLocalCommand,events=[],calls=[];
+    windowEvent=e=>events.push(e);
+    executeLocalCommand=async(id,[arg])=>calls.push([commandLog.getStore(),id,arg]);
+    const ctrl=commandLog.run('audit.fixture',()=>v.comments.createCommentController('review','Review'));
+    try{
+      const make=name=>ctrl.createCommentThread(v.Uri.file(join(root,name)),new v.Range(0,0,0,3),[{author:{name},body:new v.MarkdownString('**review**')}]);
+      const a=make('a'),b=make('b');
+      await Promise.resolve();
+      const [left,right]=events;
+      assert.notEqual(left.value.uri,right.value.uri);
+      assert.equal(left.value.comments[0].markdown,true);
+      await receiveWindow({kind:'review',handle:left.handle,command:'reply',text:'OK'});
+      await receiveWindow({kind:'review',handle:right.handle,command:'resolve'});
+      assert.equal(calls[0][0],'audit.fixture');assert.equal(calls[0][2].thread,a);assert.equal(calls[1][2],b);
+      b.state=1;await Promise.resolve();assert.equal(events.at(-1).value.resolved,true);
+      b.state=0;await Promise.resolve();assert.equal(events.at(-1).value.resolved,false);
+      b.dispose();await reviewAction({handle:right.handle,command:'resolve'});assert.equal(calls.length,2);
+    }finally{ctrl.dispose();windowEvent=saved;executeLocalCommand=execute}
+  }
+  verified.add('comments.createCommentController');
   function classify(path) {
     let owner,
       value = v;
@@ -578,8 +599,7 @@
     if (value === unsupportedRegistration || value === inactiveEvent) return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
     if (
-      (path === 'languages.setLanguageConfiguration' && !languageSession) ||
-      path === 'comments.createCommentController'
+      path === 'languages.setLanguageConfiguration' && !languageSession
     )
       return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
