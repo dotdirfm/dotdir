@@ -54,6 +54,9 @@ pub struct Info {
     pub name: String,
     pub cpu: Option<f32>,
     pub bytes: u64,
+    pub virtual_bytes: u64,
+    pub read_bytes: u64,
+    pub written_bytes: u64,
     pub user: String,
     pub status: String,
     pub exe: Option<PathBuf>,
@@ -80,6 +83,7 @@ impl Monitor {
             ProcessesToUpdate::All,
             ProcessRefreshKind::new()
                 .with_cpu()
+                .with_disk_usage()
                 .with_memory()
                 .with_user(UpdateKind::OnlyIfNotSet)
                 .with_exe(UpdateKind::OnlyIfNotSet),
@@ -96,6 +100,9 @@ impl Monitor {
                     name: p.name().to_string_lossy().into_owned(),
                     cpu: self.previous.contains(&id).then(|| p.cpu_usage()),
                     bytes: p.memory(),
+                    virtual_bytes: p.virtual_memory(),
+                    read_bytes: p.disk_usage().total_read_bytes,
+                    written_bytes: p.disk_usage().total_written_bytes,
                     user: p
                         .user_id()
                         .and_then(|u| self.users.get_user_by_id(u))

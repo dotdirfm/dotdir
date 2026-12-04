@@ -54,6 +54,11 @@ Open **Processes** from F1, F11 or the panel location menu. Click a column
 heading to sort. CPU and resident memory refresh about once a second while
 the panel is visible. CPU can exceed 100% for a multithreaded process.
 
+Choose **Process tree** to group children under parents and sort siblings
+together. Filtering promotes matches whose parents are hidden. **Columns**
+also offers parent PID, uptime, virtual memory and cumulative disk reads and
+writes. These counters depend on operating system support and permissions.
+
 Type a name prefix to find a process. F3 opens a read-only snapshot and Enter
 reveals its executable when available. Delete asks for confirmation before
 requesting termination. Shift+Delete requests force termination. On Windows
