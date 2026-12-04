@@ -343,7 +343,9 @@ const configurationReplies = new Map();
 function setCommandWorkspace(directory, values) {
   const previous = commandWorkspaceValues;
   const oldFolder = commandWorkspace();
+  const changedRoot = workspaceDirectory !== directory;
   workspaceDirectory = directory;
+  if(changedRoot) for(const provider of decorationProviders.values()) provider.register();
   publishCommandCatalog();
   commandWorkspaceValues = values;
   const folder = commandWorkspace();
@@ -390,6 +392,7 @@ function installPackages(packages) {
       authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
+        registerFileDecorationProvider: scoped(registerFileDecorationProvider),
         registerCustomEditorProvider:scoped(registerCustomEditorProvider),
         createWebviewPanel: scoped(createWebviewPanel),
         registerWebviewViewProvider: scoped(registerWebviewViewProvider),
@@ -468,6 +471,7 @@ async function activatePackage(record, caller) {
         record.active = true;
       } catch (error) {
         for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
+        for (const provider of decorationProviders.values()) if (provider.owner === record.metadata.id) provider.registration.dispose();
         for (const entry of commandHovers) if (entry.owner === record.metadata.id) commandHovers.delete(entry);
         for (const registry of [commandContentProviders, webviewSerializers, uriHandlers]) {
           for (const [key, entry] of registry) if (entry.owner === record.metadata.id) registry.delete(key);
@@ -794,7 +798,7 @@ const api = {
   ProgressLocation: progressLocations,
   TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
   TreeItemCheckboxState:{Unchecked:0,Checked:1},
-  ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
+  FileDecoration, ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
@@ -874,7 +878,7 @@ const api = {
     showTextDocument: managedShowTextDocument,
     createTextEditorDecorationType, createStatusBarItem, setStatusBarMessage, createOutputChannel,
     createWebviewPanel, registerWebviewPanelSerializer, registerWebviewViewProvider,
-    registerFileDecorationProvider:unsupportedRegistration,
+    registerFileDecorationProvider,
     registerUriHandler: handler => registerOwnedProvider(uriHandlers,commandLog.getStore(),handler,'URI handler'),
     tabGroups:liveGroups,
     onDidChangeActiveTextEditor:editorEvents.active.event,

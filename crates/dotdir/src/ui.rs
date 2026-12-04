@@ -833,6 +833,11 @@ impl DotDir {
                         },
                     )
                     .child(tab_icon.render(p))
+                    .children(self.file_decorations.badges(
+                        self.tab_location(&tab.content).and_then(|location| location.local()),
+                        p,
+                        cx,
+                    ))
                     .child(text(label).min_w_0().when(preview, |text| text.italic()))
                     .child(
                         div()
@@ -3511,6 +3516,7 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
 
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.file_decorations.begin();
         self.update_preview_display(window, cx);
         let mut composed = false;
         for (pane, panel) in self.panes.iter().enumerate() {

@@ -43,6 +43,64 @@
   assert.equal(state.buttons[0].toggled, true);
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick']);
+  const originalWindowEvent = windowEvent;
+  const messages = [];
+  windowEvent = (event) => messages.push(event);
+  const changes = new v.EventEmitter();
+  const a = join(root, 'a', 'same.ts'),
+    b = join(root, 'b', 'same.ts');
+  const calls = [];
+  let resolveLate, token;
+  const first = v.window.registerFileDecorationProvider({
+    onDidChangeFileDecorations: changes.event,
+    provideFileDecoration(uri, cancellation) {
+      calls.push(uri.fsPath);
+      if (uri.fsPath === b) {
+        token = cancellation;
+        return new Promise((resolve) => {
+          resolveLate = resolve;
+        });
+      }
+      return Object.assign(
+        new v.FileDecoration('A', 'First', new v.ThemeColor('errorForeground')),
+        { propagate: true },
+      );
+    },
+  });
+  const second = v.window.registerFileDecorationProvider({
+    provideFileDecoration: () => new v.FileDecoration('B'),
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const show = (index, paths) =>
+    receiveWindow({ ...messages[index], kind: 'fileDecorationPaths', paths });
+  show(0, [a, b]);
+  show(1, [a]);
+  await flush();
+  assert.deepEqual(calls, [a, b]);
+  assert.equal(messages[2].items[0].color, 'errorForeground');
+  assert.equal(messages[2].items[0].propagate, true);
+  assert.equal(messages[3].items[0].badge, 'B');
+  show(0, [a]);
+  assert.ok(token.isCancellationRequested);
+  resolveLate(new v.FileDecoration('stale'));
+  changes.fire([v.Uri.file(b)]);
+  assert.equal(calls.length, 2);
+  changes.fire(v.Uri.file(a));
+  changes.fire(undefined);
+  assert.deepEqual(calls, [a, b, a, a]);
+  await flush();
+  assert.deepEqual(
+    messages.at(-1).items.map((i) => i.path),
+    [a],
+  );
+  first.dispose();
+  second.dispose();
+  changes.fire(undefined);
+  assert.equal(calls.length, 4);
+  assert.equal(messages.at(-1).action, 'remove');
+  windowEvent = originalWindowEvent;
+  verified.add('FileDecoration');
+  verified.add('window.registerFileDecorationProvider');
   if (languageSession) {
     const event = new v.EventEmitter();
     const key = 'languages.registerDocumentRangeSemanticTokensProvider';

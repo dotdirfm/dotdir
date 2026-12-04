@@ -77,6 +77,15 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    FileDecorations {
+        handle: u64,
+        generation: u64,
+        action: String,
+        #[serde(default)]
+        roots: Vec<std::path::PathBuf>,
+        #[serde(default)]
+        items: Vec<crate::file_decorations::Decoration>,
+    },
     Webview {
         host: String,
         action: String,

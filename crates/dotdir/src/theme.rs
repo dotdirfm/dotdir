@@ -142,6 +142,7 @@ impl Palette {
         }
     }
     pub fn apply(self, cx: &mut App) {
+        cx.set_global(crate::file_decorations::Colors::default());
         cx.set_global(crate::textmate::ActiveTheme(None));
         cx.set_global(crate::semantic_theme::ThemeRules::default());
         cx.set_window_appearance(Some(if self.mode.is_dark() {

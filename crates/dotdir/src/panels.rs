@@ -192,6 +192,9 @@ impl DotDir {
             entry.name.as_str().into()
         };
         let icon = self.entry_icon(&icon_name, icon_kind, if icons { 56. } else { 16. });
+        let decorations =
+            self.file_decorations
+                .badges(entry.path.local().filter(|_| !entry.parent), p, cx);
         let badge = self.native_git.change(directory, entry).map(|change| {
             use dotdir_git::Change;
             let color = match change {
@@ -228,6 +231,7 @@ impl DotDir {
                 .gap(px(5.))
                 .px(px(4.))
                 .child(icon)
+                .children(decorations.map(|d| d.absolute().top(px(6.)).left(px(8.))))
                 .when_some(badge, |item, badge| {
                     item.child(badge.absolute().top(px(6.)).right(px(8.)))
                 })
@@ -270,7 +274,8 @@ impl DotDir {
                         .when(entry.hidden && !entry.directory, |s| s.text_color(p.muted))
                         .when(warning.is_some(), |s| s.text_color(p.error)),
                 )
-                .children(badge);
+                .children(badge)
+                .children(decorations);
             if presentation == Presentation::Details {
                 item = item
                     .child(
