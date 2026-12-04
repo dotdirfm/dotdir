@@ -59,6 +59,9 @@ pub(crate) enum Request {
     WriteClipboard {
         value: String,
     },
+    CallbackRoute {
+        extension: String,
+    },
     OpenExternal {
         value: String,
     },
@@ -129,6 +132,8 @@ impl Reply {
 
 #[derive(Default)]
 pub(super) struct Requests {
+    routes: HashMap<String, (String, Peer)>,
+    prompting_callback: bool,
     folders: HashMap<PathBuf, Vec<Folder>>,
     shown: HashMap<u64, Vec<Peer>>,
     focused: bool,
@@ -240,6 +245,87 @@ impl DotDir {
         reply.send(value);
     }
 
+    pub(super) fn poll_callback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.extension_documents.prompting_callback || self.vscode_extensions.is_empty() {
+            return;
+        }
+        let Some(callback) = crate::callback::take(self.window_id, window.is_window_active())
+        else {
+            return;
+        };
+        let id = &callback.extension;
+        if !self.settings.vscode.enabled(id) || !self.vscode_extensions.iter().any(|e| e.id == *id)
+        {
+            return;
+        }
+        cx.activate(true);
+        window.activate_window();
+        let answer = window.prompt(
+            PromptLevel::Info,
+            &format!("Open an external link in {id}?"),
+            Some("Continue only if you expected this request."),
+            &["Cancel", "Open"],
+            cx,
+        );
+        self.extension_documents.prompting_callback = true;
+        cx.spawn(async move |this, cx| {
+            let allowed = matches!(answer.await, Ok(1));
+            let _ = this.update(cx, |this, cx| {
+                this.extension_documents.prompting_callback = false;
+                let id = callback.extension;
+                if !allowed || !this.settings.vscode.enabled(&id) {
+                    return;
+                }
+                this.check_extension_workspace(cx);
+                if let Some(key) = callback.route
+                    && let Some((owner, peer)) = this.extension_documents.routes.get(&key)
+                {
+                    if owner != &id {
+                        return;
+                    }
+                    if let Some(endpoint) = peer.upgrade() {
+                        (endpoint.0)(
+                            json!({"kind":"uriCallback","extension":id,"uri":callback.uri}),
+                        );
+                        return;
+                    }
+                }
+                if let Some(ext) = this
+                    .vscode_extensions
+                    .iter()
+                    .find(|e| e.id == id && e.provides_language())
+                {
+                    let trusted = this.vscode_host.trusted;
+                    if ext.available(trusted)
+                        && let Some(root) = this.vscode_host.callback_root()
+                        && this
+                            .language_servers
+                            .uri_callback(ext, root, trusted, &this.settings.vscode, callback.uri)
+                            .is_ok()
+                    {
+                        return;
+                    }
+                    this.status = "Extension unavailable for this link".into();
+                    cx.notify();
+                    return;
+                }
+                if this
+                    .vscode_host
+                    .callback(
+                        &this.settings.vscode,
+                        &this.vscode_extensions,
+                        id,
+                        callback.uri,
+                    )
+                    .is_err()
+                {
+                    this.status = "Extension unavailable for this link".into();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn extension_document_request(
         &mut self,
         peer: Peer,
@@ -387,6 +473,17 @@ impl DotDir {
             Request::WriteClipboard { value } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
                 return reply.send(Value::Null);
+            }
+            Request::CallbackRoute { extension } => {
+                let routes = &mut self.extension_documents.routes;
+                routes.retain(|_, (_, peer)| peer.strong_count() > 0);
+                let key = routes
+                    .iter()
+                    .find(|(_, (id, p))| id == extension && p.ptr_eq(&reply.peer))
+                    .map(|(k, _)| k.clone())
+                    .unwrap_or_else(|| format!("{}.{}", self.window_id, crate::callback::token()));
+                routes.insert(key.clone(), (extension.clone(), reply.peer.clone()));
+                return reply.send(json!(key));
             }
             Request::OpenExternal { value } => {
                 let Some(url) = crate::markdown_view::external_url(value) else {
@@ -710,6 +807,7 @@ impl DotDir {
             | Request::Languages
             | Request::ReadClipboard
             | Request::WriteClipboard { .. }
+            | Request::CallbackRoute { .. }
             | Request::OpenExternal { .. }
             | Request::PickPaths { .. }
             | Request::Release { .. }

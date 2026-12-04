@@ -786,6 +786,25 @@ impl LanguageServers {
         }
     }
 
+    pub fn uri_callback(
+        &mut self,
+        extension: &vscode::Extension,
+        root: PathBuf,
+        trusted: bool,
+        settings: &vscode::Settings,
+        uri: String,
+    ) -> Result<()> {
+        let project = Project {
+            trusted,
+            root,
+            detached: None,
+        };
+        let connection = self.extension_connection(extension, project.clone(), settings);
+        self.active_workspaces.insert(extension.id.clone(), project);
+        connection.send(Event::UriCallback(
+            json!({"extension":extension.id,"uri":uri}),
+        ))
+    }
     pub fn activate_extension(
         &mut self,
         extension: &vscode::Extension,
@@ -2272,6 +2291,7 @@ enum Event {
         old_uri: String,
         new_uri: String,
     },
+    UriCallback(Value),
     Activate,
     VirtualChanged(PathBuf),
     PerformCodeAction(u64, CodeAction),
@@ -2630,6 +2650,7 @@ impl Server {
                     self.notify("dotdir/configurationChanged", values)?;
                 }
             }
+            Event::UriCallback(params) => self.notify("dotdir/uriCallback", params)?,
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::VirtualChanged(path) => {
                 if self.standard_providers.is_some() {

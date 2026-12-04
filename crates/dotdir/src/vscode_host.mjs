@@ -902,6 +902,21 @@ function textEditor(job, snapshot) {
 // to register and dispose them without retaining unused provider objects.
 const unsupportedRegistration = () => new Disposable(() => {});
 const uriHandlers = new Map();
+async function deliverCallback(extension,raw,cold=false){
+ try{
+ const uri=Uri.parse(raw);
+ if(uri.scheme!=='dotdir'||uri.authority.toLowerCase()!==extension)return false;
+ if(cold&&!uriHandlers.has(extension)){
+ const record=extensions.get(extension);
+ if(!record)return false;
+ await activatePackage(record);
+ }
+ const entry=uriHandlers.get(extension);
+ if(!entry)return false;
+ await commandLog.run(entry.owner,()=>entry.provider.handleUri(uri));
+ return true;
+ }catch{console.warn('Extension URI delivery failed');return false}
+}
 const commandHovers = new Set();
 function registerCommandHover(selector, provider) {
   const entry = {selector, provider, owner:commandLog.getStore()};
@@ -1011,6 +1026,15 @@ const api = {
       return windowRequest({kind:'document', action:'openExternal', value:uri.toString()});
     },
     async asExternalUri(uri) {
+      if(uri.scheme==='dotdir'){
+        const url=new URL(uri.toString());
+        if(!url.host||url.username||url.password||url.port)throw Error('Invalid callback authority');
+        if(!url.searchParams.has('_dotdirRoute')){
+          const route=await windowRequest({kind:'document',action:'callbackRoute',extension:url.host.toLowerCase()});
+          url.search+=(url.search?'&':'')+'_dotdirRoute='+route;
+        }
+        return Uri.parse(url.href);
+      }
       // Both hosts run locally. There is no tunnel or remote authority mapping.
       if (['http','https','mailto','file'].includes(uri.scheme)) return uri;
       throw new Error('Cannot forward URI scheme ' + uri.scheme);
@@ -1409,6 +1433,8 @@ if (languageSession) {
     } else if (message.type === 'configuration_result') {
       configurationReplies.get(message.id)?.(message.result);
       configurationReplies.delete(message.id);
+    } else if(message.type==='uri_callback'){
+      void deliverCallback(message.extension,message.uri,true);
     } else if (message.type === 'activate') {
       const record = extensions.get(message.extension);
       if (record) {

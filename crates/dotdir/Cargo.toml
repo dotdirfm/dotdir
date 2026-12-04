@@ -17,6 +17,7 @@ smb-extension = ["dotdir-remote/smb"]
 s3-extension = ["dotdir-remote/s3"]
 
 [dependencies]
+getrandom = "0.3"
 wry = "0.58.2"
 tao = { version = "0.38", optional = true }
 mime_guess = "2"

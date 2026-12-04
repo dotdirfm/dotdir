@@ -2,7 +2,8 @@
 Type=Application
 Name=DotDir Native
 Comment=Two-pane file manager
-Exec=dotdir
+Exec=dotdir %u
+MimeType=x-scheme-handler/dotdir;
 Icon=dev.dotdir.native
 Terminal=false
 Categories=System;FileTools;FileManager;

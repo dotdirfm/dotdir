@@ -7,6 +7,7 @@ mod archive_extensions;
 mod archive_ops;
 mod archive_passwords;
 mod archive_typescript;
+mod callback;
 mod column_scroll;
 mod commands;
 mod completion_popup;
@@ -132,32 +133,47 @@ fn main() {
         // Set the process default before starting GPUI or any worker threads.
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true") };
     }
-    let initial = first.map(std::path::PathBuf::from);
     let config = node_runtime::config();
-    gpui_kit::application()
-        .with_assets(DotDirAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            app::prompt_ui::load_icon_font(cx);
-            syntax::register_perl();
-            commands::bind(cx, &config.join("keybindings.json"));
-            cx.set_quit_mode(QuitMode::LastWindowClosed);
-            let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
-            let mut sessions = workspace.startup_sessions();
-            if let (Some(session), Some(path)) = (sessions.first_mut(), initial) {
-                session.open_initial_path(path);
+    let link = first.as_ref().and_then(|s| s.to_str()).filter(|s| {
+        s.get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("dotdir:"))
+    });
+    if callback::start(&config, link).unwrap_or(false) {
+        return;
+    }
+    let initial = if link.is_some() {
+        None
+    } else {
+        first.map(std::path::PathBuf::from)
+    };
+    let app = gpui_kit::application().with_assets(DotDirAssets);
+    app.on_open_urls(|urls| {
+        for url in urls {
+            callback::enqueue(&url)
+        }
+    });
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        app::prompt_ui::load_icon_font(cx);
+        syntax::register_perl();
+        commands::bind(cx, &config.join("keybindings.json"));
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
+        let mut sessions = workspace.startup_sessions();
+        if let (Some(session), Some(path)) = (sessions.first_mut(), initial) {
+            session.open_initial_path(path);
+        }
+        for session in sessions {
+            if let Err(error) = workspace::open_window(workspace.clone(), session, None, cx) {
+                eprintln!("Could not restore DotDir window: {error:#}");
             }
-            for session in sessions {
-                if let Err(error) = workspace::open_window(workspace.clone(), session, None, cx) {
-                    eprintln!("Could not restore DotDir window: {error:#}");
-                }
-            }
-            if cx.windows().is_empty() {
-                cx.quit();
-            } else {
-                cx.activate(true);
-            }
-        });
+        }
+        if cx.windows().is_empty() {
+            cx.quit();
+        } else {
+            cx.activate(true);
+        }
+    });
 }
 
 #[cfg(test)]

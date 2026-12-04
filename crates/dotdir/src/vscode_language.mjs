@@ -1186,6 +1186,10 @@ class LanguageSession {
     }
     if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
     if (method === 'dotdir/didRenameFiles') return this.didRenameFiles(messageContext.getStore().command, params.files);
+    if(method==='dotdir/uriCallback'){
+      await this.activate(activateExtension);
+      return deliverCallback(params.extension,params.uri);
+    }
     if (method === 'dotdir/activate') return this.activate(activateExtension);
     if (method === 'dotdir/closeVirtualDocument') {
       this.virtualViews.delete(params.view);
