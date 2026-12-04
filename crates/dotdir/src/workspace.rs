@@ -20,6 +20,9 @@ use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum SavedTab {
     Processes,
+    NamedCollection {
+        id: i64,
+    },
     Temporary {
         entries: Vec<(SavedLocation, bool)>,
     },
@@ -285,6 +288,9 @@ struct State {
 }
 
 impl Workspace {
+    pub fn panel_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> anyhow::Result<T> {
+        f(&self.0.borrow().db)
+    }
     pub fn with_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> Option<T> {
         let state = self.0.borrow();
         f(&state.db)

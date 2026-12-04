@@ -42,6 +42,12 @@ F3 views the original and F4 edits it in place. Delete and F8 only remove
 references. With a real folder opposite the collection, F5 copies the originals
 and F6 moves them. Transfer local, remote and archive groups separately.
 
+Choose **Save As…** to name a collection. DotDir saves subsequent reference
+changes automatically. Use **F1 → Open Saved Collection** to reopen it after
+closing its tab. Saving under another name creates an independent list.
+**Forget…** removes the saved list and leaves open copies as temporary panels.
+Original files stay in place.
+
 ## Processes
 
 Open **Processes** from F1, F11 or the panel location menu. Click a column

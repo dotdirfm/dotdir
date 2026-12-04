@@ -39,6 +39,7 @@ impl StateDb {
 
     fn initialize(db: Connection) -> Result<Self> {
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS collections (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, entries TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS panel_layouts (provider TEXT PRIMARY KEY, layout TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS git_fetch_prompt (id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
@@ -52,6 +53,52 @@ impl StateDb {
         Ok(Self(db))
     }
 
+    pub fn collections(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT id,name FROM collections ORDER BY name COLLATE NOCASE,id")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn create_collection(&self, name: &str, entries: &[(SavedLocation, bool)]) -> Result<i64> {
+        let name = name.trim();
+        anyhow::ensure!(
+            !name.is_empty() && !name.chars().any(char::is_control),
+            "Enter a collection name"
+        );
+        let inserted = self.0.execute(
+            "INSERT INTO collections(name,entries) VALUES (?,?) ON CONFLICT(name) DO NOTHING",
+            params![name, serde_json::to_string(entries)?],
+        )?;
+        anyhow::ensure!(inserted == 1, "A collection with that name already exists");
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn update_collection(&self, id: i64, entries: &[(SavedLocation, bool)]) -> Result<()> {
+        anyhow::ensure!(
+            self.0.execute(
+                "UPDATE collections SET entries=? WHERE id=?",
+                params![serde_json::to_string(entries)?, id]
+            )? == 1,
+            "Collection no longer exists"
+        );
+        Ok(())
+    }
+    pub fn delete_collection(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM collections WHERE id=?", [id])?;
+        Ok(())
+    }
+    pub fn collection(&self, id: i64) -> Result<(String, Vec<(SavedLocation, bool)>)> {
+        let (name, json): (String, String) = self
+            .0
+            .query_row(
+                "SELECT name,entries FROM collections WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .context("Could not open saved collection")?;
+        Ok((name, serde_json::from_str(&json)?))
+    }
     pub fn layout(&self, key: &str) -> Result<Option<crate::virtual_panel::Layout>> {
         self.0
             .query_row(
