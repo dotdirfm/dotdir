@@ -1,5 +1,35 @@
 // Task definitions and provider-owned execution objects stay in their original host.
 // DotDir launches the process through its trusted terminal bridge.
+// Resolve common non-interactive task variables without running commands or
+// mutating the definition retained by the provider for subsequent executions.
+function customDefinition(task){
+  const folder=task.scope?.uri?.fsPath??api.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const editor=api.window.activeTextEditor;
+  const file=editor?.document.uri.fsPath;
+  const paths=process.getBuiltinModule("node:path");
+  const vars={workspaceFolder:folder,workspaceFolderBasename:folder&&basename(folder),
+    cwd:folder??process.cwd(),pathSeparator:sep,'/':sep,userHome:process.env.HOME??process.env.USERPROFILE,
+    file,fileBasename:file&&basename(file),fileDirname:file&&paths.dirname(file),
+    fileExtname:file&&paths.extname(file),fileBasenameNoExtension:file&&basename(file,paths.extname(file)),
+    relativeFile:file&&folder&&relative(folder,file),lineNumber:editor?.selection&&editor.selection.active.line+1};
+  function expand(value){
+    if(Array.isArray(value))return value.map(expand);
+    if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,expand(v)]));
+    if(typeof value!=='string')return value;
+    return value.replace(/\$\{([^}]+)\}/g,(literal,key)=>{
+      if(key==='selectedText')return editor?.document.getText(editor.selection)??literal;
+      if(key.startsWith('env:'))return process.env[key.slice(4)]??'';
+      if(key.startsWith('config:'))return api.workspace.getConfiguration(undefined,task.scope?.uri).get(key.slice(7))??literal;
+      if(key.startsWith('workspaceFolder:'))return api.workspace.workspaceFolders?.find(f=>f.name===key.slice(16))?.uri.fsPath??literal;
+      if(key.startsWith('command:')||key.startsWith('input:'))throw Error('Interactive task variable unavailable: '+key);
+      return Object.hasOwn(vars,key)?vars[key]??literal:literal;
+    });
+  }
+  return expand(task.definition);
+}
+class CustomExecution {
+  constructor(callback){this.callback=callback}
+}
 class ProcessExecution {
   constructor(process, args = [], options) {
     if (!Array.isArray(args)) {
@@ -127,7 +157,14 @@ const tasks = {
       }
     }
     taskTrust();
-    const terminal = createTerminal(taskOptions(task));
+    let options;
+    if(task.execution instanceof CustomExecution){
+      const pty=await task.execution.callback(customDefinition(task));
+      try{taskTrust();options={name:task.name,pty,cwd:task.scope?.uri}}
+      catch(error){pty?.close();throw error}
+    }else options=taskOptions(task);
+    let terminal;
+    try{terminal=createTerminal(options)}catch(error){options.pty?.close();throw error}
     const execution = {
       task,
       terminate() {

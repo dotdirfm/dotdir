@@ -32,7 +32,7 @@ CompletionItemTag	unverified	unverified
 CompletionList	unverified	unverified
 CompletionTriggerKind	unverified	unverified
 ConfigurationTarget	missing	unverified
-CustomExecution	missing	missing
+CustomExecution	working (probe)	working (probe)
 DataTransfer	working (probe)	working (probe)
 DataTransferItem	working (probe)	working (probe)
 DebugAdapterExecutable	missing	missing

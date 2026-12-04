@@ -369,18 +369,42 @@ function terminalHandle(options,request) {
     show(preserveFocus=false){terminalEvent('show',{id:this.id,request,preserveFocus});},
     hide(){terminalEvent('hide',{id:this.id,request});},
     sendText(text,shouldExecute=true){terminalEvent('send',{id:this.id,request,text,shouldExecute});},
-    dispose(){if (!this.exitStatus) terminalEvent('dispose',{id:this.id,request});},
+    dispose(){if (!this.exitStatus&&!this.disposing){this.disposing=true;terminalEvent('dispose',{id:this.id,request})}},
     resolvePid:pid};
   return terminal;
 }
+function stopPty(t){
+  if(t.ptyClosed)return;
+  t.ptyClosed=true;
+  for(const d of t.ptyListeners??[])d.dispose();
+  try{t.creationOptions.pty?.close()}catch(error){console.warn(error)}
+}
+function updatePty(t,item){
+  const p=t.creationOptions.pty;
+  if(!p||!item.dimensions||t.ptyClosed||t.disposing)return;
+  const send=(action,data)=>{if(!t.ptyClosed)terminalEvent(action,{id:t.id,request:t.request,...data})};
+  try{
+    if(!t.ptyListeners){
+      t.ptyListeners=[];
+      t.ptyListeners.push(p.onDidWrite(text=>send('ptyWrite',{text})));
+      if(p.onDidClose)t.ptyListeners.push(p.onDidClose(code=>{t.ptyCode=code;send('ptyExit',{code:code??0})}));
+      if(p.onDidChangeName)t.ptyListeners.push(p.onDidChangeName(name=>send('ptyName',{name})));
+      t.dimensions=item.dimensions;
+      p.open(t.dimensions);
+    }else if(t.dimensions.columns!==item.dimensions.columns||t.dimensions.rows!==item.dimensions.rows){
+      t.dimensions=item.dimensions;p.setDimensions?.(t.dimensions);
+    }
+    for(const text of item.input??[])p.handleInput?.(text);
+  }catch(error){console.warn(error);send('ptyExit',{code:1})}
+}
 function createTerminal(name,shellPath,shellArgs) {
   const options=typeof name==='object'?name:{name,shellPath,shellArgs};
-  if (options.pty) throw new Error('Extension pseudoterminals are not supported');
+  if(options.pty&&typeof options.pty.open!=='function')throw Error('Invalid pseudoterminal');
   const cwd=options.cwd;
   if (cwd instanceof Uri && cwd.scheme!=='file') throw new Error('A terminal needs a local directory');
   const request=++nextTerminal;
   const terminal=terminalHandle(options,request);
-  terminalEvent('create',{request,name:options.name,shell:options.shellPath,args:options.shellArgs,
+  terminalEvent('create',{request,pty:!!options.pty,name:options.name,shell:options.shellPath,args:options.shellArgs,
     cwd:cwd instanceof Uri?cwd.fsPath:cwd ?? api.workspace.workspaceFolders?.[0]?.uri.fsPath,
     env:options.env,strict:!!options.strictEnv});
   pendingTerminals.set(request,terminal);
@@ -406,11 +430,14 @@ function updateTerminals(event) {
   const failed=pendingTerminals.get(event.failed);
   if (failed) pendingTerminals.delete(event.failed);
   for (const t of [...previous,...(failed?[failed]:[])]) if (!terminalList.includes(t)) {
-    endShell(t);for(const run of t.queue)run.finish();t.queue=[];t.shellIntegration=undefined;
-    t.resolvePid(undefined); t.exitStatus={code:event.ended?.find(item=>item.id===t.id)?.code,reason:0}; terminalClosed.fire(t);
+    stopPty(t);endShell(t);for(const run of t.queue)run.finish();t.queue=[];t.shellIntegration=undefined;
+    t.resolvePid(undefined);
+    const ended=event.ended?.find(item=>item.id===t.id);
+    t.exitStatus={code:ended?.code,reason:t.disposing?4:ended?2:t===failed?0:3};
+    terminalClosed.fire(t);
   }
   for (const t of terminalList) if (!previous.includes(t)) terminalOpened.fire(t);
-  terminalList.forEach((t,i)=>updateShell(t,event.items[i]));
+  terminalList.forEach((t,i)=>{updateShell(t,event.items[i]);updatePty(t,event.items[i])});
   if (activeTerminal!==oldActive) terminalActivated.fire(activeTerminal);
 }
 function terminalEnvironment(extension) {
