@@ -38,6 +38,7 @@ test('restore a provider backup, preserve it on failed save or cancelled close, 
     api: { window: { showWarningMessage: () => answer, showErrorMessage: (e) => errors.push(e) } },
     windowEvent: (e) => events.push(e),
     createWebviewPanel: () => ({
+      reveal() {},
       onDidDispose(fn) {
         this.dispose = fn;
       },
@@ -64,10 +65,14 @@ test('restore a provider backup, preserve it on failed save or cancelled close, 
       reverted++;
     },
   });
-  await host.openCustom('fixture', uri);
+  await host.openCustom('fixture', uri, { oppositeSource: 15 });
+  assert.equal(events.at(-1).oppositeSource, 15);
   assert.equal(events.at(-1).dirty, true);
   const { handle } = events.at(-1),
     { doc } = host.customViews.get(handle);
+  await host.openCustom('fixture', uri, { oppositeSource: 20 });
+  assert.equal(events.at(-1).action, 'reveal');
+  assert.equal(events.at(-1).oppositeSource, 20);
   await host.customAction(handle, 'close');
   answer = 'Save';
   await host.customAction(handle, 'close');

@@ -121,10 +121,11 @@ impl Page {
                 if (e.isTrusted) window.ipc.postMessage('{"event":"activate"}');
             }, true);
             addEventListener('keydown', e => {
-                if (e.isTrusted && e.key === 'F1') {
-                    e.preventDefault(); e.stopImmediatePropagation();
-                    window.ipc.postMessage('{"event":"palette"}');
-                }
+                if (!e.isTrusted) return;
+                const switchPanel = e.key === 'Tab' && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
+                if (!switchPanel && e.key !== 'F1') return;
+                e.preventDefault(); e.stopImmediatePropagation();
+                window.ipc.postMessage(JSON.stringify({event: switchPanel ? 'switchPanel' : 'palette'}));
             }, true);"#,
                 )
             } else {
@@ -136,7 +137,10 @@ impl Page {
                     if let Ok(value) = serde_json::from_str::<Value>(request.body())
                         && (value["event"] == "message"
                             || embedded
-                                && matches!(value["event"].as_str(), Some("activate" | "palette")))
+                                && matches!(
+                                    value["event"].as_str(),
+                                    Some("activate" | "palette" | "switchPanel")
+                                ))
                     {
                         emit(value)
                     }
@@ -177,6 +181,7 @@ impl Page {
 pub(crate) enum Interaction {
     Activate,
     Palette,
+    SwitchPanel,
 }
 
 fn rect(bounds: gpui_kit::Bounds<gpui_kit::Pixels>) -> wry::Rect {
@@ -227,6 +232,7 @@ impl Surface {
             Page::prepare(config, true, move |event| match event["event"].as_str() {
                 Some("activate") => signal.set(Some(Interaction::Activate)),
                 Some("palette") => signal.set(Some(Interaction::Palette)),
+                Some("switchPanel") => signal.set(Some(Interaction::SwitchPanel)),
                 _ => {
                     if event["event"] == "ready" {
                         loaded_theme.set(None);

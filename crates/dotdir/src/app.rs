@@ -141,6 +141,7 @@ fn extension_cache_directory() -> PathBuf {
 pub(crate) enum FileTab {
     Permanent,
     Preview { after: Option<u64> },
+    OppositeEdit { source: u64 },
     Existing(u64),
 }
 
@@ -4445,12 +4446,19 @@ pub(crate) struct Tab {
     pub content: TabContent,
     pub preview: bool,
     pub preview_source: Option<u64>,
+    // Return focus survives pinning. Only preview_source follows selection.
+    opposite_file: Option<OppositeFile>,
     id: u64,
     load_request: u64,
     preview_path: Option<Location>,
     source_position: Option<lsp_types::Position>,
     pending_view: Option<(bool, Option<ByteViewMode>)>,
     previous_preview: Option<PreviousPreview>,
+}
+
+struct OppositeFile {
+    source: u64,
+    modified: bool,
 }
 
 struct PreviousPreview {
@@ -4464,6 +4472,7 @@ impl Tab {
             content,
             preview: false,
             preview_source: None,
+            opposite_file: None,
             load_request: 0,
             preview_path: None,
             source_position: None,
@@ -4483,6 +4492,23 @@ impl Tab {
     pub fn make_permanent(&mut self) {
         self.preview = false;
         self.preview_source = None;
+    }
+    fn return_source(&self) -> Option<u64> {
+        self.preview_source
+            .or_else(|| self.opposite_file.as_ref().map(|edit| edit.source))
+    }
+    pub(crate) fn tab_switches_panels(&self) -> bool {
+        self.preview_source.is_some()
+            || self
+                .opposite_file
+                .as_ref()
+                .is_some_and(|edit| !edit.modified)
+    }
+    fn mark_edited(&mut self) {
+        if let Some(edit) = &mut self.opposite_file {
+            edit.modified = true;
+        }
+        self.make_permanent();
     }
     fn follows_changed_file(&self, source: u64, path: &Option<Location>) -> bool {
         self.preview && self.preview_source == Some(source) && &self.preview_path != path
@@ -4716,11 +4742,28 @@ impl Pane {
         slot
     }
 
+    // Quick View initially leaves focus in the file list. Escape works
+    // from either side, but never closes a hidden preview.
+    fn visible_opposite_file(panes: &[Pane; 2], focused: usize) -> Option<(usize, u64)> {
+        let pane = &panes[focused];
+        let active = pane.tabs.get(pane.active)?;
+        if active.opposite_file.is_some() {
+            return Some((focused, active.id()));
+        }
+        let other = &panes[1 - focused];
+        let tab = other.tabs.get(other.active)?;
+        (tab.preview
+            && tab
+                .opposite_file
+                .as_ref()
+                .is_some_and(|file| file.source == active.id()))
+        .then_some((1 - focused, tab.id()))
+    }
+
     fn opposite_tab(&self, opposite: &Pane) -> usize {
         self.tabs
             .get(self.active)
-            .filter(|tab| tab.preview)
-            .and_then(|tab| tab.preview_source)
+            .and_then(Tab::return_source)
             .and_then(|source| opposite.tabs.iter().position(|tab| tab.id() == source))
             .unwrap_or(opposite.active)
     }
@@ -4733,6 +4776,7 @@ impl Pane {
     ) {
         let index = if let Some(index) = existing {
             self.tabs[index].preview_source = None;
+            self.tabs[index].opposite_file = None;
             if dirty {
                 self.tabs[index].make_permanent();
             }
@@ -4759,6 +4803,7 @@ impl Pane {
             && let Some(source) = after
         {
             self.tabs[index].preview_source = None;
+            self.tabs[index].opposite_file = None;
             if let Some(origin) = self.tabs.iter().position(|t| t.id() == source)
                 && index != origin
                 && index != origin + 1
@@ -4829,6 +4874,7 @@ pub(crate) enum Modal {
     WorkspaceTrust {
         folder: Option<PathBuf>,
         trust_parent: bool,
+        expanded: bool,
     },
     ExtensionPrompt(Box<prompt_ui::Form>),
     ExternalChange {
@@ -7444,6 +7490,8 @@ impl DotDir {
                 let s = self.selection_snapshot();
                 self.status = format!("{} item(s) selected in {}", s.rows.len(), s.path)
             }
+            "jump-to" => self.open_jump(window, cx),
+            "duplicate-panel-tab" => self.duplicate_panel_tab(self.active, window, cx),
             "left-panel-menu" => self.open_panel_menu(0, window, cx),
             "right-panel-menu" => self.open_panel_menu(1, window, cx),
             "remote-connections" => self.open_remote_connections(window, cx),
@@ -7809,6 +7857,9 @@ impl DotDir {
                         self.start_preview(self.active, window, cx);
                         return;
                     }
+                    let origin = &self.panes[self.active];
+                    let source = origin.tabs[origin.active].id();
+                    let opposite = pane != self.active;
                     self.check_extension_workspace(cx);
                     if matches!(id, "edit" | "quick-edit")
                         && let Some(path) = e.path.local()
@@ -7816,7 +7867,9 @@ impl DotDir {
                     {
                         self.invoke_vscode(
                             &command,
-                            Some(json!({"path":path,"column":pane+1,"preview":true})),
+                            Some(json!({"path":path,"column":pane+1,"preview":true,
+                                "oppositeSource": opposite.then_some(source)
+                            })),
                             window,
                             cx,
                         );
@@ -7829,8 +7882,12 @@ impl DotDir {
                             pane,
                             e.path,
                             id == "view",
-                            FileTab::Preview {
-                                after: self.preview_origin(pane),
+                            if opposite {
+                                FileTab::OppositeEdit { source }
+                            } else {
+                                FileTab::Preview {
+                                    after: Some(source),
+                                }
                             },
                             window,
                             cx,
@@ -8082,6 +8139,10 @@ Selected entries will be permanently removed from the archive."
                 {
                     cx.notify();
                     return;
+                } else if let Some((pane, id)) =
+                    Pane::visible_opposite_file(&self.panes, self.active)
+                {
+                    self.request_close_tab(pane, id, window, cx);
                 } else if self.active_document().is_some()
                     || self.active_hex().is_some()
                     || matches!(
@@ -8190,6 +8251,11 @@ Selected entries will be permanently removed from the archive."
             tab.preview_source = Some(source_id);
             self.panes[pane].insert_after_active(tab);
         }
+        let panel = &mut self.panes[pane];
+        panel.tabs[panel.active].opposite_file = Some(OppositeFile {
+            source: source_id,
+            modified: false,
+        });
         self.sync_previews(window, cx);
         cx.notify();
     }
@@ -8424,11 +8490,9 @@ Selected entries will be permanently removed from the archive."
                     if !was_dirty && doc.dirty() {
                         let mut pinned = false;
                         for tab in this.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-                            if tab.preview
-                                && matches!(tab.content, TabContent::Document(doc) if doc == id)
-                            {
-                                tab.make_permanent();
-                                pinned = true;
+                            if matches!(tab.content, TabContent::Document(doc) if doc == id) {
+                                pinned |= tab.preview;
+                                tab.mark_edited();
                             }
                         }
                         if pinned {
@@ -8574,7 +8638,10 @@ Selected entries will be permanently removed from the archive."
                     (TabContent::Document(existing), TabContent::Document(id)) => existing == id,
                     (TabContent::Image { path: existing, .. }, TabContent::Image { path, .. })
                     | (TabContent::Media { path: existing, .. }, TabContent::Media { path, .. })
-                        if matches!(target, FileTab::Preview { .. }) =>
+                        if matches!(
+                            target,
+                            FileTab::Preview { .. } | FileTab::OppositeEdit { .. }
+                        ) =>
                     {
                         existing == path
                     }
@@ -8596,11 +8663,25 @@ Selected entries will be permanently removed from the archive."
         } else {
             Tab::new(content)
         };
-        if let FileTab::Preview { after } = target {
+        if matches!(
+            target,
+            FileTab::Preview { .. } | FileTab::OppositeEdit { .. }
+        ) {
+            let after = match target {
+                FileTab::Preview { after } => after,
+                _ => None,
+            };
             let dirty = self
                 .file_changes(&tab.content, cx)
                 .is_some_and(|(_, _, dirty)| dirty);
             self.panes[pane].show_file_preview(tab, existing, dirty, after);
+            if let FileTab::OppositeEdit { source } = target {
+                let panel = &mut self.panes[pane];
+                panel.tabs[panel.active].opposite_file = Some(OppositeFile {
+                    source,
+                    modified: dirty,
+                });
+            }
             self.release_unused_documents(cx);
         } else if let Some(index) = existing {
             self.panes[pane].tabs[index].make_permanent();
@@ -8633,7 +8714,7 @@ Selected entries will be permanently removed from the archive."
                 && let Some((pane, index)) = this.tab_position(id)
                 && this.panes[pane].tabs[index].preview
             {
-                this.panes[pane].tabs[index].make_permanent();
+                this.panes[pane].tabs[index].mark_edited();
                 this.persist(cx);
             }
             cx.notify();
@@ -9571,6 +9652,7 @@ Selected entries will be permanently removed from the archive."
             return;
         }
         let tab = &mut self.panes[pane].tabs[index];
+        tab.opposite_file = None;
         tab.begin_preview_load(Some(path.clone()), 0, Instant::now());
         tab.source_position = position;
         let id = tab.id();
@@ -9897,6 +9979,11 @@ Selected entries will be permanently removed from the archive."
     ) {
         self.open_request[pane] += 1;
         let fallback = self.pane_location(pane);
+        let origin = self.panes[pane]
+            .tabs
+            .get(self.panes[pane].active)
+            .filter(|tab| ids.contains(&tab.id()) && keep.is_none())
+            .and_then(|tab| tab.opposite_file.as_ref().map(|file| file.source));
         for &id in ids {
             let panel = &mut self.panes[pane];
             let Some(index) = panel.tabs.iter().position(|tab| tab.id() == id) else {
@@ -9932,8 +10019,12 @@ Selected entries will be permanently removed from the archive."
         {
             self.panes[pane].active = index;
         }
-        self.focus_pane(pane, window, cx);
-        self.persist(cx);
+        if let Some((source, index)) = origin.and_then(|id| self.tab_position(id)) {
+            self.set_tab(source, index, window, cx);
+        } else {
+            self.focus_pane(pane, window, cx);
+            self.persist(cx);
+        }
     }
     fn ensure_directory_tab(&mut self, pane: usize, fallback: Location) {
         if self.panes[pane].tabs.is_empty() {
@@ -10388,6 +10479,65 @@ mod tab_tests {
         origin.tabs.push(source(5));
         origin.active = 1;
         assert_eq!(opposite.opposite_tab(&origin), 1);
+    }
+
+    #[test]
+    fn escape_targets_only_the_visible_opposite_file_from_either_side() {
+        let mut viewer = preview();
+        viewer.opposite_file = Some(super::OppositeFile {
+            source: 3,
+            modified: false,
+        });
+        let mut panes = [
+            Pane {
+                tabs: vec![Tab::new(TabContent::Document(3))],
+                active: 0,
+            },
+            Pane {
+                tabs: vec![viewer, Tab::new(TabContent::Document(4))],
+                active: 0,
+            },
+        ];
+        for focused in 0..2 {
+            assert_eq!(Pane::visible_opposite_file(&panes, focused), Some((1, 10)));
+        }
+        panes[1].tabs[0].make_permanent();
+        assert_eq!(Pane::visible_opposite_file(&panes, 0), None);
+        assert_eq!(Pane::visible_opposite_file(&panes, 1), Some((1, 10)));
+        panes[1].active = 1;
+        for focused in 0..2 {
+            assert_eq!(Pane::visible_opposite_file(&panes, focused), None);
+        }
+    }
+
+    #[test]
+    fn opposite_edit_keeps_its_return_target_after_editing_but_never_follows_selection() {
+        let origin = Pane {
+            tabs: vec![
+                Tab::new(TabContent::Document(1)),
+                Tab::new(TabContent::Document(2)),
+            ],
+            active: 1,
+        };
+        let mut tab = Tab::new(TabContent::Document(3));
+        tab.preview = true;
+        tab.opposite_file = Some(super::OppositeFile {
+            source: 1,
+            modified: false,
+        });
+        assert!(tab.tab_switches_panels());
+        assert!(!tab.follows_changed_file(1, &Some(PathBuf::from("/other").into())));
+        tab.make_permanent();
+        assert!(tab.tab_switches_panels());
+        tab.mark_edited();
+        assert!(!tab.tab_switches_panels());
+        let mut panel = Pane {
+            tabs: vec![tab],
+            active: 0,
+        };
+        assert_eq!(panel.opposite_tab(&origin), 0);
+        panel.show_file_preview(Tab::new(TabContent::Document(3)), Some(0), false, Some(3));
+        assert_eq!(panel.tabs[0].return_source(), None);
     }
 
     #[test]

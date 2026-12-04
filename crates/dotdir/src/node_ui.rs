@@ -416,7 +416,7 @@ impl DotDir {
                     }),
             )
     }
-    pub(crate) fn render_node_dialog(&self, cx: &Context<Self>) -> Div {
+    pub(crate) fn render_node_dialog(&self, footer: &mut Option<Div>, cx: &Context<Self>) -> Div {
         let state = &self.node_ui;
         let mut body = div().flex().flex_col().flex_shrink_0().gap(px(10.));
         let mut requirements = vec![">=22.15".to_owned()];
@@ -576,7 +576,8 @@ impl DotDir {
             |s, w, cx| s.close_modal(w, cx),
             cx,
         ));
+        *footer = Some(actions);
         body.child(div().text_size(px(12.)).text_color(self.palette.muted).child("For offline installation, place SHASUMS256.txt and SHASUMS256.txt.sig beside the official archive."))
-            .child(state.message.clone()).child(actions)
+            .child(state.message.clone())
     }
 }

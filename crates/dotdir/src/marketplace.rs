@@ -900,7 +900,7 @@ impl DotDir {
             .min_h_0()
             .bg(p.input)
             .border_r_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .child(
                 div()
                     .flex()
@@ -1023,7 +1023,7 @@ impl DotDir {
                         .gap(px(6.))
                         .p(px(8.))
                         .border_t_1()
-                        .border_color(p.border)
+                        .border_color(p.inactive_outline())
                         .text_size(px(12.))
                         .children(
                             [("Previous", previous), ("Next", next)]
@@ -1052,7 +1052,7 @@ impl DotDir {
             .min_h_0()
             .rounded(px(5.))
             .border_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .overflow_hidden()
             .child(sidebar)
             .child(self.render_market_detail(cx))
@@ -1076,7 +1076,7 @@ impl DotDir {
                 .rounded(px(5.))
                 .bg(p.bg)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.inactive_outline())
                 .text_color(p.accent)
                 .text_size(px(size * 0.49))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -1178,7 +1178,7 @@ impl DotDir {
                 .p(px(16.))
                 .flex_shrink_0()
                 .border_b_1()
-                .border_color(p.border)
+                .border_color(p.inactive_outline())
                 .child(self.market_icon(
                     if self.icon_source(selected).is_some() {
                         selected
@@ -1230,7 +1230,7 @@ impl DotDir {
                 .gap(px(16.))
                 .px(px(16.))
                 .border_b_1()
-                .border_color(p.border)
+                .border_color(p.inactive_outline())
                 .children(
                     [("Details", false), ("Features", true)].map(|(label, features)| {
                         let active = self.market.show_features == features;
@@ -1394,7 +1394,7 @@ impl DotDir {
             .max_w(px(195.))
             .flex_shrink_0()
             .border_r_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .p(px(6.));
         for (i, (name, rows)) in groups.iter().enumerate() {
             let unsupported = rows.iter().all(|r| r.support == Support::Unsupported);
@@ -1467,7 +1467,7 @@ impl DotDir {
                     )
                     .py(px(5.))
                     .border_b_1()
-                    .border_color(p.border)
+                    .border_color(p.inactive_outline())
                     .child(
                         div()
                             .flex()

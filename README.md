@@ -254,16 +254,17 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
 | F3 / F4 | View / edit a file in the current pane’s preview tab |
-| ⌘F3 / ⌘F4 (also Alt+F3 / Alt+F4 on Windows) | Live preview / edit in opposite pane |
+| ⌘F3 / ⌘F4 (also Option on macOS or Alt on Windows) | Live preview / edit in opposite pane |
 | ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Navigate back / forward between text files, restoring the pane and cursor |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
 | F5 / F6 / F7 / F8 | Copy / move / New Folder / Trash |
 | ⌘⇧C | Copy the selected paths or current file path |
 | F9 / F10 / F11 / F12 | Settings / close / extensions / terminal |
-| ⌘L / ⌘T / ⌘W / Ctrl+Tab | Go to path / new tab / close tab / next tab |
+| ⌘L / ⌘T / ⌘W / Ctrl+PageDown | Go to path / new tab / close tab / next tab |
 | ⌘R / ⌘. / ⌘1 | Refresh / hidden entries / toggle Brief and Details |
 | Alt+F7 | Recursive filename/content search |
 | ⌘Enter in search | Reveal selected result in file pane |
+| Ctrl+Tab | Switch panes, including while editing |
 | Ctrl+L | Focus the command line |
 | ⌘O | Toggle file panes over terminal |
 | Escape | Cancel dialog or close document with dirty-buffer confirmation |
@@ -332,15 +333,21 @@ Drag tab headers to reorder them or move them to the other pane. Hold
 **Option** while dropping into the other pane to duplicate a tab. Two tabs for
 the same file share its edits.
 
-Open the three-dot menu on a pane, or press **⌥F1** for the left pane and
-**⌥F2** for the right. **Duplicate Tab** copies the current tab. **Go To** opens
-the opposite pane's location, your home directory, a bookmark, a mounted drive,
-or a path you enter. Middle-click a saved location or use **Shift+Enter** to
+When viewing or editing in the opposite pane, **Escape** closes the file and
+returns to the originating tab. Unsaved edits still require confirmation.
+**Tab** switches panes until the first edit, then works normally in the editor.
+**Ctrl+Tab** switches panes throughout.
+
+Open the three-dot menu on a pane, or press **Alt+F1** for the left pane and
+**Alt+F2** for the right. On macOS, **⌘F1** and **⌘F2** also work.
+Choose the opposite pane’s location, your home folder, a bookmark, a mounted
+drive, a temporary panel, Processes, or a path you enter. Middle-click a saved location or use **Shift+Enter** to
 open it in a new tab. Define bookmarks in the `pathAliases` object in
 `settings.json` with the bookmark name as the key and a path or filesystem URI
 as the value.
 
-**Jump To…** moves the cursor to matching names in the current folder. Use
+In **F1**, **Duplicate Tab** copies the current tab and **Jump To…** moves
+the cursor to matching names in the current folder. Use
 **↑** and **↓** to cycle through matches, **Enter** to open the selected match,
 and **`.*`** to toggle regular expressions.
 

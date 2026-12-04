@@ -139,6 +139,7 @@ async function openCustom(type, uri, options = {}) {
       action: 'reveal',
       handle: existing.handle,
       pin: options.preview === false,
+      oppositeSource: options.oppositeSource,
     });
     existing.panel.reveal();
     return;
@@ -182,6 +183,7 @@ async function openCustom(type, uri, options = {}) {
         path: uri.fsPath,
         column,
         preview: options.preview !== false,
+        oppositeSource: options.oppositeSource,
         dirty: initialDirty,
         text: doc.text,
         editable: doc.text || !!provider.saveCustomDocument,

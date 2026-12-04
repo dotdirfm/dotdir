@@ -2,18 +2,13 @@ use crate::{
     app::{DotDir, Message, Modal},
     archive::Location,
     model::{Entry, PANEL_MARGIN, PANEL_SPLITTER_WIDTH},
-    ui::{icon, text},
+    ui::text,
 };
-use gpui_kit::{
-    component::{IconName, input::Input},
-    prelude::FluentBuilder,
-    *,
-};
+use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Actions,
     Locations,
     Jump { regexp: bool, index: usize },
 }
@@ -33,9 +28,6 @@ impl PanelMenu {
 enum Action {
     Processes,
     Temporary,
-    Duplicate,
-    Locations,
-    Jump,
     Location(Location),
     Bookmark(String),
     EnterPath,
@@ -81,7 +73,11 @@ impl DotDir {
         }
         if self.panels_visible {
             self.dismiss_hover(cx);
-            self.show_panel_menu(pane, Page::Actions, 0, window, cx);
+            self.show_panel_menu(pane, Page::Locations, 0, window, cx);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Message::MountedRoots(mounted_roots()));
+            });
         }
     }
 
@@ -110,16 +106,6 @@ impl DotDir {
     }
 
     fn panel_menu_items(&self, menu: &PanelMenu) -> Vec<Item> {
-        if menu.page == Page::Actions {
-            return vec![
-                Item::new("Duplicate Tab", Some(Action::Duplicate)),
-                Item::new("Go To", Some(Action::Locations)),
-                Item::new(
-                    "Jump To…",
-                    self.directory(menu.pane).is_some().then_some(Action::Jump),
-                ),
-            ];
-        }
         let opposite = self.pane_location(1 - menu.pane);
         let mut items = vec![
             Item::new(
@@ -176,23 +162,6 @@ impl DotDir {
             return;
         };
         match action {
-            Action::Locations => {
-                self.show_panel_menu(pane, Page::Locations, 0, window, cx);
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(Message::MountedRoots(mounted_roots()));
-                });
-            }
-            Action::Jump => self.show_panel_menu(
-                pane,
-                Page::Jump {
-                    regexp: false,
-                    index: 0,
-                },
-                0,
-                window,
-                cx,
-            ),
             Action::Processes => {
                 self.modal = None;
                 self.open_processes(pane, window, cx);
@@ -204,10 +173,6 @@ impl DotDir {
             Action::EnterPath => {
                 self.modal = None;
                 self.run("location", window, cx);
-            }
-            Action::Duplicate => {
-                self.modal = None;
-                self.duplicate_panel_tab(pane, window, cx);
             }
             Action::Location(path) => {
                 self.modal = None;
@@ -227,15 +192,17 @@ impl DotDir {
         window.refresh();
     }
 
-    fn back_from_panel_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Modal::PanelMenu(menu)) = &self.modal {
-            let cursor = match menu.page {
-                Page::Actions => return,
-                Page::Locations => 1,
-                Page::Jump { .. } => 2,
-            };
-            self.show_panel_menu(menu.pane, Page::Actions, cursor, window, cx);
-        }
+    pub(crate) fn open_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_panel_menu(
+            self.active,
+            Page::Jump {
+                regexp: false,
+                index: 0,
+            },
+            0,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn handle_panel_menu_key(
@@ -264,12 +231,8 @@ impl DotDir {
             return true;
         }
 
-        if key == "left" && menu.page == Page::Locations {
-            self.back_from_panel_menu(window, cx);
-            return true;
-        }
         let cursor = menu.cursor;
-        if key == "enter" || (key == "right" && menu.page == Page::Actions && cursor > 0) {
+        if key == "enter" {
             self.select_panel_menu_item(cursor, modifiers.shift || modifiers.platform, window, cx);
             return true;
         }
@@ -399,14 +362,14 @@ impl DotDir {
                 Role::Menu
             })
             .aria_label(match menu.page {
-                Page::Actions => "Panel actions",
                 Page::Locations => "Go To",
                 Page::Jump { .. } => "Jump To",
             })
             .occlude()
-            .bg(p.bg)
+            .bg(p.dropdown_bg)
+            .text_color(p.dropdown_fg)
             .border_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .rounded(px(4.))
             .shadow_lg()
             .p(px(4.))
@@ -418,10 +381,6 @@ impl DotDir {
                     .items_center()
                     .gap(px(4.))
                     .p(px(2.))
-                    .child(
-                        self.button("jump-back", "‹", Self::back_from_panel_menu, cx)
-                            .aria_label("Back"),
-                    )
                     .child(
                         div()
                             .flex_1()
@@ -476,23 +435,6 @@ impl DotDir {
                     ),
             );
         } else {
-            if menu.page == Page::Locations {
-                surface = surface.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(5.))
-                        .pb(px(4.))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .child(
-                            self.button("locations-back", "‹", Self::back_from_panel_menu, cx)
-                                .aria_label("Back"),
-                        )
-                        .child(text("Go To").font_weight(FontWeight::SEMIBOLD)),
-                );
-            }
             let mut rows = div()
                 .id("panel-menu-rows")
                 .track_scroll(&self.panel_menu_scroll)
@@ -500,7 +442,6 @@ impl DotDir {
                 .overflow_y_scroll();
             for (index, item) in self.panel_menu_items(menu).into_iter().enumerate() {
                 let enabled = item.action.is_some();
-                let opens_submenu = matches!(&item.action, Some(Action::Locations | Action::Jump));
                 let opens_location = matches!(
                     &item.action,
                     Some(Action::Location(_) | Action::Bookmark(_))
@@ -532,11 +473,8 @@ impl DotDir {
                     .when(index == menu.cursor && enabled, |row| {
                         row.bg(p.selected).aria_active_descendant()
                     })
-                    .text_color(if enabled { p.fg } else { p.muted })
-                    .child(div().child(caption).flex_1().min_w_0())
-                    .when(opens_submenu, |row| {
-                        row.child(icon(IconName::ChevronRight, p.muted))
-                    });
+                    .text_color(if enabled { p.dropdown_fg } else { p.muted })
+                    .child(div().child(caption).flex_1().min_w_0());
                 if enabled {
                     row = row
                         .cursor_pointer()

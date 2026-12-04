@@ -37,6 +37,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let source = data["oppositeSource"].as_u64();
         for pane in 0..2 {
             for (index, tab) in self.panes[pane].tabs.iter_mut().enumerate() {
                 if let TabContent::Custom(v) = &mut tab.content
@@ -44,6 +45,12 @@ impl DotDir {
                     && peer.ptr_eq(&v.peer)
                 {
                     if action == "reveal" {
+                        if let Some(source) = source {
+                            tab.opposite_file = Some(OppositeFile {
+                                source,
+                                modified: v.dirty,
+                            });
+                        }
                         if data["pin"] == true {
                             tab.make_permanent();
                         }
@@ -57,7 +64,7 @@ impl DotDir {
                     }
                     v.dirty = data["dirty"] == true;
                     if v.dirty {
-                        tab.make_permanent()
+                        tab.mark_edited()
                     }
                     cx.notify();
                     return;
@@ -72,7 +79,7 @@ impl DotDir {
         };
         let pane = if data["column"] == 2 { 1 } else { 0 };
         let dirty = data["dirty"] == true;
-        let tab = Tab::new(TabContent::Custom(Box::new(View {
+        let mut tab = Tab::new(TabContent::Custom(Box::new(View {
             id: self.id(),
             path: PathBuf::from(path).into(),
             view_type: data["viewType"].as_str().unwrap_or_default().into(),
@@ -86,6 +93,10 @@ impl DotDir {
             webview: None,
             last: None,
         })));
+        tab.opposite_file = source.map(|source| OppositeFile {
+            source,
+            modified: dirty,
+        });
         if data["preview"] == true {
             let after = self.preview_origin(pane);
             self.panes[pane].show_file_preview(tab, None, dirty, after)
@@ -123,7 +134,7 @@ impl DotDir {
                             json!({"kind":"custom","action":"snapshot","handle":view.handle,"snapshot":doc.extension_snapshot(cx)}),
                         );
                         if doc.dirty() {
-                            tab.make_permanent()
+                            tab.mark_edited()
                         }
                     }
                 }

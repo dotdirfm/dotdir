@@ -1382,9 +1382,7 @@ impl DotDir {
         };
         div()
             .when(
-                self.panes[pane].tabs[self.panes[pane].active]
-                    .preview_source
-                    .is_some(),
+                self.panes[pane].tabs[self.panes[pane].active].tab_switches_panels(),
                 |s| s.key_context("PreviewTab"),
             )
             .relative()
@@ -1819,9 +1817,9 @@ impl DotDir {
         let change = Rc::new(change);
         let shortcut = change.clone();
         let p = self.palette;
+        let line_height = rems(1.25);
         let indicator = div()
             .size(rems(1.))
-            .mt(rems(0.125))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -1839,7 +1837,9 @@ impl DotDir {
             .items_start()
             .gap_2()
             .text_sm()
-            .line_height(relative(1.25))
+            .line_height(line_height)
+            .px(px(4.))
+            .py(px(2.))
             .rounded(px(4.))
             .focus_visible(|s| {
                 s.shadow(vec![
@@ -1847,7 +1847,15 @@ impl DotDir {
                 ])
             })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .child(indicator)
+            // Center on the first line even when the label wraps.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(line_height)
+                    .flex_shrink_0()
+                    .child(indicator),
+            )
             .child(div().flex_1().min_w_0().child(self.mnemonics.label(
                 label.into(),
                 Rc::new(move |this, window, cx| shortcut(this, !checked, window, cx)),
@@ -1899,7 +1907,7 @@ impl DotDir {
                 .overflow_y_scroll()
                 .track_scroll(&input.scroll)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.inactive_outline())
                 .rounded(px(4.))
                 .bg(p.dropdown_bg);
             let history = input.history.iter().map(|entry| {
@@ -2069,7 +2077,7 @@ impl DotDir {
                 .flex()
                 .gap(px(24.))
                 .border_t_1()
-                .border_color(p.border)
+                .border_color(p.inactive_outline())
                 .pt(px(10.))
                 .child(
                     div()
@@ -2203,6 +2211,36 @@ impl DotDir {
         })
     }
 
+    fn dialog_close(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let p = self.palette;
+        div()
+            .id("close-modal")
+            .role(Role::Button)
+            .aria_label("Close")
+            .cursor_pointer()
+            .w(px(42.))
+            .min_h(px(38.))
+            .self_stretch()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_tr(px(6.))
+            .hover(move |s| s.bg(p.selected))
+            .child(icon(IconName::Close, p.fg).size(px(16.)))
+            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)))
+    }
+
+    fn dialog_actions(&self, actions: Div) -> Div {
+        div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(self.palette.inactive_outline())
+            .px(px(20.))
+            .py(px(12.))
+            .child(actions)
+    }
+
     fn render_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(modal) = &self.modal else {
@@ -2304,8 +2342,8 @@ impl DotDir {
             ),
         };
         let marketplace = matches!(modal, Modal::OpenVsx);
-        let mut content = div()
-            .id("modal-content")
+        let frame = div()
+            .id("modal-frame")
             .track_focus(&self.modal_focus)
             .key_context("Modal")
             .role(Role::Dialog)
@@ -2313,7 +2351,6 @@ impl DotDir {
             .tab_group()
             .flex()
             .flex_col()
-            .gap(px(12.))
             .w(px(if marketplace {
                 1100.
             } else if matches!(modal, Modal::Toolbar(_)) {
@@ -2326,20 +2363,23 @@ impl DotDir {
             .max_w(relative(if marketplace { 0.95 } else { 0.9 }))
             .max_h(relative(0.82))
             .when(matches!(modal, Modal::Toolbar(_)), |s| s.h(px(570.)))
-            .when(!marketplace, |s| s.overflow_y_scroll())
-            .p(px(20.))
             .rounded(px(7.))
             .bg(p.bg)
             .border_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .flex_shrink_0()
+                    .pl(px(20.))
+                    .border_b_1()
+                    .border_color(p.inactive_outline())
                     .child(
                         text(title)
+                            .py(px(9.))
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1(),
@@ -2360,13 +2400,29 @@ impl DotDir {
                             )
                         },
                     )
-                    .child(self.button(
-                        "close-modal",
-                        "×",
-                        |this, window, cx| this.dismiss(window, cx),
-                        cx,
-                    )),
+                    .child(self.dialog_close(cx)),
             );
+        let mut footer: Option<Div> = None;
+        let viewport = div()
+            .id("modal-content")
+            .min_h_0()
+            .when(!marketplace, |s| s.overflow_y_scroll())
+            .when(matches!(modal, Modal::Toolbar(_)), |s| s.flex_1())
+            .px(px(20.))
+            .py(px(16.))
+            .flex()
+            .flex_col();
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when(marketplace || matches!(modal, Modal::Toolbar(_)), |s| {
+                s.flex_1().min_h_0()
+            })
+            .when(!marketplace && !matches!(modal, Modal::Toolbar(_)), |s| {
+                s.flex_shrink_0()
+            });
+
         if !description.is_empty() {
             content = content.child(
                 div()
@@ -2379,10 +2435,13 @@ impl DotDir {
             Modal::WorkspaceTrust {
                 folder,
                 trust_parent,
+                expanded,
             } => {
                 content = content.child(self.render_workspace_trust(
                     folder.as_deref(),
                     *trust_parent,
+                    *expanded,
+                    &mut footer,
                     window,
                     cx,
                 ));
@@ -2395,29 +2454,29 @@ impl DotDir {
                 }
                 content = content
                     .child(self.input_label("Archive password", input, cx))
-                    .child(Input::new(input).aria_label("Archive password"))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(self.button(
-                                "password-cancel",
-                                "Cancel",
-                                |this, window, cx| this.dismiss(window, cx),
+                    .child(Input::new(input).aria_label("Archive password"));
+                footer = Some(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "password-cancel",
+                            "Cancel",
+                            |this, window, cx| this.dismiss(window, cx),
+                            cx,
+                        ))
+                        .child(
+                            self.button(
+                                "password-unlock",
+                                "Unlock",
+                                |this, window, cx| this.accept_modal(window, cx),
                                 cx,
-                            ))
-                            .child(
-                                self.button(
-                                    "password-unlock",
-                                    "Unlock",
-                                    |this, window, cx| this.accept_modal(window, cx),
-                                    cx,
-                                )
-                                .bg(p.accent)
-                                .text_color(p.accent_fg),
-                            ),
-                    );
+                            )
+                            .bg(p.accent)
+                            .text_color(p.accent_fg),
+                        ),
+                );
             }
             Modal::CreateArchive(dialog) => {
                 use crate::app::ArchiveOption;
@@ -2487,7 +2546,7 @@ impl DotDir {
                         _ => {}
                     }
                 }
-                content = content.child(
+                footer = Some(
                     div()
                         .flex()
                         .justify_end()
@@ -2511,7 +2570,7 @@ impl DotDir {
                 );
             }
             Modal::Toolbar(draft) => {
-                content = content.child(self.toolbar_editor(draft, cx));
+                content = content.child(self.toolbar_editor(&mut footer, draft, cx));
             }
             Modal::Palette => {
                 content = content
@@ -2579,7 +2638,9 @@ impl DotDir {
                 }
                 content = content.child(list);
             }
-            Modal::ExtensionPrompt(form) => content = content.child(self.prompt_content(form, cx)),
+            Modal::ExtensionPrompt(form) => {
+                content = content.child(self.prompt_content(&mut footer, form, cx))
+            }
             Modal::QuickPick { request, action } => {
                 content = content
                     .child(self.input_label("Search", &self.dialog_input, cx))
@@ -2604,7 +2665,7 @@ impl DotDir {
                         list = list.child(
                             div()
                                 .border_t_1()
-                                .border_color(p.border)
+                                .border_color(p.inactive_outline())
                                 .px(px(8.))
                                 .text_size(px(11.))
                                 .text_color(p.muted)
@@ -2735,7 +2796,7 @@ impl DotDir {
                     PromptKind::Transfer { kind, .. } => kind.title(),
                     _ => "OK",
                 };
-                content = content.child(
+                footer = Some(
                     div()
                         .flex()
                         .justify_end()
@@ -2759,10 +2820,15 @@ impl DotDir {
                 );
             }
             Modal::RemoteConnections { form, busy } => {
-                content = content.child(self.render_remote_connections(form.as_deref(), *busy, cx));
+                content = content.child(self.render_remote_connections(
+                    &mut footer,
+                    form.as_deref(),
+                    *busy,
+                    cx,
+                ));
             }
             Modal::NodeRuntime => {
-                content = content.child(self.render_node_dialog(cx));
+                content = content.child(self.render_node_dialog(&mut footer, cx));
             }
             Modal::OpenVsx => {
                 content = content.child(self.render_marketplace(window, cx));
@@ -2849,7 +2915,7 @@ impl DotDir {
                             .gap(px(8.))
                             .p(px(12.))
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(p.inactive_outline())
                             .rounded(px(4.))
                             .child(
                                 text(format!("{}  {}", format.name, format.version))
@@ -2889,7 +2955,7 @@ impl DotDir {
                         .gap(px(8.))
                         .p(px(12.))
                         .border_1()
-                        .border_color(p.border)
+                        .border_color(p.inactive_outline())
                         .rounded(px(4.))
                         .child(text(title).font_weight(FontWeight::SEMIBOLD))
                         .child(text("Bundled extension").text_color(p.muted));
@@ -2913,7 +2979,7 @@ impl DotDir {
                         .gap(px(8.))
                         .p(px(12.))
                         .border_1()
-                        .border_color(p.border)
+                        .border_color(p.inactive_outline())
                         .rounded(px(4.))
                         .child(
                             text(format!("{}  {}", e.manifest.name, e.manifest.version))
@@ -2971,7 +3037,7 @@ impl DotDir {
                             .gap(px(12.))
                             .p(px(12.))
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(p.inactive_outline())
                             .rounded(px(4.))
                             .child(
                                 div()
@@ -2993,14 +3059,14 @@ impl DotDir {
                 for error in &self.extension_errors {
                     content = content.child(text(error.clone()).text_color(p.error));
                 }
-                content = content.child(self.button(
+                footer = Some(div().child(self.button(
                     "reload-extensions",
                     "Reload Extensions",
                     |this, _, cx| {
                         this.reload_shared_extensions(cx);
                     },
                     cx,
-                ));
+                )));
             }
             Modal::ExtensionLogs => {
                 let log = self.extension_logs.snapshot();
@@ -3009,43 +3075,42 @@ impl DotDir {
                 } else {
                     div().whitespace_normal().child(SharedString::from(log))
                 };
-                content = content
-                    .child(
-                        div()
-                            .id("extension-log-output")
-                            .track_scroll(&self.extension_log_scroll)
-                            .overflow_y_scroll()
-                            .h(px(400.))
-                            .max_h(window.viewport_size().height * 0.55)
-                            .p(px(10.))
-                            .border_1()
-                            .border_color(p.border)
-                            .rounded(px(4.))
-                            .font_family("Menlo")
-                            .text_size(px(11.))
-                            .child(output),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(self.button(
-                                "extension-log-back",
-                                "Back to Extensions",
-                                |this, window, cx| this.show_modal(Modal::Extensions, window, cx),
-                                cx,
-                            ))
-                            .child(self.button(
-                                "copy-extension-log",
-                                "Copy Logs",
-                                |this, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        this.extension_logs.snapshot(),
-                                    ));
-                                },
-                                cx,
-                            )),
-                    );
+                content = content.child(
+                    div()
+                        .id("extension-log-output")
+                        .track_scroll(&self.extension_log_scroll)
+                        .overflow_y_scroll()
+                        .h(px(400.))
+                        .max_h(window.viewport_size().height * 0.55)
+                        .p(px(10.))
+                        .border_1()
+                        .border_color(p.inactive_outline())
+                        .rounded(px(4.))
+                        .font_family("Menlo")
+                        .text_size(px(11.))
+                        .child(output),
+                );
+                footer = Some(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "extension-log-back",
+                            "Back to Extensions",
+                            |this, window, cx| this.show_modal(Modal::Extensions, window, cx),
+                            cx,
+                        ))
+                        .child(self.button(
+                            "copy-extension-log",
+                            "Copy Logs",
+                            |this, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    this.extension_logs.snapshot(),
+                                ));
+                            },
+                            cx,
+                        )),
+                );
             }
             Modal::Search => {
                 content = content
@@ -3053,7 +3118,7 @@ impl DotDir {
                     .child(Input::new(&self.dialog_input))
                     .child(self.input_label("Containing text", &self.search_content, cx))
                     .child(Input::new(&self.search_content));
-                content = content.child(
+                footer = Some(
                     div()
                         .flex()
                         .gap(px(8.))
@@ -3126,7 +3191,7 @@ impl DotDir {
                         }),
                     );
                 }
-                content = content.child(buttons);
+                footer = Some(buttons);
             }
             #[cfg(windows)]
             Modal::DeleteLocked {
@@ -3141,7 +3206,7 @@ impl DotDir {
                         this.focus_pane(this.active, window, cx);
                     };
                 if let Some(index) = *confirm {
-                    content = content.child(
+                    footer = Some(
                         div()
                             .flex()
                             .gap(px(8.))
@@ -3208,7 +3273,7 @@ impl DotDir {
                                 }),
                         );
                     }
-                    content = content.child(
+                    footer = Some(
                         div()
                             .flex()
                             .gap(px(8.))
@@ -3256,23 +3321,23 @@ impl DotDir {
                         .when(i == self.palette_cursor, |s| s.border_color(p.accent)),
                     );
                 }
-                content = content.child(buttons);
+                footer = Some(buttons);
             }
         }
+        let content = frame
+            .child(viewport.child(content))
+            .when_some(footer, |s, row| s.child(self.dialog_actions(row)));
         dialog_backdrop(content, window, cx)
-            .when(
-                matches!(modal,Modal::ExtensionPrompt(form) if !form.state.ignore_focus_out),
-                |backdrop| {
-                    // The dialog itself consumes mouse-down. Only an outside click reaches here.
-                    backdrop.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_modal(window, cx);
-                        }),
-                    )
-                },
-            )
+            .when(modal.dismiss_on_outside_click(), |backdrop| {
+                // The dialog itself consumes mouse-down. Only an outside click reaches here.
+                backdrop.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close_modal(window, cx);
+                    }),
+                )
+            })
             .items_start()
             .pt(px(
                 (f32::from(window.viewport_size().height) * 0.12).min(80.)
@@ -3353,36 +3418,92 @@ impl DotDir {
         };
         let content = div()
             .id("blocking-dialog")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .track_focus(&self.overlay_focus)
             .key_context("Modal")
             .role(role)
             .aria_label(title.to_owned())
             .flex()
             .flex_col()
-            .gap(px(12.))
             .w(px(480.))
             .max_w(relative(0.9))
             .max_h(relative(0.86))
-            .overflow_y_scroll()
-            .p(px(20.))
             .rounded(px(7.))
             .bg(p.bg)
             .border_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .shadow_lg()
             .child(
                 div()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_owned()),
+                    .flex()
+                    .flex_shrink_0()
+                    .pl(px(20.))
+                    .border_b_1()
+                    .border_color(p.inactive_outline())
+                    .child(
+                        div()
+                            .flex_1()
+                            .py(px(9.))
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.to_owned()),
+                    )
+                    .when(button.is_some(), |s| s.child(self.dialog_close(cx))),
             )
-            .child(body)
-            .when_some(button, |content, button| {
-                content.child(div().flex().justify_end().child(button))
+            .child(
+                div()
+                    .id("blocking-body")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(20.))
+                    .child(body),
+            )
+            .when_some(button, |s, b| {
+                s.child(self.dialog_actions(div().flex().justify_end().child(b)))
             });
         dialog_backdrop(content, window, cx)
+            .when(
+                !self.error_messages.is_empty() && self.operation.is_none(),
+                |backdrop| {
+                    backdrop.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.dismiss(w, cx);
+                        }),
+                    )
+                },
+            )
             .items_center()
             .into_any_element()
+    }
+}
+
+impl Modal {
+    fn dismiss_on_outside_click(&self) -> bool {
+        match self {
+            Self::ExtensionPrompt(form) => !form.state.ignore_focus_out,
+            Self::RemoteConnections { busy, .. } => !busy,
+            Self::Conflict { .. } | Self::ExternalChange { .. } | Self::ArchivePassword { .. } => {
+                false
+            }
+            #[cfg(windows)]
+            Self::DeleteLocked { .. } => false,
+            Self::Prompt { kind, .. } => !matches!(
+                kind,
+                PromptKind::CloseTab { .. }
+                    | PromptKind::CloseOtherTabs { .. }
+                    | PromptKind::Quit
+                    | PromptKind::QuitApplication
+                    | PromptKind::RemoveLocal { .. }
+                    | PromptKind::DeleteArchive(_)
+                    | PromptKind::DeleteRemote(_)
+                    | PromptKind::Terminate { .. }
+                    | PromptKind::OpenExternal { .. }
+                    | PromptKind::ForgetCollection(..)
+            ),
+            _ => true,
+        }
     }
 }
 
@@ -4032,5 +4153,38 @@ mod tab_outline_tests {
         assert!(tab_overlaps_pane_corner(px(23.), px(101.), pane_left));
         assert!(!tab_overlaps_pane_corner(px(-60.), px(20.), pane_left));
         assert!(!tab_overlaps_pane_corner(px(28.), px(106.), pane_left));
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use super::{Modal, PromptKind};
+
+    #[test]
+    fn outside_click_dismisses_browsing_but_preserves_pending_decisions() {
+        let prompt = |kind| Modal::Prompt {
+            kind,
+            title: String::new(),
+            description: String::new(),
+        };
+        assert!(Modal::Palette.dismiss_on_outside_click());
+        assert!(prompt(PromptKind::Location).dismiss_on_outside_click());
+        assert!(!prompt(PromptKind::CloseTab { pane: 0, id: 1 }).dismiss_on_outside_click());
+        assert!(
+            !Modal::RemoteConnections {
+                form: None,
+                busy: true
+            }
+            .dismiss_on_outside_click()
+        );
+        let (reply, _) = std::sync::mpsc::channel();
+        assert!(
+            !Modal::Conflict {
+                source: std::path::PathBuf::from("a").into(),
+                destination: std::path::PathBuf::from("b").into(),
+                reply,
+            }
+            .dismiss_on_outside_click()
+        );
     }
 }

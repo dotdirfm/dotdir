@@ -115,6 +115,7 @@ impl DotDir {
             Modal::WorkspaceTrust {
                 folder,
                 trust_parent: false,
+                expanded: false,
             },
             window,
             cx,
@@ -125,6 +126,7 @@ impl DotDir {
         let Some(Modal::WorkspaceTrust {
             folder: Some(folder),
             trust_parent,
+            ..
         }) = &self.modal
         else {
             return;
@@ -151,6 +153,8 @@ impl DotDir {
         &self,
         folder: Option<&Path>,
         trust_parent: bool,
+        expanded: bool,
+        footer: &mut Option<Div>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -190,7 +194,11 @@ impl DotDir {
                     .gap_1()
                     .rounded_md()
                     .border_1()
-                    .border_color(if active { p.accent } else { p.border })
+                    .border_color(if active {
+                        p.accent
+                    } else {
+                        p.inactive_outline()
+                    })
                     .p_3()
                     .child(heading(title))
                     .child(first)
@@ -275,7 +283,7 @@ impl DotDir {
                                 .child(folder_label(parent)),
                         );
                 }
-                editor = editor.child(
+                *footer = Some(
                     div()
                         .flex()
                         .flex_wrap()
@@ -302,7 +310,7 @@ impl DotDir {
         let mut extensions: Vec<_> = self
             .vscode_extensions
             .iter()
-            .filter(|e| self.settings.vscode.enabled(&e.id))
+            .filter(|e| expanded && self.settings.vscode.enabled(&e.id))
             .collect();
         extensions.sort_by_cached_key(|e| (e.title.to_lowercase(), &e.id));
         let mut affected = div()
@@ -310,9 +318,34 @@ impl DotDir {
             .flex_col()
             .gap_2()
             .border_t_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .pt_3()
-            .child(heading("Extensions in Restricted Mode"));
+            .child(
+                div()
+                    .id("restricted-extensions")
+                    .role(gpui_kit::Role::Button)
+                    .aria_label("Extensions in Restricted Mode")
+                    .aria_expanded(expanded)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::ui::icon(
+                        if expanded {
+                            gpui_kit::component::IconName::ChevronDown
+                        } else {
+                            gpui_kit::component::IconName::ChevronRight
+                        },
+                        p.fg,
+                    ))
+                    .child(heading("Extensions in Restricted Mode"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(Modal::WorkspaceTrust { expanded, .. }) = &mut this.modal {
+                            *expanded = !*expanded;
+                            cx.notify();
+                        }
+                    })),
+            );
         let mut count = 0;
         for extension in extensions {
             use vscode::RestrictedSupport;
@@ -345,7 +378,7 @@ impl DotDir {
             }
             affected = affected.child(row);
         }
-        if count == 0 {
+        if expanded && count == 0 {
             affected = affected.child(
                 div()
                     .text_sm()
@@ -358,7 +391,7 @@ impl DotDir {
             .flex_col()
             .gap_2()
             .border_t_1()
-            .border_color(p.border)
+            .border_color(p.inactive_outline())
             .pt_3()
             .child(heading("Trusted folders")).child(div().text_sm().child("Trust expires after 180 days of inactivity. DotDir keeps up to 500 recently used folders."));
         if self.settings.trusted_folders.is_empty() {

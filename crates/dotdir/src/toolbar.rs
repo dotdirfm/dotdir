@@ -1015,7 +1015,12 @@ impl DotDir {
             cx.notify()
         }
     }
-    pub(crate) fn toolbar_editor(&self, d: &Draft, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn toolbar_editor(
+        &self,
+        footer: &mut Option<Div>,
+        d: &Draft,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
         let state = self.command_state(cx);
         let query = self.dialog_input.read(cx).value().to_lowercase();
@@ -1189,6 +1194,19 @@ impl DotDir {
                         })),
                 );
         }
+        *footer = Some(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(self.button("cancel-toolbar", "Cancel", |s, w, cx| s.dismiss(w, cx), cx))
+                .child(self.primary_button(
+                    "save-toolbar",
+                    "Done",
+                    |s, w, cx| s.apply_toolbar(w, cx),
+                    cx,
+                )),
+        );
         div()
             .flex()
             .flex_col()
@@ -1202,19 +1220,6 @@ impl DotDir {
             .child(strip)
             .child(Input::new(&self.dialog_input))
             .child(list)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(self.button("cancel-toolbar", "Cancel", |s, w, cx| s.dismiss(w, cx), cx))
-                    .child(self.primary_button(
-                        "save-toolbar",
-                        "Done",
-                        |s, w, cx| s.apply_toolbar(w, cx),
-                        cx,
-                    )),
-            )
             .into_any_element()
     }
 }

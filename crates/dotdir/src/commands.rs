@@ -424,6 +424,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "duplicate-panel-tab",
+        title: "Duplicate Tab",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Tab,
+    },
+    Command {
+        id: "jump-to",
+        title: "Jump To…",
+        key: "",
+        context: "FilePane",
+        availability: Availability::Directory,
+    },
+    Command {
         id: "left-panel-menu",
         title: "Open Left Panel Menu",
         key: "alt-f1",
@@ -819,7 +833,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "next-tab",
         title: "Next Tab",
-        key: "ctrl-tab",
+        key: "ctrl-pagedown",
         context: "DotDir",
         availability: Availability::MultipleTabs,
     },
@@ -1284,8 +1298,8 @@ pub struct UserBinding {
     pub command: String,
     pub context: Option<String>,
 }
-#[cfg(any(target_os = "windows", test))]
-fn windows_preview_bindings() -> [KeyBinding; 2] {
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn alternate_preview_bindings() -> [KeyBinding; 2] {
     [("alt-f3", "quick-view"), ("alt-f4", "quick-edit")]
         .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("FilePane")))
 }
@@ -1338,6 +1352,16 @@ pub fn bind_extensions(extensions: &[crate::vscode::Extension], cx: &mut App) {
     bindings.extend(user);
     keymap.borrow_mut().clear();
     cx.bind_keys(bindings);
+}
+
+fn switch_panel_binding() -> KeyBinding {
+    KeyBinding::new(
+        "ctrl-tab",
+        RunCommand {
+            id: "switch".into(),
+        },
+        Some("DotDir"),
+    )
 }
 
 pub fn bind(cx: &mut App, path: &std::path::Path) {
@@ -1397,8 +1421,17 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
         },
         Some("TextEditor"),
     )]);
-    #[cfg(target_os = "windows")]
-    cx.bind_keys(windows_preview_bindings());
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    cx.bind_keys(alternate_preview_bindings());
+    #[cfg(target_os = "macos")]
+    cx.bind_keys(
+        [
+            ("cmd-f1", "left-panel-menu"),
+            ("cmd-f2", "right-panel-menu"),
+        ]
+        .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("DotDir"))),
+    );
+    cx.bind_keys([switch_panel_binding()]);
     if let Ok(bytes) = std::fs::read(path) {
         match serde_json::from_slice::<Vec<UserBinding>>(&bytes) {
             Ok(bindings) => {
@@ -1579,6 +1612,7 @@ mod tests {
             Some("Input"),
         )];
         bindings.extend(COMMANDS.iter().filter_map(|command| command.binding()));
+        bindings.push(super::switch_panel_binding());
         let keymap = Keymap::new(bindings);
         for (contexts, expected) in [
             (vec!["DotDir", "FilePane"], "switch"),
@@ -1586,6 +1620,14 @@ mod tests {
             (vec!["DotDir", "MediaViewer", "NativeView"], "switch"),
             (vec!["DotDir", "PreviewPane"], "switch"),
             (vec!["DotDir", "PreviewTab", "Input"], "switch"),
+            (
+                vec!["DotDir", "PreviewTab", "TextEditor", "Input mode=editor"],
+                "switch",
+            ),
+            (
+                vec!["DotDir", "TextEditor", "Input mode=editor"],
+                "editor-tab",
+            ),
             (vec!["DotDir", "PreviewTab", "MediaViewer"], "switch"),
             (
                 vec!["DotDir", "PreviewTab", "MediaViewer", "NativeView"],
@@ -1597,6 +1639,10 @@ mod tests {
                 .into_iter()
                 .map(|context| KeyContext::parse(context).unwrap())
                 .collect::<Vec<_>>();
+            let (forced, pending) =
+                keymap.bindings_for_input(&[Keystroke::parse("ctrl-tab").unwrap()], &contexts);
+            assert!(!pending);
+            assert_eq!(super::binding_command(&forced[0]), Some("switch"));
             let (bindings, pending) =
                 keymap.bindings_for_input(&[Keystroke::parse("tab").unwrap()], &contexts);
             assert!(!pending);
@@ -1918,7 +1964,7 @@ mod tests {
 
     #[test]
     fn windows_alt_preview_shortcuts_only_apply_in_file_panes() {
-        let keymap = Keymap::new(super::windows_preview_bindings().into());
+        let keymap = Keymap::new(super::alternate_preview_bindings().into());
         for (number, id) in [(3, "quick-view"), (4, "quick-edit")] {
             for (context, expected) in [
                 ("FilePane", Some(id)),

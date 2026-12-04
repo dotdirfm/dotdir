@@ -995,7 +995,7 @@ const api = {
     async executeCommand(id, ...args) {
       if (nativeGitCommand(id)) return runGitCommand(id,args);
       if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);
-      if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview});
+      if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview,oppositeSource:args[0].oppositeSource});
       if(id==='vscode.openWith'){
         if(args[1]==='default')return api.window.showTextDocument(args[0],args[2]);
         return openCustom(args[1],args[0],args[2]);

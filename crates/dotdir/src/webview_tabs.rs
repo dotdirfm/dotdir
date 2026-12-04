@@ -103,8 +103,10 @@ impl DotDir {
             if pane != self.active {
                 self.focus_pane(pane, window, cx);
             }
-            if matches!(action, Interaction::Palette) {
-                self.run("palette", window, cx);
+            match action {
+                Interaction::Activate => (),
+                Interaction::Palette => self.run("palette", window, cx),
+                Interaction::SwitchPanel => self.run("switch", window, cx),
             }
         }
         #[cfg(target_os = "linux")]

@@ -528,7 +528,7 @@ impl DotDir {
             return div()
                 .h_full()
                 .border_b_1()
-                .border_color(self.palette.border)
+                .border_color(self.palette.inactive_outline())
                 .child(text(row.label.clone()).text_color(self.palette.muted))
                 .into_any_element();
         }
@@ -607,7 +607,12 @@ impl DotDir {
             .into_any_element()
     }
 
-    pub(crate) fn prompt_content(&self, f: &Form, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn prompt_content(
+        &self,
+        footer: &mut Option<Div>,
+        f: &Form,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let mut content = div().flex().flex_col().gap_2();
         let buttons = |location| {
             div().flex().flex_wrap().gap_1().children(
@@ -680,30 +685,29 @@ impl DotDir {
                 );
             }
         }
-        content
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(self.button(
-                        "prompt-cancel",
-                        "Cancel",
-                        |this, w, cx| this.close_modal(w, cx),
-                        cx,
-                    ))
-                    .child(self.primary_button(
-                        "prompt-ok",
-                        "OK",
-                        |this, _, cx| {
-                            if let Some(Modal::ExtensionPrompt(f)) = &mut this.modal {
-                                f.accept(cx)
-                            }
-                        },
-                        cx,
-                    )),
-            )
-            .into_any_element()
+        *footer = Some(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(self.button(
+                    "prompt-cancel",
+                    "Cancel",
+                    |this, w, cx| this.close_modal(w, cx),
+                    cx,
+                ))
+                .child(self.primary_button(
+                    "prompt-ok",
+                    "OK",
+                    |this, _, cx| {
+                        if let Some(Modal::ExtensionPrompt(f)) = &mut this.modal {
+                            f.accept(cx)
+                        }
+                    },
+                    cx,
+                )),
+        );
+        content.into_any_element()
     }
 }
 

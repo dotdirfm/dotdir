@@ -317,6 +317,7 @@ impl DotDir {
 
     pub(crate) fn render_remote_connections(
         &self,
+        footer: &mut Option<Div>,
         form: Option<&ConnectionForm>,
         busy: bool,
         cx: &Context<Self>,
@@ -362,16 +363,15 @@ impl DotDir {
                         )),
                 );
             }
-            return view
-                .child(self.button(
-                    "new-remote",
-                    "New Connection…",
-                    |this, window, cx| {
-                        this.edit_remote_connection(None, window, cx);
-                    },
-                    cx,
-                ))
-                .into_any_element();
+            *footer = Some(div().child(self.button(
+                "new-remote",
+                "New Connection…",
+                |this, window, cx| {
+                    this.edit_remote_connection(None, window, cx);
+                },
+                cx,
+            )));
+            return view.into_any_element();
         };
 
         let p = self.palette;
@@ -559,7 +559,8 @@ impl DotDir {
                     .text_color(p.accent_fg),
                 );
         }
-        view.child(buttons).into_any_element()
+        *footer = Some(buttons);
+        view.into_any_element()
     }
 }
 
