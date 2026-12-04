@@ -63,6 +63,7 @@ pub(crate) struct Listing {
 pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
 pub(crate) struct Guest {
+    pub next_refresh: Option<std::time::Instant>,
     pub files: std::collections::HashMap<String, (String, Location, bool)>,
     pub extension: String,
     pub command: String,
@@ -138,6 +139,9 @@ impl Listing {
                 })
                 .collect(),
             guest: Some(Guest {
+                next_refresh: v
+                    .refresh_interval_ms
+                    .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms)),
                 files,
                 extension,
                 command,

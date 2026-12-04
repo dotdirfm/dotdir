@@ -120,7 +120,7 @@ with `message` and/or `panel`. See `examples/selection-info`.
 table command to F1 and F11. Opening it reuses the existing tab or creates one
 in the opposite pane. See `examples/virtual-panel` for a working provider.
 
-- `provideRows(context, event)` synchronously returns a snapshot. Context uses
+- `provideRows(context, event)` returns a snapshot or a Promise for one. Context uses
   the current file selection. Event type is `open`, `refresh` or `action`.
   An action carries its `id`. The event includes the focused row ID (or null)
   and selected IDs in display order, falling back to the focused row when
@@ -139,6 +139,11 @@ in the opposite pane. See `examples/virtual-panel` for a working provider.
 - Optional fields include `description`, up to 16 `actions` with unique IDs
   and labels, and a `defaultAction` ID for Enter and double-click. Return the
   updated table after an action. Refresh preserves marks and focus by ID.
+- Set `refreshIntervalMs` on a snapshot to refresh the visible tab automatically
+  (250–86,400,000 ms). Omit it to stop. The interval starts when the result
+  arrives. Hidden tabs pause polling. Closing a tab discards late results.
+  A failed automatic refresh leaves the previous rows visible. Use **Refresh**
+  to retry. The **Live selection** example follows the file panel once a second.
 - Call `dotdir.refreshVirtualPanel(id)` during a callback to refresh open
   instances in this window after the callback succeeds. Duplicate requests
   coalesce. Notification-driven refreshes cannot trigger further refreshes.
@@ -161,7 +166,11 @@ transport contract. The WASM panel loader is not implemented in this version.
 Canvas rendering and virtual table data requests need future protocol additions.
 
 The VM exposes no filesystem, process, network, Node or DOM APIs. Extension
-callbacks are synchronous in v1 and have a 250 ms execution budget, a 32 MiB VM
+callbacks can return Promises. Use `await dotdir.sleep(ms)` for a bounded delay
+inside a callback. Calls run in order per extension. While one extension waits,
+others can respond. Each call has 10 seconds to finish, including waits, and
+250 ms of execution time outside waits. A pending Promise without runnable
+jobs or timers fails immediately. The runtime has a 32 MiB VM
 memory limit, and a 512 KiB stack limit. Module initialization has a 2 s budget.
 These are interpreter controls, not operating-system process isolation.
 

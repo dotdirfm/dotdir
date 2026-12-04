@@ -967,6 +967,9 @@ version of the inspector. For an interactive table, copy
 [`examples/virtual-panel`](examples/virtual-panel) into the same extensions
 directory, restart, select files and run **Review selected files** from F1.
 Press Enter to toggle review marks. **Clear review marks** refreshes the open table.
+The same example adds **Live selection** to F1. It follows the opposite file
+panel every second. Use F3/F4 to view or edit an original, F5/F6 to copy or
+move it, or drag rows to a destination.
 
 See [architecture](docs/architecture.md) for API v1, bytecode caching, ownership,
 and the draft WASM-panel contract. The original DOM/Monaco extensions require
