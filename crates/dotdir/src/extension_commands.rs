@@ -24,6 +24,9 @@ impl Catalog {
                 .as_ref()
                 .is_some_and(|root| path.starts_with(root))
     }
+    pub fn project(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
     pub fn trusted_root(&self) -> Option<&std::path::Path> {
         self.root.as_deref().filter(|_| self.trusted)
     }
