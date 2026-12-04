@@ -2,3 +2,6 @@ Codicons by Microsoft Corporation, distributed under Creative Commons Attributio
 The font and character map are from @vscode/codicons 0.0.45.
 https://github.com/microsoft/vscode-codicons
 https://creativecommons.org/licenses/by/4.0/
+
+DotDir adds a lowercase m for GPUI font measurement on macOS.
+After updating the upstream font, run uv run scripts/prepare-codicons.py.

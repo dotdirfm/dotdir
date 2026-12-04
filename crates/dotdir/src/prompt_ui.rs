@@ -706,3 +706,24 @@ impl DotDir {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod icon_font_tests {
+    #[test]
+    fn bundled_font_supports_gpui_measurement_and_all_named_icons() {
+        let font =
+            ttf_parser::Face::parse(include_bytes!("../assets/codicons/codicon.ttf"), 0).unwrap();
+        let measure = font
+            .glyph_index('m')
+            .expect("macOS GPUI requires an m glyph");
+        assert!(font.glyph_hor_advance(measure).unwrap() > 0);
+        for row in include_str!("../assets/codicons/codicon.csv")
+            .lines()
+            .skip(1)
+        {
+            let name = row.split(',').next().unwrap();
+            let ch = super::icon_character(name).unwrap().chars().next().unwrap();
+            assert!(font.glyph_index(ch).is_some(), "missing icon {name}");
+        }
+    }
+}
