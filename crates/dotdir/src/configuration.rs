@@ -100,7 +100,7 @@ impl Catalog {
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
         catalog.declare("dotdir.git", "Git", &json!({"properties":{
-            "git.autofetch":{"title":"Auto Fetch","scope":"resource","enum":[false,true,"all"],"enumDescriptions":["Off","Fetch the default remote","Fetch all remotes"],"default":false,"restricted":true,"disallowConfigurationDefault":true,"description":"Periodically fetch remote changes in trusted repositories while DotDir is focused. Pauses on metered connections."},
+            "git.autofetch":{"title":"Auto Fetch","scope":"resource","enum":[false,true,"all"],"enumItemLabels":["Off","Default remote","All remotes"],"enumDescriptions":["Off","Fetch the default remote","Fetch all remotes"],"default":false,"restricted":true,"disallowConfigurationDefault":true,"description":"Automatically refresh incoming and outgoing commit counts by fetching remote changes in trusted repositories while DotDir is focused. Pauses on metered connections."},
             "git.autofetchPeriod":{"title":"Auto Fetch Period","type":"number","scope":"resource","minimum":1,"default":180,"description":"Seconds between automatic Git fetches."},
             "dotdir.git.enabled":{"title":"Bundled Git Status","type":"boolean","scope":"application","default":true,"description":"Show local Git changes on files and folders, including in Restricted Mode. Show the branch and change count when no extension supplies repository controls."}
         }}));

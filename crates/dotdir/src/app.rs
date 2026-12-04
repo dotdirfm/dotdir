@@ -8031,6 +8031,7 @@ Selected entries will be permanently removed from the archive."
                 self.check_updates(id == "update-all-extensions", cx);
             }
             "manage-node-runtimes" => self.manage_node(window, cx),
+            "git-auto-fetch" => self.open_auto_fetch_settings(window, cx),
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.show_modal(Modal::Extensions, window, cx),
             "find-in-files" => {

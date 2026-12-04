@@ -198,6 +198,25 @@ impl DotDir {
                 .child("Repository status unavailable. Check the folder and Bundled Git Status in Settings.")
                 .into_any_element();
         };
+        if repo.has_remote {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.button(
+                        "auto-fetch",
+                        self.auto_fetch_label(&page.root),
+                        |this, w, cx| this.open_auto_fetch_settings(w, cx),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child("Incoming counts use the last fetched upstream."),
+                    ),
+            );
+        }
         body = body.child(
             div()
                 .flex()

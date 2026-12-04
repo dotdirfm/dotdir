@@ -121,7 +121,7 @@ impl DotDir {
                         Some(Operation::Fetch(_) | Operation::Pull(_) | Operation::Push(_))
                     )
                 {
-                    this.remote_succeeded(&root, w, cx);
+                    this.remote_succeeded(&root);
                 }
                 if let Err(e) = result.and(menu) {
                     this.report_error("Git", &e, cx);
