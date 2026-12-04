@@ -3,6 +3,9 @@ name: Build desktop packages
 on:
   workflow_call:
 
+env:
+  DOTDIR_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+
 permissions:
   contents: read
 
@@ -45,6 +48,7 @@ jobs:
             -D background=packaging/macos/background.png 'DotDir Native' "$dmg"
 
           hdiutil verify "$dmg"
+          python3 scripts/test-desktop-update.py "$dmg" "$(plutil -extract CFBundleShortVersionString raw 'dist/macos/DotDir Native.app/Contents/Info.plist')"
           mount_dir=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg"
           trap 'hdiutil detach "$mount_dir"' EXIT
@@ -107,6 +111,15 @@ jobs:
           if ((Get-FileHash "$installDir\RUST-STD-NOTICES.html").Hash -ne (Get-FileHash dist/windows/RUST-STD-NOTICES.html).Hash) { throw 'Installed notices mismatch' }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash
           if ((Get-FileHash "$installDir\dotdir.exe").Hash -ne $expected) { throw 'Installed executable checksum mismatch' }
+          # Exercise the same installer helper, suppressing only the GUI relaunch.
+          $env:DD_PID = '99999999'
+          $env:DD_TARGET = "$installDir\dotdir.exe"
+          $env:DD_PACKAGE = (Resolve-Path dist/installers/DotDir-Windows-x64-Setup.exe).Path
+          $env:DD_SHA256 = (Get-FileHash $env:DD_PACKAGE).Hash
+          $helper = Get-Content crates/dotdir/src/update-windows.ps1 -Raw
+          Remove-Item $env:DD_TARGET
+          & ([scriptblock]::Create($helper.Replace('Start-Process -FilePath $env:DD_TARGET', '')))
+          if ((Get-FileHash $env:DD_TARGET).Hash -ne $expected) { throw 'Update failed' }
           $uninstall = Start-Process "$installDir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$installDir\dotdir.exe")) { throw 'DotDir uninstall failed' }
 
@@ -167,6 +180,7 @@ jobs:
             --icon-file packaging/linux/dev.dotdir.native.png \
             --output appimage
 
+          python3 scripts/test-desktop-update.py
           cd "$RUNNER_TEMP"
           "$LDAI_OUTPUT" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/dotdir
