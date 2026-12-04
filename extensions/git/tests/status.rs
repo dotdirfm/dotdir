@@ -408,3 +408,95 @@ fn history_tracks_parent_renames_binary_and_change_navigation() {
             .is_empty()
     );
 }
+
+#[test]
+fn branch_switch_protects_dirty_files_and_stashes_are_revalidated() {
+    use dotdir_git::{Operation::*, RepositoryMenu, StashAction::*};
+    let t = fixture();
+    let r = t.path();
+    let menu = || RepositoryMenu::read(r).unwrap();
+    fs::write(r.join("a"), "base").unwrap();
+    git(r, &["add", "."]);
+    commit(r, "base").unwrap();
+    Create("feature".into()).run(r, Some("main")).unwrap();
+    assert_eq!(menu().current.as_deref(), Some("feature"));
+    fs::write(r.join("a"), "feature").unwrap();
+    git(r, &["add", "."]);
+    commit(r, "feature").unwrap();
+    Switch("main".into()).run(r, Some("feature")).unwrap();
+    fs::write(r.join("a"), "dirty").unwrap();
+    fs::write(r.join("new"), "untracked").unwrap();
+    assert!(Switch("feature".into()).run(r, Some("main")).is_err());
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "dirty");
+    SaveStash {
+        message: "first".into(),
+        untracked: false,
+    }
+    .run(r, Some("main"))
+    .unwrap();
+    assert!(r.join("new").exists());
+    let first = menu().stashes[0].clone();
+    Stash(first.clone(), Apply).run(r, Some("main")).unwrap();
+    SaveStash {
+        message: "second".into(),
+        untracked: true,
+    }
+    .run(r, Some("main"))
+    .unwrap();
+    assert!(!r.join("new").exists());
+    assert!(Stash(first.clone(), Drop).run(r, Some("main")).is_err());
+    assert_eq!(menu().stashes.len(), 2);
+    Stash(menu().stashes[0].clone(), Pop)
+        .run(r, Some("main"))
+        .unwrap();
+    assert_eq!(fs::read_to_string(r.join("new")).unwrap(), "untracked");
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "dirty");
+    Stash(first, Drop).run(r, Some("main")).unwrap();
+    assert!(menu().stashes.is_empty());
+}
+
+#[test]
+fn local_remote_publish_fetch_pull_track_and_refuse_divergence() {
+    use dotdir_git::{Operation::*, RepositoryMenu};
+    let t = fixture();
+    let r = t.path();
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "--bare", "-b", "main"]);
+    git(
+        r,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    );
+    let menu = || RepositoryMenu::read(r).unwrap();
+    let origin = || menu().remotes[0].clone();
+    let save = |root: &Path, name: &str| {
+        fs::write(root.join(name), name).unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-m", name]);
+    };
+    save(r, "initial");
+    assert!(origin().publish);
+    Push(origin()).run(r, Some("main")).unwrap();
+    assert!(!origin().publish);
+    let peer = tempfile::tempdir().unwrap();
+    git(
+        peer.path(),
+        &["clone", remote.path().to_str().unwrap(), "."],
+    );
+    save(peer.path(), "incoming");
+    git(peer.path(), &["push", "origin", "main", "main:topic"]);
+    Fetch(origin()).run(r, Some("main")).unwrap();
+    assert!(menu().tracking.contains(&"origin/topic".to_owned()));
+    assert!(!r.join("incoming").exists());
+    Pull(origin()).run(r, Some("main")).unwrap();
+    assert!(r.join("incoming").exists());
+    Track("origin/topic".into()).run(r, Some("main")).unwrap();
+    assert_eq!(menu().current.as_deref(), Some("topic"));
+    assert!(Push(origin()).run(r, Some("main")).is_err());
+    Switch("main".into()).run(r, Some("topic")).unwrap();
+    save(peer.path(), "theirs");
+    git(peer.path(), &["push", "origin", "main"]);
+    save(r, "ours");
+    assert!(Pull(origin()).run(r, Some("main")).is_err());
+    assert!(Push(origin()).run(r, Some("main")).is_err());
+    assert!(r.join("ours").exists() && !r.join("theirs").exists());
+}

@@ -504,7 +504,11 @@ impl DotDir {
             .py(px(3.))
             .rounded(px(3.))
             .border_1()
-            .border_color(if primary { p.accent } else { p.border })
+            .border_color(if primary {
+                p.accent
+            } else {
+                p.inactive_outline()
+            })
             .bg(if primary { p.accent } else { p.input })
             .when(primary, |s| s.text_color(p.accent_fg))
             .cursor_pointer()
@@ -658,11 +662,7 @@ impl DotDir {
         let outline = if active {
             p.command_bg.blend(p.accent.opacity(0.55))
         } else {
-            p.bg.blend(if dark {
-                white().opacity(0.14)
-            } else {
-                black().opacity(0.18)
-            })
+            p.inactive_outline()
         };
         let scroll = &mut self.tab_strip_scrolls[pane];
         scroll.follow(selected_index, tab, cx.reduce_motion(), window);

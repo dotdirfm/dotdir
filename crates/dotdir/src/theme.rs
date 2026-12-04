@@ -58,6 +58,15 @@ pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsl
 }
 
 impl Palette {
+    /// Shared edge for inactive panels, inputs and secondary buttons.
+    pub fn inactive_outline(self) -> Hsla {
+        self.bg.blend(if self.mode.is_dark() {
+            white().opacity(0.14)
+        } else {
+            black().opacity(0.18)
+        })
+    }
+
     pub fn named(name: &str) -> Self {
         let colors = match name {
             "light" => [
@@ -143,7 +152,7 @@ impl Palette {
             t.colors.background = self.bg;
             t.colors.foreground = self.fg;
             t.colors.border = self.border;
-            t.colors.input = self.input;
+            t.colors.input = self.inactive_outline();
             t.colors.primary = self.accent;
             t.colors.primary_foreground = self.accent_fg;
             t.colors.accent = self.selected;

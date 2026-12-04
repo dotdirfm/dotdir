@@ -75,6 +75,17 @@ or tags in **From** and **To** and select **Compare**. An empty **From** uses
 the first parent, or an empty tree for the initial commit. Use **Previous** and
 **Next** to move between changes and **Refresh** to resolve revisions again.
 
+Open **Repository…** in Source Control to create or switch branches, track
+remote branches, fetch, pull, push and manage stashes. Pull only fast-forwards.
+Push shows the destination for confirmation and sets the upstream on first
+publish. **Stash** saves tracked changes. **Stash with untracked** also includes
+new files. Apply keeps the stash, Pop removes it on success, and Drop asks for
+confirmation.
+
+These operations run system Git in trusted workspaces and can use configured
+credential helpers. Terminal password prompts are disabled. Save or close
+unsaved editors in the current window before changing the working tree.
+
 If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
 Keep Git and Git Base enabled if another extension needs their JavaScript APIs.

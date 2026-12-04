@@ -1,4 +1,6 @@
 //! Local Git integration. Repository handles stay on background workers.
+mod operations;
+pub use operations::*;
 mod comparison;
 pub use comparison::*;
 mod actions;
