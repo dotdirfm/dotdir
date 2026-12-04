@@ -92,9 +92,32 @@ async function managedShowTextDocument(value, options = {}, preserveFocus) {
   return liveEditors?.visible.find(e => e.document.uri.toString() === snapshot.uri && e.viewColumn === snapshot.column) ?? managedEditor(document,snapshot);
 }
 
+function snippetVariables(document, range, index) {
+  const file=document.uri.fsPath, name=file.split(/[\\/]/).pop();
+  const line=range.start.line;
+  return {TM_FILENAME:name, TM_FILENAME_BASE:name.replace(/\.[^.]+$/,''),
+    TM_FILEPATH:file, TM_DIRECTORY:file.slice(0,-name.length).replace(/[\\/]$/,''),
+    TM_LINE_INDEX:String(line), TM_LINE_NUMBER:String(line+1),
+    TM_CURRENT_LINE:document.lineAt(line).text, TM_SELECTED_TEXT:document.getText(range),
+    CURSOR_INDEX:String(index), CURSOR_NUMBER:String(index+1)};
+}
+
+async function insertSnippet(snippet, locations, options={}) {
+  const document=this.document, uri=document.uri.toString();
+  const fresh=await windowRequest({kind:'document',action:'open',uri});
+  if (!fresh || fresh.text!==document.getText()) return false;
+  const editor=liveEditors?.visible.find(e=>e.document.uri.toString()===uri);
+  const ranges=[locations ?? editor?.selections ?? this.selections].flat().map(r=>r.start?r:new Range(r,r));
+  const entries=ranges.map((range,i)=>({range,vars:snippetVariables(document,range,i)}));
+  const updated=await windowRequest({kind:'document',action:'snippet',uri,revision:fresh.revision,
+    source:snippet.value,entries,before:options.undoStopBefore!==false,after:options.undoStopAfter!==false});
+  if(updated) documentFromSnapshot(updated,document);
+  return !!updated;
+}
+
 function managedEditor(document,snapshot) {
   return {
-    document, viewColumn:snapshot.column, setDecorations,
+    document, viewColumn:snapshot.column, setDecorations, insertSnippet,
     selection:new Selection(new Position(snapshot.anchor.line,snapshot.anchor.character),
       new Position(snapshot.active.line,snapshot.active.character)),
     get selections() { return [this.selection]; },

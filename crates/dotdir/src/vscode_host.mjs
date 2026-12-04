@@ -637,6 +637,14 @@ function workspaceBaseline(documents) {
   };
 }
 
+async function applyBackgroundText(edit) {
+  if (!edit.operations?.every(op=>op.text)) return false;
+  const documents=knownTextDocuments(languageSession?.documents.values() ?? []);
+  const docs=new Map(documents.map(d=>[d.uri.toString(),d]));
+  const files=await workspaceFiles(edit,docs,workspaceBaseline(docs));
+  return !files.length || windowRequest({kind:'document',action:'workspaceText',files});
+}
+
 async function workspaceFiles(edit, documents, baseline) {
   const files = [];
   // Resolve a later text edit against the result of the preceding operations,
@@ -677,10 +685,10 @@ async function workspaceFiles(edit, documents, baseline) {
       const key = uri.toString();
       const edits = entries.map(entry => {
         const [item, metadata] = Array.isArray(entry) ? entry : [entry];
-        if (metadata?.needsConfirmation || !item?.range || typeof item.newText !== 'string') {
+        if (metadata?.needsConfirmation || !item?.range || (typeof item.newText !== 'string' && typeof item.snippet?.value !== 'string')) {
           throw new Error('Unsupported workspace edit in ' + uri.fsPath);
         }
-        return { range: item.range, newText: item.newText };
+        return { range: item.range, newText: item.newText, snippet:item.snippet?.value };
       });
       if (!edits.length) continue;
       const file = projected(key);
@@ -692,6 +700,13 @@ async function workspaceFiles(edit, documents, baseline) {
       if (file.uri && !open) {
         const info = await stat(file.uri.fsPath);
         if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started) throw new Error('File changed: ' + file.uri.fsPath);
+      }
+      if (edits.some(e=>e.snippet!==undefined)) {
+        const doc=new TextDocument({uri,text:source.toString(),version:1});
+        for (const [i,e] of edits.entries()) if(e.snippet!==undefined){
+          e.newText=await windowRequest({kind:'document',action:'expandSnippet',source:e.snippet,vars:snippetVariables(doc,e.range,i)});
+          delete e.snippet;
+        }
       }
       files.push({ uri: key, digest: [...createHash('sha256').update(source).digest()], edits });
       if (edit.operations.length > 1) {
@@ -726,7 +741,7 @@ function collectEditorEdits(document, callback) {
 
 function textEditor(job, snapshot) {
   return {
-    ...editorState(snapshot), setDecorations,
+    ...editorState(snapshot), setDecorations, insertSnippet,
     get selections() { return [this.selection]; },
     async edit(callback) {
       if (current !== job) return false;
@@ -936,6 +951,10 @@ const api = {
     },
     applyEdit(edit) {
       const job = current;
+      if (!job?.editor && edit.operations?.every(op=>op.text) &&
+          ![...customViews.values()].some(v=>v.doc.text&&edit.has(v.doc.uri))) {
+        return applyBackgroundText(edit).catch(error=>{console.error(error);return false});
+      }
       if(!job?.editor || customViews.size && edit.size===1 && [...customViews.values()].some(v=>v.doc.text&&edit.has(v.doc.uri)))return applyCustomText(edit);
       const editor = job.editor;
       const document = editor.document;

@@ -135,8 +135,8 @@ ShellQuoting	unverified	unverified
 SignatureHelp	unverified	unverified
 SignatureHelpTriggerKind	unverified	unverified
 SignatureInformation	unverified	unverified
-SnippetString	unverified	unverified
-SnippetTextEdit	unverified	unverified
+SnippetString	working (probe)	working (probe)
+SnippetTextEdit	working (probe)	working (probe)
 SourceBreakpoint	missing	missing
 StatementCoverage	missing	missing
 StatusBarAlignment	unverified	unverified

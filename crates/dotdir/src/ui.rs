@@ -3609,6 +3609,29 @@ impl Render for DotDir {
                 }),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let m = event.keystroke.modifiers;
+                if !m.control
+                    && !m.platform
+                    && !m.alt
+                    && matches!(event.keystroke.key.as_str(), "tab" | "escape")
+                    && let Some(doc) = this
+                        .active_document()
+                        .and_then(|id| this.documents.get(&id))
+                    && doc.input.read(cx).focus_handle(cx).is_focused(window)
+                    && doc.input.read(cx).custom_completion_menu().is_none()
+                    && doc.input.update(cx, |s, cx| {
+                        if event.keystroke.key == "escape" {
+                            s.cancel_snippet()
+                        } else {
+                            s.step_snippet(m.shift, cx)
+                        }
+                    })
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    cx.notify();
+                    return;
+                }
                 this.last_window_activity.set(std::time::Instant::now());
                 if this.has_dialog()
                     && let Some(action) = this.mnemonics.action(&event.keystroke)

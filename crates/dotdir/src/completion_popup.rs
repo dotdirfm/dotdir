@@ -11,7 +11,9 @@ impl DotDir {
     pub(crate) fn render_completions(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let editor = self.documents.get(&self.active_document()?)?.input.clone();
         let state = editor.read(cx);
-        state.custom_completion_menu()?;
+        if state.snippet_choices().is_none() {
+            state.custom_completion_menu()?;
+        }
         if !state.focus_handle(cx).is_focused(window) {
             return None;
         }
@@ -121,6 +123,47 @@ fn layout(
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let state = editor.read(cx);
+    if let Some(choices) = state
+        .snippet_choices()
+        .filter(|_| state.custom_completion_menu().is_none())
+    {
+        let Some(g) = state.prepaint_caret_geometry() else {
+            return vec![];
+        };
+        let caret = g.cursor_bounds();
+        let viewport = window.viewport_size();
+        let mut list = surface(p)
+            .id("snippet-options")
+            .max_h(viewport.height * 0.4)
+            .overflow_y_scroll()
+            .children(choices.iter().enumerate().map(|(i, v)| {
+                let editor = editor.clone();
+                let value = v.clone();
+                div()
+                    .id(("choice", i))
+                    .px_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.border))
+                    .child(v.clone())
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        editor.update(cx, |s, cx| s.choose_snippet(value.clone(), window, cx));
+                    })
+            }))
+            .into_any_element();
+        let size = list.layout_as_root(viewport.map(AvailableSpace::Definite), window, cx);
+        list.prepaint_at(
+            point(
+                caret.left().min(viewport.width - size.width).max(px(0.)),
+                (caret.bottom() + g.scroll_offset().y).min(viewport.height - size.height),
+            ),
+            window,
+            cx,
+        );
+        return vec![list];
+    }
     let Some((menu, selected)) = state.custom_completion_menu() else {
         return vec![];
     };

@@ -3,6 +3,8 @@
 //!
 //! Based on the `Input` example from the `gpui` crate.
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
+#[path = "snippets.rs"]
+mod snippets;
 use gpui::TextAlign;
 use gpui::{
     Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
@@ -453,6 +455,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) inlay_color: Option<Hsla>,
+    snippet_path: std::path::PathBuf,
+    snippet: Option<snippets::Stops>,
     pub(super) document_revision: u64,
     language_override: Option<Rc<crate::input::LanguageConfig>>,
     user_change: Option<(Range<usize>, usize)>,
@@ -1015,6 +1019,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             replaying_history: false,
             validated_token_edit: false,
             inlay_color: None,
+            snippet_path: Default::default(),
+            snippet: None,
             document_revision: 0,
             language_override: None,
             user_change: None,
@@ -1457,6 +1463,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     fn reset_selection(&mut self) {
+        self.snippet = None;
         self.selections.remove_all_but_active();
 
         // For single-line inputs the caret is placed at the end of the text
@@ -2674,6 +2681,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
+        self.cancel_snippet();
         // Escape also dismisses a request whose popup has not arrived yet.
         M::hide_context_menu(self, cx);
 
@@ -3598,6 +3606,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         selection_before: CursorSelection,
         selection_after: Option<CursorSelection>,
     ) -> bool {
+        if self
+            .snippet
+            .as_mut()
+            .is_some_and(|s| self.replaying_history || !s.track(range, new_text.len()))
+        {
+            self.snippet = None;
+        }
         self.document_revision = self.document_revision.wrapping_add(1);
         self.user_change = (!self.undo_manager.is_ignoring()
             && self.selections.is_single()

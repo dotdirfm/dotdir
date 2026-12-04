@@ -2,6 +2,12 @@ use super::*;
 use crate::extension_window::Peer;
 use serde_json::Value;
 use url::Url;
+type Variables = std::collections::BTreeMap<String, String>;
+#[derive(serde::Deserialize)]
+pub(crate) struct SnippetEntry {
+    range: lsp_types::Range,
+    vars: Variables,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(
@@ -10,6 +16,21 @@ use url::Url;
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum Request {
+    ExpandSnippet {
+        source: String,
+        vars: Variables,
+    },
+    Snippet {
+        uri: String,
+        revision: String,
+        entries: Vec<SnippetEntry>,
+        source: String,
+        before: bool,
+        after: bool,
+    },
+    WorkspaceText {
+        files: Vec<vscode::WorkspaceTextEdit>,
+    },
     Languages,
     SetLanguage {
         uri: String,
@@ -165,7 +186,39 @@ impl DotDir {
         if reply.peer.strong_count() == 0 {
             return;
         }
+        if let Request::WorkspaceText { files } = request {
+            let root = self
+                .command_router
+                .editor_peers()
+                .find(|(p, _)| p.ptr_eq(&reply.peer))
+                .and_then(|(_, c)| c.trusted_root());
+            let allowed = root.is_some_and(|root| {
+                self.settings.trusts(root)
+                    && files.iter().all(|f| {
+                        lsp::uri_to_path(&f.uri)
+                            .and_then(|p| p.canonicalize().ok())
+                            .is_some_and(|p| p.starts_with(root))
+                    })
+            });
+            return reply.send(json!(
+                allowed
+                    && self
+                        .apply_workspace_edits(
+                            files
+                                .into_iter()
+                                .map(vscode::WorkspaceChange::Text)
+                                .collect(),
+                            window,
+                            cx
+                        )
+                        .is_ok()
+            ));
+        }
         let uri = match &request {
+            Request::WorkspaceText { .. } => unreachable!(),
+            Request::ExpandSnippet { source, vars } => {
+                return reply.send(json!(EditorState::snippet_text(&source, &vars)));
+            }
             Request::Languages => {
                 return reply.send(json!(self.config_catalog.languages.languages()));
             }
@@ -270,6 +323,7 @@ impl DotDir {
             Request::SetLanguage { uri, .. }
             | Request::Open { uri, .. }
             | Request::Show { uri, .. }
+            | Request::Snippet { uri, .. }
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
         };
@@ -357,6 +411,47 @@ impl DotDir {
                 value["column"] = json!(pane + 1);
                 reply.send(value);
             }
+            Request::Snippet {
+                revision,
+                entries,
+                source,
+                before,
+                after,
+                ..
+            } => {
+                let input = self.documents[&id].input.clone();
+                let ok = input.update(cx, |editor, cx| {
+                    if format!("{id}:{}", editor.document_revision()) != revision {
+                        return false;
+                    }
+                    let Some(entries) = entries
+                        .into_iter()
+                        .map(|e| {
+                            Some((
+                                vscode::offset_at(editor.text(), e.range.start)?
+                                    ..vscode::offset_at(editor.text(), e.range.end)?,
+                                source.clone(),
+                                e.vars,
+                            ))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        return false;
+                    };
+                    editor.insert_snippets(entries, vec![], before, after, window, cx)
+                });
+                let entity = cx.entity();
+                cx.defer(move |cx| {
+                    reply.send(
+                        entity
+                            .read(cx)
+                            .documents
+                            .get(&id)
+                            .filter(|_| ok)
+                            .map_or(Value::Null, |d| d.extension_snapshot(cx)),
+                    )
+                });
+            }
             Request::Edit {
                 revision, edits, ..
             } => {
@@ -394,7 +489,9 @@ impl DotDir {
                     self.await_extension_save(id, reply)
                 }
             }
-            Request::Languages
+            Request::WorkspaceText { .. }
+            | Request::ExpandSnippet { .. }
+            | Request::Languages
             | Request::ReadClipboard
             | Request::WriteClipboard { .. }
             | Request::OpenExternal { .. }

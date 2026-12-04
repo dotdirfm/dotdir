@@ -210,7 +210,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         if M::accept_inline_completion(self, window, cx) {
             return;
         }
-        self.indent(false, window, cx);
+        if !self.step_snippet(false, cx) {
+            self.indent(false, window, cx);
+        }
     }
 
     pub(super) fn indent_block(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,7 +225,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.outdent(false, window, cx);
+        if !self.step_snippet(true, cx) {
+            self.outdent(false, window, cx);
+        }
     }
 
     pub(super) fn outdent_block(

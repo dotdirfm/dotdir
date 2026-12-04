@@ -233,6 +233,31 @@ impl InputBaseState<EditorMode> {
             range = range.end..range.end;
         }
         self.completion_inserting = true;
+        if item.insert_text_format == Some(lsp_types::InsertTextFormat::SNIPPET) {
+            let extra = item
+                .additional_text_edits
+                .iter()
+                .flatten()
+                .map(|e| {
+                    (
+                        self.text.position_to_offset(&e.range.start)
+                            ..self.text.position_to_offset(&e.range.end),
+                        e.new_text.clone(),
+                    )
+                })
+                .collect();
+            self.insert_snippets(
+                vec![(range, new_text, Default::default())],
+                extra,
+                true,
+                true,
+                window,
+                cx,
+            );
+            self.completion_inserting = false;
+            self.focus(window, cx);
+            return;
+        }
         if let Some(additional) = item
             .additional_text_edits
             .as_ref()

@@ -70,6 +70,7 @@ pub(crate) struct UndoManager {
     transaction_depth: usize,
     pending: Option<PendingTransaction>,
     pending_intent: Option<EditIntent>,
+    pub(super) join_next: bool,
     coalescing_boundary: bool,
 }
 
@@ -82,6 +83,7 @@ impl UndoManager {
             transaction_depth: 0,
             pending: None,
             pending_intent: None,
+            join_next: false,
             coalescing_boundary: false,
         }
     }
@@ -186,6 +188,16 @@ impl UndoManager {
         }
 
         self.redo_transactions.clear();
+        if std::mem::take(&mut self.join_next)
+            && let Some(previous) = self.undo_transactions.last_mut()
+        {
+            previous.last_batch_len = changes.len();
+            previous.recorded_changes += changes.len();
+            previous.intent = intent;
+            previous.changes.extend(changes);
+            self.coalescing_boundary = true;
+            return;
+        }
         let can_coalesce = !self.coalescing_boundary
             && intent != EditIntent::Atomic
             && self.undo_transactions.last().is_some_and(|previous| {
@@ -330,6 +342,7 @@ impl UndoManager {
     }
 
     pub(super) fn clear(&mut self) {
+        self.join_next = false;
         self.undo_transactions.clear();
         self.redo_transactions.clear();
         self.transaction_depth = 0;
@@ -353,6 +366,7 @@ impl UndoManager {
 
     pub(super) fn undo(&mut self) -> Option<Replay> {
         self.commit_all_transactions();
+        self.join_next = false;
         let transaction = self.undo_transactions.pop()?;
         let replay = Replay {
             changes: transaction.changes.iter().rev().cloned().collect(),

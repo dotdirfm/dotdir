@@ -1,3 +1,37 @@
+class SnippetString {
+  #next = 1;
+  constructor(value = '') { this.value = value; }
+  appendText(text) {
+    this.value += text.replace(/[\\$}]/g, '\\$&');
+    return this;
+  }
+  appendTabstop(number = this.#next++) {
+    this.value += '$' + number;
+    return this;
+  }
+  #nested(value) {
+    const child = new SnippetString();
+    child.#next = this.#next;
+    if (typeof value === 'function') value(child);
+    else child.appendText(value);
+    this.#next = child.#next;
+    return child.value;
+  }
+  appendPlaceholder(value, number = this.#next++) {
+    this.value += '${' + number + ':' + this.#nested(value) + '}';
+    return this;
+  }
+  appendChoice(values, number = this.#next++) {
+    const choices = values.map(value => value.replace(/[\\,|]/g, '\\$&'));
+    this.value += '${' + number + '|' + choices.join(',') + '|}';
+    return this;
+  }
+  appendVariable(name, fallback) {
+    this.value += '${' + name + (fallback === undefined ? '' : ':' + this.#nested(fallback)) + '}';
+    return this;
+  }
+}
+
 class MarkdownString {
   constructor(value = '', supportThemeIcons = false) { this.value = value; this.supportThemeIcons = supportThemeIcons; }
   appendMarkdown(value) { this.value += value; return this; }
@@ -41,9 +75,11 @@ const providerTypes = {
   CompletionItem: class CompletionItem { constructor(label, kind) { Object.assign(this, { label, kind }); } },
   CompletionList: class CompletionList { constructor(items = [], isIncomplete = false) { Object.assign(this, { items, isIncomplete }); } },
   SnippetTextEdit: class SnippetTextEdit {
+    static replace(range,snippet){return new this(range,snippet);}
+    static insert(position,snippet){return new this(new Range(position,position),snippet);}
     constructor(range, snippet) { Object.assign(this, {range, snippet}); }
   },
-  SnippetString: class SnippetString { constructor(value = '', supportThemeIcons = false) { this.value = value; this.supportThemeIcons = supportThemeIcons; } },
+  SnippetString,
   Hover: class Hover { constructor(contents, range) { Object.assign(this, { contents, range }); } },
   Location: class Location { constructor(uri, range) { Object.assign(this, { uri, range: range instanceof Position ? new Range(range, range) : range }); } },
   DiagnosticSeverity: enumValues(['Error', 'Warning', 'Information', 'Hint']),
