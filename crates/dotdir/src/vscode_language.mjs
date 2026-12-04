@@ -445,7 +445,7 @@ class LanguageSession {
       onDidStartDebugSession: emptyEvent,
       onDidTerminateDebugSession: emptyEvent
     };
-    api.languages = new Proxy({getLanguages,setTextDocumentLanguage,
+    api.languages = new Proxy({...transferLanguages,getLanguages,setTextDocumentLanguage,
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,
       createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event,

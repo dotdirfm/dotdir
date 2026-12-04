@@ -109,6 +109,8 @@ mod symbol_commands;
 pub(crate) mod timeline;
 #[path = "toolbar.rs"]
 pub(crate) mod toolbar;
+#[path = "transfers.rs"]
+pub(crate) mod transfers;
 #[path = "update_ui.rs"]
 mod update_ui;
 #[path = "webview_tabs.rs"]
@@ -1845,6 +1847,15 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::TransferProviders { docs } => {
+                self.transfer_register(peer, docs)
+            }
+            crate::extension_window::Event::TransferOffers { id, offers } => {
+                self.transfer_offers(peer, id, offers, window, cx)
+            }
+            crate::extension_window::Event::TransferResult { id, files, error } => {
+                self.transfer_result(peer, id, files, error, window, cx)
+            }
             crate::extension_window::Event::Review { handle, value } => {
                 self.review_update(peer, handle, value, window, cx)
             }
@@ -3012,6 +3023,7 @@ impl DotDir {
         self.restore_listing_layouts(cx);
         self.poll_extensions();
         self.poll_callback(window, cx);
+        self.poll_transfers(window, cx);
         let before = self.reviews.len();
         self.reviews.retain(reviews::Review::live);
         if before != self.reviews.len() {
@@ -5088,6 +5100,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Transfer,
     Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
     Appearance(Vec<appearance::ThemeChoice>),
@@ -5189,6 +5202,7 @@ pub(crate) struct DotDir {
     pub error_messages: VecDeque<ErrorMessage>,
     pub output_channels: Vec<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
+    transfers: transfers::Transfers,
     reviews: Vec<reviews::Review>,
     extension_documents: extension_documents::Requests,
     command_router: crate::extension_commands::Router,
@@ -5469,6 +5483,7 @@ impl DotDir {
             error_messages: VecDeque::new(),
             output_channels: Vec::new(),
             output_view: None,
+            transfers: Default::default(),
             reviews: vec![],
             extension_documents: Default::default(),
             command_router: Default::default(),
@@ -7428,6 +7443,7 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
+            QuickPickAction::Transfer => self.transfer_choose(index, window, cx),
             QuickPickAction::Collections(ids) => {
                 if let Some(&id) = ids.get(index) {
                     self.open_collection(id, window, cx)

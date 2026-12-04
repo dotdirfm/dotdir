@@ -33,8 +33,8 @@ CompletionList	unverified	unverified
 CompletionTriggerKind	unverified	unverified
 ConfigurationTarget	missing	unverified
 CustomExecution	missing	missing
-DataTransfer	missing	missing
-DataTransferItem	missing	missing
+DataTransfer	working (probe)	working (probe)
+DataTransferItem	working (probe)	working (probe)
 DebugAdapterExecutable	missing	missing
 DebugAdapterInlineImplementation	missing	missing
 DebugAdapterNamedPipeServer	missing	missing
@@ -50,13 +50,13 @@ DiagnosticRelatedInformation	unverified	unverified
 DiagnosticSeverity	unverified	unverified
 DiagnosticTag	unverified	unverified
 Disposable	unverified	unverified
-DocumentDropEdit	missing	missing
-DocumentDropOrPasteEditKind	missing	missing
+DocumentDropEdit	working (probe)	working (probe)
+DocumentDropOrPasteEditKind	working (probe)	working (probe)
 DocumentHighlight	missing	unverified
 DocumentHighlightKind	missing	unverified
 DocumentLink	missing	unverified
-DocumentPasteEdit	missing	missing
-DocumentPasteTriggerKind	missing	missing
+DocumentPasteEdit	working (probe)	working (probe)
+DocumentPasteTriggerKind	working (probe)	working (probe)
 DocumentSymbol	unverified	unverified
 EndOfLine	unverified	unverified
 EnvironmentVariableMutatorType	unverified	unverified
@@ -264,11 +264,11 @@ languages.registerColorProvider	missing	working (probe)
 languages.registerCompletionItemProvider	placeholder	dynamic (unverified)
 languages.registerDeclarationProvider	missing	working (probe)
 languages.registerDefinitionProvider	missing	dynamic (unverified)
-languages.registerDocumentDropEditProvider	missing	dynamic (unverified)
+languages.registerDocumentDropEditProvider	working (probe)	working (probe)
 languages.registerDocumentFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentHighlightProvider	missing	dynamic (unverified)
 languages.registerDocumentLinkProvider	placeholder	dynamic (unverified)
-languages.registerDocumentPasteEditProvider	missing	dynamic (unverified)
+languages.registerDocumentPasteEditProvider	working (probe)	working (probe)
 languages.registerDocumentRangeFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentRangeSemanticTokensProvider	missing	working (probe)
 languages.registerDocumentSemanticTokensProvider	missing	dynamic (unverified)

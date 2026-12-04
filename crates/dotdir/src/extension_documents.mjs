@@ -317,6 +317,7 @@ function updateEditors({panes,active}) {
   if (!sameItems(previous?.visible ?? [],visible)) (languageSession?.visibleEditorsChanged ?? editorEvents.visible).fire(visible);
   if (previous?.active !== liveEditors.active) (languageSession?.active ?? editorEvents.active).fire(liveEditors.active);
   for (const emit of pending) emit();
+  publishTransfers();
   if (languageSession) refreshInteractions();
 }
 
