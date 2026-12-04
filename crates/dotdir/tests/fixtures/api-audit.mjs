@@ -649,6 +649,26 @@
   verified.add('DocumentPasteTriggerKind');
   verified.add('languages.registerDocumentDropEditProvider');
   verified.add('languages.registerDocumentPasteEditProvider');
+  {
+    const order=[],reads=[];
+    const subs=[v.window.onDidChangeTerminalState(t=>order.push(t.state.isInteractedWith)),
+      v.window.onDidChangeTerminalShellIntegration(()=>order.push('ready')),
+      v.window.onDidStartTerminalShellExecution(({execution})=>{
+        order.push('start');reads.push((async()=>{let s='';for await(const chunk of execution.read())s+=chunk;return s})());
+      }),v.window.onDidEndTerminalShellExecution(e=>order.push(e.exitCode))];
+    assert.equal(v.TerminalShellExecutionCommandLineConfidence.High,2);
+    const item={id:765,name:'test',cwd:'/tmp',interacted:true};
+    updateTerminals({items:[{...item,events:[{line:'one'},{data:'YQ=='},{code:0},{line:'two'},{data:'Yg=='},{code:1},{line:'sleep'}]}]});
+    updateTerminals({items:[]});
+    assert.deepEqual(order,[true,'ready','start',0,'start',1,'start',undefined]);
+    assert.deepEqual(await Promise.all(reads),['a','b','']);
+    for(const sub of subs)sub.dispose();
+  }
+  verified.add('TerminalShellExecutionCommandLineConfidence');
+  verified.add('window.onDidChangeTerminalShellIntegration');
+  verified.add('window.onDidChangeTerminalState');
+  verified.add('window.onDidEndTerminalShellExecution');
+  verified.add('window.onDidStartTerminalShellExecution');
   function classify(path) {
     let owner,
       value = v;

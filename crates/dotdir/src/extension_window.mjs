@@ -236,9 +236,58 @@ function terminalEvent(action,data={}) {
   if (!api.workspace.isTrusted) throw new Error('Terminals require a trusted workspace');
   windowEvent({kind:'terminal',action,data});
 }
+const terminalIntegrationChanged=new EventEmitter(),stateChanged=new EventEmitter(),shellStarted=new EventEmitter(),shellEnded=new EventEmitter();
+function execution(line,cwd,trusted=false){
+  const readers=new Set();
+  let done=false;
+  const decoder=new TextDecoder();
+  return {
+    commandLine:{value:line,confidence:trusted?2:1,isTrusted:trusted},cwd,
+    async *read(){
+      const queue=[];let wake;
+      const push=value=>{if(value)queue.push(value);wake?.()};
+      readers.add(push);
+      try{while(!done||queue.length){
+        if(queue.length)yield queue.shift();
+        else await new Promise(resolve=>wake=resolve);
+      }}finally{readers.delete(push)}
+    },
+    output(data){const text=decoder.decode(data,{stream:!!data});for(const push of readers)push(text)},
+    finish(){done=true;this.output()}
+  };
+}
+function endShell(t,exitCode){
+  const execution=t.running;if(!execution)return;
+  t.running=undefined;execution.finish();
+  shellEnded.fire({terminal:t,shellIntegration:t.shellIntegration,execution,exitCode});
+}
+function updateShell(t,item){
+  if(t.state.isInteractedWith!==!!item.interacted){
+    t.state={isInteractedWith:!!item.interacted};stateChanged.fire(t);
+  }
+  if(item.cwd&&t.shellIntegration?.cwd?.fsPath!==item.cwd){
+    const integration=t.shellIntegration??{executeCommand(command,args){
+      if(!terminalList.includes(t))throw Error('Terminal closed');
+      const quote=s=>"'"+String(s).replaceAll("'","'\\''")+"'";
+      const line=args?[command,...args].map(quote).join(' '):command;
+      const result=execution(line,this.cwd,true);
+      t.queue.push(result);t.sendText(line);return result;
+    }};
+    integration.cwd=Uri.file(item.cwd);t.shellIntegration=integration;
+    terminalIntegrationChanged.fire({terminal:t,shellIntegration:integration});
+  }
+  for(const e of item.events??[]){
+    if(e.line!==undefined){
+      endShell(t);
+      const run=t.running=t.queue.shift()??execution(e.line,e.cwd?Uri.file(e.cwd):undefined);
+      shellStarted.fire({terminal:t,shellIntegration:t.shellIntegration,execution:run});
+    }else if(e.data)t.running?.output(Buffer.from(e.data,'base64'));
+    else endShell(t,e.code??undefined);
+  }
+}
 function terminalHandle(options,request) {
   let pid;
-  const terminal={name:options.name ?? options.shellPath ?? 'Terminal',creationOptions:options,
+  const terminal={state:{isInteractedWith:false},queue:[],name:options.name ?? options.shellPath ?? 'Terminal',creationOptions:options,
     processId:new Promise(resolve=>{pid=resolve;}), request,
     show(preserveFocus=false){terminalEvent('show',{id:this.id,request,preserveFocus});},
     hide(){terminalEvent('hide',{id:this.id,request});},
@@ -280,9 +329,11 @@ function updateTerminals(event) {
   const failed=pendingTerminals.get(event.failed);
   if (failed) pendingTerminals.delete(event.failed);
   for (const t of [...previous,...(failed?[failed]:[])]) if (!terminalList.includes(t)) {
+    endShell(t);for(const run of t.queue)run.finish();t.queue=[];t.shellIntegration=undefined;
     t.resolvePid(undefined); t.exitStatus={code:event.ended?.find(item=>item.id===t.id)?.code,reason:0}; terminalClosed.fire(t);
   }
   for (const t of terminalList) if (!previous.includes(t)) terminalOpened.fire(t);
+  terminalList.forEach((t,i)=>updateShell(t,event.items[i]));
   if (activeTerminal!==oldActive) terminalActivated.fire(activeTerminal);
 }
 function terminalEnvironment(extension) {

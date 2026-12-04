@@ -161,7 +161,7 @@ TerminalExitReason	unverified	unverified
 TerminalLink	missing	missing
 TerminalLocation	missing	missing
 TerminalProfile	missing	missing
-TerminalShellExecutionCommandLineConfidence	missing	missing
+TerminalShellExecutionCommandLineConfidence	working (probe)	working (probe)
 TestCoverageCount	missing	missing
 TestMessage	missing	missing
 TestMessageStackFrame	missing	missing
@@ -337,8 +337,8 @@ window.onDidChangeActiveTerminal	unverified	unverified
 window.onDidChangeActiveTextEditor	unverified	unverified
 window.onDidChangeNotebookEditorSelection	missing	missing
 window.onDidChangeNotebookEditorVisibleRanges	missing	missing
-window.onDidChangeTerminalShellIntegration	placeholder	placeholder
-window.onDidChangeTerminalState	missing	missing
+window.onDidChangeTerminalShellIntegration	working (probe)	working (probe)
+window.onDidChangeTerminalState	working (probe)	working (probe)
 window.onDidChangeTextEditorOptions	working (probe)	working (probe)
 window.onDidChangeTextEditorSelection	unverified	unverified
 window.onDidChangeTextEditorViewColumn	unverified	unverified
@@ -347,9 +347,9 @@ window.onDidChangeVisibleNotebookEditors	missing	missing
 window.onDidChangeVisibleTextEditors	unverified	unverified
 window.onDidChangeWindowState	working (probe)	working (probe)
 window.onDidCloseTerminal	unverified	unverified
-window.onDidEndTerminalShellExecution	placeholder	unverified
+window.onDidEndTerminalShellExecution	working (probe)	working (probe)
 window.onDidOpenTerminal	unverified	unverified
-window.onDidStartTerminalShellExecution	placeholder	unverified
+window.onDidStartTerminalShellExecution	working (probe)	working (probe)
 window.registerCustomEditorProvider	unverified	unverified
 window.registerFileDecorationProvider	working (probe)	working (probe)
 window.registerTerminalLinkProvider	missing	missing

@@ -139,7 +139,7 @@ impl DotDir {
                         if data["shouldExecute"] != false && !bytes.ends_with('\r') {
                             bytes.push('\r');
                         }
-                        if let Err(e) = self.terminals[i].write(bytes.as_bytes()) {
+                        if let Err(e) = self.terminals[i].send(bytes.as_bytes()) {
                             self.error(e, cx);
                         }
                     }
@@ -180,6 +180,11 @@ impl DotDir {
         self.terminal_bridge
             .sent
             .retain(|(p, _)| p.strong_count() > 0);
+        let streams: HashMap<_, _> = self
+            .terminals
+            .iter()
+            .map(|t| (t.id, t.shell_events()))
+            .collect();
         let finished: HashMap<_, _> = self
             .terminals
             .iter_mut()
@@ -194,7 +199,9 @@ impl DotDir {
                 .is_some_and(|root| self.settings.trust_source(root).is_some());
             let items:Vec<_>=self.terminals.iter().filter(|t|allowed && !finished.contains_key(&t.id)).map(|t|{
                 let request=self.terminal_bridge.owners.get(&t.id).filter(|(p,_)|p.ptr_eq(peer)).map(|(_,r)|r);
-                json!({"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
+                let visible=request.is_some()||catalog.trusted_root().is_some_and(|root|t.origin.starts_with(root));
+                let (cwd,events)=&streams[&t.id];
+                json!({"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
             }).collect();
             let active = items.iter().find(|v| v["active"] == true).map(|v| &v["id"]);
             let ended: Vec<_> = self
@@ -209,20 +216,25 @@ impl DotDir {
                 })
                 .collect();
             let event = json!({"kind":"terminals","items":items,"active":active,"ended":ended});
+            // Cache only state. Output chunks can repeat and must never be replayed.
+            let mut snapshot = event.clone();
+            let mut streaming = false;
+            for item in snapshot["items"].as_array_mut().unwrap() {
+                streaming |= item["events"].as_array().is_some_and(|v| !v.is_empty());
+                item["events"] = Value::Null;
+            }
             if let Some((_, old)) = self
                 .terminal_bridge
                 .sent
                 .iter_mut()
                 .find(|(p, _)| p.ptr_eq(peer))
             {
-                if *old == event {
+                if !streaming && *old == snapshot {
                     continue;
                 }
-                *old = event.clone();
+                *old = snapshot;
             } else {
-                self.terminal_bridge
-                    .sent
-                    .push((peer.clone(), event.clone()));
+                self.terminal_bridge.sent.push((peer.clone(), snapshot));
             }
             (endpoint.0)(event);
         }
