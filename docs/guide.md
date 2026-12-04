@@ -517,6 +517,14 @@ declarations open read-only and need no grant.
 Remote connections over plain `ftp://` or `http://` show a warning, and saving a
 password for one requires confirming that it may be sent unencrypted.
 
+## Comparing text documents
+
+Extensions can run `vscode.diff` to open the original on the left and the
+modified document on the right. The numbered buttons jump to additions (+),
+deletions (−), and replacements (~). Editing either side refreshes the comparison.
+Switching away from either tab ends it. Diff commands run against the modified
+editor and do nothing outside a comparison.
+
 ## Extensions
 
 Open **F11 → Browse Open VSX…** to browse or search the registry by name,

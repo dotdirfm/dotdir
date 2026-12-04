@@ -585,6 +585,23 @@
     }finally{ctrl.dispose();windowEvent=saved;executeLocalCommand=execute}
   }
   verified.add('comments.createCommentController');
+  {
+    const prior=liveEditors,register=api.commands.registerCommand;
+    try{
+      api.commands.registerCommand=(_,fn)=>fn;
+      const owner={};
+      const invoke=v.commands.registerDiffInformationCommand('audit.diff',function(rows,x){assert.equal(this,owner);return [rows,x]},owner);
+      liveEditors={};
+      assert.equal(await invoke(),undefined);
+      const info={changes:[],isStale:false};
+      liveEditors.active={document:{},diffInformation:[info]};
+      assert.deepEqual(await invoke('unchanged'),[[],'unchanged']);
+      const range=(startLineNumber,endLineNumberExclusive)=>({startLineNumber,endLineNumberExclusive});
+      info.changes=[{original:range(1,1),modified:range(1,3)},{original:range(4,5),modified:range(6,6)}];
+      assert.deepEqual((await invoke())[0].map(r=>Object.values(r)),[[0,0,1,2],[4,4,5,0]]);
+      info.isStale=true;const pending=invoke();liveEditors={};editorEvents.active.fire(undefined);assert.equal(await pending,undefined);
+    }finally{liveEditors=prior;api.commands.registerCommand=register}
+  }
   function classify(path) {
     let owner,
       value = v;

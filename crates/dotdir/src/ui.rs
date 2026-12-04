@@ -1159,7 +1159,8 @@ impl DotDir {
                                     }),
                             ),
                     )
-                    .children(self.review_panel(id,window,cx))
+                    .children(self.comparison_bar(id, cx))
+                    .children(self.review_panel(id, window, cx))
                     .child(
                         div()
                             .h(px(26.))
