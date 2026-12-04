@@ -962,7 +962,7 @@ const api = {
   CommentThreadState:enumValues(['Unresolved','Resolved']),
   OverviewRulerLane:{Left:1,Center:2,Right:4,Full:7},
   TimelineItem,TimelineTriggerKind,
-  tasks,Task,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
+  tasks,Task,CustomExecution,ProcessExecution,ShellExecution,TaskGroup,TaskScope:{Global:1,Workspace:2},
   TaskRevealKind:{Always:1,Silent:2,Never:3},TaskPanelKind:{Shared:1,Dedicated:2,New:3},
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...transferTypes,

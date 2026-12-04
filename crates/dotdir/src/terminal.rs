@@ -59,8 +59,9 @@ pub struct Terminal {
     pub title: Arc<Mutex<String>>,
     pub term: Arc<Mutex<Term<Listener>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    master: Option<Box<dyn MasterPty + Send>>,
+    virtual_io: Option<Virtual>,
+    child: Option<Box<dyn Child + Send + Sync>>,
     pub dirty: Arc<AtomicBool>,
     pub closed: Arc<AtomicBool>,
     exit_code: Option<u32>,
@@ -74,12 +75,18 @@ impl Terminal {
     }
     pub fn exit_code(&mut self) -> Option<u32> {
         if self.exit_code.is_none() {
-            self.exit_code = self.child.try_wait().ok().flatten().map(|s| s.exit_code());
+            self.exit_code = self
+                .child
+                .as_mut()?
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|s| s.exit_code());
         }
         self.exit_code
     }
     pub fn pid(&self) -> Option<u32> {
-        self.child.process_id()
+        self.child.as_ref()?.process_id()
     }
     pub fn configured(
         id: u64,
@@ -203,8 +210,9 @@ impl Terminal {
             title,
             term,
             writer,
-            master: pair.master,
-            child,
+            master: Some(pair.master),
+            virtual_io: None,
+            child: Some(child),
             dirty,
             closed,
             exit_code: None,
@@ -231,12 +239,14 @@ impl Terminal {
             return;
         }
         self.size = Size { cols, rows };
-        let _ = self.master.resize(PtySize {
-            cols: cols as u16,
-            rows: rows as u16,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        if let Some(master) = &self.master {
+            let _ = master.resize(PtySize {
+                cols: cols as u16,
+                rows: rows as u16,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
         self.term.lock().unwrap().resize(self.size);
         self.dirty.store(true, Ordering::Relaxed);
     }
@@ -310,7 +320,9 @@ impl Terminal {
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+        }
     }
 }
 #[derive(Clone)]
@@ -429,4 +441,97 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+struct Input(mpsc::Sender<String>);
+impl Write for Input {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .send(String::from_utf8_lossy(b).into_owned())
+            .map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+struct Virtual {
+    parser: Processor,
+    input: mpsc::Receiver<String>,
+}
+impl Terminal {
+    pub fn virtual_tab(id: u64, cwd: &Path, name: &str) -> Self {
+        let (tx, input) = mpsc::channel();
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(Input(tx))));
+        let title = Arc::new(Mutex::new(name.into()));
+        let size = Size {
+            cols: 100,
+            rows: 20,
+        };
+        let term = Arc::new(Mutex::new(Term::new(
+            Config::default(),
+            &size,
+            Listener {
+                reply: writer.clone(),
+                title: title.clone(),
+            },
+        )));
+        Self {
+            id,
+            origin: cwd.into(),
+            shell: "Extension".into(),
+            title,
+            term,
+            writer,
+            size,
+            master: None,
+            child: None,
+            virtual_io: Some(Virtual {
+                parser: Processor::new(),
+                input,
+            }),
+            dirty: Arc::new(AtomicBool::new(true)),
+            closed: Arc::new(AtomicBool::new(false)),
+            exit_code: None,
+            interacted: false,
+            stream: Default::default(),
+            _hooks: None,
+            _notifications: mpsc::channel().1,
+        }
+    }
+    pub fn virtual_output(&mut self, text: &str) {
+        if let Some(io) = &mut self.virtual_io {
+            io.parser
+                .advance(&mut *self.term.lock().unwrap(), text.as_bytes());
+            self.dirty.store(true, Ordering::Relaxed);
+        }
+    }
+    pub fn virtual_finish(&mut self, code: u32) {
+        if self.virtual_io.is_some() {
+            self.exit_code = Some(code);
+            self.closed.store(true, Ordering::Relaxed)
+        }
+    }
+    pub fn virtual_info(&self) -> Option<(serde_json::Value, Vec<String>)> {
+        let io = self.virtual_io.as_ref()?;
+        Some((
+            serde_json::json!({"columns":self.size.cols,"rows":self.size.rows}),
+            io.input.try_iter().collect(),
+        ))
+    }
+}
+#[test]
+fn virtual_terminal_handles_split_ansi_input_resize_and_exit() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "task");
+    t.virtual_output("\x1b[3");
+    t.virtual_output("2mhello");
+    assert!(t.snapshot()[0].iter().any(|r| r.text.contains("hello")));
+    t.resize(72, 12);
+    t.write(b"x").unwrap();
+    let (size, input) = t.virtual_info().unwrap();
+    assert_eq!(size["columns"], 72);
+    assert_eq!(input, ["x"]);
+    assert!(t.virtual_info().unwrap().1.is_empty());
+    assert!(t.pid().is_none());
+    t.virtual_finish(7);
+    assert_eq!(t.exit_code(), Some(7));
 }

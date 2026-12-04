@@ -697,6 +697,39 @@
   verified.add('TerminalProfile');
   verified.add('window.registerTerminalLinkProvider');
   verified.add('window.registerTerminalProfileProvider');
+  {
+    const saved=windowEvent,events=[],calls=[],subs=[];
+    windowEvent=e=>events.push(e);
+    const task=new v.Task({type:'probe',nested:['${pathSeparator}']},v.TaskScope.Workspace,'test','probe',new v.CustomExecution(async def=>{
+      assert.equal(def.type,'probe');assert.deepEqual(def.nested,[sep]);
+      const write=new v.EventEmitter(),close=new v.EventEmitter();
+      return {onDidWrite:write.event,onDidClose:close.event,
+        open(d){calls.push(d.columns);write.fire('hello')},
+        setDimensions(d){calls.push(d.rows)},handleInput(s){calls.push(s);close.fire(7)},
+        close(){calls.push('close');write.dispose();close.dispose()}};
+    }));
+    subs.push(v.tasks.onDidStartTask(()=>calls.push('start')),v.tasks.onDidEndTask(()=>calls.push('end')),
+      v.tasks.onDidStartTaskProcess(()=>calls.push('unexpected process')));
+    const open=async id=>{
+      const run=await v.tasks.executeTask(task);
+      const request=events.filter(e=>e.action==='create').at(-1).data.request;
+      return {run,item:{id,request,name:'test',dimensions:{columns:80,rows:24}}};
+    };
+    try{
+      const a=await open(771),b=await open(772);
+      updateTerminals({items:[a.item,b.item]});
+      a.run.terminate();assert.equal(events.at(-1).action,'dispose');
+      updateTerminals({items:[b.item]});assert.deepEqual(v.tasks.taskExecutions,[b.run]);
+      updateTerminals({items:[{...b.item,dimensions:{columns:90,rows:30},input:['x']}]});
+      assert.equal(events.at(-1).data.code,7);
+      updateTerminals({items:[],ended:[{...b.item,code:7}]});
+      const c=await open(773);updateTerminals({items:[c.item]});updateTerminals({items:[]});
+      assert.equal(v.tasks.taskExecutions.length,0);
+      assert.deepEqual(calls,['start','start',80,80,'close','end',30,'x','close','end','start',80,'close','end']);
+      assert.equal(events.filter(e=>e.action==='ptyWrite').length,3);
+    }finally{for(const s of subs)s.dispose();windowEvent=saved}
+  }
+  verified.add('CustomExecution');
   function classify(path) {
     let owner,
       value = v;

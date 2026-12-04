@@ -103,6 +103,13 @@ impl DotDir {
                     self.settings.trust_source(&cwd).is_some(),
                     "Trust the terminal directory first"
                 );
+                if data["pty"] == true {
+                    return Ok(Terminal::virtual_tab(
+                        id,
+                        &cwd,
+                        data["name"].as_str().unwrap_or("Extension"),
+                    ));
+                }
                 self.spawn_shell(id, &cwd, &data)
             })();
             match result {
@@ -126,7 +133,27 @@ impl DotDir {
                     .get(&t.id)
                     .is_some_and(|(p, r)| p.ptr_eq(&peer) && Some(*r) == request)
         }) {
+            if action.starts_with("pty")
+                && !self
+                    .terminal_bridge
+                    .owners
+                    .get(&self.terminals[i].id)
+                    .is_some_and(|(p, r)| p.ptr_eq(&peer) && Some(*r) == request)
+            {
+                return;
+            }
             match action {
+                "ptyWrite" => {
+                    self.terminals[i].virtual_output(data["text"].as_str().unwrap_or_default())
+                }
+                "ptyName" => {
+                    if let Some(name) = data["name"].as_str() {
+                        *self.terminals[i].title.lock().unwrap() = name.into()
+                    }
+                }
+                "ptyExit" => {
+                    self.terminals[i].virtual_finish(data["code"].as_u64().unwrap_or(1) as u32)
+                }
                 "show" => {
                     self.terminal_active = i;
                     self.terminal_visible = true;
@@ -197,6 +224,22 @@ impl DotDir {
         self.terminal_bridge
             .sent
             .retain(|(p, _)| p.strong_count() > 0);
+        let virtuals: HashMap<_, _> = self
+            .terminals
+            .iter()
+            .filter_map(|t| t.virtual_info().map(|v| (t.id, v)))
+            .collect();
+        for t in &mut self.terminals {
+            if virtuals.contains_key(&t.id)
+                && !self
+                    .terminal_bridge
+                    .owners
+                    .get(&t.id)
+                    .is_some_and(|(p, _)| p.strong_count() > 0)
+            {
+                t.virtual_finish(1);
+            }
+        }
         let streams: HashMap<_, _> = self
             .terminals
             .iter()
@@ -218,7 +261,8 @@ impl DotDir {
                 let request=self.terminal_bridge.owners.get(&t.id).filter(|(p,_)|p.ptr_eq(peer)).map(|(_,r)|r);
                 let visible=request.is_some()||catalog.trusted_root().is_some_and(|root|t.origin.starts_with(root));
                 let (cwd,events)=&streams[&t.id];
-                json!({"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
+                let io=request.and_then(|_|virtuals.get(&t.id));
+                json!({"dimensions":io.map(|v|&v.0),"input":io.map(|v|&v.1),"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.get(self.terminal_active).is_some_and(|a|a.id==t.id)})
             }).collect();
             let active = items.iter().find(|v| v["active"] == true).map(|v| &v["id"]);
             let ended: Vec<_> = self
@@ -238,6 +282,8 @@ impl DotDir {
             let mut streaming = false;
             for item in snapshot["items"].as_array_mut().unwrap() {
                 streaming |= item["events"].as_array().is_some_and(|v| !v.is_empty());
+                streaming |= item["input"].as_array().is_some_and(|v| !v.is_empty());
+                item["input"] = Value::Null;
                 item["events"] = Value::Null;
             }
             if let Some((_, old)) = self
