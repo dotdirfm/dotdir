@@ -505,7 +505,7 @@ impl DotDir {
             }))
     }
 
-    fn prompt_icon(&self, icon: &prompts::Icon) -> Option<AnyElement> {
+    pub(super) fn prompt_icon(&self, icon: &prompts::Icon) -> Option<AnyElement> {
         let path = if self.palette.mode.is_dark() {
             &icon.dark
         } else {

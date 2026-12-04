@@ -17,6 +17,13 @@ pub(crate) struct Catalog {
     trusted: bool,
 }
 impl Catalog {
+    pub fn history_matches(&self, path: &std::path::Path, trusted: bool) -> bool {
+        self.trusted == trusted
+            && self
+                .root
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root))
+    }
     pub fn trusted_root(&self) -> Option<&std::path::Path> {
         self.root.as_deref().filter(|_| self.trusted)
     }

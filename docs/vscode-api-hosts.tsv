@@ -177,8 +177,8 @@ TextEditorRevealType	missing	missing
 TextEditorSelectionChangeKind	unverified	unverified
 ThemeColor	unverified	unverified
 ThemeIcon	unverified	unverified
-TimelineItem	unverified	unverified
-TimelineTriggerKind	missing	missing
+TimelineItem	working (probe)	working (probe)
+TimelineTriggerKind	working (probe)	working (probe)
 TreeItem	unverified	unverified
 TreeItemCheckboxState	unverified	unverified
 TreeItemCollapsibleState	unverified	unverified
@@ -414,8 +414,8 @@ workspace.registerFileSystemProvider	unverified	unverified
 workspace.registerNotebookSerializer	missing	missing
 workspace.registerTaskProvider	missing	missing
 workspace.registerTextDocumentContentProvider	unverified	unverified
-workspace.registerTimelineProvider	placeholder	placeholder
-workspace.registerWorkspaceTimelineProvider	missing	missing
+workspace.registerTimelineProvider	working (probe)	working (probe)
+workspace.registerWorkspaceTimelineProvider	working (probe)	working (probe)
 workspace.rootPath	unverified	unverified
 workspace.save	unverified	unverified
 workspace.saveAll	unverified	unverified

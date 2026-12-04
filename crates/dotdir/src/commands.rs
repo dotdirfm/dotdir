@@ -1046,6 +1046,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::TextDocument,
     },
     Command {
+        id: "file-history",
+        title: "Timeline: Show File History",
+        key: "",
+        context: "",
+        availability: Availability::Panels,
+    },
+    Command {
+        id: "workspace-history",
+        title: "Timeline: Show Workspace History",
+        key: "",
+        context: "",
+        availability: Availability::Panels,
+    },
+    Command {
         id: "editor.action.commentLine",
         title: "Toggle Line Comment",
         key: if cfg!(target_os = "macos") {

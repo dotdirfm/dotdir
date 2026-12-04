@@ -103,6 +103,8 @@ pub(crate) mod settings_page;
 pub(crate) mod source_control;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
+#[path = "timeline.rs"]
+pub(crate) mod timeline;
 #[path = "toolbar.rs"]
 pub(crate) mod toolbar;
 #[path = "update_ui.rs"]
@@ -1838,6 +1840,12 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Timeline { page } => {
+                if let Some(Modal::Timeline(view)) = &mut self.modal {
+                    view.update(peer, page);
+                    cx.notify()
+                }
+            }
             crate::extension_window::Event::CommentRule {
                 handle,
                 language,
@@ -3050,6 +3058,7 @@ impl DotDir {
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
+        changed |= self.sync_history();
         changed |= self.file_decorations.sync();
         changed |= self.extension_status.refresh();
         changed |= self.poll_native_git(cx);
@@ -4904,6 +4913,7 @@ pub(crate) enum PromptKind {
     },
 }
 pub(crate) enum Modal {
+    Timeline(timeline::History),
     Toolbar(Box<toolbar::Draft>),
     NodeRuntime,
     WorkspaceTrust {
@@ -7784,6 +7794,9 @@ impl DotDir {
             }
             "expand-selection" | "shrink-selection" => {
                 self.resize_selection(id == "expand-selection", cx)
+            }
+            "file-history" | "workspace-history" => {
+                self.open_history(id == "workspace-history", window, cx)
             }
             "editor.action.commentLine" | "editor.action.blockComment" => {
                 self.toggle_comment(id == "editor.action.blockComment", window, cx)

@@ -186,6 +186,33 @@ fn append(mut menu: NativeMenu, items: Vec<Row>, pane: usize, target: Target) ->
 }
 
 impl DotDir {
+    pub(super) fn timeline_actions(&self, values: &Map<String, Value>) -> Vec<(String, String)> {
+        let mut result = vec![];
+        for ext in self
+            .vscode_extensions
+            .iter()
+            .filter(|e| self.settings.vscode.enabled(&e.id))
+        {
+            for entry in ext
+                .menus
+                .entries
+                .get("timeline/item/context")
+                .into_iter()
+                .flatten()
+            {
+                if entry.when.test(values)
+                    && let Some(id) = &entry.command
+                    && let Some(cmd) = ext
+                        .commands
+                        .iter()
+                        .find(|c| &c.command == id && c.enabled.test(values))
+                {
+                    result.push((cmd.title.clone(), id.clone()));
+                }
+            }
+        }
+        result
+    }
     fn menu_resource(&self, pane: usize, target: Target) -> Option<Resource> {
         Self::resource_in(&self.panes, pane, target, |id| {
             self.documents.get(&id)?.path.local().map(Path::to_owned)
