@@ -651,6 +651,7 @@ impl LanguageServers {
         id: u64,
         path: &Path,
         text: &Rope,
+        requested: Option<&str>,
         extensions: &[vscode::Extension],
         settings: &vscode::Settings,
         trusted: impl Fn(&Path) -> bool,
@@ -659,7 +660,13 @@ impl LanguageServers {
             if !settings.enabled(&ext.id) || services.extension(&ext.id).is_some() {
                 continue;
             }
-            let Some(language) = ext.companion_language(path) else {
+            let Some(language) = (match requested {
+                Some(id) => ext
+                    .match_id(id)
+                    .filter(|(score, _)| *score < 2 || crate::typescript::by_id(id).is_none())
+                    .map(|(_, id)| id),
+                None => ext.companion_language(path),
+            }) else {
                 continue;
             };
             let Some(mut project) = self.project_for(path, ext, language) else {
@@ -2246,6 +2253,8 @@ enum Pending {
     },
 }
 
+#[path = "typescript_alias.rs"]
+mod typescript_alias;
 struct Server {
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
@@ -2318,10 +2327,19 @@ impl Server {
                 .get_envs()
                 .any(|(k, v)| k == "DOTDIR_VSCODE_LANGUAGE" && v.is_some_and(|v| v == "1"));
         let git_folder = root.to_owned();
+        let aliases = (virtual_workspace.is_none()
+            && command
+                .get_args()
+                .eq(["--language-server", "typescript"].map(std::ffi::OsStr::new)))
+        .then(|| Arc::new(RwLock::new(typescript_alias::Aliases::default())));
+        let outgoing_aliases = aliases.clone();
         let write_events = events.clone();
         std::thread::spawn(move || {
             let mut stream = BufWriter::new(stdin);
-            for message in queue {
+            for mut message in queue {
+                if let Some(map) = &outgoing_aliases {
+                    map.write().unwrap().outgoing(&mut message)
+                }
                 if extension_host && message["method"] == "initialize" {
                     *git_scope.lock().unwrap() = (
                         Some(git_folder.clone()),
@@ -2340,6 +2358,9 @@ impl Server {
             loop {
                 match read_message(&mut stream) {
                     Ok(mut message) => {
+                        if let Some(map) = &aliases {
+                            map.read().unwrap().incoming(&mut message)
+                        }
                         if message["method"] == "dotdir/filesystem"
                             && fs_replies
                                 .upgrade()
@@ -4361,6 +4382,7 @@ mod tests {
             1,
             &path,
             &text,
+            None,
             &extensions,
             &settings,
             |_| true,

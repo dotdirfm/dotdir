@@ -10,6 +10,11 @@ use url::Url;
     rename_all_fields = "camelCase"
 )]
 pub(crate) enum Request {
+    Languages,
+    SetLanguage {
+        uri: String,
+        language: String,
+    },
     ReadClipboard,
     WriteClipboard {
         value: String,
@@ -98,6 +103,14 @@ impl Document {
         Url::from_file_path(self.path.local()?).ok().map(Into::into)
     }
 
+    fn editor_language(&self) -> &str {
+        self.language_override
+            .as_deref()
+            .or_else(|| self.untitled.as_ref().map(|(_, id)| id.as_str()))
+            .or_else(|| self.services.primary().map(|b| b.language.as_str()))
+            .unwrap_or_else(|| vscode::language_id(self.path.name_path()))
+    }
+
     pub(super) fn extension_snapshot(&self, cx: &App) -> Value {
         let editor = self.input.read(cx);
         let mut value = json!(vscode::Snapshot::new(
@@ -110,9 +123,7 @@ impl Document {
         value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));
         value["uri"] = json!(self.extension_uri());
         value["isDirty"] = json!(self.dirty());
-        if let Some((_, language)) = &self.untitled {
-            value["languageId"] = json!(language);
-        }
+        value["languageId"] = json!(self.editor_language());
         value
     }
 }
@@ -155,6 +166,9 @@ impl DotDir {
             return;
         }
         let uri = match &request {
+            Request::Languages => {
+                return reply.send(json!(self.config_catalog.languages.languages()));
+            }
             Request::ReadClipboard => {
                 return reply.send(json!(
                     cx.read_from_clipboard()
@@ -253,7 +267,8 @@ impl DotDir {
                 ));
                 return;
             }
-            Request::Open { uri, .. }
+            Request::SetLanguage { uri, .. }
+            | Request::Open { uri, .. }
             | Request::Show { uri, .. }
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
@@ -271,6 +286,34 @@ impl DotDir {
             return;
         };
         match request {
+            Request::SetLanguage { language, .. } => {
+                if !self
+                    .config_catalog
+                    .languages
+                    .languages()
+                    .contains(&language)
+                {
+                    return reply.error("Unknown language identifier");
+                }
+                if self.documents[&id].editor_language() != language {
+                    let doc = self.documents.get_mut(&id).unwrap();
+                    doc.clear_language_server(None, cx);
+                    doc.language_override = Some(language.clone());
+                    for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+                        editor.update(cx, |state, cx| {
+                            self.grammars.configure_as(
+                                doc.path.name_path(),
+                                Some(&language),
+                                state,
+                                cx,
+                            )
+                        });
+                    }
+                    self.enable_language_server(id, cx);
+                    cx.notify();
+                }
+                self.opened_for_extension(id, reply, cx)
+            }
             Request::Open { .. } => self.opened_for_extension(id, reply, cx),
             Request::Show {
                 column,
@@ -351,7 +394,8 @@ impl DotDir {
                     self.await_extension_save(id, reply)
                 }
             }
-            Request::ReadClipboard
+            Request::Languages
+            | Request::ReadClipboard
             | Request::WriteClipboard { .. }
             | Request::OpenExternal { .. }
             | Request::PickPaths { .. }
@@ -689,7 +733,12 @@ impl DotDir {
                                 }));
                         if active && catalog.sees_editor(&uri, doc.path.local(), trusted) {
                             let state = doc.input.read(cx);
-                            let revision = format!("{}:{}", doc.id, state.document_revision());
+                            let revision = format!(
+                                "{}:{}:{:?}",
+                                doc.id,
+                                state.document_revision(),
+                                doc.editor_language()
+                            );
                             item["revision"] = json!(revision);
                             item["offsets"] = json!(state.selection_offsets());
                             item["rows"] = json!(state.visible_row_range());

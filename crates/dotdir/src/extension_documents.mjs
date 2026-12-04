@@ -16,13 +16,21 @@ const collectedDocuments = new FinalizationRegistry(({ key, ref }) => {
   if (managedDocuments.get(key) === ref) managedDocuments.delete(key);
 });
 
-function documentFromSnapshot(snapshot, existing) {
+function getLanguages(){return windowRequest({kind:'document',action:'languages'})}
+async function setTextDocumentLanguage(document,language){
+  if(document.isClosed)throw new Error('Document is closed');
+  const snapshot=await windowRequest({kind:'document',action:'setLanguage',uri:document.uri.toString(),language});
+  return documentFromSnapshot(snapshot,document,true);
+}
+function documentFromSnapshot(snapshot, existing, switching = false) {
   const uri = Uri.parse(snapshot.uri);
   const key = uri.toString();
   const document = existing ?? managedDocuments.get(key)?.deref() ?? new TextDocument({ ...snapshot, uri });
   documentRevisions.set(document, snapshot.revision);
   // LanguageSession applies incremental changes against its own synchronized version.
-  if (languageSession?.documents.get(key) === document) return document;
+  if (!switching && languageSession?.documents.get(key) === document) return document;
+  const changedLanguage=document.languageId!==snapshot.languageId;
+  if(changedLanguage)(languageSession?.close??documentClosed).fire(document);
   const old=document.text, saved=document.isDirty && !snapshot.isDirty;
   const range=old!==snapshot.text?new Range(new Position(0,0),document.positionAt(old.length)):undefined;
   if (document.version !== snapshot.version || document.text !== snapshot.text)
@@ -35,8 +43,9 @@ function documentFromSnapshot(snapshot, existing) {
     const ref = new WeakRef(document);
     managedDocuments.set(key, ref);
     collectedDocuments.register(document, {key, ref});
-    documentOpened.fire(document);
+    if(!changedLanguage)documentOpened.fire(document);
   }
+  if(changedLanguage)(languageSession?.open??documentOpened).fire(document);
   if (snapshot.lease) managedDocuments.get(key).lease = snapshot.lease;
   return document;
 }

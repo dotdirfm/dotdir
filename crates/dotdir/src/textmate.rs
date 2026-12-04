@@ -142,10 +142,33 @@ impl Grammars {
     }
 
     pub fn configure(&self, path: &Path, editor: &mut EditorState, cx: &mut Context<EditorState>) {
-        let builtin = crate::syntax::language_for(path);
+        self.configure_as(path, None, editor, cx)
+    }
+    pub fn configure_as(
+        &self,
+        path: &Path,
+        requested: Option<&str>,
+        editor: &mut EditorState,
+        cx: &mut Context<EditorState>,
+    ) {
+        let builtin = match requested {
+            None => crate::syntax::language_for(path),
+            Some("javascriptreact") => "javascript",
+            Some("typescriptreact") => "typescript",
+            Some("jsonc") => "json",
+            Some("shellscript") => "bash",
+            Some(
+                id @ ("rust" | "javascript" | "typescript" | "json" | "toml" | "yaml" | "css"
+                | "markdown" | "bash" | "c" | "go" | "python" | "perl"),
+            ) => id,
+            _ => "text",
+        };
         let grammar = self.registry.as_ref().and_then(|registry| {
-            self.lookup(path)
-                .map(|(language, scope)| (registry, language, scope))
+            match requested {
+                Some(id) => self.languages.get(id).map(|scope| (id, scope.as_str())),
+                None => self.lookup(path),
+            }
+            .map(|(language, scope)| (registry, language, scope))
         });
         let theme = cx.try_global::<ActiveTheme>().and_then(|t| t.0.clone());
         if builtin == "text"
@@ -170,11 +193,11 @@ impl Grammars {
         }
         if editor.language_name().as_ref() != builtin {
             editor.clear_highlighter_factory(cx);
-            editor.set_highlighter(builtin, cx);
+            editor.set_highlighter(builtin.to_owned(), cx);
         }
         // JSX needs its component-tag scopes for color, while the native parser handles folding.
         let colors = grammar
-            .filter(|_| crate::syntax::bundled_textmate(path).is_some())
+            .filter(|_| requested.is_some() || crate::syntax::bundled_textmate(path).is_some())
             .and_then(|(registry, language, scope)| {
                 TextMate::new(language, scope, registry.clone(), theme)
             })

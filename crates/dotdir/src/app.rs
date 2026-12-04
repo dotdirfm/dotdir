@@ -1159,7 +1159,12 @@ impl DotDir {
         for doc in self.documents.values() {
             for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
                 editor.update(cx, |state, cx| {
-                    self.grammars.configure(doc.path.name_path(), state, cx)
+                    self.grammars.configure_as(
+                        doc.path.name_path(),
+                        doc.language_override.as_deref(),
+                        state,
+                        cx,
+                    )
                 });
             }
         }
@@ -1268,8 +1273,11 @@ impl DotDir {
         }
         if let Some(path) = resource.or_else(|| doc.and_then(|d| d.path.local())) {
             let language = doc
-                .and_then(|doc| doc.services.primary())
-                .map(|b| b.language.as_str())
+                .and_then(|d| d.language_override.as_deref())
+                .or_else(|| {
+                    doc.and_then(|doc| doc.services.primary())
+                        .map(|b| b.language.as_str())
+                })
                 .or_else(|| {
                     vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
                         .map(|(_, lang)| lang)
@@ -4263,6 +4271,7 @@ pub(crate) struct Document {
     pub(crate) diagnostics: DiagnosticDecorations,
     saved: ContentHash,
     settings_draft_root: Option<PathBuf>,
+    language_override: Option<String>,
     untitled: Option<(String, String)>,
     remote_edit: Option<RemoteDocument>,
     version: u64,
@@ -6663,7 +6672,12 @@ impl DotDir {
                     .default_value(text)
             });
             input.update(cx, |state, cx| {
-                self.grammars.configure(doc.path.name_path(), state, cx)
+                self.grammars.configure_as(
+                    doc.path.name_path(),
+                    doc.language_override.as_deref(),
+                    state,
+                    cx,
+                )
             });
             let mut diagnostics = DiagnosticDecorations::default();
             diagnostics.set(&input, doc.diagnostic_styles(cx), cx);
@@ -8552,6 +8566,7 @@ Selected entries will be permanently removed from the archive."
                 inactive_view: None,
                 diagnostics: DiagnosticDecorations::default(),
                 settings_draft_root,
+                language_override: None,
                 untitled: None,
                 forced_text,
                 saved: hash,
@@ -9238,10 +9253,14 @@ Selected entries will be permanently removed from the archive."
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
         let snapshot = text.clone();
-        let buffer = if let Some((local, language)) = path
-            .local()
-            .and_then(|p| self.bundled_json_language(p).map(|language| (p, language)))
-        {
+        let requested = doc.language_override.clone();
+        let buffer = if let Some((local, language)) =
+            path.local().and_then(|p| match requested.as_deref() {
+                Some("json") => Some((p, "json")),
+                Some("jsonc") => Some((p, "jsonc")),
+                Some(_) => None,
+                None => self.bundled_json_language(p).map(|language| (p, language)),
+            }) {
             let Some(parent) = local.parent() else { return };
             let root = doc
                 .settings_draft_root
@@ -9286,7 +9305,11 @@ Selected entries will be permanently removed from the archive."
                 }
             };
             use crate::typescript::{Mode, Selection};
-            let native = crate::typescript::language(local).and_then(|language| {
+            let native = match requested.as_deref() {
+                Some(id) => crate::typescript::by_id(id),
+                None => crate::typescript::language(local),
+            }
+            .and_then(|language| {
                 Some((
                     language,
                     self.language_servers.typescript_project(local, language)?,
@@ -9305,12 +9328,26 @@ Selected entries will be permanently removed from the archive."
             });
             let mode = doc.typescript.as_ref().map_or(Mode::Auto, |s| s.mode);
             let candidate = |restricted_only: bool| {
-                let (extension, language) = vscode::matching_language_extension(
-                    &self.vscode_extensions,
-                    &self.settings.vscode,
-                    local,
-                    |ext| !restricted_only || ext.available(false),
-                )?;
+                let (extension, language) = if let Some(id) = requested.as_deref() {
+                    self.vscode_extensions
+                        .iter()
+                        .rev()
+                        .filter(|e| {
+                            self.settings.vscode.enabled(&e.id)
+                                && (!restricted_only || e.available(false))
+                        })
+                        .filter_map(|e| e.match_id(id).map(|(score, _)| (score, e)))
+                        .filter(|(score, _)| *score >= 2 || native.is_none())
+                        .max_by_key(|(score, _)| *score)
+                        .map(|(_, e)| (e, id))
+                } else {
+                    vscode::matching_language_extension(
+                        &self.vscode_extensions,
+                        &self.settings.vscode,
+                        local,
+                        |ext| !restricted_only || ext.available(false),
+                    )
+                }?;
                 let mut project = self
                     .language_servers
                     .project_for(local, extension, language)?;
@@ -9438,6 +9475,7 @@ Selected entries will be permanently removed from the archive."
                 id,
                 local,
                 &snapshot,
+                requested.as_deref(),
                 &self.vscode_extensions,
                 &self.settings.vscode,
                 |root| self.settings.trusts(root) && self.settings.trust_source(&target).is_some(),

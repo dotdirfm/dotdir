@@ -43,6 +43,37 @@
   assert.equal(state.buttons[0].toggled, true);
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick']);
+  const savedRequest = windowRequest;
+  const snapshot = {
+    uri: v.Uri.file(join(root, 'language.txt')).toString(),
+    fileName: join(root, 'language.txt'),
+    version: 2,
+    text: 'const unsaved = 1;',
+    isDirty: true,
+    languageId: 'plaintext',
+  };
+  windowRequest = async ({ action, language }) => {
+    if (action === 'languages') return ['plaintext', 'typescript'];
+    assert.equal(action, 'setLanguage');
+    if (language !== 'typescript') throw new Error('Unknown language');
+    return { ...snapshot, languageId: language };
+  };
+  assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
+  const doc = documentFromSnapshot(snapshot);
+  const lifecycle = [];
+  const close = v.workspace.onDidCloseTextDocument((d) => lifecycle.push('close ' + d.languageId));
+  const open = v.workspace.onDidOpenTextDocument((d) => lifecycle.push('open ' + d.languageId));
+  await assert.rejects(v.languages.setTextDocumentLanguage(doc, 'invalid'));
+  const switched = await v.languages.setTextDocumentLanguage(doc, 'typescript');
+  await v.languages.setTextDocumentLanguage(switched, 'typescript');
+  assert.equal(switched.getText(), snapshot.text);
+  assert.equal(switched.isDirty, true);
+  assert.deepEqual(lifecycle, ['close plaintext', 'open typescript']);
+  close.dispose();
+  open.dispose();
+  windowRequest = savedRequest;
+  verified.add('languages.getLanguages');
+  verified.add('languages.setTextDocumentLanguage');
   const states = [],
     themes = [];
   const focusListener = v.window.onDidChangeWindowState((s) => states.push(s));
@@ -161,7 +192,11 @@
     }
     if (value === unsupportedRegistration || value === inactiveEvent) return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
-    if ((path === 'languages.setLanguageConfiguration' && !languageSession) || path === 'comments.createCommentController' || path === 'window.registerUriHandler')
+    if (
+      (path === 'languages.setLanguageConfiguration' && !languageSession) ||
+      path === 'comments.createCommentController' ||
+      path === 'window.registerUriHandler'
+    )
       return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
       return 'dynamic (unverified)';
