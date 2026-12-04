@@ -2993,6 +2993,7 @@ impl DotDir {
                 content = content.child(self.render_marketplace(window, cx));
             }
             Modal::Extensions => {
+                self.mnemonics.reserve(".dir extensions…");
                 self.mnemonics.reserve("Install from VSIX…");
                 let install_vsix = match self.market.installing.as_ref() {
                     None => self
@@ -3024,6 +3025,12 @@ impl DotDir {
                             )
                             .border_color(p.accent),
                         )
+                        .child(self.button(
+                            "browse-dotdir",
+                            ".dir extensions…",
+                            |this, window, cx| this.open_dotdir_marketplace(window, cx),
+                            cx,
+                        ))
                         .child(install_vsix)
                         .child(self.button(
                             "extension-logs",

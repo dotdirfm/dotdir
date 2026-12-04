@@ -10,7 +10,17 @@ A supported contribution does not guarantee that every runtime API an extension 
 
 ## Recreate the website screenshot
 
-Install [DotDir Midnight](https://extensions.dotdir.dev/extension/dotdirfm/midnight) from its VSIX package. For the directory and file icons, search Open VSX for `PKief.material-icon-theme`.
+Press **F11**. In builds with the DotDir catalog, choose **.dir extensions…** to open it directly. You can also choose **Browse extensions…** and switch to the **.dir** tab.
+
+[![The Extensions dialog with the .dir extensions button beside Browse extensions](images/f11.png)](images/f11.png)
+
+Select **DotDir Midnight** and click **Install**.
+
+[![DotDir Midnight in the .dir catalog with the Install button visible](images/extensions.png)](images/extensions.png)
+
+If your version has no **.dir** button, download [DotDir Midnight](https://extensions.dotdir.dev/extension/dotdirfm/midnight) and choose **F11 → Install from VSIX…**.
+
+For the directory and file icons, search Open VSX for `PKief.material-icon-theme`.
 
 In **Installed**, select each extension and apply its color or icon theme. The two choices are independent.
 

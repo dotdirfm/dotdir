@@ -11,6 +11,8 @@ Gather files from different directories without rearranging the project. Each en
 
 You can also send files from a directory or a list of symbol references. Drop more files into the panel as you work.
 
+[![Temporary panel collecting the README, manual and four feature guides from different directories](images/temporary-panel.png)](images/temporary-panel.png)
+
 ## Know what happens to the originals
 
 | Action | Effect |

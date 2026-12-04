@@ -59,6 +59,18 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn open_dotdir_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.market.updates_only = false;
+        self.market.installed_only = false;
+        self.market.dotdir_only = true;
+        self.market.query.clear();
+        self.market.page = Default::default();
+        self.market.selected = None;
+        self.market.detail = None;
+        self.market.detail_request = None;
+        self.open_marketplace(window, cx);
+    }
+
     pub(crate) fn open_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_market_installed();
         self.scan_runtimes(cx);
