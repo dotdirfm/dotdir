@@ -2285,6 +2285,7 @@ dependencies = [
  "dotdir-tar",
  "dotdir-zip",
  "embed-resource",
+ "encoding_rs",
  "filelocksmith",
  "flate2",
  "fontsan",

@@ -417,12 +417,12 @@ class LanguageSession {
           }
         });
       },
-      openTextDocument: async value => {
+      openTextDocument: async (value,options) => {
         const uri = typeof value === 'string' ? Uri.file(value) : value;
-        if (!uri?.scheme || uri.scheme === 'untitled') return managedOpenTextDocument(value);
+        if (!uri?.scheme || uri.scheme === 'untitled') return managedOpenTextDocument(value,options);
         const existing = session.documents.get(uri.toString());
-        if (existing) return existing;
-        if (uri.scheme === 'file') return managedOpenTextDocument(uri);
+        if (existing && !options?.encoding) return existing;
+        if (uri.scheme === 'file') return managedOpenTextDocument(uri,options);
         const provider = session.contentProviders.get(uri.scheme);
         const text = provider
           ? await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token)

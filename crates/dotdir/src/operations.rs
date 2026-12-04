@@ -758,6 +758,13 @@ pub fn save_document(
     expected: impl Into<Option<ContentHash>>,
     text: &str,
 ) -> anyhow::Result<()> {
+    save_bytes(path, expected, text.as_bytes())
+}
+pub fn save_bytes(
+    path: &Path,
+    expected: impl Into<Option<ContentHash>>,
+    text: &[u8],
+) -> anyhow::Result<()> {
     let expected = expected.into();
     let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
     let mut options = OpenOptions::new();
@@ -776,7 +783,7 @@ pub fn save_document(
             let mut staged = tempfile::NamedTempFile::new_in(
                 path.parent().context("Missing destination folder")?,
             )?;
-            staged.write_all(text.as_bytes())?;
+            staged.write_all(text)?;
             staged.persist_noclobber(path)?;
             return Ok(());
         }
@@ -792,7 +799,7 @@ pub fn save_document(
         return Err(ExternalChange(Some(current)).into());
     }
     file.rewind()?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(text)?;
     file.set_len(text.len() as u64)?;
     Ok(())
 }

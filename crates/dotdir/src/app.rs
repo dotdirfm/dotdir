@@ -3681,6 +3681,7 @@ impl DotDir {
                             }
                         }
                         Ok(OpenedFile::Text {
+                            codec,
                             forced_text,
                             text,
                             hash,
@@ -3708,6 +3709,7 @@ impl DotDir {
                                     })
                                     .and_then(|(_, target)| target.workspace.clone());
                                 self.create_text_document(
+                                    codec,
                                     path,
                                     text,
                                     hash,
@@ -4282,6 +4284,7 @@ pub(crate) struct Document {
     pub input: Entity<EditorState>,
     inactive_view: Option<InactiveEditor>,
     pub(crate) diagnostics: DiagnosticDecorations,
+    codec: crate::encoding::Codec,
     saved: ContentHash,
     settings_draft_root: Option<PathBuf>,
     language_override: Option<String>,
@@ -4412,7 +4415,14 @@ impl Document {
             return false;
         }
         let text = self.input.read(cx).text();
-        if !self.saved.matches_chunks(text.len(), text.chunks()) {
+        let matches = if self.codec == Default::default() {
+            self.saved.matches_chunks(text.len(), text.chunks())
+        } else {
+            self.codec
+                .encode(&text.to_string())
+                .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved)
+        };
+        if !matches {
             return false;
         }
         self.saved_version = self.version;
@@ -8485,6 +8495,7 @@ Selected entries will be permanently removed from the archive."
                                 doc.saved,
                                 doc.readonly,
                                 doc.forced_text,
+                                doc.codec,
                             )
                         })
                         .collect();
@@ -8499,7 +8510,9 @@ Selected entries will be permanently removed from the archive."
                 // the writer closes the file. Check metadata so open logs follow too.
                 cx.background_executor()
                     .spawn(async move {
-                        for (id, path, last_revision, previous, readonly, forced_text) in files {
+                        for (id, path, last_revision, previous, readonly, forced_text, codec) in
+                            files
+                        {
                             if let Some((revision, result)) = text_file::check_for_update(
                                 &path,
                                 last_revision,
@@ -8507,6 +8520,7 @@ Selected entries will be permanently removed from the archive."
                                 &filesystems,
                                 readonly,
                                 forced_text,
+                                codec,
                             ) {
                                 let _ = tx.send(Message::Reloaded {
                                     id,
@@ -8525,6 +8539,7 @@ Selected entries will be permanently removed from the archive."
 
     fn create_text_document(
         &mut self,
+        codec: crate::encoding::Codec,
         path: Location,
         text: String,
         hash: ContentHash,
@@ -8616,6 +8631,7 @@ Selected entries will be permanently removed from the archive."
                 language_override: None,
                 untitled: None,
                 forced_text,
+                codec,
                 saved: hash,
                 remote_edit,
                 version: 1,
@@ -9261,8 +9277,10 @@ Selected entries will be permanently removed from the archive."
         if tab.is_none() {
             self.status = format!("Opening {}…", path.display());
         }
+        let encoding = path.local().and_then(|p| self.resource_encoding(p));
         std::thread::spawn(move || {
-            let result = hex_file::open(&path, readonly, mode, &filesystems);
+            let result =
+                hex_file::open_encoded(&path, readonly, mode, &filesystems, encoding.as_deref());
             let _ = tx.send(Message::Opened {
                 request,
                 pane,
@@ -9929,6 +9947,13 @@ Selected entries will be permanently removed from the archive."
                 self.report_error("Invalid settings.json", &error.into(), cx);
                 return;
             }
+            let bytes = match d.codec.encode(&text) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.report_error("Cannot encode file", &error, cx);
+                    return;
+                }
+            };
             d.saving = true;
             let version = d.version;
             self.saving_file = Some(path.display());
@@ -9937,14 +9962,14 @@ Selected entries will be permanently removed from the archive."
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let hash = ContentHash::new(text.as_bytes());
+                let hash = ContentHash::new(&bytes);
                 let result = match &path {
                     Location::Local(local) => (|| {
                         if let Some(root) = draft_root {
                             let path = crate::project_settings::checked_path(&root)?;
                             std::fs::create_dir_all(path.parent().unwrap())?;
                         }
-                        save_document(local, expected, &text)?;
+                        crate::operations::save_bytes(local, expected, &bytes)?;
                         Ok(None)
                     })(),
                     Location::Archive { .. } => expected

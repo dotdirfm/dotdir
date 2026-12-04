@@ -380,8 +380,8 @@ workspace	unverified	unverified
 workspace.applyEdit	unverified	unverified
 workspace.asRelativePath	unverified	unverified
 workspace.createFileSystemWatcher	unverified	unverified
-workspace.decode	missing	missing
-workspace.encode	missing	missing
+workspace.decode	working (probe)	working (probe)
+workspace.encode	working (probe)	working (probe)
 workspace.findFiles	unverified	unverified
 workspace.fs	unverified	unverified
 workspace.getConfiguration	unverified	unverified

@@ -72,7 +72,14 @@ pub(crate) enum Request {
         multiple: bool,
     },
 
+    Transcode {
+        encode: bool,
+        content: String,
+        encoding: Option<String>,
+        uri: Option<String>,
+    },
     Open {
+        encoding: Option<String>,
         uri: String,
         content: Option<String>,
         language: Option<String>,
@@ -165,6 +172,7 @@ impl Document {
             editor.selected_range(),
             editor.is_selection_reversed()
         ));
+        value["encoding"] = json!(self.codec.name());
         value["options"] = self.option_snapshot();
         value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));
         value["uri"] = json!(self.extension_uri());
@@ -189,6 +197,39 @@ impl DotDir {
             .map(|doc| doc.id)
     }
 
+    pub(super) fn resource_encoding(&self, path: &Path) -> Option<String> {
+        let settings = &self.settings.vscode;
+        let root = path
+            .parent()
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .find(|p| {
+                settings.project_layers.contains_key(*p)
+                    || settings.workspaces.contains_key(*p)
+                    || crate::project_settings::path(p).is_file()
+            });
+        // A file can be opened before the first workspace settings poll.
+        let initial = root
+            .filter(|r| !settings.project_layers.contains_key(*r))
+            .map(|r| {
+                let mut initial = settings.clone();
+                if let Ok(values) = crate::project_settings::read(r) {
+                    initial.project_layers.insert(r.to_owned(), values);
+                }
+                initial
+            });
+        let settings = initial.as_ref().unwrap_or(settings);
+        self.config_catalog
+            .runtime_value(
+                "files.encoding",
+                settings,
+                root,
+                Some(vscode::language_id(path)),
+                self.settings.trusts(path),
+            )
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|s| s != "utf8")
+    }
     fn opened_for_extension(&mut self, id: u64, reply: Reply, cx: &App) {
         let mut value = self.documents[&id].extension_snapshot(cx);
         if let Some(owners) = self.extension_documents.hidden.get_mut(&id) {
@@ -279,7 +320,55 @@ impl DotDir {
             reply.send(event);
             return;
         }
+        let mut request = request;
+        if let Request::Open {
+            encoding: Some(name),
+            uri,
+            ..
+        } = &mut request
+            && crate::encoding::Codec::named(name).is_err()
+        {
+            let path = Url::parse(uri)
+                .ok()
+                .and_then(|url| url.to_file_path().ok())
+                .unwrap_or_default();
+            *name = self
+                .resource_encoding(&path)
+                .unwrap_or_else(|| "utf8".into());
+        }
         let uri = match &request {
+            Request::Transcode {
+                encode,
+                content,
+                encoding,
+                uri,
+            } => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let name = encoding
+                    .clone()
+                    .filter(|s| crate::encoding::Codec::named(s).is_ok())
+                    .or_else(|| {
+                        self.resource_encoding(
+                            &Url::parse(uri.as_ref()?).ok()?.to_file_path().ok()?,
+                        )
+                    });
+                let name = name.or_else(|| self.resource_encoding(Path::new("")));
+                let result = (|| -> anyhow::Result<String> {
+                    let codec = crate::encoding::Codec::named(name.as_deref().unwrap_or("utf8"))?;
+                    if *encode {
+                        Ok(STANDARD.encode(codec.encode(content)?))
+                    } else {
+                        let bytes = STANDARD.decode(content)?;
+                        let text = crate::encoding::Codec::detect(&bytes, codec).decode(&bytes)?;
+                        anyhow::ensure!(!text.contains('\0'), "Binary content");
+                        Ok(text)
+                    }
+                })();
+                return match result {
+                    Ok(s) => reply.send(json!(s)),
+                    Err(e) => reply.error(e),
+                };
+            }
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
@@ -398,10 +487,12 @@ impl DotDir {
         let Some(id) = self.extension_document_id(uri) else {
             match request {
                 Request::Open {
+                    encoding,
                     uri,
                     content,
                     language,
-                } => self.open_extension_document(uri, content, language, reply, window, cx),
+                } => self
+                    .open_extension_document(uri, content, language, encoding, reply, window, cx),
                 Request::Edit { .. } | Request::Save { .. } => reply.send(Value::Null),
                 _ => reply.error("Document is no longer open"),
             }
@@ -463,6 +554,28 @@ impl DotDir {
                     cx.notify();
                 }
                 self.opened_for_extension(id, reply, cx)
+            }
+            Request::Transcode { .. } => unreachable!(),
+            Request::Open {
+                uri,
+                encoding: Some(name),
+                ..
+            } => {
+                let codec = match crate::encoding::Codec::named(&name) {
+                    Ok(c) => c,
+                    Err(e) => return reply.error(e),
+                };
+                let doc = &self.documents[&id];
+                if codec.name() == doc.codec.name() {
+                    return self.opened_for_extension(id, reply, cx);
+                }
+                if doc.untitled.is_some() {
+                    return reply.error("Cannot reopen an untitled document");
+                }
+                if doc.dirty() || doc.saving {
+                    return reply.error("Save or discard edits before changing encoding");
+                }
+                self.open_extension_document(uri, None, None, Some(name), reply, window, cx)
             }
             Request::Open { .. } => self.opened_for_extension(id, reply, cx),
             Request::Show {
@@ -611,6 +724,7 @@ impl DotDir {
         uri: String,
         content: Option<String>,
         language: Option<String>,
+        encoding: Option<String>,
         reply: Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -631,9 +745,15 @@ impl DotDir {
             else {
                 return reply.error("Invalid untitled document name");
             };
+            let encoding = encoding.or_else(|| self.resource_encoding(Path::new("")));
             let text = content.unwrap_or_default();
             let dirty = !text.is_empty();
+            let codec = match crate::encoding::Codec::named(encoding.as_deref().unwrap_or("utf8")) {
+                Ok(c) => c,
+                Err(e) => return reply.error(e),
+            };
             let id = self.create_text_document(
+                codec,
                 Location::Provider(path),
                 text,
                 ContentHash::new(b""),
@@ -657,10 +777,18 @@ impl DotDir {
         let Ok(path) = url.to_file_path() else {
             return reply.error("Expected a local file or untitled URI");
         };
+        let explicit = encoding.is_some();
+        let encoding = encoding.or_else(|| self.resource_encoding(&path));
         let fs = self.filesystems.clone();
         let read = cx.background_executor().spawn(async move {
             let path = Location::Local(path.canonicalize()?);
-            let file = hex_file::open(&path, false, ViewerPresentation::Auto, &fs)?;
+            let file = hex_file::open_encoded(
+                &path,
+                false,
+                ViewerPresentation::Auto,
+                &fs,
+                encoding.as_deref(),
+            )?;
             Ok::<_, anyhow::Error>((path, file))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -678,9 +806,41 @@ impl DotDir {
                     .values()
                     .find(|d| !d.readonly && d.path == path)
                 {
-                    doc.id
+                    let id = doc.id;
+                    if explicit {
+                        let OpenedFile::Text {
+                            codec,
+                            text,
+                            hash,
+                            disk_revision,
+                            ..
+                        } = file
+                        else {
+                            return reply.error("Cannot decode document");
+                        };
+                        let doc = this.documents.get_mut(&id).unwrap();
+                        if doc.dirty() || doc.saving {
+                            return reply.error("Document changed while reopening");
+                        }
+                        doc.codec = codec;
+                        doc.last_disk_revision = disk_revision;
+                        doc.reload(
+                            TextUpdate {
+                                text,
+                                hash,
+                                appended_lines: false,
+                            },
+                            window,
+                            cx,
+                        );
+                        for b in &doc.services.buffers {
+                            b.change(doc.input.read(cx).text().clone());
+                        }
+                    }
+                    id
                 } else {
                     let OpenedFile::Text {
+                        codec,
                         text,
                         hash,
                         disk_revision,
@@ -691,6 +851,7 @@ impl DotDir {
                         return reply.error("Expected a text file");
                     };
                     let id = this.create_text_document(
+                        codec,
                         path,
                         text,
                         hash,

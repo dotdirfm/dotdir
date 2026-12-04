@@ -271,6 +271,7 @@ class Selection extends Range {
 
 class TextDocument {
   constructor(snapshot) {
+    this.encoding=snapshot.encoding??'utf8';
     this.fileName = snapshot.fileName;
     this.languageId = snapshot.languageId;
     this.uri = snapshot.uri ?? Uri.file(snapshot.fileName);
@@ -1078,6 +1079,7 @@ const api = {
     onWillCreateEditSessionIdentity:inactiveEvent,
     registerTimelineProvider:(id,label,schemes,p)=>registerTimeline(id,label,schemes,p,false),
     registerWorkspaceTimelineProvider:(id,label,p)=>registerTimeline(id,label,[],p,true),
+    encode:(content,options)=>transcode(true,content,options),decode:(content,options)=>transcode(false,content,options),
     registerTextDocumentContentProvider, openTextDocument: managedOpenTextDocument,
     save: uri => managedSave(uri),
     saveAs: uri => managedSave(uri, true),
