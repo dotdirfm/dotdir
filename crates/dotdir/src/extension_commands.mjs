@@ -44,6 +44,8 @@ function enumValues(names, first = 0) {
 }
 const providerTypes = {
   InlineCompletionTriggerKind:enumValues(['Invoke','Automatic']),
+  SemanticTokensEdit:class SemanticTokensEdit { constructor(start,deleteCount,data){Object.assign(this,{start,deleteCount,data})} },
+  SemanticTokensEdits:class SemanticTokensEdits { constructor(edits,resultId){Object.assign(this,{edits,resultId})} },
   Color:class Color { constructor(red,green,blue,alpha){Object.assign(this,{red,green,blue,alpha})} },
   ColorInformation:class ColorInformation { constructor(range,color){Object.assign(this,{range,color})} },
   ColorPresentation:class ColorPresentation { constructor(label){this.label=label} },
