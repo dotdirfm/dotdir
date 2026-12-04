@@ -1433,6 +1433,8 @@ if (languageSession) {
     } else if (message.type === 'configuration_result') {
       configurationReplies.get(message.id)?.(message.result);
       configurationReplies.delete(message.id);
+    } else if(message.type==='restore_panel'){
+      void restorePanel(message,()=>activatePackage(extensions.get(message.extension)));
     } else if(message.type==='uri_callback'){
       void deliverCallback(message.extension,message.uri,true);
     } else if (message.type === 'activate') {

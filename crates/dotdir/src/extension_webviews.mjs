@@ -1,11 +1,32 @@
 import { randomUUID as panelUUID } from 'node:crypto';
 const webviewPanels = new Map();
-// DotDir currently keeps hidden panels alive and does not restore them across restarts.
-const webviewSerializers = new Map();
-function registerWebviewPanelSerializer(viewType, serializer) {
-  return registerOwnedProvider(webviewSerializers, viewType, serializer, 'Webview serializer');
+async function restorePanel(data,activate){
+ const {extension,viewType,title,column,state,restore}=data;
+ let panel;
+ try {
+   await activate();
+   const entry=webviewSerializers.get(viewType);
+   if(!entry||entry.owner!==extension)throw Error('No matching serializer');
+   await commandLog.run(extension,async()=>{
+     panel=createWebviewPanel(viewType,title,column,{},data);
+     await entry.provider.deserializeWebviewPanel(panel,state);
+   });
+ }catch{
+   windowEvent({kind:'webview',host:restore,action:'restoreFailed'});
+   panel?.dispose();
+ }
 }
-function createWebviewPanel(viewType, title, column, options = {}) {
+const webviewSerializers = new Map();
+const serializerListeners = new Set();
+function registerWebviewPanelSerializer(viewType, serializer) {
+  const registration=registerOwnedProvider(webviewSerializers, viewType, serializer, 'Webview serializer');
+  for(const notify of serializerListeners)notify();
+  return new Disposable(()=>{
+    registration.dispose();
+    for(const notify of serializerListeners)notify();
+  });
+}
+function createWebviewPanel(viewType, title, column, options = {}, restoration) {
   const custom = options.dotdirCustom;
   const owner = commandLog.getStore() ?? current?.extensionId;
   const root = extensions.get(owner)?.metadata.extensionUri;
@@ -14,6 +35,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
   const messages = new EventEmitter(),
     changed = new EventEmitter(),
     closed = new EventEmitter();
+  let savedState=restoration?.state;
   let iconPath;
   let embedded = true;
   let launched = false,
@@ -32,6 +54,11 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       if (launched) sendToTab(kind, body);
     } else if (child?.stdin.writable) child.stdin.write(JSON.stringify(data) + '\n');
   };
+  const updateSerializer=()=>{
+    if(embedded && launched && !disposed && owner)
+      sendToTab('serializer',{owner,serializable:webviewSerializers.get(viewType)?.owner===owner,value:savedState});
+  };
+  serializerListeners.add(updateSerializer);
   function launch() {
     if (disposed || launched) return;
     launched = true;
@@ -41,6 +68,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     ];
     const config = {
       host,
+      savedState,
       custom: !!custom,
       title,
       html,
@@ -48,7 +76,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       roots: roots.filter((r) => r?.scheme === 'file').map((r) => r.fsPath),
     };
     if (embedded) {
-      sendToTab('open', { config, icon:quickIcon(iconPath), viewType, column: viewColumn, customHandle: custom });
+      sendToTab('open', { owner,restore:restoration?.restore,serializable:webviewSerializers.get(viewType)?.owner===owner && !!owner,config, icon:quickIcon(iconPath), viewType, column: viewColumn, customHandle: custom });
       return;
     }
     const processHandle = (child = childProcess.spawn(
@@ -78,6 +106,11 @@ function createWebviewPanel(viewType, title, column, options = {}) {
   }
   function receive(event) {
     if (disposed) return;
+    if(event.event==='saveState' && options.enableScripts){
+      savedState=event.value;
+      if(embedded)sendToTab('saveState',{value:savedState});
+      return;
+    }
     if (event.event === 'closed') {
       panel.dispose();
       return;
@@ -187,6 +220,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       disposed = true;
       active = false;
       queue = [];
+      serializerListeners.delete(updateSerializer);
       webviewPanels.delete(host);
       if (embedded && launched) sendToTab('dispose');
       child?.stdin.end();

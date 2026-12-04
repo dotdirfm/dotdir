@@ -786,6 +786,23 @@ impl LanguageServers {
         }
     }
 
+    pub fn restore_panel(
+        &mut self,
+        extension: &vscode::Extension,
+        root: PathBuf,
+        trusted: bool,
+        settings: &vscode::Settings,
+        data: Value,
+    ) -> Result<()> {
+        let project = Project {
+            trusted,
+            root,
+            detached: None,
+        };
+        let connection = self.extension_connection(extension, project.clone(), settings);
+        self.active_workspaces.insert(extension.id.clone(), project);
+        connection.send(Event::RestorePanel(data))
+    }
     pub fn uri_callback(
         &mut self,
         extension: &vscode::Extension,
@@ -2291,6 +2308,7 @@ enum Event {
         old_uri: String,
         new_uri: String,
     },
+    RestorePanel(Value),
     UriCallback(Value),
     Activate,
     VirtualChanged(PathBuf),
@@ -2650,6 +2668,7 @@ impl Server {
                     self.notify("dotdir/configurationChanged", values)?;
                 }
             }
+            Event::RestorePanel(params) => self.notify("dotdir/restorePanel", params)?,
             Event::UriCallback(params) => self.notify("dotdir/uriCallback", params)?,
             Event::Activate => self.notify("dotdir/activate", Value::Null)?,
             Event::VirtualChanged(path) => {

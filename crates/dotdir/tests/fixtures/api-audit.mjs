@@ -542,6 +542,28 @@
   }
   verified.add('env.asExternalUri');
   verified.add('window.registerUriHandler');
+  {
+    const saved=windowEvent,events=[],panels=[];
+    windowEvent=e=>events.push(e);
+    const registration=commandLog.run('audit.fixture',()=>v.window.registerWebviewPanelSerializer('review',{
+      async deserializeWebviewPanel(panel,state){
+        panels.push(panel);
+        if(state.fail)throw Error('fixture');
+        panel.webview.html=state.text;
+      }
+    }));
+    try{
+      const restore=(restore,state)=>restorePanel({extension:'audit.fixture',viewType:'review',title:restore,column:2,restore,state},async()=>{});
+      await restore('left',{text:'a'});
+      await restore('right',{text:'b'});
+      assert.deepEqual(events.filter(e=>e.action==='open').map(e=>[e.restore,e.config.savedState.text,e.column]),[['left','a',2],['right','b',2]]);
+      await restore('broken',{fail:true});
+      registration.dispose();
+      await restore('missing',{});
+      assert.deepEqual(events.filter(e=>e.action==='restoreFailed').map(e=>e.host),['broken','missing']);
+    }finally{registration.dispose();for(const p of panels)p.dispose();windowEvent=saved}
+  }
+  verified.add('window.registerWebviewPanelSerializer');
   function classify(path) {
     let owner,
       value = v;

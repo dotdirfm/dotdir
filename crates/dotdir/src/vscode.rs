@@ -1287,6 +1287,7 @@ enum Request {
         directory: Option<PathBuf>,
         values: Map<String, Value>,
     },
+    RestorePanel(Value),
     UriCallback {
         extension: String,
         uri: String,
@@ -1623,6 +1624,17 @@ impl Host {
         Ok(())
     }
 
+    pub fn restore_panel(
+        &mut self,
+        settings: &Settings,
+        extensions: &[Extension],
+        id: &str,
+        data: Value,
+    ) -> Result<()> {
+        self.start(settings, extensions)?;
+        self.select_extension(id)?;
+        self.send(Request::RestorePanel(data))
+    }
     pub fn callback_root(&self) -> Option<PathBuf> {
         self.directory.clone()
     }

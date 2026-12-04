@@ -53,14 +53,14 @@ impl Content {
 }
 const BRIDGE: &str = r#"(()=>{
  let acquired=false;
- let state=JSON.parse(sessionStorage.getItem('dotdir.state')??'null');
+ let state=JSON.parse(sessionStorage.getItem('dotdir.state')??JSON.stringify(__INITIAL_STATE__));
  Object.defineProperty(window,'acquireVsCodeApi',{value:()=>{
  if(acquired)throw Error('VS Code API already acquired');
  acquired=true;
  return Object.freeze({
  postMessage(value){window.ipc.postMessage(JSON.stringify({event:'message',value}))},
  getState(){return state},
- setState(value){state=value;sessionStorage.setItem('dotdir.state',JSON.stringify(value??null));return value}
+ setState(value){state=value;sessionStorage.setItem('dotdir.state',JSON.stringify(value??null));window.ipc.postMessage(JSON.stringify({event:'saveState',value}));return value}
  });
  }});
 })()"#;
@@ -132,10 +132,13 @@ impl Page {
                 builder
             };
             builder
-                .with_initialization_script(BRIDGE)
+                .with_initialization_script(
+                    &BRIDGE.replace("__INITIAL_STATE__", &first["savedState"].to_string()),
+                )
                 .with_ipc_handler(move |request| {
                     if let Ok(value) = serde_json::from_str::<Value>(request.body())
                         && (value["event"] == "message"
+                            || value["event"] == "saveState"
                             || embedded
                                 && matches!(
                                     value["event"].as_str(),

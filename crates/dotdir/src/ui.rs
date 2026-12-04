@@ -638,7 +638,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let surface = view.surface.clone();
+        let Some(surface) = view.surface.clone() else {
+            return div().p_4().child(view.restore_message()).into_any_element();
+        };
         let show = !self.has_dialog() || surface.composed();
         if !show && let Some(frame) = surface.backdrop(window, cx) {
             return img(frame)
@@ -1215,6 +1217,23 @@ impl DotDir {
                                 ))
                             }),
                     )
+                    .into_any_element()
+            }
+            TabContent::Webview(view) if view.panel.failed => {
+                let id = view.id;
+                div()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(view.panel.restore_message())
+                    .child(self.button(
+                        ("retry-webview", id),
+                        "Retry",
+                        move |this, _, cx| this.retry_webview(id, cx),
+                        cx,
+                    ))
                     .into_any_element()
             }
             TabContent::Webview(view) => self.webview_body(&view.panel, window, cx),
@@ -3574,7 +3593,7 @@ impl Render for DotDir {
                 if let Some(view) = tab.content.webview() {
                     // A modal covers the surface but the extension still sees a visible tab.
                     let visible = self.panels_visible && panel.active == index;
-                    composed |= visible && view.surface.composed();
+                    composed |= visible && view.surface.as_ref().is_some_and(|s| s.composed());
                     view.layout(
                         visible,
                         visible && self.active == pane,

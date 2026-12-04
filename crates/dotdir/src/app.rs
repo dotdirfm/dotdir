@@ -1428,7 +1428,7 @@ impl DotDir {
         cx.notify();
     }
 
-    fn check_extension_workspace(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn check_extension_workspace(&mut self, cx: &mut Context<Self>) {
         let location = self.pane_location(self.active);
         let directory = location.local().filter(|p| p.is_absolute());
         let document = self.active_document().map(|id| {
@@ -4695,6 +4695,22 @@ impl Pane {
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let id = *next_id;
             let tab = match tab {
+                SavedTab::Webview {
+                    path,
+                    owner,
+                    title,
+                    view_type,
+                    state,
+                } => {
+                    let Some(location) = path.restore(&ARCHIVE_FORMATS) else {
+                        continue;
+                    };
+                    Tab::new(TabContent::Webview(Box::new(webview_tabs::View {
+                        id,
+                        location,
+                        panel: webview_tabs::Panel::pending(owner, title, view_type, state),
+                    })))
+                }
                 SavedTab::Processes => Tab::new(TabContent::Listing {
                     id,
                     snapshot: crate::virtual_panel::Listing::process_table(),
@@ -10329,6 +10345,9 @@ Selected entries will be permanently removed from the archive."
             && snapshot.temporary()
         {
             return Some(snapshot.saved_collection());
+        }
+        if let TabContent::Webview(view) = &tab.content {
+            return view.panel.saved((&view.location).into());
         }
         let path = SavedLocation::from(self.tab_location(&tab.content)?);
         let (readonly, byte_mode) = match &tab.content {

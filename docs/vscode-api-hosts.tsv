@@ -356,7 +356,7 @@ window.registerTerminalLinkProvider	missing	missing
 window.registerTerminalProfileProvider	missing	missing
 window.registerTreeDataProvider	unverified	unverified
 window.registerUriHandler	working (probe)	working (probe)
-window.registerWebviewPanelSerializer	unverified	unverified
+window.registerWebviewPanelSerializer	working (probe)	working (probe)
 window.registerWebviewViewProvider	unverified	unverified
 window.setStatusBarMessage	unverified	unverified
 window.showErrorMessage	unverified	unverified
