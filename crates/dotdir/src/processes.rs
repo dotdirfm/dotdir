@@ -11,16 +11,64 @@ static PROVIDER: Provider = Provider {
         ("Memory", 0.16),
         ("User", 0.15),
         ("Status", 0.14),
+        ("Parent PID", 0.12),
+        ("Uptime", 0.15),
+        ("Virtual", 0.16),
+        ("Read", 0.16),
+        ("Written", 0.16),
     ],
     actions: &[],
 };
 impl Listing {
     pub(crate) fn process_table() -> Self {
-        Listing::new(
+        let mut list = Listing::new(
             &PROVIDER,
             "processes://  ·  F3 details   Enter reveal executable   Delete terminate".into(),
             vec![],
-        )
+        );
+        list.hide_columns(6..PROVIDER.columns.len());
+        list
+    }
+    // Walk already sorted siblings. Missing parents become roots, including
+    // parents removed by filtering. Visit cyclic leftovers once as well.
+    pub(crate) fn order_process_tree(&mut self) {
+        use std::collections::HashMap;
+        let ids: HashMap<_, _> = self
+            .rows
+            .iter()
+            .filter_map(|r| match r.key {
+                Key::Process(id) => Some((id.pid, id)),
+                _ => None,
+            })
+            .collect();
+        let mut children = HashMap::<_, Vec<_>>::new();
+        let mut roots = Vec::new();
+        for (i, r) in self.rows.iter().enumerate() {
+            let Key::Process(id) = r.key else { continue };
+            if let Some(parent) = self.parents.get(&id).and_then(|pid| ids.get(pid))
+                && *parent != id
+                && parent.started <= id.started
+            {
+                children.entry(*parent).or_default().push(i);
+            } else {
+                roots.push(i)
+            }
+        }
+        let mut rows: Vec<_> = self.rows.drain(..).map(Some).collect();
+        let mut stack = Vec::new();
+        for root in roots.into_iter().chain(0..rows.len()) {
+            stack.push((root, 0));
+            while let Some((i, depth)) = stack.pop() {
+                let Some(row) = rows[i].take() else { continue };
+                if let Key::Process(id) = row.key
+                    && let Some(group) = children.get(&id)
+                {
+                    stack.extend(group.iter().rev().map(|&j| (j, depth + 1)));
+                }
+                self.rows.push(row);
+                self.depths.push(depth);
+            }
+        }
     }
     pub(crate) fn processes(&self) -> bool {
         self.is_provider(&PROVIDER)
@@ -50,6 +98,22 @@ fn row(p: &Info) -> Row {
             Cell::number(p.bytes, memory(p.bytes)),
             p.user.clone().into(),
             p.status.clone().into(),
+            p.parent.map_or_else(
+                || "—".to_owned().into(),
+                |pid| Cell::number(pid.into(), pid.to_string()),
+            ),
+            Cell::number(
+                p.uptime,
+                format!(
+                    "{}:{:02}:{:02}",
+                    p.uptime / 3600,
+                    (p.uptime / 60) % 60,
+                    p.uptime % 60
+                ),
+            ),
+            Cell::number(p.virtual_bytes, memory(p.virtual_bytes)),
+            Cell::number(p.read_bytes, memory(p.read_bytes)),
+            Cell::number(p.written_bytes, memory(p.written_bytes)),
         ],
     }
 }
@@ -116,6 +180,10 @@ impl DotDir {
                 app.processes.busy = false;
                 for pane in 0..2 {
                     if let Some(list) = app.listing_mut(pane).filter(|l| l.processes()) {
+                        list.parents = entries
+                            .iter()
+                            .filter_map(|p| Some((p.id, p.parent?)))
+                            .collect();
                         list.refresh(entries.iter().map(row).collect());
                     }
                 }
@@ -199,7 +267,7 @@ impl DotDir {
                 let name = format!("{} ({})", p.name, p.id.pid);
                 let uri = format!("processes://{}/{}", p.id.pid, p.id.started);
                 let details = format!(
-                    "Process    {}\nPID        {}\nParent PID {}\nUser       {}\nStatus     {}\nCPU        {}\nMemory     {}\nUptime     {} seconds\nExecutable {}",
+                    "Process    {}\nPID        {}\nParent PID {}\nUser       {}\nStatus     {}\nCPU        {}\nMemory     {}\nUptime     {} seconds\nVirtual    {}\nRead       {}\nWritten    {}\nExecutable {}",
                     p.name,
                     p.id.pid,
                     p.parent.map_or_else(|| "—".into(), |v| v.to_string()),
@@ -208,6 +276,9 @@ impl DotDir {
                     cpu(p),
                     memory(p.bytes),
                     p.uptime,
+                    memory(p.virtual_bytes),
+                    memory(p.read_bytes),
+                    memory(p.written_bytes),
                     p.exe
                         .as_deref()
                         .map_or_else(|| "—".into(), |v| v.display().to_string())
@@ -251,6 +322,9 @@ mod tests {
             name: "worker".into(),
             cpu: None,
             bytes: 0,
+            virtual_bytes: 0,
+            read_bytes: 0,
+            written_bytes: 0,
             user: String::new(),
             status: String::new(),
             exe: None,
@@ -265,6 +339,16 @@ mod tests {
         list.refresh(vec![row(&other), row(&p)]);
         assert_eq!(list.cursor, 1);
         assert_eq!(list.rows[1].cells[2].text, "12.5%");
+        list.parents.insert(p.id, other.id.pid);
+        list.tree = true;
+        list.refresh(vec![row(&p), row(&other)]);
+        assert_eq!(list.depths, [0, 1]);
+        assert_eq!(list.rows[list.cursor].key, old);
+        list.parents.insert(other.id, p.id.pid);
+        list.refresh(vec![row(&p), row(&other)]);
+        assert_eq!(list.rows.len(), 2);
+        list.filter_by("42");
+        assert_eq!(list.depths, [0]);
         p.id.started += 1;
         assert_ne!(old, row(&p).key);
     }

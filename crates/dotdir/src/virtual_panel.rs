@@ -66,6 +66,8 @@ pub(crate) struct Provider {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Layout {
+    #[serde(default)]
+    tree: bool,
     widths: Vec<f32>,
     hidden: HashSet<usize>,
     sort: Option<(usize, bool)>,
@@ -86,6 +88,9 @@ impl Render for Resize {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
+    pub tree: bool,
+    pub parents: std::collections::HashMap<dotdir_processes::Identity, u32>,
+    pub depths: Vec<usize>,
     pub collection_id: Option<i64>,
     filter: Filter,
     layout: Columns,
@@ -150,6 +155,9 @@ impl Listing {
         }
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
+            tree: false,
+            parents: Default::default(),
+            depths: vec![],
             collection_id: None,
             filter: Default::default(),
             layout: Default::default(),
@@ -228,6 +236,9 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
+            tree: false,
+            parents: Default::default(),
+            depths: vec![],
             collection_id: None,
             filter: Default::default(),
             layout: Default::default(),
@@ -330,6 +341,10 @@ impl Listing {
                 if desc { order.reverse() } else { order }
             });
         }
+        self.depths.clear();
+        if self.tree && self.processes() {
+            self.order_process_tree()
+        }
         self.cursor = self
             .rows
             .iter()
@@ -355,6 +370,9 @@ impl Listing {
     fn visible(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.columns.len()).filter(|i| !self.layout.hidden.contains(i))
     }
+    pub(crate) fn hide_columns(&mut self, indices: impl Iterator<Item = usize>) {
+        self.layout.hidden.extend(indices)
+    }
     fn toggle_column(&mut self, i: usize) {
         if !self.layout.hidden.remove(&i) && self.visible().count() > 1 {
             self.layout.hidden.insert(i);
@@ -362,6 +380,7 @@ impl Listing {
     }
     fn snapshot_layout(&self) -> Layout {
         Layout {
+            tree: self.tree,
             widths: (0..self.columns.len()).map(|i| self.width(i)).collect(),
             hidden: self.layout.hidden.clone(),
             sort: self.sort,
@@ -377,6 +396,7 @@ impl Listing {
         {
             return;
         }
+        self.tree = l.tree;
         self.layout.widths = l.widths;
         self.layout.hidden = l.hidden;
         self.sort = l.sort;
@@ -406,6 +426,16 @@ impl Listing {
         self.layout.resized = true;
         self.layout.widths[i] = left;
         self.layout.widths[j] = pair - left;
+    }
+    fn toggle_tree(&mut self) {
+        self.tree = !self.tree;
+        let key = self.rows.get(self.cursor).map(|r| r.key.clone());
+        if !self.tree && self.sort.is_none() {
+            self.rows
+                .sort_by(|a, b| a.cells[0].text.cmp(&b.cells[0].text));
+        }
+        self.reorder(key.as_ref());
+        self.reveal();
     }
     fn sort_by(&mut self, i: usize) {
         let key = self.rows.get(self.cursor).map(|r| r.key.clone());
@@ -716,6 +746,17 @@ impl DotDir {
                     .gap_2()
                     .flex_wrap()
                     .child(text(list.title.clone()))
+                    .when(list.processes(), |s| {
+                        let label = if list.tree { "Flat list" } else { "Process tree" };
+                        s.child(self.button(("tree", id), label, move |this, w, cx| {
+                            this.focus_pane(pane, w, cx);
+                            if let Some(list) = this.listing_mut(pane) {
+                                list.toggle_tree();
+                                this.save_listing_layout(pane);
+                            }
+                            cx.notify();
+                        }, cx))
+                    })
                     .when(list.collection_id.is_some(), |s| {
                         s.child(self.button(
                             ("forget", id),
@@ -901,7 +942,10 @@ impl DotDir {
                                             })
                                             .children(list.visible().map(|i| {
                                                 let c = &row.cells[i];
-                                                text(c.text.clone())
+                                                text(match list.depths.get(index){
+                                                    Some(&depth) if depth>0 && Some(i)==list.visible().next()=>format!("{}└ {}","  ".repeat(depth.saturating_sub(1).min(16)),c.text),
+                                                    _=>c.text.clone()
+                                                })
                                                     .w(relative(list.width(i) / total))
                                                     .px_2()
                                                     .min_w_0()
