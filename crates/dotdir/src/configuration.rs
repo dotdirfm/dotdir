@@ -101,6 +101,10 @@ pub(crate) fn merge(base: &mut Value, next: &Value) {
 impl Catalog {
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
+        catalog.declare("dotdir.environment","Environment",&json!({"properties":{
+          "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Leave empty for the system default."},
+          "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}
+        }}));
         catalog.declare("dotdir.git", "Git", &json!({"properties":{
             "git.autofetch":{"title":"Auto Fetch","scope":"resource","enum":[false,true,"all"],"enumItemLabels":["Off","Default remote","All remotes"],"enumDescriptions":["Off","Fetch the default remote","Fetch all remotes"],"default":false,"restricted":true,"disallowConfigurationDefault":true,"description":"Automatically refresh incoming and outgoing commit counts by fetching remote changes in trusted repositories while DotDir is focused. Pauses on metered connections."},
             "git.autofetchPeriod":{"title":"Auto Fetch Period","type":"number","scope":"resource","minimum":1,"default":180,"description":"Seconds between automatic Git fetches."},

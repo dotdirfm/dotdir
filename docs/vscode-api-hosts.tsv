@@ -223,23 +223,23 @@ debug.stopDebugging	missing	missing
 env	unverified	unverified
 env.appHost	unverified	unverified
 env.appName	unverified	unverified
-env.appRoot	missing	missing
+env.appRoot	working (probe)	working (probe)
 env.asExternalUri	unverified	unverified
 env.clipboard	unverified	unverified
 env.createTelemetryLogger	unverified	unverified
-env.isAppPortable	missing	missing
-env.isNewAppInstall	missing	missing
+env.isAppPortable	working (probe)	working (probe)
+env.isNewAppInstall	working (probe)	working (probe)
 env.isTelemetryEnabled	unverified	unverified
 env.language	unverified	unverified
-env.logLevel	missing	missing
-env.machineId	missing	missing
-env.onDidChangeLogLevel	missing	missing
-env.onDidChangeShell	missing	missing
+env.logLevel	working (probe)	working (probe)
+env.machineId	working (probe)	working (probe)
+env.onDidChangeLogLevel	working (probe)	working (probe)
+env.onDidChangeShell	working (probe)	working (probe)
 env.onDidChangeTelemetryEnabled	placeholder	placeholder
 env.openExternal	unverified	unverified
-env.remoteName	missing	missing
-env.sessionId	missing	missing
-env.shell	missing	missing
+env.remoteName	working (probe)	working (probe)
+env.sessionId	working (probe)	working (probe)
+env.shell	working (probe)	working (probe)
 env.uiKind	unverified	unverified
 env.uriScheme	unverified	unverified
 extensions	unverified	unverified

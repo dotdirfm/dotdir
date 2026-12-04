@@ -827,6 +827,7 @@ impl DotDir {
 
 #[derive(Default)]
 struct Published {
+    environment: Value,
     registry_sent: bool,
     project: Option<PathBuf>,
     window: Option<(bool, bool, u8, String)>,
@@ -919,6 +920,12 @@ impl DotDir {
                     cache.len() - 1
                 });
             let last = &mut cache[index].1;
+            let config = &self.settings.vscode.configuration;
+            let environment = json!({"dotdir.shell":config.get("dotdir.shell"),"dotdir.extensionLogLevel":config.get("dotdir.extensionLogLevel")});
+            if environment != last.environment {
+                (endpoint.0)(json!({"kind":"environment","values":environment}));
+                last.environment = environment;
+            }
             if !last.registry_sent {
                 let entries = self
                     .config_catalog

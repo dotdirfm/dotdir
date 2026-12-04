@@ -33,6 +33,22 @@ impl StateDb {
         Self::initialize(db)
     }
 
+    pub fn host_identity(&self) -> Result<String> {
+        self.0.execute_batch("CREATE TABLE IF NOT EXISTS app_identity (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL)")?;
+        let first = self.0.execute(
+            "INSERT OR IGNORE INTO app_identity VALUES(1,lower(hex(randomblob(32))))",
+            [],
+        )? == 1;
+        let (machine, session): (String, String) = self.0.query_row(
+            "SELECT token,lower(hex(randomblob(16))) FROM app_identity WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(
+            serde_json::json!({"machineId":machine,"sessionId":session,"isNewAppInstall":first})
+                .to_string(),
+        )
+    }
     pub fn temporary() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
     }
@@ -253,4 +269,24 @@ impl StateDb {
         tx.commit()?;
         Ok(())
     }
+}
+
+#[test]
+fn profile_identity_survives_restart_but_session_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let read = || {
+        serde_json::from_str::<serde_json::Value>(
+            &StateDb::open(&root.path().join(FILENAME))
+                .unwrap()
+                .host_identity()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = read();
+    let next = read();
+    assert_eq!(first["machineId"], next["machineId"]);
+    assert_ne!(first["sessionId"], next["sessionId"]);
+    assert_eq!(first["isNewAppInstall"], true);
+    assert_eq!(next["isNewAppInstall"], false);
 }
