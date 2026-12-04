@@ -126,6 +126,8 @@ fn unit_width() -> u16 {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListingRow {
+    #[serde(rename = "fileRef", default)]
+    pub file_ref: Option<String>,
     pub id: String,
     pub cells: Vec<Value>,
 }
@@ -564,13 +566,19 @@ mod tests {
             host.invoke(
                 "test".into(),
                 id.into(),
-                serde_json::json!({"path":"/","selected":[{"path":"/a","name":"a","size":12}]}),
+                serde_json::json!({"path":"/","selected":[{"path":"/a","name":"a","size":12,"fileRef":"token"}]}),
                 event,
             )
             .recv()
             .unwrap()
             .unwrap()
         };
+        assert_eq!(
+            call("review", Value::Null).listing.unwrap().rows[0]
+                .file_ref
+                .as_deref(),
+            Some("token")
+        );
         assert_eq!(
             call("review", Value::Null).listing.unwrap().rows[0].cells[2],
             "No"

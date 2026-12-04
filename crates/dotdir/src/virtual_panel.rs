@@ -60,12 +60,14 @@ pub(crate) struct Listing {
     sort: Option<(usize, bool)>,
     scroll: UniformListScrollHandle,
 }
+pub(crate) type FileRefs = std::collections::HashMap<String, (Location, bool)>;
 #[derive(Clone)]
 pub(crate) struct Guest {
+    pub files: std::collections::HashMap<String, (String, Location, bool)>,
     pub extension: String,
     pub command: String,
     actions: Vec<dotdir_extension_host::ListingAction>,
-    default_action: Option<String>,
+    pub default_action: Option<String>,
 }
 impl Listing {
     pub fn is_provider(&self, p: &Provider) -> bool {
@@ -76,14 +78,37 @@ impl Listing {
             .as_ref()
             .is_some_and(|g| g.extension == e && g.command == c)
     }
+    pub fn file_panel(&self) -> bool {
+        self.temporary() || self.guest.as_ref().is_some_and(|g| !g.files.is_empty())
+    }
+    pub fn original<'a>(&'a self, key: &'a Key) -> Option<&'a Location> {
+        match key {
+            Key::File(p) => Some(p),
+            Key::Guest(id) => Some(&self.guest.as_ref()?.files.get(id)?.1),
+            _ => None,
+        }
+    }
+    pub fn focused_original(&self) -> Option<&Location> {
+        self.original(&self.rows.get(self.cursor)?.key)
+    }
     pub fn from_guest(
         extension: String,
         command: String,
         title: String,
         v: dotdir_extension_host::VirtualPanel,
-    ) -> Self {
+        available: &FileRefs,
+    ) -> anyhow::Result<Self> {
+        let mut files = std::collections::HashMap::new();
+        for row in &v.rows {
+            if let Some(token) = &row.file_ref {
+                let (path, folder) = available
+                    .get(token)
+                    .ok_or_else(|| anyhow::anyhow!("Unknown or expired file reference"))?;
+                files.insert(row.id.clone(), (token.clone(), path.clone(), *folder));
+            }
+        }
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
-        Self {
+        Ok(Self {
             provider: None,
             title,
             columns: v
@@ -91,19 +116,13 @@ impl Listing {
                 .into_iter()
                 .map(|c| (c.label, f32::from(c.width) / total))
                 .collect(),
-            guest: Some(Guest {
-                extension,
-                command,
-                actions: v.actions,
-                default_action: v.default_action,
-            }),
             path: v.description,
             rows: v
                 .rows
                 .into_iter()
                 .map(|r| Row {
+                    folder: files.get(&r.id).is_some_and(|f| f.2),
                     key: Key::Guest(r.id),
-                    folder: false,
                     cells: r
                         .cells
                         .into_iter()
@@ -118,11 +137,18 @@ impl Listing {
                         .collect(),
                 })
                 .collect(),
+            guest: Some(Guest {
+                files,
+                extension,
+                command,
+                actions: v.actions,
+                default_action: v.default_action,
+            }),
             cursor: 0,
             marked: Default::default(),
             sort: None,
             scroll: Default::default(),
-        }
+        })
     }
     pub fn update_guest(&mut self, next: Self) {
         if self.columns != next.columns {
@@ -329,7 +355,7 @@ impl DotDir {
             .id(("listing", id))
             .when(list.temporary(), |s| Self::collection_drop(s, pane, cx))
             .when(self.active == pane, |s| s.track_focus(&self.focus))
-            .key_context(if list.temporary() || list.processes() {
+            .key_context(if list.file_panel() || list.processes() {
                 "FilePane"
             } else {
                 "ExtensionPane"
@@ -437,7 +463,7 @@ impl DotDir {
                                         div()
                                             .id(("row", index))
                                             .w_full()
-                                            .when(list.temporary(), |s| {
+                                            .when(list.original(&key).is_some(), |s| {
                                                 Self::collection_drag(s, pane, key.clone(), p, cx)
                                             })
                                             .flex()
@@ -488,9 +514,8 @@ impl DotDir {
                                                                 Some(&action),
                                                                 true,
                                                             );
-                                                        }
-                                                        if e.click_count == 2
-                                                            && (this.temp(pane).is_some()
+                                                        } else if e.click_count == 2
+                                                            && (this.file_listing(pane).is_some()
                                                                 || this
                                                                     .process_list(pane)
                                                                     .is_some())
@@ -514,7 +539,15 @@ impl DotDir {
             )
             .child(
                 text(if list.guest.is_some() {
-                    format!("{} items · {} marked", list.rows.len(), list.marked.len())
+                    {
+                        let mut status =
+                            format!("{} items · {} marked", list.rows.len(), list.marked.len());
+                        if let Some(path) = list.focused_original() {
+                            status.push_str(" · ");
+                            status.push_str(&crate::display_name::display_name(&path.display()))
+                        }
+                        status
+                    }
                 } else if list.processes() {
                     format!(
                         "{} processes  ·  {}",
@@ -594,7 +627,9 @@ mod tests {
                 "list".into(),
                 "List".into(),
                 serde_json::from_value(v).unwrap(),
+                &Default::default(),
             )
+            .unwrap()
         };
         let mut list = make(
             serde_json::json!({"columns":[{"label":"Name"},{"label":"Score"}],"rows":[{"id":"a","cells":["same",12]},{"id":"b","cells":["same",-1.5]}]}),
@@ -608,5 +643,38 @@ mod tests {
             serde_json::json!({"type":"action","id":"run","focused":"a","selected":["a"]})
         );
         assert!(list.sort.is_none());
+    }
+    #[test]
+    fn file_rows_require_issued_references_and_deduplicate_transfers() {
+        let path = Location::Local("original".into());
+        let spec: dotdir_extension_host::VirtualPanel =
+            serde_json::from_value(serde_json::json!({"columns":[{"label":"Name"}],"rows":[
+                {"id":"first","cells":["alias"],"fileRef":"issued"},
+                {"id":"second","cells":["other"],"fileRef":"issued"},
+                {"id":"plain","cells":["original"]}
+            ]}))
+            .unwrap();
+        let make = |files: &super::FileRefs| {
+            Listing::from_guest(
+                "ext".into(),
+                "cmd".into(),
+                "Files".into(),
+                spec.clone(),
+                files,
+            )
+        };
+        assert!(make(&Default::default()).is_err());
+        let mut list = make(&[("issued".into(), (path.clone(), false))].into()).unwrap();
+        assert_eq!(list.focused_original(), Some(&path));
+        list.move_cursor("select-all");
+        assert_eq!(
+            list.originals(true).collect::<Vec<_>>(),
+            vec![(path, false)]
+        );
+        assert!(list.original(&list.rows[2].key).is_none());
+        assert_eq!(
+            list.event(None)["selected"],
+            serde_json::json!(["first", "second", "plain"])
+        );
     }
 }

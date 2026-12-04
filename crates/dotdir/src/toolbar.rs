@@ -174,6 +174,7 @@ fn defaults(scope: &str) -> Vec<String> {
         }
         "Processes" => "view refresh trash",
         "Temporary" => "view edit | copy move trash",
+        "FileReferences" => "view edit | copy move",
         "Editor" => {
             "save undo redo | editor-find toggle-line-wrap | format-document code-actions definition references rename-symbol"
         }
@@ -387,6 +388,7 @@ impl DotDir {
         match pane.tabs.get(pane.active).map(|t| &t.content) {
             Some(TabContent::Listing { snapshot, .. }) if snapshot.processes() => "Processes",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
+            Some(TabContent::Listing { snapshot, .. }) if snapshot.file_panel() => "FileReferences",
             Some(TabContent::Directory(_)) => match self.pane_location(self.active) {
                 Location::Archive { .. } => "Archive",
                 Location::Provider(_) => "Remote",
@@ -750,7 +752,7 @@ impl DotDir {
             }
             let Some(main) = item(&id) else { continue };
             let split = match scope {
-                "Temporary" => false,
+                "Temporary" | "FileReferences" => false,
                 "Processes" => id == "trash" && !cfg!(windows),
                 _ => true,
             };
@@ -1248,6 +1250,7 @@ mod tests {
             "Images",
             "Video",
             "Temporary",
+            "FileReferences",
             "Processes",
             "Source Control",
             "Terminal",

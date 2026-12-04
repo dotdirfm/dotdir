@@ -61,6 +61,7 @@ impl Listing {
         self.refresh(rows);
     }
     pub(crate) fn originals(&self, selected: bool) -> impl Iterator<Item = (Location, bool)> + '_ {
+        let mut seen = HashSet::new();
         self.rows
             .iter()
             .enumerate()
@@ -72,9 +73,9 @@ impl Listing {
                         self.marked.contains(&r.key)
                     }
             })
-            .filter_map(|(_, r)| {
-                let Key::File(path) = &r.key else { return None };
-                Some((path.clone(), r.folder))
+            .filter_map(move |(_, r)| {
+                let path = self.original(&r.key)?;
+                seen.insert(path).then(|| (path.clone(), r.folder))
             })
     }
     pub(crate) fn saved_collection(&self) -> SavedTab {
@@ -102,16 +103,23 @@ impl Listing {
         self.refresh(
             self.rows
                 .iter()
-                .filter(|r| {
-                    let Key::File(p) = &r.key else { return true };
-                    !paths.contains(p)
-                })
+                .filter(|r| self.original(&r.key).is_none_or(|p| !paths.contains(p)))
                 .cloned()
                 .collect(),
         );
+        if let Some(g) = &mut self.guest {
+            g.files.retain(|_, (_, p, _)| !paths.contains(p));
+        }
     }
 }
 impl DotDir {
+    pub(crate) fn file_listing(&self, pane: usize) -> Option<&Listing> {
+        let panel = &self.panes[pane];
+        match &panel.tabs.get(panel.active)?.content {
+            TabContent::Listing { snapshot, .. } if snapshot.file_panel() => Some(snapshot),
+            _ => None,
+        }
+    }
     pub(crate) fn temp(&self, pane: usize) -> Option<&Listing> {
         let panel = &self.panes[pane];
         match &panel.tabs.get(panel.active)?.content {
@@ -151,7 +159,7 @@ impl DotDir {
         for panel in &mut self.panes {
             for tab in &mut panel.tabs {
                 if let TabContent::Listing { snapshot, .. } = &mut tab.content
-                    && snapshot.temporary()
+                    && snapshot.file_panel()
                 {
                     let paths = snapshot
                         .originals(false)
@@ -225,19 +233,29 @@ impl DotDir {
             );
             return true;
         }
-        let Some(list) = self.temp(pane) else {
+        let Some(list) = self.file_listing(pane) else {
             return false;
         };
         let Some(row) = list.rows.get(list.cursor) else {
             return false;
         };
-        let Key::File(path) = row.key.clone() else {
+        if id == "open"
+            && let Some(action) = list.guest.as_ref().and_then(|g| g.default_action.clone())
+        {
+            let panel = &self.panes[pane];
+            self.invoke_listing(panel.tabs[panel.active].id(), Some(&action), true);
+            return true;
+        }
+        let Some(path) = list.original(&row.key).cloned() else {
             return false;
         };
         let folder = row.folder;
         let sources: Vec<_> = list.originals(true).map(|(p, _)| p).collect();
         match id {
             "trash" | "delete-permanently" => {
+                if !list.temporary() {
+                    return true;
+                }
                 self.listing_mut(pane)
                     .unwrap()
                     .remove_refs(&sources.into_iter().collect());

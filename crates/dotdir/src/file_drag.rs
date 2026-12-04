@@ -229,14 +229,12 @@ impl DotDir {
         let app = cx.weak_entity();
         item.on_drag(FileDrag::default(), move |drag, offset, _, cx| {
             let label = app.upgrade().and_then(|app| {
-                let list = app.read(cx).temp(pane)?;
+                let list = app.read(cx).file_listing(pane)?;
                 let entries = if list.marked.contains(&key) {
                     list.originals(true).collect::<Vec<_>>()
                 } else {
                     let row = list.rows.iter().find(|r| r.key == key)?;
-                    let crate::virtual_panel::Key::File(path) = &key else {
-                        return None;
-                    };
+                    let path = list.original(&key)?;
                     vec![(path.clone(), row.folder)]
                 };
                 let directory = entries.first()?.0.parent()?;
