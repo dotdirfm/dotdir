@@ -21,8 +21,6 @@ pub struct Palette {
     pub muted: Hsla,
     pub border: Hsla,
     pub checkbox_border: Hsla,
-    pub input_border: Hsla,
-    pub button_border: Hsla,
     pub accent: Hsla,
     pub accent_fg: Hsla,
     pub selected: Hsla,
@@ -47,7 +45,7 @@ fn luminance(color: Hsla) -> f32 {
 }
 
 /// Resolve once per theme, accounting for translucent VS Code border colors.
-pub(super) fn control_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsla>) -> Hsla {
+pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsla>) -> Hsla {
     let surface = luminance(bg);
     candidates
         .into_iter()
@@ -60,6 +58,15 @@ pub(super) fn control_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsla
 }
 
 impl Palette {
+    /// Shared edge for inactive panels, inputs and secondary buttons.
+    pub fn inactive_outline(self) -> Hsla {
+        self.bg.blend(if self.mode.is_dark() {
+            white().opacity(0.14)
+        } else {
+            black().opacity(0.18)
+        })
+    }
+
     pub fn named(name: &str) -> Self {
         let colors = match name {
             "light" => [
@@ -109,9 +116,7 @@ impl Palette {
             secondary,
             muted,
             border,
-            checkbox_border: control_border(bg, [muted, fg]),
-            input_border: control_border(input, [muted, fg.opacity(0.65), fg]),
-            button_border: control_border(input, [muted, fg.opacity(0.65), fg]),
+            checkbox_border: checkbox_border(bg, [muted, fg]),
             accent,
             accent_fg,
             selected,
@@ -147,7 +152,7 @@ impl Palette {
             t.colors.background = self.bg;
             t.colors.foreground = self.fg;
             t.colors.border = self.border;
-            t.colors.input = self.input_border;
+            t.colors.input = self.inactive_outline();
             t.colors.primary = self.accent;
             t.colors.primary_foreground = self.accent_fg;
             t.colors.accent = self.selected;
