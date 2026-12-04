@@ -2254,6 +2254,7 @@ impl DotDir {
             return self.render_panel_menu(menu, window, cx);
         }
         let (title, description) = match modal {
+            Modal::Timeline(view) => (view.title(), String::new()),
             Modal::WorkspaceTrust { .. } => ("Workspace Trust".into(), String::new()),
             Modal::Prompt {
                 title, description, ..
@@ -2436,6 +2437,9 @@ impl DotDir {
             );
         }
         match modal {
+            Modal::Timeline(view) => {
+                content = content.child(view.render(self, window, cx));
+            }
             Modal::WorkspaceTrust {
                 folder,
                 trust_parent,

@@ -43,6 +43,79 @@
   assert.equal(state.buttons[0].toggled, true);
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick']);
+  {
+    const old = windowEvent,
+      events = [],
+      calls = [],
+      changed = new v.EventEmitter();
+    windowEvent = (e) => events.push(e);
+    const uri = v.Uri.file(join(root, 'file.txt'));
+    const resource = new v.TimelineItem(uri, 5);
+    assert.equal(resource.resourceUri, uri);
+    let pending;
+    const file = v.workspace.registerTimelineProvider('one', 'One', ['file'], {
+      onDidChangeTimeline: changed.event,
+      provideTimeline(u, options, token) {
+        calls.push(options);
+        if (calls.length === 3) {
+          pending = token;
+          return new Promise(() => {});
+        }
+        return {
+          items: [new v.TimelineItem(options.cursor ?? 'first', 10)],
+          cursor: options.cursor ? undefined : 'next',
+        };
+      },
+    });
+    const other = v.workspace.registerTimelineProvider('other', 'Other', 'git', {
+      provideTimeline() {
+        throw Error('wrong scheme');
+      },
+    });
+    const workspace = v.workspace.registerWorkspaceTimelineProvider('workspace', 'Workspace', {
+      provideWorkspaceTimeline() {
+        return { items: [resource] };
+      },
+    });
+    receiveWindow({
+      kind: 'timeline',
+      action: 'open',
+      view: 5,
+      uri: uri.toString(),
+      workspace: false,
+    });
+    await Promise.resolve();
+    assert.equal(events.length, 2);
+    const page = events.at(-1);
+    assert.equal(page.more, true);
+    receiveWindow({ ...page, action: 'more' });
+    await Promise.resolve();
+    assert.deepEqual(
+      events.at(-1).items.map((i) => i.label),
+      ['first', 'next'],
+    );
+    changed.fire(v.Uri.file(join(root, 'other.txt')));
+    assert.equal(calls.length, 2);
+    changed.fire([uri]);
+    assert.equal(calls[2].triggerKind, v.TimelineTriggerKind.Automatic);
+    receiveWindow({ kind: 'timeline', action: 'open', view: 6, workspace: true });
+    assert(pending.isCancellationRequested);
+    await Promise.resolve();
+    assert.equal(events.at(-1).items[0].label, 'file.txt');
+    workspace.dispose();
+    assert(events.at(-1).remove);
+    file.dispose();
+    other.dispose();
+    receiveWindow({ kind: 'timeline', action: 'close', view: 6 });
+    windowEvent = old;
+    for (const key of [
+      'TimelineItem',
+      'TimelineTriggerKind',
+      'workspace.registerTimelineProvider',
+      'workspace.registerWorkspaceTimelineProvider',
+    ])
+      verified.add(key);
+  }
   const savedRequest = windowRequest;
   const snapshot = {
     uri: v.Uri.file(join(root, 'language.txt')).toString(),

@@ -77,6 +77,10 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Timeline {
+        #[serde(flatten)]
+        page: crate::app::timeline::Page,
+    },
     CommentRule {
         handle: u64,
         language: String,
