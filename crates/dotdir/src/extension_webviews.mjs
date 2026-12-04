@@ -14,6 +14,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
   const messages = new EventEmitter(),
     changed = new EventEmitter(),
     closed = new EventEmitter();
+  let iconPath;
   let embedded = true;
   let launched = false,
     visible = true;
@@ -47,7 +48,7 @@ function createWebviewPanel(viewType, title, column, options = {}) {
       roots: roots.filter((r) => r?.scheme === 'file').map((r) => r.fsPath),
     };
     if (embedded) {
-      sendToTab('open', { config, viewType, column: viewColumn, customHandle: custom });
+      sendToTab('open', { config, icon:quickIcon(iconPath), viewType, column: viewColumn, customHandle: custom });
       return;
     }
     const processHandle = (child = childProcess.spawn(
@@ -151,6 +152,12 @@ function createWebviewPanel(viewType, title, column, options = {}) {
     viewType,
     webview,
     options,
+    get iconPath() { return iconPath; },
+    set iconPath(value) {
+      if (disposed) return;
+      iconPath = value;
+      if (embedded && launched) sendToTab('icon', {value:quickIcon(value)});
+    },
     get title() {
       return title;
     },

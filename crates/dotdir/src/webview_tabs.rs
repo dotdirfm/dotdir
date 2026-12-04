@@ -15,6 +15,7 @@ pub(crate) struct View {
 
 pub(crate) struct Panel {
     pub title: String,
+    pub icon: Option<crate::prompts::Icon>,
     pub view_type: String,
     host: String,
     peer: Peer,
@@ -158,15 +159,18 @@ impl DotDir {
                         return;
                     }
                 };
+            let icon = serde_json::from_value(data["icon"].clone()).ok();
             if let Some((pane, index)) = position {
                 if let Some(view) = self.panes[pane].tabs[index].content.webview_mut() {
                     view.surface.hide();
                     view.surface = surface;
+                    view.icon = icon;
                 }
                 cx.notify();
                 return;
             }
             let panel = Panel {
+                icon,
                 view_type: data["viewType"].as_str().unwrap_or_default().into(),
                 title: config["title"].as_str().unwrap_or("Webview").into(),
                 host,
@@ -209,6 +213,10 @@ impl DotDir {
             return;
         };
         match action.as_str() {
+            "icon" => {
+                view.icon = serde_json::from_value(data["value"].clone()).ok();
+                cx.notify();
+            }
             "title" => {
                 if let Some(title) = data["value"].as_str() {
                     view.title = title.into();

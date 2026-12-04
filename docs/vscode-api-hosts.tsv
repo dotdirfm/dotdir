@@ -330,7 +330,7 @@ window.createStatusBarItem	unverified	unverified
 window.createTerminal	unverified	unverified
 window.createTextEditorDecorationType	unverified	unverified
 window.createTreeView	unverified	unverified
-window.createWebviewPanel	unverified	unverified
+window.createWebviewPanel	working (probe)	working (probe)
 window.onDidChangeActiveColorTheme	working (probe)	working (probe)
 window.onDidChangeActiveNotebookEditor	missing	missing
 window.onDidChangeActiveTerminal	unverified	unverified

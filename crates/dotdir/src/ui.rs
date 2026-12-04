@@ -47,6 +47,8 @@ struct TabDragPreview {
 
 #[derive(Clone)]
 enum TabIcon {
+    WebviewFile(String),
+    Codicon(String),
     Themed(ImageSource),
     File(IconKind),
     Glyph(IconName),
@@ -55,6 +57,15 @@ enum TabIcon {
 impl TabIcon {
     fn render(self, palette: Palette) -> AnyElement {
         match self {
+            Self::WebviewFile(path) => img(std::path::PathBuf::from(path))
+                .size(px(16.))
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || Self::Glyph(IconName::Settings).render(palette))
+                .into_any_element(),
+            Self::Codicon(name) => prompt_ui::glyph(&name)
+                .map(|g| g.text_color(palette.muted).into_any_element())
+                .unwrap_or_else(|| Self::Glyph(IconName::Settings).render(palette)),
             Self::Themed(source) => icon_image(source, 16.),
             Self::File(kind) => file_icon(kind, palette, 16.),
             Self::Glyph(name) => icon(name, palette.muted).flex_shrink_0().into_any_element(),
@@ -700,7 +711,7 @@ impl DotDir {
             } else {
                 rail.blend(p.bg.opacity(0.6))
             };
-            let (label, tab_icon) = match &tab.content {
+            let (label, mut tab_icon) = match &tab.content {
                 TabContent::Webview(view) => {
                     (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
                 }
@@ -751,6 +762,17 @@ impl DotDir {
                     .map(|name| self.file_tab_label(name, IconKind::File))
                     .unwrap_or_else(|| ("Preview".into(), TabIcon::Glyph(IconName::Eye))),
             };
+            if let Some(icon) = tab.content.webview().and_then(|panel| panel.icon.as_ref()) {
+                if let Some(name) = &icon.name {
+                    tab_icon = TabIcon::Codicon(name.clone());
+                } else if let Some(path) = if p.mode.is_dark() {
+                    &icon.dark
+                } else {
+                    &icon.light
+                } {
+                    tab_icon = TabIcon::WebviewFile(path.clone());
+                }
+            }
             tabs = tabs.child(
                 div()
                     .id(("tab", id as usize))
