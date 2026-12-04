@@ -43,6 +43,36 @@
   assert.equal(state.buttons[0].toggled, true);
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick']);
+  const states = [],
+    themes = [];
+  const focusListener = v.window.onDidChangeWindowState((s) => states.push(s));
+  const themeListener = v.window.onDidChangeActiveColorTheme((t) => themes.push(t.kind));
+  function update(focused, active, themeKind, theme) {
+    receiveWindow({ kind: 'windowState', focused, active, themeKind, theme });
+    assert.deepEqual(v.window.state, { focused, active });
+    assert.equal(v.window.activeColorTheme.kind, themeKind);
+  }
+  update(true, true, v.ColorThemeKind.Light, 'light');
+  update(true, true, 1, 'light');
+  update(true, false, 2, 'dark');
+  update(false, false, 2, 'other dark');
+  focusListener.dispose();
+  themeListener.dispose();
+  update(true, true, 4, 'hc-light');
+  assert.deepEqual(states, [
+    { focused: true, active: true },
+    { focused: true, active: false },
+    { focused: false, active: false },
+  ]);
+  assert.deepEqual(themes, [1, 2, 2]);
+  for (const key of [
+    'ColorThemeKind',
+    'window.state',
+    'window.activeColorTheme',
+    'window.onDidChangeWindowState',
+    'window.onDidChangeActiveColorTheme',
+  ])
+    verified.add(key);
   const originalWindowEvent = windowEvent;
   const messages = [];
   windowEvent = (event) => messages.push(event);
@@ -126,7 +156,7 @@
       if (owner == null || (!(part in owner) && typeof owner[part] !== 'function'))
         return 'missing';
       const descriptor = Object.getOwnPropertyDescriptor(owner, part);
-      if (descriptor?.get) return 'unverified';
+      if (descriptor?.get && !verified.has(path)) return 'unverified';
       value = owner[part];
     }
     if (value === unsupportedRegistration || value === inactiveEvent) return 'placeholder';

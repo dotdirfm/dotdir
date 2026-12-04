@@ -454,6 +454,8 @@ async function activatePackage(record, caller) {
   if (caller?.activating) caller.waiting.add(record);
   try {
     record.activating ??= Promise.resolve().then(() => commandLog.run(record.metadata.id, async () => {
+      // The catalog connects the owning window. Headless hosts have no UI peer.
+      if (currentThemeName === undefined) await Promise.race([initialWindow,new Promise(resolve=>setTimeout(resolve,500))]);
       for (const id of record.metadata.packageJSON.extensionDependencies ?? []) {
         const dependency = extensions.get(id.toLowerCase());
         const fallback = !dependency && gitFallback(id.toLowerCase());
@@ -798,7 +800,7 @@ const api = {
   ProgressLocation: progressLocations,
   TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
   TreeItemCheckboxState:{Unchecked:0,Checked:1},
-  FileDecoration, ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
+  ColorThemeKind, FileDecoration, ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
@@ -851,7 +853,8 @@ const api = {
   TerminalExitReason:enumValues(['Unknown','Shutdown','Process','User','Extension']),
   window: {
     createTerminal,
-    state:{focused:true,active:true}, onDidChangeWindowState:inactiveEvent,
+    get state(){return currentWindowState;}, onDidChangeWindowState:windowChanges.event,
+    get activeColorTheme(){return currentTheme;}, onDidChangeActiveColorTheme:themeChanges.event,
     onDidEndTerminalShellExecution:inactiveEvent, onDidStartTerminalShellExecution:inactiveEvent,
     onDidChangeTerminalShellIntegration:inactiveEvent,
     get terminals(){return terminalList.slice();},

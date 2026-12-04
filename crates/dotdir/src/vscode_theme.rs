@@ -131,6 +131,10 @@ impl ImportedTheme {
         };
         let mut palette = Palette::named(if mode.is_dark() { "ayu" } else { "light" });
         let imported = |keys: &[&str], fallback| color(&theme.colors, keys).unwrap_or(fallback);
+        palette.high_contrast = matches!(
+            source.mode.as_deref().or(theme.mode.as_deref()),
+            Some("hc-black" | "hc-light" | "hcDark" | "hcLight")
+        );
         palette.bg = imported(
             &["sideBar.background"],
             editor_background.unwrap_or(palette.bg),

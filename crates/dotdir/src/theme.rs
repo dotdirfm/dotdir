@@ -15,6 +15,8 @@ pub struct GitColors {
 pub struct Palette {
     pub git: GitColors,
     pub mode: ThemeMode,
+    pub builtin_name: &'static str,
+    pub high_contrast: bool,
     pub bg: Hsla,
     pub fg: Hsla,
     pub secondary: Hsla,
@@ -108,6 +110,12 @@ impl Palette {
                 deleted: error,
                 conflict: error,
             },
+            builtin_name: match name {
+                "light" => "light",
+                "mocha" => "mocha",
+                _ => "ayu",
+            },
+            high_contrast: false,
             mode: if name == "light" {
                 ThemeMode::Light
             } else {

@@ -22,7 +22,7 @@ CodeLens	missing	unverified
 Color	missing	missing
 ColorInformation	missing	missing
 ColorPresentation	missing	missing
-ColorThemeKind	missing	missing
+ColorThemeKind	working (probe)	working (probe)
 CommentMode	unverified	unverified
 CommentThreadCollapsibleState	unverified	unverified
 CommentThreadState	unverified	unverified
@@ -319,7 +319,7 @@ tests	missing	unverified
 tests.createTestController	missing	unverified
 version	working (probe)	working (probe)
 window	unverified	unverified
-window.activeColorTheme	missing	missing
+window.activeColorTheme	working (probe)	working (probe)
 window.activeNotebookEditor	missing	missing
 window.activeTerminal	unverified	unverified
 window.activeTextEditor	unverified	unverified
@@ -331,7 +331,7 @@ window.createTerminal	unverified	unverified
 window.createTextEditorDecorationType	unverified	unverified
 window.createTreeView	unverified	unverified
 window.createWebviewPanel	unverified	unverified
-window.onDidChangeActiveColorTheme	missing	missing
+window.onDidChangeActiveColorTheme	working (probe)	working (probe)
 window.onDidChangeActiveNotebookEditor	missing	missing
 window.onDidChangeActiveTerminal	unverified	unverified
 window.onDidChangeActiveTextEditor	unverified	unverified
@@ -345,7 +345,7 @@ window.onDidChangeTextEditorViewColumn	unverified	unverified
 window.onDidChangeTextEditorVisibleRanges	unverified	unverified
 window.onDidChangeVisibleNotebookEditors	missing	missing
 window.onDidChangeVisibleTextEditors	unverified	unverified
-window.onDidChangeWindowState	placeholder	placeholder
+window.onDidChangeWindowState	working (probe)	working (probe)
 window.onDidCloseTerminal	unverified	unverified
 window.onDidEndTerminalShellExecution	placeholder	unverified
 window.onDidOpenTerminal	unverified	unverified
@@ -369,7 +369,7 @@ window.showSaveDialog	unverified	unverified
 window.showTextDocument	unverified	unverified
 window.showWarningMessage	unverified	unverified
 window.showWorkspaceFolderPick	unverified	unverified
-window.state	unverified	unverified
+window.state	working (probe)	working (probe)
 window.tabGroups	unverified	unverified
 window.terminals	unverified	unverified
 window.visibleNotebookEditors	missing	missing

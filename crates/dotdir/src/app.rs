@@ -3022,7 +3022,7 @@ impl DotDir {
                     .is_some_and(|b| b.uri() == uri && b.revision() == revision)
             })
         });
-        self.publish_editors(cx);
+        self.publish_editors(window.is_window_active(), cx);
         self.sync_custom(window, cx);
         self.poll_webview_tabs(window, cx);
         self.publish_terminals();
@@ -5099,6 +5099,7 @@ pub(crate) struct DotDir {
     pub documents: HashMap<u64, Document>,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    pub last_window_activity: std::rc::Rc<std::cell::Cell<Instant>>,
     pub palette: Palette,
     pub color_theme_name: Option<String>,
     pub icon_theme: Option<Arc<IconTheme>>,
@@ -5372,6 +5373,7 @@ impl DotDir {
             active: settings.active_pane,
             documents: HashMap::new(),
             palette: shared.palette,
+            last_window_activity: std::rc::Rc::new(std::cell::Cell::new(Instant::now())),
             color_theme_name: shared.color_theme_name,
             icon_theme: shared.icon_theme,
             command_line,
