@@ -122,12 +122,14 @@ their descendants, with a dot for mixed changes. Status refreshes periodically
 and compares against the last fetched upstream refs. Disable **Bundled Git
 Status** in F9 to turn it off.
 
-Automatic fetching is off by default. After your first successful Fetch, Pull
-or Push, DotDir offers to enable it across trusted repositories. **No** or
-dismissal remembers your decision. **Ask Me Later** allows another prompt.
+Automatic fetching is off by default. DotDir offers to enable it when a trusted
+repository with a remote is visible and no explicit choice is configured.
+**No** or dismissal remembers your decision. **Ask Me Later** defers the
+prompt until another session.
 
-In F9, search for `git.autofetch`. Choose `true` for Git's default remote or
-`"all"` for all remotes. Set `git.autofetchPeriod` in seconds (default 180).
+Use **F1 → Git: Configure Auto Fetch**, click **Auto Fetch** in Source Control,
+or go to **F9 → Git**. Choose **Default remote** or **All remotes** for
+`git.autofetch`. Set `git.autofetchPeriod` in seconds (default 180).
 Repository settings can override these preferences. DotDir only starts background
 fetches for visible, trusted repositories while the window is focused and Git
 is idle. It skips metered connections and submodule recursion. Authentication

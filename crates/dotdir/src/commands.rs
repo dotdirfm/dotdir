@@ -565,6 +565,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "git-auto-fetch",
+        title: "Git: Configure Auto Fetch",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "source-control",
         title: "Git: Open Source Control",
         key: "",

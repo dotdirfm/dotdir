@@ -20,6 +20,7 @@ mod settings_json;
 pub(crate) enum Category {
     DotDir,
     Editor,
+    Git,
     Extensions,
     Extension(String),
     Section(String, String),
@@ -27,6 +28,7 @@ pub(crate) enum Category {
 impl Category {
     fn of(property: &Property) -> Self {
         match &property.extension {
+            None if property.category == "Git" => Self::Git,
             None => Self::Editor,
             Some(name) if name == &property.category => Self::Extension(name.clone()),
             Some(name) => Self::Section(name.clone(), property.category.clone()),
@@ -36,6 +38,7 @@ impl Category {
         match self {
             Self::DotDir => "DotDir",
             Self::Editor => "Text Editor",
+            Self::Git => "Git",
             Self::Extensions => "Extensions",
             Self::Extension(name) => name,
             Self::Section(name, group) => group
@@ -49,7 +52,7 @@ impl Category {
             Self::Extensions => property.extension.is_some(),
             Self::Extension(name) => property.extension.as_ref() == Some(name),
             Self::DotDir => false,
-            Self::Editor => property.extension.is_none(),
+            Self::Editor | Self::Git => Self::of(property) == *self,
             Self::Section(name, group) => {
                 property.extension.as_ref() == Some(name) && property.category == *group
             }
@@ -135,6 +138,16 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn open_auto_fetch_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(None, w, cx);
+        let pane = &mut self.panes[self.active];
+        if let TabContent::Settings(page) = &mut pane.tabs[pane.active].content {
+            page.workspace = false;
+            page.search
+                .update(cx, |s, cx| s.set_value("git.autofetch", w, cx));
+            cx.notify();
+        }
+    }
     pub(crate) fn open_settings(
         &mut self,
         key: Option<String>,
@@ -333,6 +346,7 @@ impl DotDir {
             branches.push((Category::DotDir, 0, false));
         }
         branches.push((Category::Editor, 0, false));
+        branches.push((Category::Git, 0, false));
         if !extensions.is_empty() {
             branches.push((Category::Extensions, 0, true));
             if page.expanded.contains(&Category::Extensions) {
@@ -697,4 +711,18 @@ fn display(v: &Value) -> String {
     v.as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| v.to_string())
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::Category;
+    #[test]
+    fn built_in_git_settings_have_their_own_category() {
+        let catalog = crate::configuration::Catalog::builtin();
+        for key in ["git.autofetch", "git.autofetchPeriod", "dotdir.git.enabled"] {
+            let property = &catalog.properties[key];
+            assert!(Category::Git.contains(property));
+            assert!(!Category::Editor.contains(property));
+        }
+    }
 }

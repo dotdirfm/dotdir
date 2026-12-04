@@ -206,7 +206,7 @@ impl Timer {
 #[derive(Default)]
 pub(crate) struct Schedule {
     timers: HashMap<PathBuf, Timer>,
-    recorded_auto_fetch: bool,
+    checked_prompt: bool,
 }
 
 fn policy(
@@ -235,7 +235,30 @@ fn fetch_policy(
     policy(get("git.autofetch"), get("git.autofetchPeriod"))
 }
 
+fn should_offer_fetch(settings: &Settings, root: &Path) -> bool {
+    settings.trust_source(root).is_some()
+        && !settings.vscode.configuration.contains_key("git.autofetch")
+        && settings.vscode.project_layers.contains_key(root)
+        && !settings
+            .vscode
+            .workspace_layer(root)
+            .is_some_and(|layer| layer.contains_key("git.autofetch"))
+}
+
 impl DotDir {
+    pub(super) fn auto_fetch_label(&self, root: &Path) -> String {
+        if self.settings.trust_source(root).is_none() {
+            return "Auto Fetch · Restricted".into();
+        }
+        match fetch_policy(&self.settings, &self.config_catalog, root) {
+            Some((all, period)) => format!(
+                "Auto Fetch · {}every {}s",
+                if all { "all, " } else { "" },
+                period.as_secs_f64()
+            ),
+            None => "Auto Fetch · Off".into(),
+        }
+    }
     pub(super) fn poll_auto_fetch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         if self.native_git.next_fetch_check.is_some_and(|t| now < t) {
@@ -257,6 +280,15 @@ impl DotDir {
                 || !self.settings.vscode.project_layers.contains_key(&root)
             {
                 continue;
+            }
+            if !schedule.borrow().checked_prompt
+                && !self.has_dialog()
+                && should_offer_fetch(&self.settings, &root)
+                && self.settings.trusts(&root)
+            {
+                // One attempt across windows per session, even after Ask Me Later.
+                schedule.borrow_mut().checked_prompt = true;
+                self.offer_auto_fetch(w, cx);
             }
             let Some((all, period)) = fetch_policy(&self.settings, &self.config_catalog, &root)
             else {
@@ -301,10 +333,6 @@ impl DotDir {
                 let auth = result.as_ref().is_err_and(dotdir_git::authentication_failed);
                 schedule.borrow_mut().timers.entry(root.clone()).or_default().finish(Instant::now(), auth);
                 let _ = this.update(cx, |this, cx| {
-                    // A successful background fetch already answers the opt-in question.
-                    if result.is_ok() && !schedule.borrow().recorded_auto_fetch {
-                        schedule.borrow_mut().recorded_auto_fetch = this.workspace.claim_fetch_prompt().is_ok();
-                    }
                     // A partially successful multi-remote fetch can also update refs.
                     this.native_git.invalidate();
                     if result.is_err() {
@@ -321,7 +349,7 @@ impl DotDir {
         }
     }
 
-    pub(crate) fn remote_succeeded(&mut self, root: &Path, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn remote_succeeded(&mut self, root: &Path) {
         if !self.settings.trusts(root) {
             return;
         }
@@ -332,6 +360,8 @@ impl DotDir {
             timer.auth_failed = false;
             timer.finished = Some(Instant::now());
         }
+    }
+    fn offer_auto_fetch(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         match self.workspace.claim_fetch_prompt() {
             Ok(false) => return,
             Err(e) => {
@@ -339,9 +369,6 @@ impl DotDir {
                 return;
             }
             Ok(true) => {}
-        }
-        if fetch_policy(&self.settings, &self.config_catalog, root).is_some() {
-            return;
         }
         use crate::notifications::{MessageRequest, Severity, Toast};
         let (choice, answer) = async_channel::bounded(1);
@@ -352,7 +379,7 @@ impl DotDir {
             severity: Severity::Info,
             extension: "Git".into(),
             message: "Would you like DotDir to periodically run `git fetch` in trusted repositories?".into(),
-            detail: Some("This updates incoming and outgoing commit counts without changing your working files. You can adjust Auto Fetch in Settings.".into()),
+            detail: Some("This updates incoming and outgoing commit counts without changing your working files. Change this anytime with F1 → Git: Configure Auto Fetch.".into()),
             actions: ["Yes", "No", "Ask Me Later"].map(String::from).to_vec(),
         };
         Toast { choice, request }.present(&self.notifications, w, cx);
@@ -360,15 +387,23 @@ impl DotDir {
             let answer = answer.recv().await.ok().flatten();
             let _ = this.update(cx, |this, cx| {
                 let result = match answer {
-                    Some(0) => this.save_setting(
-                        crate::configuration::Target {
-                            key: "git.autofetch".into(),
-                            workspace: None,
-                            language: None,
-                        },
-                        Some(json!(true)),
-                        cx,
-                    ),
+                    Some(0)
+                        if !this
+                            .settings
+                            .vscode
+                            .configuration
+                            .contains_key("git.autofetch") =>
+                    {
+                        this.save_setting(
+                            crate::configuration::Target {
+                                key: "git.autofetch".into(),
+                                workspace: None,
+                                language: None,
+                            },
+                            Some(json!(true)),
+                            cx,
+                        )
+                    }
                     Some(2) => this.workspace.defer_fetch_prompt(),
                     _ => Ok(()),
                 };
@@ -419,6 +454,32 @@ mod tests {
         assert_eq!(get(&settings), None);
     }
 
+    #[test]
+    fn offer_waits_for_trust_and_project_settings_and_respects_explicit_choices() {
+        let mut s = super::Settings::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        s.trusted_folders.push(root.clone());
+        assert!(!super::should_offer_fetch(&s, &root));
+        s.vscode
+            .project_layers
+            .insert(root.clone(), Default::default());
+        assert!(super::should_offer_fetch(&s, &root));
+        s.vscode
+            .project_layers
+            .get_mut(&root)
+            .unwrap()
+            .insert("git.autofetch".into(), json!(false));
+        assert!(!super::should_offer_fetch(&s, &root));
+        s.vscode.project_layers.get_mut(&root).unwrap().clear();
+        for value in [json!(true), json!(false), json!("all")] {
+            s.vscode.configuration.insert("git.autofetch".into(), value);
+            assert!(!super::should_offer_fetch(&s, &root));
+        }
+        s.vscode.configuration.clear();
+        s.trusted_folders.clear();
+        assert!(!super::should_offer_fetch(&s, &root));
+    }
     #[test]
     fn auto_fetch_modes_and_cadence() {
         assert_eq!(policy(None, None), None);
