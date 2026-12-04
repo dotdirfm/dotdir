@@ -127,11 +127,12 @@ impl DotDir {
         self.market.query.clone_from(&query);
         self.market.search_request = Some(request);
         self.market.search_error = None;
+        let dotdir = self.market.dotdir_only;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Message::Market(Event::Searched(
                 request,
-                open_vsx::search(&query, offset),
+                open_vsx::search(&query, offset, dotdir),
             )));
         });
         cx.notify();
@@ -159,7 +160,7 @@ impl DotDir {
                 if installed {
                     "Filter installed extensions"
                 } else {
-                    "Search Open VSX"
+                    "Search extensions"
                 },
                 window,
                 cx,
@@ -625,7 +626,7 @@ impl DotDir {
                         match source {
                             InstallSource::OpenVsx(id) => {
                                 self.market.install_error = Some((id, message.clone()));
-                                self.error(format!("Open VSX install: {message}"), cx);
+                                self.error(format!("Extension install: {message}"), cx);
                             }
                             InstallSource::Uninstall(..) => unreachable!(),
                             InstallSource::Vsix => {
@@ -789,7 +790,7 @@ impl DotDir {
             "Retry",
             "Previous",
             "Next",
-            "Open in Open VSX ↗",
+            "Registry page ↗",
             "Use Color Theme…",
             "Use File Icons",
             "Retry details",
@@ -885,9 +886,13 @@ impl DotDir {
         let subtitle = if self.market.installed_only {
             format!("{} installed", self.market.installed.len())
         } else if self.market.search_request.is_some() {
-            "Searching Open VSX…".into()
+            "Searching…".into()
         } else if self.market.query.is_empty() {
-            "Popular on Open VSX".into()
+            if self.market.dotdir_only {
+                "DotDir extensions".into()
+            } else {
+                "Popular on Open VSX".into()
+            }
         } else {
             format!("{} results", self.market.page.total_size)
         };
@@ -910,24 +915,38 @@ impl DotDir {
                     .flex_shrink_0()
                     .child(self.input_label("Search extensions", &self.dialog_input, cx))
                     .child(Input::new(&self.dialog_input).aria_label("Search extensions"))
-                    .child(div().flex().gap(px(6.)).text_size(px(12.)).children(
-                        [("Browse", false), ("Installed", true)].map(|(label, installed)| {
-                            self.button(
-                                label,
-                                label,
-                                move |this, window, cx| {
-                                    this.market.updates_only = false;
-                                    this.marketplace_tab(installed, window, cx);
-                                },
-                                cx,
-                            )
-                            .when(
-                                !self.market.updates_only
-                                    && self.market.installed_only == installed,
-                                |s| s.bg(p.selected).border_color(p.accent),
-                            )
-                        }),
-                    ))
+                    .child(
+                        div().flex().gap(px(6.)).text_size(px(12.)).children(
+                            [
+                                ("Open VSX", false, false),
+                                (".dir", false, true),
+                                ("Installed", true, false),
+                            ]
+                            .map(|(label, installed, dotdir)| {
+                                self.button(
+                                    label,
+                                    label,
+                                    move |this, window, cx| {
+                                        this.market.updates_only = false;
+                                        if !installed && this.market.dotdir_only != dotdir {
+                                            this.market.dotdir_only = dotdir;
+                                            this.market.page = Default::default();
+                                            this.market.detail = None;
+                                            this.market.detail_request = None;
+                                        }
+                                        this.marketplace_tab(installed, window, cx);
+                                    },
+                                    cx,
+                                )
+                                .when(
+                                    !self.market.updates_only
+                                        && self.market.installed_only == installed
+                                        && (installed || self.market.dotdir_only == dotdir),
+                                    |s| s.bg(p.selected).border_color(p.accent),
+                                )
+                            }),
+                        ),
+                    )
                     .child(
                         self.button(
                             "updates-only",
@@ -1137,7 +1156,7 @@ impl DotDir {
                 .when(!local_vsix, |actions| {
                     actions.child(self.button(
                         "open-vsx-page",
-                        "Open in Open VSX ↗",
+                        "Registry page ↗",
                         move |_, _, cx| cx.open_url(&external),
                         cx,
                     ))

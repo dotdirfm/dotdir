@@ -7396,7 +7396,7 @@ impl DotDir {
         let placeholder = if matches!(&modal, Modal::Toolbar(_)) {
             "Search commands to add"
         } else if matches!(&modal, Modal::OpenVsx) {
-            "Search Open VSX"
+            "Search extensions"
         } else {
             ""
         };
