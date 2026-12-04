@@ -19,6 +19,7 @@ use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum SavedTab {
+    Processes,
     Temporary {
         entries: Vec<(SavedLocation, bool)>,
     },

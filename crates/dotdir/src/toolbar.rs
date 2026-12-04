@@ -172,6 +172,7 @@ fn defaults(scope: &str) -> Vec<String> {
         "Archive" | "Remote" => {
             "parent | new-file view edit | copy move rename mkdir trash | refresh"
         }
+        "Processes" => "view refresh trash",
         "Temporary" => "view edit | copy move trash",
         "Editor" => {
             "save undo redo | editor-find toggle-line-wrap | format-document code-actions definition references rename-symbol"
@@ -384,6 +385,7 @@ impl DotDir {
         }
         let pane = &self.panes[self.active];
         match pane.tabs.get(pane.active).map(|t| &t.content) {
+            Some(TabContent::Listing { snapshot, .. }) if snapshot.processes() => "Processes",
             Some(TabContent::Listing { snapshot, .. }) if snapshot.temporary() => "Temporary",
             Some(TabContent::Directory(_)) => match self.pane_location(self.active) {
                 Location::Archive { .. } => "Archive",
@@ -601,6 +603,8 @@ fn compact_label(id: &str, title: &str) -> String {
         "copy" if title == "Extract Archive" => "Extract",
         "copy" => "Copy",
         "move" => "Move",
+        "trash" if title == "Remove references" => "Remove",
+        "trash" if title.contains("Terminate") => "Terminate",
         "trash" if title.starts_with("Delete") => "Delete",
         "trash" => "Trash",
         "create-archive" => "Archive",
@@ -745,7 +749,16 @@ impl DotDir {
                 continue;
             }
             let Some(main) = item(&id) else { continue };
-            let alt: Vec<_> = alternatives(&id).iter().filter_map(|k| item(k)).collect();
+            let split = match scope {
+                "Temporary" => false,
+                "Processes" => id == "trash" && !cfg!(windows),
+                _ => true,
+            };
+            let alt: Vec<_> = if split {
+                alternatives(&id).iter().filter_map(|k| item(k)).collect()
+            } else {
+                vec![]
+            };
             let caption = compact_label(&id, &self.toolbar_title(&id, &state).unwrap());
             let show_icon = display != Display::Text;
             let show_text = display != Display::Icons;
@@ -1234,6 +1247,8 @@ mod tests {
             "Hex editor",
             "Images",
             "Video",
+            "Temporary",
+            "Processes",
             "Source Control",
             "Terminal",
             "Other",
