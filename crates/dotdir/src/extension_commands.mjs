@@ -43,6 +43,9 @@ function enumValues(names, first = 0) {
   return Object.fromEntries(names.flatMap((name, i) => [[name, first + i], [first + i, name]]));
 }
 const providerTypes = {
+  InlineCompletionTriggerKind:enumValues(['Invoke','Automatic']),
+  InlineCompletionItem:class InlineCompletionItem{constructor(insertText,range,command){Object.assign(this,{insertText,range,command})}},
+  InlineCompletionList:class InlineCompletionList{constructor(items=[]){this.items=items}},
   TextEditorCursorStyle:enumValues(['Line','Block','Underline','LineThin','BlockOutline','UnderlineThin'],1),
   TextEditorLineNumbersStyle:enumValues(['Off','On','Relative','Interval']),
   TextEditorRevealType:enumValues(['Default','InCenter','InCenterIfOutsideViewport','AtTop']),

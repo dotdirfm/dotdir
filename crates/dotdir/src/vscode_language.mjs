@@ -230,6 +230,8 @@ class LanguageSession {
   requests = new Map();
   codeActions = new Map();
   // Keep the provider's original instances (including language-client conversion metadata).
+  inlineCommands=new Map();
+  nextInline=0;
   completionLists = new Map();
   nextCompletionList = 0;
   nextCodeAction = 0;
@@ -579,7 +581,7 @@ class LanguageSession {
     if (semantic) this.semanticGeneration++;
     const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
     if (editing) this.editingGeneration++;
-    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     if (["DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
@@ -603,7 +605,7 @@ class LanguageSession {
         .filter(p => documentMatches(p.selector, document)).flatMap(p => p.triggerCharacters);
 
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
-      this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition') || supports('DocumentLink'), selectionRanges:supports('SelectionRange'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
+      this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition') || supports('DocumentLink'), selectionRanges:supports('SelectionRange'), inlineCompletion:supports('InlineCompletionItem'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
@@ -1208,6 +1210,39 @@ class LanguageSession {
       else await this.commands.executeCommand(params.command, ...desktopCommandArguments(params.arguments ?? []));
       const result = this.commandRequest.result;
       return result && { ...result, documentVersion: document.version };
+    }
+    if(method==='dotdir/acceptInline'){
+      const command=this.inlineCommands.get(params.id);
+      this.inlineCommands.delete(params.id);
+      if(command)await this.commands.executeCommand(command.command,...(command.arguments??[]));
+      return null;
+    }
+    if(method==='textDocument/inlineCompletion'){
+      await this.activating;
+      const doc=this.documents.get(params.textDocument.uri);
+      if(!doc)return [];
+      const version=doc.version,position=new Position(params.position.line,params.position.character);
+      const context={triggerKind:params.context.triggerKind-1,selectedCompletionInfo:undefined};
+      const results=[];
+      const providers=this.providers.get('InlineCompletionItem')??[];
+      for(const entry of providers){
+        if(!documentMatches(entry.selector,doc))continue;
+        const result=await entry.provider.provideInlineCompletionItems(doc,position,context,token);
+        if(token.isCancellationRequested||doc.version!==version)return [];
+        if(!providers.has(entry))continue;
+        for(const item of result?.items??result??[]){
+          const snippet=typeof item.insertText?.value==='string';
+          let command;
+          if(item.command){
+            const id=++this.nextInline;
+            this.inlineCommands.set(id,item.command);
+            if(this.inlineCommands.size>512)this.inlineCommands.delete(this.inlineCommands.keys().next().value);
+            command={title:'',command:'dotdir.acceptInline',arguments:[id]};
+          }
+          results.push({insertText:snippet?item.insertText.value:item.insertText,insertTextFormat:snippet?2:1,filterText:item.filterText,range:item.range,command});
+        }
+      }
+      return results;
     }
     if (method === 'dotdir/semanticTokens') {
       await this.activating;
