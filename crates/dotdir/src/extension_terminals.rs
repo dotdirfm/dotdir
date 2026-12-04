@@ -3,7 +3,8 @@ use crate::extension_window::Peer;
 use serde_json::Value;
 
 #[derive(Default)]
-pub(super) struct Bridge {
+pub(crate) struct Bridge {
+    providers: Providers,
     owners: HashMap<u64, (Peer, u64)>,
     environments: Vec<(Peer, String, Vec<(String, u64, String)>)>,
     sent: Vec<(Peer, Value)>,
@@ -17,7 +18,7 @@ impl DotDir {
             .and_then(|(_, c)| c.trusted_root())
             .filter(|root| self.settings.trust_source(root).is_some())
     }
-    pub(super) fn spawn_shell(
+    pub(crate) fn spawn_shell(
         &self,
         id: u64,
         cwd: &Path,
@@ -48,7 +49,7 @@ impl DotDir {
         }
         Terminal::configured(id, cwd, &options, &env)
     }
-    pub(super) fn terminal_event(
+    pub(crate) fn terminal_event(
         &mut self,
         peer: Peer,
         action: &str,
@@ -56,6 +57,11 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(action, "providers" | "links") {
+            self.provider_response(peer, action, data);
+            cx.notify();
+            return;
+        }
         if action == "environment" {
             let Some(extension) = data["extension"].as_str() else {
                 return;
@@ -170,7 +176,18 @@ impl DotDir {
         }
         cx.notify();
     }
-    pub(super) fn publish_terminals(&mut self) {
+    pub(crate) fn publish_terminals(&mut self) {
+        let state = &mut self.terminal_bridge.providers;
+        if state.screen.as_ref().is_some_and(|(id, _)| {
+            !self.terminal_visible || !self.terminals.iter().any(|t| t.id == *id)
+        }) {
+            state.screen = None;
+            state.links.clear();
+            state.generation = state.generation.wrapping_add(1);
+            for (peer, _) in &state.peers {
+                provider_send(peer, json!({"kind":"terminalProvider","action":"lines"}))
+            }
+        }
         self.terminal_bridge
             .owners
             .retain(|id, _| self.terminals.iter().any(|t| t.id == *id));
@@ -239,4 +256,211 @@ impl DotDir {
             (endpoint.0)(event);
         }
     }
+}
+#[derive(Default)]
+struct Providers {
+    peers: Vec<(Peer, Value)>,
+    screen: Option<(u64, Vec<String>)>,
+    generation: u64,
+    links: HashMap<usize, Vec<Link>>,
+}
+#[derive(Clone)]
+pub(crate) struct Link {
+    pub start: usize,
+    pub end: usize,
+    pub tip: String,
+    pub action: LinkAction,
+}
+#[derive(Clone)]
+pub(crate) enum LinkAction {
+    Url(String),
+    Extension(Peer, u64),
+}
+fn provider_send(p: &Peer, event: Value) {
+    if let Some(e) = p.upgrade() {
+        (e.0)(event)
+    }
+}
+impl DotDir {
+    pub(crate) fn pick_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut profiles = vec![];
+        let item = |label: String| vscode::QuickPickItem {
+            label,
+            description: None,
+            detail: None,
+            separator: false,
+        };
+        let mut items = vec![item("Default Shell".into())];
+        for (peer, data) in &self.terminal_bridge.providers.peers {
+            if self.terminal_root(peer).is_none() {
+                continue;
+            }
+            for p in data["profiles"].as_array().into_iter().flatten() {
+                let (Some(id), Some(title)) = (p[0].as_str(), p[1].as_str()) else {
+                    continue;
+                };
+                if profiles.iter().any(|(_, other)| other == id) {
+                    continue;
+                }
+                profiles.push((peer.clone(), id.to_string()));
+                items.push(item(title.into()));
+            }
+        }
+        if profiles.is_empty() {
+            self.select_terminal(None, w, cx);
+            return;
+        }
+        self.show_modal(
+            Modal::QuickPick {
+                request: vscode::QuickPick {
+                    title: Some("New Terminal".into()),
+                    place_holder: None,
+                    items,
+                    match_on_description: false,
+                    match_on_detail: false,
+                },
+                action: QuickPickAction::TerminalProfile(profiles),
+            },
+            w,
+            cx,
+        );
+    }
+    pub(crate) fn select_terminal(
+        &mut self,
+        profile: Option<&(Peer, String)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((peer, id)) = profile {
+            if self.terminal_root(peer).is_some() {
+                provider_send(
+                    peer,
+                    json!({"kind":"terminalProvider","action":"profile","profile":id}),
+                )
+            }
+        } else {
+            self.new_terminal(cx);
+            self.terminal_visible = true;
+            self.terminal_focus.focus(w, cx);
+        }
+        cx.notify();
+    }
+    fn provider_response(&mut self, p: Peer, action: &str, data: Value) {
+        if self.terminal_root(&p).is_none() {
+            return;
+        }
+        let state = &mut self.terminal_bridge.providers;
+        if action == "providers" {
+            state
+                .peers
+                .retain(|(q, _)| !q.ptr_eq(&p) && q.strong_count() > 0);
+            state.peers.push((p, data));
+            state.screen = None;
+            state.links.clear();
+            return;
+        }
+        if data["generation"].as_u64() != Some(state.generation) {
+            return;
+        }
+        let Some(row) = data["row"].as_u64().map(|v| v as usize) else {
+            return;
+        };
+        for i in data["items"].as_array().into_iter().flatten() {
+            if let (Some(start), Some(end), Some(handle)) =
+                (i["start"].as_u64(), i["end"].as_u64(), i["handle"].as_u64())
+            {
+                state.links.entry(row).or_default().push(Link {
+                    start: start as usize,
+                    end: end as usize,
+                    tip: i["tip"].as_str().unwrap_or("Open link").into(),
+                    action: LinkAction::Extension(p.clone(), handle),
+                });
+            }
+        }
+    }
+    pub(crate) fn terminal_lines(&mut self, id: u64, lines: Vec<String>) {
+        let state = &self.terminal_bridge.providers;
+        if state
+            .screen
+            .as_ref()
+            .is_some_and(|(old, text)| *old == id && *text == lines)
+        {
+            return;
+        }
+        let generation = state.generation.wrapping_add(1);
+        for (peer, data) in &state.peers {
+            if data["links"] != true {
+                continue;
+            }
+            let allowed = self.terminal_root(peer).is_some_and(|root| {
+                self.terminals
+                    .iter()
+                    .any(|t| t.id == id && t.origin.starts_with(root))
+                    || self
+                        .terminal_bridge
+                        .owners
+                        .get(&id)
+                        .is_some_and(|(p, _)| p.ptr_eq(peer))
+            });
+            provider_send(
+                peer,
+                json!({"kind":"terminalProvider","action":"lines","generation":generation,"id":allowed.then_some(id),"lines":allowed.then_some(&lines)}),
+            );
+        }
+        let state = &mut self.terminal_bridge.providers;
+        state.screen = Some((id, lines));
+        state.generation = generation;
+        state.links.clear();
+    }
+    pub(crate) fn line_links(&self, row: usize, line: &str) -> Vec<Link> {
+        let links = self
+            .terminal_bridge
+            .providers
+            .links
+            .get(&row)
+            .cloned()
+            .unwrap_or_default();
+        Self::merge_links(links, line)
+    }
+    fn merge_links(mut links: Vec<Link>, line: &str) -> Vec<Link> {
+        for word in line.split_whitespace() {
+            let url = word.trim_matches(|c: char| "()[]<>,.".contains(c));
+            if url.starts_with("https://") || url.starts_with("http://") {
+                let start = url.as_ptr() as usize - line.as_ptr() as usize;
+                links.push(Link {
+                    start,
+                    end: start + url.len(),
+                    tip: url.into(),
+                    action: LinkAction::Url(url.into()),
+                })
+            }
+        }
+        links.sort_by_key(|l| l.start);
+        let mut pos = 0;
+        links.retain(|l| {
+            if l.start < pos || l.end <= l.start || line.get(l.start..l.end).is_none() {
+                return false;
+            }
+            pos = l.end;
+            true
+        });
+        links
+    }
+    pub(crate) fn open_terminal_link(&mut self, action: &LinkAction, cx: &mut Context<Self>) {
+        match action {
+            LinkAction::Url(url) => cx.open_url(url),
+            LinkAction::Extension(p, handle) if self.terminal_root(p).is_some() => provider_send(
+                p,
+                json!({"kind":"terminalProvider","action":"activate","handle":handle}),
+            ),
+            _ => {}
+        }
+    }
+}
+
+#[::core::prelude::v1::test]
+fn ordinary_terminal_urls_survive_provider_disposal() {
+    let links = DotDir::merge_links(vec![], "😀 (https://example.org). javascript:alert");
+    assert_eq!(links.len(), 1);
+    assert!(matches!(&links[0].action,LinkAction::Url(url) if url=="https://example.org"));
 }

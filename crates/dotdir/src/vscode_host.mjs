@@ -503,6 +503,7 @@ function updateRegistry({entries,retiring}){
       }}];
   }));
   if(notify)registryChanged.fire(undefined);
+  if([...extensions.values()].some(r=>r.metadata.packageJSON.contributes?.terminal?.profiles))publishTerminalProviders();
 }
 
 function installPackages(packages) {
@@ -1046,9 +1047,10 @@ const api = {
   ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3, Four: 4, Five: 5, Six: 6, Seven: 7, Eight: 8, Nine: 9 },
   EnvironmentVariableMutatorType:{Replace:1,Append:2,Prepend:3},
   TerminalShellExecutionCommandLineConfidence:enumValues(['Low','Medium','High']),
+  TerminalProfile,TerminalLink,
   TerminalExitReason:enumValues(['Unknown','Shutdown','Process','User','Extension']),
   window: {
-    createTerminal,
+    createTerminal,registerTerminalLinkProvider,registerTerminalProfileProvider,
     get state(){return currentWindowState;}, onDidChangeWindowState:windowChanges.event,
     get activeColorTheme(){return currentTheme;}, onDidChangeActiveColorTheme:themeChanges.event,
     onDidEndTerminalShellExecution:shellEnded.event, onDidStartTerminalShellExecution:shellStarted.event,
@@ -1435,6 +1437,7 @@ if (languageSession) {
       installPackages(message.packages);
       commandConfiguration = message;
       publishCommandCatalog();
+      if([...extensions.values()].some(r=>r.metadata.packageJSON.contributes?.terminal?.profiles))publishTerminalProviders();
     } else if (message.type === 'user_configuration') {
       const previous = commandConfiguration.overrides;
       commandConfiguration.overrides = message.overrides;
