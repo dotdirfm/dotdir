@@ -30,7 +30,7 @@ pub(crate) fn icon_character(name: &str) -> Option<&'static str> {
     let name = name.split('~').next()?;
     GLYPHS.get(name).copied()
 }
-fn glyph(name: &str) -> Option<Div> {
+pub(crate) fn glyph(name: &str) -> Option<Div> {
     Some(text(icon_character(name)?).font_family("codicon"))
 }
 pub(crate) fn icon_label(mut value: &str) -> Div {

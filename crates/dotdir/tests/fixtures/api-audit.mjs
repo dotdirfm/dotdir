@@ -466,6 +466,29 @@
   verified.add('extensions.all');
   verified.add('extensions.getExtension');
   verified.add('extensions.onDidChange');
+  {
+    const old=windowEvent,events=[];
+    windowEvent=e=>events.push(e);
+    try{
+      const panel=v.window.createWebviewPanel('audit','Icons',1);
+      const light=v.Uri.file(join(root,'light.svg')),dark=v.Uri.file(join(root,'dark.svg'));
+      panel.iconPath={light,dark};
+      panel.reveal();
+      assert.equal(events[0].icon.dark,dark.fsPath);
+      assert.equal(events[0].icon.light,light.fsPath);
+      panel.iconPath=light;
+      assert.equal(events.at(-1).value.dark,light.fsPath);
+      panel.iconPath=new v.ThemeIcon('star');
+      assert.equal(events.at(-1).value.name,'star');
+      panel.iconPath=undefined;
+      assert.equal(events.at(-1).value,undefined);
+      panel.dispose();
+      panel.iconPath=light;
+      assert.equal(events.at(-1).action,'dispose');
+      assert.equal(events.filter(e=>e.action==='open').length,1);
+    }finally{windowEvent=old}
+  }
+  verified.add('window.createWebviewPanel');
   function classify(path) {
     let owner,
       value = v;
