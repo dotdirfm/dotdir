@@ -2,7 +2,7 @@
 use super::*;
 use gpui_kit::{
     component::{
-        IconName,
+        Disableable, IconName,
         button::{Button, ButtonVariants},
         input::{Input, Redo, Undo},
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
@@ -19,6 +19,7 @@ enum Display {
     #[default]
     Icons,
     IconsAndText,
+    LabelsBelow,
     Text,
     Hidden,
 }
@@ -26,10 +27,139 @@ enum Display {
 #[serde(default)]
 pub(crate) struct Settings {
     display: Display,
-    pub legacy_keys: bool,
     /// Ordered command IDs. "|" separates groups, "*" adds flexible space and "@panel" inserts the contextual group.
     layouts: BTreeMap<String, Vec<String>>,
 }
+const MODES: [(Display, &str); 5] = [
+    (Display::Icons, "Icons only"),
+    (Display::IconsAndText, "Labels beside icons"),
+    (Display::LabelsBelow, "Labels below icons"),
+    (Display::Text, "Text only"),
+    (Display::Hidden, "Hide toolbar"),
+];
+
+fn display_menu(mut menu: PopupMenu, current: Display, owner: &WeakEntity<DotDir>) -> PopupMenu {
+    menu = menu.separator();
+    for (mode, label) in MODES {
+        let owner = owner.clone();
+        menu = menu.item(PopupMenuItem::new(label).checked(mode == current).on_click(
+            move |_, _, cx| {
+                let _ = owner.update(cx, |app, cx| {
+                    if let Err(e) = app.update_shared_settings(|s| s.toolbar.display = mode, cx) {
+                        app.error(e, cx);
+                    }
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    menu
+}
+
+fn view_width(display: Display) -> f32 {
+    match display {
+        Display::LabelsBelow | Display::Text => 216.,
+        _ => 140.,
+    }
+}
+
+// Draw each view at the same optical size, independent of the selected icon font.
+fn view_symbol(mode: Presentation, color: Hsla) -> Div {
+    let mut symbol = div().relative().size(px(16.)).flex_none();
+    let (cols, rows, width, height) = match mode {
+        Presentation::Brief => (2, 4, 6., 1.5),
+        Presentation::Icons => (2, 2, 6., 6.),
+        Presentation::Details => (1, 4, 15., 1.5),
+        Presentation::Columns => (3, 1, 4., 14.),
+    };
+    for col in 0..cols {
+        for row in 0..rows {
+            let center = |i, count| (i as f32 + 0.5) * 16. / count as f32;
+            symbol = symbol.child(
+                div()
+                    .absolute()
+                    .left(px(center(col, cols) - width / 2.))
+                    .top(px(center(row, rows) - height / 2.))
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(1.))
+                    .when(height > 2., |s| s.border_1().border_color(color))
+                    .when(height <= 2., |s| s.bg(color)),
+            );
+        }
+    }
+    symbol
+}
+
+impl DotDir {
+    fn view_switcher(&self, cx: &Context<Self>) -> Div {
+        let pane = self.active;
+        let selected = self.settings.presentation(pane);
+        let p = self.palette;
+        let enabled = !self.has_dialog();
+        let display = self.settings.toolbar.display;
+        let stacked = display == Display::LabelsBelow;
+        let mut group = div()
+            .flex()
+            .flex_none()
+            .occlude()
+            .items_center()
+            .w(px(view_width(display)))
+            .h(px(if stacked { 44. } else { 28. }))
+            .p(px(2.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(p.fg.opacity(0.19))
+            .when(!enabled, |s| s.opacity(0.38));
+        for (index, mode) in Presentation::ALL.into_iter().enumerate() {
+            let active = mode == selected;
+            let label = if mode == Presentation::Icons {
+                "Icons"
+            } else {
+                mode.label()
+            };
+            group = group.child(
+                div()
+                    .id(("toolbar-view", index))
+                    .role(Role::Button)
+                    .aria_label(mode.label())
+                    .aria_selected(active)
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(11.))
+                    .when(active, |s| s.bg(p.fg.opacity(0.17)))
+                    .when(enabled, |s| {
+                        s.cursor_pointer()
+                            .when(!active, |s| s.hover(move |s| s.bg(p.fg.opacity(0.09))))
+                    })
+                    .flex_col()
+                    .when(display != Display::Text, |s| {
+                        s.child(view_symbol(mode, p.fg))
+                    })
+                    .when(stacked || display == Display::Text, |s| {
+                        s.child(div().text_size(px(11.)).line_height(px(14.)).child(label))
+                    })
+                    .tooltip(move |w, cx| {
+                        Tooltip::new(format!("{} view", mode.label())).build(w, cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                        w.prevent_default();
+                        cx.stop_propagation()
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if !this.has_dialog() {
+                            this.set_presentation(pane, mode, w, cx)
+                        }
+                    })),
+            );
+        }
+        group
+    }
+}
+
 const GLOBAL: &str = "Everywhere";
 fn defaults(scope: &str) -> Vec<String> {
     let layout = match scope {
@@ -61,6 +191,13 @@ fn defaults(scope: &str) -> Vec<String> {
     layout.split_whitespace().map(str::to_owned).collect()
 }
 impl Settings {
+    pub(crate) fn height(&self) -> Pixels {
+        if self.display == Display::LabelsBelow {
+            px(50.)
+        } else {
+            component::TITLE_BAR_HEIGHT
+        }
+    }
     pub fn visible(&self) -> bool {
         self.display != Display::Hidden
     }
@@ -126,6 +263,24 @@ fn alternatives(id: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+const ICON_SIZE: f32 = 16.;
+
+// Codicons have a fixed advance, but their ink can sit against the left edge.
+// Center the visible outline without changing the button or its hit area.
+fn icon_offset(character: char) -> Option<f32> {
+    static FONT: std::sync::LazyLock<Option<ttf_parser::Face<'static>>> =
+        std::sync::LazyLock::new(|| {
+            ttf_parser::Face::parse(include_bytes!("../assets/codicons/codicon.ttf"), 0).ok()
+        });
+    let face = FONT.as_ref()?;
+    let id = face.glyph_index(character)?;
+    let bounds = face.glyph_bounding_box(id)?;
+    let left = f32::from(face.glyph_hor_side_bearing(id)?);
+    let width = f32::from(bounds.x_max) - f32::from(bounds.x_min);
+    let advance = f32::from(face.glyph_hor_advance(id)?);
+    Some(((advance - width) / 2. - left) * ICON_SIZE / f32::from(face.units_per_em()))
+}
+
 fn glyph(id: &str) -> Div {
     let name = match id {
         "navigate-back" => "arrow-left",
@@ -188,24 +343,39 @@ fn glyph(id: &str) -> Div {
         "keep-preview" => "pin",
         _ => "run",
     };
+    let text = prompt_ui::icon_character(name).unwrap_or("•");
+    let offset = text
+        .chars()
+        .next()
+        .and_then(icon_offset)
+        .unwrap_or_default();
     div()
+        .relative()
+        .left(px(offset))
         .font_family("codicon")
         .font_weight(FontWeight::NORMAL)
-        .text_size(px(17.))
-        .child(prompt_ui::icon_character(name).unwrap_or("•"))
+        .w(px(ICON_SIZE))
+        .h(px(18.))
+        .flex_none()
+        .text_center()
+        .text_size(px(ICON_SIZE))
+        .line_height(px(18.))
+        .child(text)
 }
 
 impl DotDir {
-    pub(crate) fn toolbar_height_adjustment(&self, w: &Window) -> f32 {
-        (if self.settings.toolbar.legacy_keys {
-            0.
-        } else {
-            24.
-        }) - if !workspace::show_title_bar(w) && self.settings.toolbar.visible() {
-            f32::from(component::TITLE_BAR_HEIGHT)
-        } else {
-            0.
+    // content_bounds already deducts the standard native title bar.
+    pub(crate) fn toolbar_extra_height(&self, w: &Window) -> f32 {
+        let toolbar = &self.settings.toolbar;
+        if !toolbar.visible() {
+            return 0.;
         }
+        f32::from(toolbar.height())
+            - if workspace::show_title_bar(w) {
+                f32::from(component::TITLE_BAR_HEIGHT)
+            } else {
+                0.
+            }
     }
     fn toolbar_scope(&self, w: &Window, cx: &App) -> &'static str {
         if !self.panels_visible || self.terminal_focus.is_focused(w) {
@@ -379,6 +549,16 @@ struct Item {
     label: String,
     enabled: bool,
 }
+fn action_menu(button: Button, enabled: bool, items: Vec<Item>, owner: WeakEntity<DotDir>) -> Div {
+    // A disabled button alone still lets the surrounding popover open.
+    if enabled {
+        div()
+            .occlude()
+            .child(button.dropdown_menu(move |m, _, _| menu(m, &items, &owner)))
+    } else {
+        div().occlude().child(button.disabled(true))
+    }
+}
 fn menu(mut menu: PopupMenu, items: &[Item], owner: &WeakEntity<DotDir>) -> PopupMenu {
     for item in items {
         if item.id == "|" {
@@ -514,7 +694,7 @@ impl DotDir {
         let display = self.settings.toolbar.display;
         let mut bar = div()
             .id("context-toolbar")
-            .h(component::TITLE_BAR_HEIGHT)
+            .h(self.settings.toolbar.height())
             .flex_1()
             .min_w_0()
             .flex()
@@ -532,7 +712,13 @@ impl DotDir {
         } else {
             156.
         };
-        let mut room = f32::from(workspace::content_bounds(w).size.width) - controls - 112.;
+        let stacked = display == Display::LabelsBelow;
+        let separator = p.fg.opacity(0.19);
+        let show_views = matches!(scope, "Files" | "Archive" | "Remote");
+        let mut room = f32::from(workspace::content_bounds(w).size.width)
+            - controls
+            - 112.
+            - if show_views { view_width(display) } else { 0. };
         let mut overflow = vec![];
         let mut divider = false;
         let mut shown = false;
@@ -561,7 +747,9 @@ impl DotDir {
             let caption = compact_label(&id, &self.toolbar_title(&id, &state).unwrap());
             let show_icon = display != Display::Text;
             let show_text = display != Display::Icons;
-            let width = if show_text {
+            let width = if stacked {
+                (caption.chars().count() as f32 * 6. + 14.).clamp(40., 132.)
+            } else if show_text {
                 (caption.chars().count() as f32 * 7.5 + 20. + if show_icon { 22. } else { 0. })
                     .min(180.)
             } else {
@@ -576,29 +764,49 @@ impl DotDir {
                 if alt.is_empty() {
                     overflow.push(main)
                 } else {
-                    overflow.extend(alt)
+                    overflow.extend(alt.into_iter().map(|mut entry| {
+                        entry.enabled &= main.enabled;
+                        entry
+                    }))
                 }
                 continue;
             }
             room -= cost;
             shown = true;
             if divider {
-                bar = bar.child(div().mx(px(5.)).w(px(1.)).h(px(17.)).bg(p.border));
+                bar = bar.child(
+                    div()
+                        .mx(px(5.))
+                        .w(px(1.))
+                        .h(px(if stacked { 27. } else { 17. }))
+                        .bg(separator),
+                );
                 divider = false
             }
             // Exclude interactive controls from native title-bar drag hit testing.
             let owner = cx.weak_entity();
             if id == "presentation" {
-                bar = bar.child(
-                    div().occlude().child(
-                        Button::new(("presentation", i))
-                            .ghost()
-                            .when(show_icon, |b| b.icon(IconName::LayoutDashboard))
-                            .when(show_text, |b| b.label("Presentation"))
-                            .tooltip("Switch presentation")
-                            .dropdown_menu(move |m, _, _| menu(m, &alt, &owner)),
-                    ),
-                );
+                let trigger = Button::new(("presentation", i))
+                    .ghost()
+                    .when(stacked, |b| {
+                        b.h(px(44.)).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .child(glyph("presentation"))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .line_height(px(14.))
+                                        .child("Presentation"),
+                                ),
+                        )
+                    })
+                    .when(!stacked && show_icon, |b| b.icon(IconName::LayoutDashboard))
+                    .when(!stacked && show_text, |b| b.label("Presentation"))
+                    .tooltip("Switch presentation");
+                bar = bar.child(action_menu(trigger, main.enabled, alt, owner));
                 continue;
             }
             let tip = main.label.clone();
@@ -610,19 +818,27 @@ impl DotDir {
                 .role(Role::Button)
                 .aria_label(tip.clone())
                 .w(px(width))
-                .h(px(26.))
+                .h(px(if stacked { 44. } else { 26. }))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap_1()
+                .when(stacked, |s| s.flex_col().gap(px(1.)))
                 .rounded(px(5.))
                 .when(enabled, |s| {
                     s.cursor_pointer().hover(move |s| s.bg(p.selected))
                 })
                 .when(!enabled, |s| s.opacity(0.38))
                 .when(show_icon, |s| s.child(glyph(&id)))
-                .when(show_text, |s| s.child(div().truncate().child(caption)))
+                .when(show_text, |s| {
+                    s.child(
+                        div()
+                            .truncate()
+                            .when(stacked, |s| s.text_size(px(11.)).line_height(px(14.)))
+                            .child(caption),
+                    )
+                })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_mouse_down(MouseButton::Left, |_, w, cx| {
                     w.prevent_default();
@@ -633,7 +849,7 @@ impl DotDir {
                     deferred(
                         div()
                             .absolute()
-                            .top(px(23.))
+                            .top(px(if stacked { 40. } else { 23. }))
                             .left_0()
                             .whitespace_nowrap()
                             .text_size(px(10.))
@@ -653,22 +869,21 @@ impl DotDir {
                 }
             })));
             if !alt.is_empty() {
-                bar = bar.child(
-                    div().occlude().child(
-                        Button::new(("toolbar-more", i))
-                            .ghost()
-                            .compact()
-                            .w(px(17.))
-                            .h(px(25.))
-                            .icon(IconName::ChevronDown)
-                            .accessibility_label("More actions")
-                            .dropdown_menu(move |m, _, _| menu(m, &alt, &owner)),
-                    ),
-                );
+                let trigger = Button::new(("toolbar-more", i))
+                    .ghost()
+                    .compact()
+                    .w(px(17.))
+                    .h(px(25.))
+                    .icon(IconName::ChevronDown)
+                    .accessibility_label("More actions");
+                bar = bar.child(action_menu(trigger, enabled, alt, owner));
             }
         }
         if !spacer {
             bar = bar.child(div().flex_1())
+        }
+        if show_views {
+            bar = bar.child(self.view_switcher(cx));
         }
         let customize = item("customize-toolbar").unwrap();
         if !overflow.is_empty() {
@@ -684,11 +899,17 @@ impl DotDir {
                     .icon(IconName::EllipsisVertical)
                     .tooltip("More actions and toolbar settings")
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, _| {
-                        menu(m, &overflow, &owner)
+                        display_menu(menu(m, &overflow, &owner), display, &owner)
                     }),
             ),
         )
-        .context_menu(move |m, _, _| menu(m, std::slice::from_ref(&customize), &context))
+        .context_menu(move |m, _, _| {
+            display_menu(
+                menu(m, std::slice::from_ref(&customize), &context),
+                display,
+                &context,
+            )
+        })
         .into_any_element()
     }
 }
@@ -809,15 +1030,7 @@ impl DotDir {
         choices
             .sort_by_key(|(id, label)| (!matches!(id.as_str(), "|" | "*"), label.to_lowercase()));
         let mut modes = div().flex().gap_1();
-        for (i, (mode, label)) in [
-            (Display::Icons, "Icons"),
-            (Display::IconsAndText, "Icons and text"),
-            (Display::Text, "Text"),
-            (Display::Hidden, "Hidden"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, (mode, label)) in MODES.into_iter().enumerate() {
             modes = modes.child(
                 self.button(
                     ("toolbar-mode", i),
@@ -966,13 +1179,7 @@ impl DotDir {
             .text_size(px(13.))
             .min_h_0()
             .flex_1()
-            .child(modes.items_center().gap_2().child(self.dialog_checkbox(
-                "legacy-keys",
-                "Show F-key bar",
-                d.settings.legacy_keys,
-                |s, value, _, cx| s.draft(cx, |d| d.settings.legacy_keys = value),
-                cx,
-            )))
+            .child(modes.items_center().gap_2())
             .child(tabs)
             .child("Click to add or remove an action. Drag to reorder.")
             .child(strip)
@@ -1000,10 +1207,21 @@ mod tests {
     use super::{COMMANDS, Display, Draft, Drag, EXTRA, GLOBAL, Settings, alternatives, defaults};
 
     #[test]
+    fn stacked_labels_round_trip_and_reserve_height() {
+        let settings: Settings = serde_json::from_str(r#"{"display":"labels-below"}"#).unwrap();
+        assert_eq!(settings.display, Display::LabelsBelow);
+        assert!(settings.height() > Settings::default().height());
+        assert_eq!(
+            serde_json::to_value(settings).unwrap()["display"],
+            "labels-below"
+        );
+    }
+
+    #[test]
     fn default_layouts_resolve_including_split_actions() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.display, Display::Icons);
-        assert!(!settings.legacy_keys);
+        assert_eq!(settings.height(), gpui_kit::component::TITLE_BAR_HEIGHT);
         for scope in [
             "Files",
             "Archive",
@@ -1050,10 +1268,10 @@ mod tests {
         d.insert(&drag("ext.custom", None), 0);
         d.insert(&drag("ext.custom", None), 0);
         d.settings.display = Display::Hidden;
-        d.settings.legacy_keys = true;
+
         let saved: Settings =
             serde_json::from_value(serde_json::to_value(&d.settings).unwrap()).unwrap();
-        assert!(!saved.visible() && saved.legacy_keys);
+        assert!(!saved.visible());
         let files = saved.actions("Files");
         assert_eq!(files[0], "copy");
         assert_eq!(files.iter().filter(|s| *s == "copy").count(), 1);

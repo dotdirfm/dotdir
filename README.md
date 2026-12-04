@@ -17,8 +17,10 @@ Edit **Everywhere** for shared actions and the position of the panel group.
 Use the current panel category for its own actions. Separators and flexible
 space can be repeated.
 
-Choose icons, text, both, or hide the toolbar. The classic bottom F-key bar
-can be enabled independently. Keyboard shortcuts work with either bar hidden.
+Open the toolbar’s **⋮** menu to choose **Labels below icons**, labels beside
+icons, icons only, text only, or hide the toolbar. The view buttons on the right
+switch the active file panel between Brief, Large icons, Details and Columns.
+Function keys still work with the toolbar hidden.
 
 ## Run
 
@@ -209,14 +211,10 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | ⌘O | Toggle file panes over terminal |
 | Escape | Cancel dialog or close document with dirty-buffer confirmation |
 
-Use the clickable function-key bar when macOS reserves the hardware function
-keys. Settings and keybindings are separate from the original app, under
+Settings and keybindings are separate from the original app, under
 `~/Library/Application Support/dev.dotdir.native` on macOS. Override the location
 with `DOTDIR_CONFIG_DIR`. Edit `keybindings.json` to override commands; restart
-after changing bindings. Hold Alt, Control, Command or Shift to show that
-modifier combination's F-key commands in the bottom bar (for example, Alt+F7
-shows Find Files). The labels and clicks follow the active keyboard context
-and custom bindings. Unbound slots are empty; unavailable commands are dimmed.
+after changing bindings. Hold Option or Alt to see toolbar shortcut badges.
 
 Use **Find in Files** (Cmd+Shift+F on macOS or Ctrl+Shift+F elsewhere) to
 search local text. The dialog shows the search root and accepts a filename
@@ -232,7 +230,7 @@ Extensions can still keep their own files in `vscode-storage/`. Dragging the
 divider within 8 pixels of the center snaps the panels to equal widths.
 
 Use **F1 → Show Keystrokes** to briefly display shortcuts and navigation keys
-above the function-key bar during a presentation. **Hide Keystrokes** turns it
+near the bottom of the window during a presentation. **Hide Keystrokes** turns it
 off. The overlay starts off each time you launch DotDir.
 
 F1 lists commands available for the active pane. The same capability rules are

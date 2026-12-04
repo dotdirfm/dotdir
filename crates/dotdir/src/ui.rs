@@ -1,15 +1,7 @@
 use crate::{
-    app::*,
-    archive::Location,
-    commands::{COMMANDS, ExtensionShortcut, binding_command, function_key_binding},
-    icon_theme::IconKind,
-    media::VIEWER_TITLE,
-    model::*,
-    operations::OperationKind,
-    quick_actions, selection_inspector, terminal,
-    theme::Palette,
-    viewer_presentation::Presentation as ViewerPresentation,
-    workspace,
+    app::*, archive::Location, icon_theme::IconKind, media::VIEWER_TITLE, model::*,
+    operations::OperationKind, quick_actions, selection_inspector, terminal, theme::Palette,
+    viewer_presentation::Presentation as ViewerPresentation, workspace,
 };
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
 use dotdir_extension_host::PanelNode;
@@ -1670,7 +1662,7 @@ impl DotDir {
         let height = if self.panels_visible {
             self.settings.terminal_height
         } else {
-            f32::from(area.height) - 104. + self.toolbar_height_adjustment(window)
+            f32::from(area.height) - 80. - self.toolbar_extra_height(window)
         };
         let mut body = div()
             .id("terminal")
@@ -3818,129 +3810,6 @@ impl Render for DotDir {
                     .font_family("Menlo"),
             );
         root = root.child(terminal_tabs);
-        if self.settings.toolbar.legacy_keys {
-            let mut keybar = div().flex().h(px(24.)).flex_shrink_0().gap(px(1.));
-            let bindings = {
-                let keymap = cx.key_bindings();
-                let keymap = keymap.borrow();
-                // GPUI's dispatch tree is empty during the first render. Wait for
-                // the focused element to be mounted before inspecting that tree.
-                let contexts = if window
-                    .focused(cx)
-                    .is_some_and(|focus| focus.is_rendered(window))
-                {
-                    window.context_stack()
-                } else {
-                    let view = cx.weak_entity();
-                    window.on_next_frame(move |_, cx| {
-                        let _ = view.update(cx, |_, cx| cx.notify());
-                    });
-                    Vec::new()
-                };
-                (1..=12)
-                    .map(|number| {
-                        function_key_binding(&keymap, &contexts, number, window.modifiers())
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let command_state = self.command_state(cx);
-            for (i, binding) in bindings.into_iter().enumerate() {
-                let id = binding
-                    .as_ref()
-                    .and_then(binding_command)
-                    .map(str::to_owned);
-                let label = id
-                    .as_deref()
-                    .and_then(|id| {
-                        COMMANDS
-                            .iter()
-                            .find(|command| command.id == id)
-                            .map(|command| {
-                                command
-                                    .keybar_label(
-                                        self.active_document().is_some()
-                                            || self.active_hex().is_some(),
-                                        &command_state,
-                                    )
-                                    .to_string()
-                            })
-                            .or_else(|| {
-                                self.vscode_extensions
-                                    .iter()
-                                    .flat_map(|e| &e.commands)
-                                    .find(|c| c.id == id)
-                                    .map(|c| c.title.clone())
-                            })
-                            .or_else(|| {
-                                self.extensions
-                                    .iter()
-                                    .flat_map(|extension| &extension.contributions)
-                                    .find(|command| command.id == id && command.viewer.is_none())
-                                    .map(|command| command.title.clone())
-                            })
-                    })
-                    .unwrap_or_default();
-                let enabled = !self.has_dialog()
-                    && id
-                        .as_deref()
-                        .is_some_and(|id| self.command_available(id, window, cx));
-                keybar = keybar.child(
-                    div()
-                        .id(("keybar", i))
-                        .role(Role::Button)
-                        .aria_label(format!("F{} {label}", i + 1))
-                        .aria_description(if enabled {
-                            ""
-                        } else if id.is_some() {
-                            "Unavailable in the current context"
-                        } else {
-                            "No command bound"
-                        })
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(5.))
-                        .px(px(5.))
-                        .cursor_default()
-                        .when(enabled, |s| {
-                            s.cursor_pointer().hover(move |s| s.bg(p.selected))
-                        })
-                        .when(!enabled, |s| s.opacity(0.4))
-                        .child(
-                            div()
-                                .rounded(px(2.))
-                                .px(px(2.))
-                                .bg(p.accent)
-                                .text_color(p.accent_fg)
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("F{}", i + 1)),
-                        )
-                        .child(text(label).text_size(px(12.)).text_color(p.muted))
-                        // Keep the target's keyboard context while clicking the bar.
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if enabled && let Some(binding) = &binding {
-                                if let Some(shortcut) = binding
-                                    .action()
-                                    .as_any()
-                                    .downcast_ref::<ExtensionShortcut>()
-                                {
-                                    this.on_extension_shortcut(shortcut, window, cx);
-                                } else if let Some(id) = binding_command(binding) {
-                                    this.run(id, window, cx);
-                                }
-                            }
-                        })),
-                );
-            }
-            root = root.child(keybar);
-        }
         self.mnemonics
             .begin(self.has_dialog(), cx.keyboard_layout().id());
         if !self.has_dialog() {
@@ -3985,6 +3854,7 @@ impl Render for DotDir {
             .when(workspace::show_title_bar(window), |frame| {
                 frame.child(
                     component::TitleBar::new()
+                        .h(self.settings.toolbar.height())
                         .bg(p.secondary)
                         .border_color(p.border)
                         .text_color(if window.is_window_active() {
@@ -4013,7 +3883,7 @@ impl Render for DotDir {
                         div()
                             .flex()
                             .flex_shrink_0()
-                            .h(component::TITLE_BAR_HEIGHT)
+                            .h(self.settings.toolbar.height())
                             .bg(p.secondary)
                             .child(self.render_toolbar(window, cx)),
                     )

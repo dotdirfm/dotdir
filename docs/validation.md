@@ -68,7 +68,7 @@ Screenshot: [`screenshots/media-viewer.png`](screenshots/media-viewer.png).
 
 F3 focus regression: the View and Quick View shortcuts now match the DotDir
 context so they follow the selected file even when the command-line input has
-focus, consistent with the function-key bar. The keymap regression fails with
+focus. The keymap regression fails with
 the former FilePane-only context and passes for both F3 and Command-F3 with
 file-list and input focus. Existing modal and selected-file guards still apply.
 
@@ -124,14 +124,8 @@ and was rejected in the image viewer. F3 still opened the selected file with
 command-line focus, gallery arrows worked, and Save appeared only for editable
 documents. The test app was closed without editing fixtures.
 
-The bottom function-key bar resolves each F-key through GPUI's active keymap
-using the held modifiers and focused keyboard context. Regression tests cover
-Alt/Control/Command/Shift, combinations, release, input focus, extension command
-IDs and user overrides (including unavailable overrides without fallback).
-An isolated native instance verified normal startup labels, unavailable actions
-on `..`, Alt-clicking F7 opening Find Files, a custom Shift+F7 opening Settings,
-and normal labels returning after modifier release. Initial keymap inspection
-waits until the focused element is in GPUI's rendered dispatch tree.
+Keymap regression tests cover modifiers, input focus and user overrides.
+Check that holding Option or Alt shows shortcut badges on toolbar actions.
 
 Opposite-pane previews: an isolated native app under `/tmp/dotdir-preview-check`
 verified Cmd+F3 retaining source focus, italic headers, one tab reused across

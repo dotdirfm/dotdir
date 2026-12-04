@@ -1,4 +1,6 @@
-use gpui_kit::{Action, App, KeyBinding, KeyContext, Keymap, Keystroke, Modifiers};
+use gpui_kit::{Action, App, KeyBinding, KeyContext, Keymap};
+#[cfg(test)]
+use gpui_kit::{Keystroke, Modifiers};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, schemars::JsonSchema, Action)]
@@ -258,43 +260,9 @@ impl Command {
             )
         })
     }
-
-    pub fn keybar_label(&self, editor: bool, state: &CommandState) -> &str {
-        match self.id {
-            "palette" => "Commands",
-            "left-panel-menu" => "Left Menu",
-            "right-panel-menu" => "Right Menu",
-            "rename" if editor => "Save",
-            "rename" => "Rename",
-            "view" => "View",
-            "edit" => "Edit",
-            "copy" if state.archive && !state.opposite_archive_writable => "Extract",
-            "trash" if state.remote_download => "Delete",
-            "copy" | "copy-cursor" => "Copy",
-            "move" => "Move",
-            "mkdir" => "New Folder",
-            "trash" if state.archive => "Delete",
-            "trash" => "Trash",
-            "delete-permanently" => "Delete",
-            "quit" => "Close Window",
-            "extensions" => "Plugins",
-            "terminal" => "Terminal",
-            "quick-view" => "Quick View",
-            "quick-edit" => "Quick Edit",
-            "toggle-line-numbers" => "Line Numbers",
-            "references" => "References",
-            "implementation" => "Implementation",
-            "rename-symbol" => "Rename Symbol",
-            "new-file" => "New File",
-            "sort-name" => "Sort Name",
-            "sort-size" => "Sort Size",
-            "sort-date" => "Sort Date",
-            "sort-extension" => "Sort Type",
-            _ => self.title,
-        }
-    }
 }
 
+#[cfg(test)]
 /// Resolve the actual winning binding, including context and user overrides.
 /// An unavailable winner must not fall back to a shadowed default command.
 pub fn function_key_binding(

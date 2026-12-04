@@ -6284,7 +6284,9 @@ impl DotDir {
         PanelLayout::new(
             self.settings.presentation(pane),
             self.pane_widths(window)[pane] - 8.,
-            height - 218. + self.toolbar_height_adjustment(window)
+            height
+                - 164.
+                - self.toolbar_extra_height(window)
                 - if self.operation.is_some() { 30. } else { 0. }
                 - if self.terminal_visible {
                     self.settings.terminal_height

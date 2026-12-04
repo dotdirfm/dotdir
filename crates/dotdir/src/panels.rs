@@ -516,18 +516,11 @@ impl DotDir {
         let d = browser.current();
         let layout = self.layout_for(pane, window);
         let breadcrumbs = self.render_breadcrumbs(pane, &d.path, false, cx);
-        let mut toolbar = div()
+        let mut header = div()
             .flex()
-            .min_w_0()
-            .overflow_hidden()
-            .items_center()
-            .h(px(30.))
             .flex_shrink_0()
-            .px(px(6.))
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(p.border)
-            .child(self.panel_view_selector(pane, cx));
+            .items_center()
+            .child(div().flex_1().min_w_0().child(breadcrumbs));
         let contents = if layout.presentation == Presentation::Columns {
             let motion = self.panel_scrolls.entry(browser.id).or_insert_with(|| {
                 crate::column_scroll::ColumnScroll::restored(browser.restored_scroll)
@@ -544,9 +537,14 @@ impl DotDir {
             let scroll = motion.handle.clone();
             let browser_id = browser.id;
             for (direction, label) in [(-1, "‹"), (1, "›")] {
-                toolbar = toolbar.child(
+                header = header.child(
                     div()
                         .id(("scroll-columns", pane * 2 + usize::from(direction > 0)))
+                        .h(px(34.))
+                        .flex()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(p.border)
                         .role(Role::Button)
                         .flex_none()
                         .aria_label(if direction < 0 {
@@ -764,8 +762,7 @@ impl DotDir {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(breadcrumbs)
-            .child(toolbar)
+            .child(header)
             .child(
                 div()
                     .flex()
