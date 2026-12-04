@@ -3,14 +3,8 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    io::{self, BufRead},
     path::PathBuf,
     sync::{Arc, RwLock},
-};
-use tao::{
-    event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
 };
 use wry::{WebViewBuilder, http::Response};
 
@@ -421,7 +415,20 @@ impl Surface {
     }
 }
 
+#[cfg(not(any(target_os = "linux", feature = "standalone-webview")))]
 pub fn run() -> Result<()> {
+    anyhow::bail!("Build with --features standalone-webview for standalone webview tests")
+}
+
+#[cfg(any(target_os = "linux", feature = "standalone-webview"))]
+pub fn run() -> Result<()> {
+    use std::io::{self, BufRead};
+    use tao::{
+        event::{Event, WindowEvent},
+        event_loop::{ControlFlow, EventLoopBuilder},
+        window::WindowBuilder,
+    };
+
     let mut lines = io::BufReader::new(io::stdin()).lines();
     let first: Value = serde_json::from_str(
         &lines

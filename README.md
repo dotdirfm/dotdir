@@ -37,6 +37,11 @@ cargo dist        # optimized release
 cargo dist debug  # faster build for development
 ```
 
+Linux includes a standalone webview window for displays that cannot embed one.
+On macOS and Windows, only the standalone integration tests need this helper.
+For those tests, build with `cargo build -p dotdir --features standalone-webview`
+and point `DOTDIR_TEST_WEBVIEW_EXE` at the resulting executable.
+
 Debug packages use GPUI Fast. For the same backend with Cargo, run
 `cargo run -p dotdir --features fast-ui`. Set `DOTDIR_UI_BACKEND=pre` when
 building a debug package to compare with the release backend. Fast uses native

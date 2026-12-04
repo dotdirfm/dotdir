@@ -12,8 +12,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
     path::{Component, Path, PathBuf},
-    sync::{Arc, OnceLock},
-    time::Duration,
+    sync::Arc,
 };
 use url::Url;
 use zip::ZipArchive;
@@ -249,31 +248,25 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
     );
     for platform in target_platform().into_iter().chain(["universal"]) {
         let url = format!("{REGISTRY}/api/{namespace}/{name}/{platform}/latest");
-        match response(&url) {
-            Ok(mut response) => {
-                let data = read_bytes(response.body_mut().as_reader(), 2 * 1024 * 1024)?;
-                let entry: Entry = serde_json::from_slice(&data)?;
-                if entry
-                    .target_platform
-                    .as_deref()
-                    .is_none_or(|target| target == platform)
-                {
-                    return Ok(Some(entry));
-                }
+        if let Some(data) = crate::downloads::optional(&url, 2 * 1024 * 1024)
+            .context("Open VSX release lookup failed")?
+        {
+            let entry: Entry = serde_json::from_slice(&data)?;
+            if entry
+                .target_platform
+                .as_deref()
+                .is_none_or(|target| target == platform)
+            {
+                return Ok(Some(entry));
             }
-            Err(ureq::Error::StatusCode(404)) => {}
-            Err(error) => return Err(error).context("Open VSX release lookup failed"),
         }
     }
     // Show metadata for an extension published only for other platforms.
-    match response(&format!("{REGISTRY}/api/{namespace}/{name}/latest")) {
-        Ok(mut result) => Ok(Some(serde_json::from_slice(&read_bytes(
-            result.body_mut().as_reader(),
-            2 * 1024 * 1024,
-        )?)?)),
-        Err(ureq::Error::StatusCode(404)) => Ok(None),
-        Err(error) => Err(error).context("Open VSX release lookup failed"),
-    }
+    let url = format!("{REGISTRY}/api/{namespace}/{name}/latest");
+    crate::downloads::optional(&url, 2 * 1024 * 1024)
+        .context("Open VSX release lookup failed")?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+        .transpose()
 }
 
 pub(crate) fn target_platform() -> Option<&'static str> {
@@ -324,28 +317,6 @@ fn extension_id(query: &str) -> Option<(String, String)> {
     (valid_name(&namespace) && valid_name(&name)).then_some((namespace, name))
 }
 
-pub(crate) fn response(url: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT
-        .get_or_init(|| {
-            ureq::Agent::config_builder()
-                .https_only(true)
-                .timeout_connect(Some(Duration::from_secs(12)))
-                .timeout_per_read(Some(Duration::from_secs(20)))
-                .timeout_global(Some(Duration::from_secs(180)))
-                .tls_config(
-                    ureq::tls::TlsConfig::builder()
-                        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                        .build(),
-                )
-                .build()
-                .into()
-        })
-        .get(url)
-        .header("User-Agent", "DotDir/0.1 (Open VSX)")
-        .call()
-}
-
 fn asset_url(url: &str) -> Result<()> {
     let url = Url::parse(url)?;
     ensure!(
@@ -367,7 +338,9 @@ pub(crate) fn read_bytes(reader: impl Read, limit: u64) -> Result<Vec<u8>> {
 
 pub(super) fn bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     asset_url(url)?;
-    read_bytes(response(url)?.body_mut().as_reader(), limit)
+    let mut bytes = Vec::new();
+    crate::downloads::download(url, limit, &mut bytes)?;
+    Ok(bytes)
 }
 
 pub(crate) fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
@@ -391,11 +364,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         .as_deref()
         .context("No downloadable VSIX")?;
     asset_url(url)?;
-    let size = io::copy(
-        &mut response(url)?.body_mut().as_reader().take(MAX_DOWNLOAD + 1),
-        &mut download,
-    )?;
-    ensure!(size <= MAX_DOWNLOAD, "VSIX exceeds the download size limit");
+    crate::downloads::download(url, MAX_DOWNLOAD, &mut download)?;
     download.rewind()?;
     if let Some(url) = &entry.files.sha256 {
         let digest = String::from_utf8(bytes(url, 1024)?)?;

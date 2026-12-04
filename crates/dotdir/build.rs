@@ -29,9 +29,8 @@ fn main() {
         for lib in ["shell32", "ole32", "uuid", "user32"] {
             println!("cargo:rustc-link-lib={lib}");
         }
+        embed_resource::compile_for("windows.rc", ["dotdir"], embed_resource::NONE)
+            .manifest_required()
+            .expect("compile the DotDir Windows icon resource");
     }
-
-    embed_resource::compile_for("windows.rc", ["dotdir"], embed_resource::NONE)
-        .manifest_required()
-        .expect("compile the DotDir Windows icon resource");
 }

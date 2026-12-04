@@ -265,12 +265,7 @@ fn fetch(base: &str, name: &str, limit: u64) -> Result<Vec<u8>> {
         "Use an HTTPS Node distribution URL"
     );
     let mut bytes = vec![];
-    crate::open_vsx::response(&url)?
-        .into_body()
-        .into_reader()
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= limit, "Node download too large");
+    crate::downloads::download(&url, limit, &mut bytes)?;
     Ok(bytes)
 }
 pub fn releases(base: &str, ranges: &[String]) -> Result<Vec<(Version, bool)>> {

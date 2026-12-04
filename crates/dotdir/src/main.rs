@@ -14,6 +14,7 @@ mod configuration;
 mod cursor_history;
 mod diagnostics;
 mod display_name;
+mod downloads;
 mod extension_commands;
 mod extension_logs;
 mod extension_progress;

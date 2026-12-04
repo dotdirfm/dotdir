@@ -2374,7 +2374,7 @@ mod tests {
         Ok((temp, path, host, recv))
     }
     #[test]
-    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE pointing at the desktop binary"]
+    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
     fn custom_editor_text_changes() -> anyhow::Result<()> {
         use crate::{app::extension_documents::Request, extension_window::Event};
         use serde_json::json;
@@ -2432,7 +2432,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE pointing at the desktop binary"]
+    #[ignore = "requires Node and DOTDIR_TEST_WEBVIEW_EXE built with --features standalone-webview"]
     fn custom_editor_two_native_views() -> anyhow::Result<()> {
         use crate::extension_window::Event;
         use serde_json::json;

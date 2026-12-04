@@ -5,6 +5,7 @@ use html5ever::{local_name, namespace_url, ns, parse_fragment, tendril::TendrilS
 use image::{AnimationDecoder, Delay, Frame, ImageDecoder, ImageFormat, ImageReader, Limits};
 use markdown::mdast::Node;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use smallvec::{SmallVec, smallvec};
 use std::{
     collections::HashSet,
@@ -13,10 +14,6 @@ use std::{
     net::IpAddr,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
-};
-use ureq::unversioned::{
-    resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
-    transport::{DefaultConnector, NextTimeout},
 };
 use url::Url;
 
@@ -378,52 +375,49 @@ fn is_public(ip: IpAddr) -> bool {
 #[derive(Debug)]
 struct PublicResolver;
 
-impl Resolver for PublicResolver {
-    fn resolve(
-        &self,
-        uri: &ureq::http::Uri,
-        config: &ureq::config::Config,
-        timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let resolved = DefaultResolver::default().resolve(uri, config, timeout)?;
-        let mut public = self.empty();
-        for address in resolved
-            .into_iter()
-            .filter(|address| is_public(address.ip()))
-        {
-            public.push(*address);
-        }
-        if public.is_empty() {
-            return Err(ureq::Error::HostNotFound);
-        }
-        Ok(public)
+impl Resolve for PublicResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|address| is_public(address.ip()))
+                .collect::<Vec<_>>();
+            if addresses.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "No public media address",
+                )
+                .into());
+            }
+            Ok(Box::new(addresses.into_iter()) as Addrs)
+        })
     }
 }
 
 fn download(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    let agent = AGENT.get_or_init(|| {
-        let config = ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .proxy(None)
-            .timeout_connect(Some(Duration::from_secs(6)))
-            .timeout_per_read(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build();
-        ureq::Agent::with_parts(config, DefaultConnector::default(), PublicResolver)
-    });
-    let mut url = url.clone();
+    crate::downloads::run(download_media(url, limit))
+}
+
+async fn download_media(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
+    static CLIENT: OnceLock<reqwest::Result<reqwest::Client>> = OnceLock::new();
+    let agent = CLIENT
+        .get_or_init(|| {
+            crate::downloads::client()
+                .user_agent("DotDir/0.1 (Open VSX media)")
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .dns_resolver(Arc::new(PublicResolver))
+                .connect_timeout(Duration::from_secs(6))
+                .read_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("Creating media client: {e}"))?;
+    // Literal IPs bypass DNS. Check the initial URL and every redirect.
+    let mut url = normalize_media_url(url.clone()).context("Unsupported media URL")?;
     for _ in 0..5 {
-        let mut response = agent
-            .get(url.as_str())
-            .header("User-Agent", "DotDir/0.1 (Open VSX media)")
-            .call()?;
+        let response = agent.get(url.clone()).send().await?;
         let headers = response.headers();
         if response.status().is_redirection() {
             let location = headers
@@ -433,17 +427,6 @@ fn download(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
             url = normalize_media_url(url.join(location)?).context("Unsupported media redirect")?;
             continue;
         }
-        ensure!(
-            response.status().is_success(),
-            "Media could not be downloaded"
-        );
-        if let Some(length) = headers
-            .get("content-length")
-            .and_then(|header| header.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok())
-        {
-            ensure!(length <= limit, "The media exceeds the download limit");
-        }
         let content_type = headers
             .get("content-type")
             .and_then(|header| header.to_str().ok())
@@ -451,10 +434,9 @@ fn download(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        return Ok((
-            read_bytes(response.body_mut().as_reader(), limit)?,
-            content_type,
-        ));
+        let mut bytes = Vec::new();
+        crate::downloads::copy(response, limit, &mut bytes).await?;
+        return Ok((bytes, content_type));
     }
     bail!("Too many media redirects")
 }
@@ -793,6 +775,35 @@ fn attribute(node: &Handle, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_download_rejects_local_addresses() {
+        for url in ["https://127.0.0.1/icon.png", "https://[::1]/icon.png"] {
+            assert!(
+                download(&Url::parse(url).unwrap(), IMAGE_LIMIT)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Unsupported media URL")
+            );
+        }
+        crate::downloads::run(async {
+            assert!(PublicResolver.resolve("localhost".parse()?).await.is_err());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    #[ignore = "downloads a public image over HTTPS"]
+    fn downloads_public_readme_media() {
+        let url = Url::parse(
+            "https://raw.githubusercontent.com/github/explore/main/topics/rust/rust.png",
+        )
+        .unwrap();
+        let (bytes, kind) = download(&url, IMAGE_LIMIT).unwrap();
+        assert_eq!(kind, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG"));
+    }
 
     fn readme() -> Readme {
         Readme::new(
