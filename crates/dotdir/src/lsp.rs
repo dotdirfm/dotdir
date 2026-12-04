@@ -6150,6 +6150,7 @@ exports.activate = () => {
   let calls = 0;
   const registrations = [
     v.languages.setLanguageConfiguration('typescript', {
+      comments:{lineComment:{comment:'//',noIndent:true},blockComment:['/*','*/']},
       autoClosingPairs: [{open:'«',close:'»'}],
       indentationRules: {increaseIndentPattern:/BEGIN$/,decreaseIndentPattern:/^END/}
     }),
@@ -6215,6 +6216,8 @@ exports.activate = () => {
         let p = wait(true)?;
         assert_eq!(p.on_type_triggers, vec![";"]);
         let config = p.language_configuration.unwrap();
+        assert_eq!(config["comments"]["lineComment"]["noIndent"], true);
+        assert_eq!(config["comments"]["blockComment"][1], "*/");
         assert_eq!(config["autoClosingPairs"][0]["close"], "»");
         assert_eq!(
             config["indentationRules"]["increaseIndentPattern"],

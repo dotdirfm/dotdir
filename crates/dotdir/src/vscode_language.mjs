@@ -382,7 +382,7 @@ class LanguageSession {
       createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event,
       setLanguageConfiguration: (language, configuration) => {
         const rules = {};
-        for (const key of ['brackets', 'autoClosingPairs', 'autoCloseBefore', 'indentationRules']) {
+        for (const key of ['comments','brackets', 'autoClosingPairs', 'autoCloseBefore', 'indentationRules']) {
           if (configuration[key] !== undefined) rules[key] = configuration[key];
         }
         if (rules.indentationRules) {

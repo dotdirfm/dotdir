@@ -161,7 +161,7 @@
     }
     if (value === unsupportedRegistration || value === inactiveEvent) return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
-    if (path === 'comments.createCommentController' || path === 'window.registerUriHandler')
+    if ((path === 'languages.setLanguageConfiguration' && !languageSession) || path === 'comments.createCommentController' || path === 'window.registerUriHandler')
       return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
       return 'dynamic (unverified)';

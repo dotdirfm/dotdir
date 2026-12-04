@@ -289,7 +289,7 @@ languages.registerSignatureHelpProvider	missing	dynamic (unverified)
 languages.registerTypeDefinitionProvider	missing	dynamic (unverified)
 languages.registerTypeHierarchyProvider	missing	dynamic (unverified)
 languages.registerWorkspaceSymbolProvider	missing	unverified
-languages.setLanguageConfiguration	missing	unverified
+languages.setLanguageConfiguration	partial	unverified
 languages.setTextDocumentLanguage	missing	missing
 lm	missing	missing
 lm.invokeTool	missing	missing

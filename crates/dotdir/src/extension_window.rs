@@ -77,6 +77,11 @@ pub(crate) type Peer = Weak<Endpoint>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    CommentRule {
+        handle: u64,
+        language: String,
+        comments: Option<Value>,
+    },
     FileDecorations {
         handle: u64,
         generation: u64,
