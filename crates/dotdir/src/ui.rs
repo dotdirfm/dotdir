@@ -1137,7 +1137,9 @@ impl DotDir {
                                             let paths = files
                                                 .references()
                                                 .iter()
-                                                .filter_map(|(l, _)| l.local().map(|p|p.to_owned()))
+                                                .filter_map(|(l, _)| {
+                                                    l.local().map(|p| p.to_owned())
+                                                })
                                                 .collect();
                                             this.transfer_drop(id, paths, w, cx)
                                         },
@@ -1748,6 +1750,7 @@ impl DotDir {
     }
 
     fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::component::tooltip::Tooltip;
         let p = self.palette;
         let area = workspace::content_bounds(window).size;
         let width: f32 = area.width.into();
@@ -1787,7 +1790,20 @@ impl DotDir {
                 ((height - 8.) / 18.) as usize,
             );
             let rows = t.snapshot();
-            for runs in rows {
+            let id = t.id;
+            self.terminal_lines(
+                id,
+                rows.iter()
+                    .map(|runs| {
+                        runs.iter()
+                            .map(|r| r.text.as_str())
+                            .collect::<String>()
+                            .trim_end()
+                            .to_owned()
+                    })
+                    .collect(),
+            );
+            for (row, runs) in rows.into_iter().enumerate() {
                 let mut line = String::new();
                 let mut highlights = vec![];
                 for run in runs {
@@ -1816,11 +1832,53 @@ impl DotDir {
                         },
                     ));
                 }
-                body = body.child(
-                    div()
-                        .h(px(18.))
-                        .child(StyledText::new(line).with_highlights(highlights)),
-                );
+                let links = self.line_links(row, &line);
+                if links.is_empty() {
+                    body = body.child(
+                        div()
+                            .h(px(18.))
+                            .child(StyledText::new(line).with_highlights(highlights)),
+                    );
+                    continue;
+                }
+                let part = |a: usize, b: usize| {
+                    StyledText::new(line[a..b].to_string()).with_highlights(
+                        highlights
+                            .iter()
+                            .filter_map(|(r, h)| {
+                                let start = a.max(r.start);
+                                let end = b.min(r.end);
+                                (start < end).then(|| (start - a..end - a, h.clone()))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                let mut strip = div().flex().h(px(18.)).whitespace_nowrap();
+                let mut pos = 0;
+                for link in links {
+                    if pos < link.start {
+                        strip = strip.child(part(pos, link.start))
+                    }
+                    let action = link.action;
+                    let tip = link.tip;
+                    strip = strip.child(
+                        div()
+                            .id(("terminal-link", row * 100000 + link.start))
+                            .flex_shrink_0()
+                            .underline()
+                            .cursor_pointer()
+                            .child(part(link.start, link.end))
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_terminal_link(&action, cx)
+                            })),
+                    );
+                    pos = link.end;
+                }
+                if pos < line.len() {
+                    strip = strip.child(part(pos, line.len()))
+                }
+                body = body.child(strip);
             }
         } else {
             body = body.child(text("No shell running").text_color(p.muted));
@@ -4195,9 +4253,7 @@ impl Render for DotDir {
                     "new-terminal",
                     "+",
                     |this, window, cx| {
-                        this.new_terminal(cx);
-                        this.terminal_visible = true;
-                        this.terminal_focus.focus(window, cx);
+                        this.pick_terminal(window, cx);
                         cx.notify();
                     },
                     cx,

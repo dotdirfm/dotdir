@@ -5100,6 +5100,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    TerminalProfile(Vec<(crate::extension_window::Peer, String)>),
     Transfer,
     Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
@@ -7443,6 +7444,9 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
+            QuickPickAction::TerminalProfile(items) => {
+                self.select_terminal(index.checked_sub(1).and_then(|i| items.get(i)), window, cx)
+            }
             QuickPickAction::Transfer => self.transfer_choose(index, window, cx),
             QuickPickAction::Collections(ids) => {
                 if let Some(&id) = ids.get(index) {

@@ -669,6 +669,34 @@
   verified.add('window.onDidChangeTerminalState');
   verified.add('window.onDidEndTerminalShellExecution');
   verified.add('window.onDidStartTerminalShellExecution');
+  {
+    const saved=windowEvent,events=[],calls=[];
+    windowEvent=e=>events.push(e);
+    const p=v.window.registerTerminalProfileProvider('audit.test',{provideTerminalProfile(){calls.push('profile');return undefined}});
+    const l=v.window.registerTerminalLinkProvider({
+      provideTerminalLinks({line},token){
+        if(line==='slow')return new Promise(resolve=>token.onCancellationRequested(()=>{calls.push('cancel');resolve([])}));
+        return [new v.TerminalLink(2,2,'tip')];
+      },handleTerminalLink(link){calls.push(link.tooltip)}
+    });
+    try{
+      assert.equal(new v.TerminalProfile({name:'test'}).options.name,'test');
+      await terminalProviderEvent({action:'profile',profile:'audit.test'});
+      updateTerminals({items:[{id:766,name:'test'}]});
+      const slow=terminalProviderEvent({action:'lines',id:766,lines:['slow']});
+      await terminalProviderEvent({action:'lines',id:766,lines:['😀42']});await slow;
+      const item=events.find(e=>e.action==='links').data.items[0];
+      assert.equal(item.start,4);
+      await terminalProviderEvent({action:'activate',handle:item.handle});
+      l.dispose();p.dispose();
+      await terminalProviderEvent({action:'activate',handle:item.handle});
+      assert.deepEqual(calls,['profile','cancel','tip']);
+    }finally{updateTerminals({items:[]});windowEvent=saved}
+  }
+  verified.add('TerminalLink');
+  verified.add('TerminalProfile');
+  verified.add('window.registerTerminalLinkProvider');
+  verified.add('window.registerTerminalProfileProvider');
   function classify(path) {
     let owner,
       value = v;

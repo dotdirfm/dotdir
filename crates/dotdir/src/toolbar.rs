@@ -507,9 +507,7 @@ impl DotDir {
                 }
             }
             "terminal-new" => {
-                self.new_terminal(cx);
-                self.terminal_visible = true;
-                self.terminal_focus.focus(w, cx);
+                self.pick_terminal(w, cx);
             }
             "git-stage-all" | "git-refresh" | "git-history" | "git-repository" | "git-commit" => {
                 self.git_toolbar_run(id, w, cx)

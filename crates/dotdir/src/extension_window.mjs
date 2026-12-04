@@ -132,7 +132,84 @@ async function reviewAction(event){
   }catch(error){commandLog.run(owner,()=>api.window.showErrorMessage(String(error.message??error)))}
 }
 
+class TerminalProfile {constructor(options){this.options=options}}
+class TerminalLink {constructor(startIndex,length,tooltip){Object.assign(this,{startIndex,length,tooltip})}}
+const profiles=new Map(),linkProviders=new Set(),linkHandles=new Map(),profileRequests=new Map();
+let linkRequest,linkSerial=0;
+function publishTerminalProviders(){
+  if(!api.workspace.isTrusted)return;
+  const titles=new Map();
+  for(const {metadata} of extensions.values()){
+    for(const p of metadata.packageJSON.contributes?.terminal?.profiles??[]){
+      if(!metadata.isActive||profiles.has(p.id))titles.set(p.id,p.title??p.id);
+    }
+  }
+  for(const id of profiles.keys())if(!titles.has(id))titles.set(id,id);
+  terminalEvent('providers',{profiles:[...titles],links:linkProviders.size>0});
+}
+function registerTerminalProfileProvider(id,provider){
+  const entry={provider,owner:commandLog.getStore()};
+  profiles.set(id,entry);publishTerminalProviders();
+  return new Disposable(()=>{if(profiles.get(id)===entry){profiles.delete(id);profileRequests.get(id)?.cancel();publishTerminalProviders()}});
+}
+function cancelLinks(){
+  linkRequest?.cancel();linkRequest?.dispose();linkRequest=undefined;linkHandles.clear();
+}
+function registerTerminalLinkProvider(provider){
+  const entry={provider,owner:commandLog.getStore()};
+  linkProviders.add(entry);cancelLinks();publishTerminalProviders();
+  return new Disposable(()=>{linkProviders.delete(entry);cancelLinks();publishTerminalProviders()});
+}
+async function terminalProviderEvent(e){
+  if(!api.workspace.isTrusted)return;
+  if(e.action==='profile'){
+    const id=e.profile;
+    profileRequests.get(id)?.cancel();
+    const source=new CancellationTokenSource();profileRequests.set(id,source);
+    try{
+      if(!profiles.has(id)){
+        const record=[...extensions.values()].find(r=>r.metadata.packageJSON.contributes?.terminal?.profiles?.some(p=>p.id===id));
+        await record?.metadata.activate();
+      }
+      const entry=profiles.get(id);
+      if(!entry)throw Error('No terminal profile provider for '+id);
+      const profile=await commandLog.run(entry.owner,()=>entry.provider.provideTerminalProfile(source.token));
+      if(profile&&!source.token.isCancellationRequested&&profiles.get(id)===entry)createTerminal(profile.options).show();
+    }catch(err){if(!source.token.isCancellationRequested)api.window.showErrorMessage(String(err))}
+    finally{if(profileRequests.get(id)===source)profileRequests.delete(id);source.dispose()}
+    return;
+  }
+  if(e.action==='activate'){
+    const h=linkHandles.get(e.handle);
+    if(h&&linkProviders.has(h.entry))await commandLog.run(h.entry.owner,()=>h.entry.provider.handleTerminalLink(h.link));
+    return;
+  }
+  cancelLinks();
+  const terminal=terminalList.find(t=>t.id===e.id);
+  if(!terminal)return;
+  const source=linkRequest=new CancellationTokenSource(),token=source.token;
+  await Promise.all(e.lines.map(async(line,row)=>{
+    if(!line.trim())return;
+    for(const entry of linkProviders){
+      if(token.isCancellationRequested)return;
+      try{
+        const links=await commandLog.run(entry.owner,()=>entry.provider.provideTerminalLinks({terminal,line},token));
+        if(token.isCancellationRequested||!linkProviders.has(entry))return;
+        const items=[];
+        for(const link of links??[]){
+          const a=link.startIndex,b=a+link.length;
+          if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<=a||b>line.length)continue;
+          const handle=++linkSerial;linkHandles.set(handle,{entry,link});
+          items.push({handle,start:Buffer.byteLength(line.slice(0,a)),end:Buffer.byteLength(line.slice(0,b)),tip:link.tooltip??'Open link'});
+        }
+        if(items.length)terminalEvent('links',{generation:e.generation,row,items});
+      }catch(error){if(!token.isCancellationRequested)console.warn(error.message)}
+    }
+  }));
+}
+
 function receiveWindow(event) {
+  if(event.kind==='terminalProvider')return terminalProviderEvent(event).catch(err=>console.warn(err.message));
   if(event.kind==='transfer')return receiveTransfer(event);
   if(event.kind==='review')return reviewAction(event);
   if(event.kind==='uriCallback')return deliverCallback(event.extension,event.uri,true);

@@ -158,9 +158,9 @@ TaskRevealKind	unverified	unverified
 TaskScope	unverified	unverified
 TelemetryTrustedValue	missing	missing
 TerminalExitReason	unverified	unverified
-TerminalLink	missing	missing
+TerminalLink	working (probe)	working (probe)
 TerminalLocation	missing	missing
-TerminalProfile	missing	missing
+TerminalProfile	working (probe)	working (probe)
 TerminalShellExecutionCommandLineConfidence	working (probe)	working (probe)
 TestCoverageCount	missing	missing
 TestMessage	missing	missing
@@ -352,8 +352,8 @@ window.onDidOpenTerminal	unverified	unverified
 window.onDidStartTerminalShellExecution	working (probe)	working (probe)
 window.registerCustomEditorProvider	unverified	unverified
 window.registerFileDecorationProvider	working (probe)	working (probe)
-window.registerTerminalLinkProvider	missing	missing
-window.registerTerminalProfileProvider	missing	missing
+window.registerTerminalLinkProvider	working (probe)	working (probe)
+window.registerTerminalProfileProvider	working (probe)	working (probe)
 window.registerTreeDataProvider	unverified	unverified
 window.registerUriHandler	working (probe)	working (probe)
 window.registerWebviewPanelSerializer	working (probe)	working (probe)
