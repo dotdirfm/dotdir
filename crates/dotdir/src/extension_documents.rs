@@ -77,6 +77,7 @@ impl Reply {
 
 #[derive(Default)]
 pub(super) struct Requests {
+    focused: bool,
     next_publish: Option<Instant>,
     published: Vec<(Peer, Published)>,
     // An opened document can exist before the extension gives it a tab.
@@ -582,12 +583,13 @@ impl DotDir {
 
 #[derive(Default)]
 struct Published {
+    window: Option<(bool, bool, u8, String)>,
     layout: Value,
     revisions: HashMap<u64, String>,
 }
 
 impl DotDir {
-    pub(super) fn publish_editors(&mut self, cx: &App) {
+    pub(super) fn publish_editors(&mut self, focused: bool, cx: &App) {
         let now = Instant::now();
         if self
             .extension_documents
@@ -597,6 +599,21 @@ impl DotDir {
             return;
         }
         self.extension_documents.next_publish = Some(now + Duration::from_millis(40));
+        if focused && !self.extension_documents.focused {
+            self.last_window_activity.set(now)
+        }
+        self.extension_documents.focused = focused;
+        let active = focused && self.last_window_activity.get().elapsed() < Duration::from_secs(60);
+        let kind = match (self.palette.mode.is_dark(), self.palette.high_contrast) {
+            (false, false) => 1,
+            (true, false) => 2,
+            (true, true) => 3,
+            (false, true) => 4,
+        };
+        let theme = self
+            .color_theme_name
+            .as_deref()
+            .unwrap_or(self.palette.builtin_name);
         let cache = &mut self.extension_documents.published;
         cache.retain(|(peer, _)| peer.strong_count() > 0);
         for (peer, catalog) in self.command_router.editor_peers() {
@@ -611,6 +628,14 @@ impl DotDir {
                     cache.len() - 1
                 });
             let last = &mut cache[index].1;
+            if !last.window.as_ref().is_some_and(|(f, a, k, t)| {
+                (*f, *a, *k, t.as_str()) == (focused, active, kind, theme)
+            }) {
+                last.window = Some((focused, active, kind, theme.to_owned()));
+                (endpoint.0)(
+                    json!({"kind":"windowState","focused":focused,"active":active,"themeKind":kind,"theme":theme}),
+                );
+            }
             let mut visible = HashMap::new();
             let mut panes = Vec::new();
             for pane in &self.panes {

@@ -79,7 +79,26 @@ function setStatusBarMessage(text, timeout) {
   if (timeout?.then) Promise.resolve(timeout).then(()=>item.dispose(),()=>item.dispose());
   return item;
 }
+const ColorThemeKind = Object.freeze({Light:1, Dark:2, HighContrast:3, HighContrastLight:4,
+  1:'Light',2:'Dark',3:'HighContrast',4:'HighContrastLight'});
+const windowChanges = new EventEmitter(), themeChanges = new EventEmitter();
+let currentWindowState = Object.freeze({focused:false,active:false});
+let currentTheme = Object.freeze({kind:ColorThemeKind.Dark}), currentThemeName;
+let signalWindowReady;
+const initialWindow = new Promise(resolve => {signalWindowReady = resolve;});
 function receiveWindow(event) {
+  if (event.kind === 'windowState') {
+    const {focused,active,themeKind,theme} = event;
+    const stateChanged = focused !== currentWindowState.focused || active !== currentWindowState.active;
+    const themeChanged = themeKind !== currentTheme.kind || theme !== currentThemeName;
+    if (stateChanged) currentWindowState = Object.freeze({focused,active});
+    if (themeChanged) currentTheme = Object.freeze({kind:themeKind});
+    currentThemeName = theme;
+    signalWindowReady();
+    if (stateChanged) windowChanges.fire(currentWindowState);
+    if (themeChanged) themeChanges.fire(currentTheme);
+    return;
+  }
   if(event.kind==="fileDecorationPaths") return decorationProviders.get(event.handle)?.paths(event);
   if (event.kind === 'webview') webviewPanels.get(event.host)?.(event.data);
   if(event.kind==='custom'){

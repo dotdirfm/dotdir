@@ -3536,8 +3536,31 @@ impl Render for DotDir {
         }
         let p = self.palette;
         let radii = component::window_corner_radii(window, cx);
+        let activity = self.last_window_activity.clone();
         let mut root = div()
             .id("dotdir")
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        macro_rules! observe_input {
+                            ($event:ty) => {{
+                                let activity = activity.clone();
+                                window.on_mouse_event(move |_: &$event, phase, _, _| {
+                                    if phase == DispatchPhase::Capture {
+                                        activity.set(std::time::Instant::now());
+                                    }
+                                });
+                            }};
+                        }
+                        observe_input!(MouseMoveEvent);
+                        observe_input!(MouseDownEvent);
+                        observe_input!(ScrollEvent);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
             .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, window, cx| {
                 // GPUI translates native drops to mouse events after it updates input
                 // modality. A window last used by keyboard would ignore all drop hitboxes.
@@ -3582,6 +3605,7 @@ impl Render for DotDir {
                 }),
             )
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.last_window_activity.set(std::time::Instant::now());
                 if this.has_dialog()
                     && let Some(action) = this.mnemonics.action(&event.keystroke)
                 {
