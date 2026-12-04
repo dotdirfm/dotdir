@@ -2269,6 +2269,31 @@ impl DotDir {
                 };
                 ("Editor".into(), format!("{question}\n{}", target.display()))
             }
+            #[cfg(windows)]
+            Modal::DeleteLocked {
+                path,
+                message,
+                lockers,
+                confirm,
+                ..
+            } => {
+                if let Some(locker) = confirm.and_then(|index| lockers.get(index)) {
+                    (
+                        "Force quit this process?".into(),
+                        format!(
+                            "{}\nPID {}\n\nUnsaved work in this process may be lost. DotDir will retry the operation on {} after the process exits.",
+                            locker.image.as_deref().unwrap_or("Unknown process"),
+                            locker.pid,
+                            path.display()
+                        ),
+                    )
+                } else {
+                    (
+                        "Item is in use".into(),
+                        format!("{}\n{message}", path.display()),
+                    )
+                }
+            }
             Modal::Conflict {
                 source,
                 destination,
@@ -3102,6 +3127,107 @@ impl DotDir {
                     );
                 }
                 content = content.child(buttons);
+            }
+            #[cfg(windows)]
+            Modal::DeleteLocked {
+                lockers, confirm, ..
+            } => {
+                use crate::delete_lock::Resolution;
+                let resolve =
+                    |choice, this: &mut DotDir, window: &mut Window, cx: &mut Context<DotDir>| {
+                        if let Some(Modal::DeleteLocked { reply, .. }) = this.modal.take() {
+                            let _ = reply.send(choice);
+                        }
+                        this.focus_pane(this.active, window, cx);
+                    };
+                if let Some(index) = *confirm {
+                    content = content.child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(self.button(
+                                "lock-back",
+                                "Back",
+                                |this, window, cx| {
+                                    if let Some(Modal::DeleteLocked { confirm, .. }) =
+                                        &mut this.modal
+                                    {
+                                        *confirm = None;
+                                    }
+                                    this.focus_modal(window, cx);
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .child(self.button(
+                                "lock-force-confirm",
+                                "Force quit and retry",
+                                move |this, window, cx| {
+                                    resolve(Resolution::ForceQuit(index), this, window, cx);
+                                },
+                                cx,
+                            )),
+                    );
+                } else {
+                    content = content.child(text(if lockers.is_empty() {
+                        "Close any app using this item, then retry. Windows did not identify a process."
+                    } else {
+                        "These processes may be using the item. Close the relevant app, then retry."
+                    }));
+                    for (index, locker) in lockers.iter().enumerate() {
+                        let label = format!(
+                            "{} (PID {})",
+                            locker.image.as_deref().unwrap_or("Unknown process"),
+                            locker.pid
+                        );
+                        content = content.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    text(crate::display_name::sanitize_label(&label).into_owned())
+                                        .min_w_0()
+                                        .flex_1(),
+                                )
+                                .when(locker.can_quit, |row| {
+                                    row.child(self.button(
+                                        ("lock-force", index),
+                                        "Force quit and retry…",
+                                        move |this, window, cx| {
+                                            if let Some(Modal::DeleteLocked { confirm, .. }) =
+                                                &mut this.modal
+                                            {
+                                                *confirm = Some(index);
+                                            }
+                                            this.focus_modal(window, cx);
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    ))
+                                }),
+                        );
+                    }
+                    content = content.child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(self.button(
+                                "lock-retry",
+                                "Retry",
+                                move |this, window, cx| {
+                                    resolve(Resolution::Retry, this, window, cx);
+                                },
+                                cx,
+                            ))
+                            .child(self.button(
+                                "lock-cancel",
+                                "Cancel",
+                                |this, window, cx| this.dismiss(window, cx),
+                                cx,
+                            )),
+                    );
+                }
             }
             Modal::Conflict { .. } => {
                 let mut buttons = div().flex().flex_wrap().gap(px(8.));

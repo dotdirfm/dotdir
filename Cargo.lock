@@ -2285,6 +2285,7 @@ dependencies = [
  "dotdir-tar",
  "dotdir-zip",
  "embed-resource",
+ "filelocksmith",
  "flate2",
  "fontsan",
  "futures-lite",
@@ -2977,6 +2978,12 @@ dependencies = [
  "thiserror 1.0.69",
  "winapi",
 ]
+
+[[package]]
+name = "filelocksmith"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82260c149a81b94aa3049e18c495fce35350c9cab32b488987042a78c446ca07"
 
 [[package]]
 name = "filetime"

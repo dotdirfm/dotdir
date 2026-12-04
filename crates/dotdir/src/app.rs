@@ -343,6 +343,14 @@ impl DotDir {
             self.focus_pane(self.active, window, cx);
             return;
         }
+        #[cfg(windows)]
+        if matches!(self.modal, Some(Modal::DeleteLocked { confirm: None, .. })) {
+            if let Some(Modal::DeleteLocked { reply, .. }) = self.modal.take() {
+                let _ = reply.send(crate::delete_lock::Resolution::Retry);
+            }
+            self.focus_pane(self.active, window, cx);
+            return;
+        }
         if !matches!(self.modal, Some(Modal::Prompt { .. })) {
             return;
         }
@@ -4069,6 +4077,26 @@ impl DotDir {
                         focus_conflict = true;
                         break;
                     }
+                    #[cfg(windows)]
+                    OperationEvent::DeleteLocked {
+                        path,
+                        message,
+                        lockers,
+                        reply,
+                    } => {
+                        if op.token.is_cancelled() {
+                            continue;
+                        }
+                        self.modal = Some(Modal::DeleteLocked {
+                            path,
+                            message,
+                            lockers,
+                            reply,
+                            confirm: None,
+                        });
+                        focus_conflict = true;
+                        break;
+                    }
                     OperationEvent::Settled(result) => {
                         settled = Some(result);
                         break;
@@ -4823,6 +4851,14 @@ pub(crate) enum Modal {
     OpenVsx,
     ExtensionLogs,
     Search,
+    #[cfg(windows)]
+    DeleteLocked {
+        path: PathBuf,
+        message: String,
+        lockers: Vec<crate::delete_lock::Locker>,
+        reply: mpsc::Sender<crate::delete_lock::Resolution>,
+        confirm: Option<usize>,
+    },
     Conflict {
         source: PathBuf,
         destination: PathBuf,
@@ -7269,6 +7305,12 @@ impl DotDir {
         self.end_picker_preview(cx);
         self.path_input = None;
         match self.modal.take() {
+            #[cfg(windows)]
+            Some(Modal::DeleteLocked { .. }) => {
+                if let Some(op) = &self.operation {
+                    op.token.cancel();
+                }
+            }
             Some(Modal::Conflict { reply, .. }) => {
                 let _ = reply.send(ConflictResolution::Cancel);
                 if let Some(op) = &self.operation {
@@ -9895,6 +9937,14 @@ Selected entries will be permanently removed from the archive."
     }
     pub fn request_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.error_messages.is_empty() {
+            return;
+        }
+        #[cfg(windows)]
+        if matches!(self.modal, Some(Modal::DeleteLocked { .. })) {
+            self.error(
+                "Respond to or cancel the pending file prompt before closing this window.",
+                cx,
+            );
             return;
         }
         if matches!(

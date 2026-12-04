@@ -12,6 +12,8 @@ mod commands;
 mod completion_popup;
 mod configuration;
 mod cursor_history;
+#[cfg(windows)]
+mod delete_lock;
 mod diagnostics;
 mod display_name;
 mod downloads;

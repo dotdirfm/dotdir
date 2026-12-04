@@ -79,6 +79,13 @@ pub enum OperationEvent {
         destination: PathBuf,
         reply: mpsc::Sender<ConflictResolution>,
     },
+    #[cfg(windows)]
+    DeleteLocked {
+        path: PathBuf,
+        message: String,
+        lockers: Vec<crate::delete_lock::Locker>,
+        reply: mpsc::Sender<crate::delete_lock::Resolution>,
+    },
     Settled(anyhow::Result<Option<Location>>),
 }
 pub struct Operation {
@@ -333,12 +340,23 @@ impl Operation {
                         if cancel.is_cancelled() {
                             break;
                         }
-                        if matches!(kind, OperationKind::Trash) {
-                            trash::delete(path)?;
-                        } else {
-                            remove_permanently(path)
-                                .with_context(|| format!("Deleting {}", path.display()))?;
+                        let delete = || -> anyhow::Result<()> {
+                            if matches!(kind, OperationKind::Trash) {
+                                trash::delete(path)?;
+                            } else {
+                                remove_permanently(path)?;
+                            }
+                            Ok(())
+                        };
+                        #[cfg(windows)]
+                        if !crate::delete_lock::delete_with_recovery(path, cancel, events, delete)
+                            .with_context(|| format!("{}: {}", kind.title(), path.display()))?
+                        {
+                            break;
                         }
+                        #[cfg(not(windows))]
+                        delete()
+                            .with_context(|| format!("{}: {}", kind.title(), path.display()))?;
                         let _ = events.send(OperationEvent::Committed(
                             FileChange::Delete,
                             path.clone(),
