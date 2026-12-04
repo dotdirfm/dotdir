@@ -20,6 +20,7 @@ mod settings_json;
 pub(crate) enum Category {
     DotDir,
     Editor,
+    Updates,
     Git,
     Extensions,
     Extension(String),
@@ -28,6 +29,7 @@ pub(crate) enum Category {
 impl Category {
     fn of(property: &Property) -> Self {
         match &property.extension {
+            None if property.category == "Application Updates" => Self::Updates,
             None if property.category == "Git" => Self::Git,
             None => Self::Editor,
             Some(name) if name == &property.category => Self::Extension(name.clone()),
@@ -39,6 +41,7 @@ impl Category {
             Self::DotDir => "DotDir",
             Self::Editor => "Text Editor",
             Self::Git => "Git",
+            Self::Updates => "Application Updates",
             Self::Extensions => "Extensions",
             Self::Extension(name) => name,
             Self::Section(name, group) => group
@@ -52,7 +55,7 @@ impl Category {
             Self::Extensions => property.extension.is_some(),
             Self::Extension(name) => property.extension.as_ref() == Some(name),
             Self::DotDir => false,
-            Self::Editor | Self::Git => Self::of(property) == *self,
+            Self::Editor | Self::Git | Self::Updates => Self::of(property) == *self,
             Self::Section(name, group) => {
                 property.extension.as_ref() == Some(name) && property.category == *group
             }
@@ -346,6 +349,9 @@ impl DotDir {
             branches.push((Category::DotDir, 0, false));
         }
         branches.push((Category::Editor, 0, false));
+        if !page.workspace {
+            branches.push((Category::Updates, 0, false));
+        }
         branches.push((Category::Git, 0, false));
         if !extensions.is_empty() {
             branches.push((Category::Extensions, 0, true));
@@ -716,6 +722,19 @@ fn display(v: &Value) -> String {
 #[cfg(test)]
 mod category_tests {
     use super::Category;
+    #[test]
+    fn desktop_updates_are_user_only() {
+        let catalog = crate::configuration::Catalog::builtin();
+        for key in [
+            "update.mode",
+            "dotdir.updateIntervalHours",
+            "dotdir.updateNotifications",
+        ] {
+            let p = &catalog.properties[key];
+            assert!(Category::Updates.contains(p));
+            assert_eq!(p.schema["scope"], "application");
+        }
+    }
     #[test]
     fn built_in_git_settings_have_their_own_category() {
         let catalog = crate::configuration::Catalog::builtin();

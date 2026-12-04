@@ -19,6 +19,29 @@ icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
 
+## Application updates
+
+If you use 0.7.0 or earlier, install the first updater-enabled release from
+[dotdir.dev](https://dotdir.dev/) manually. Official builds with the updater
+check for stable releases shortly after startup and every six hours while
+a window is active. All windows share one download.
+
+Save your work in every window, then click **Update** in the toolbar or use
+**F1 → DotDir: Restart to Update**. DotDir waits for your explicit restart.
+You can also use F1 to check, download or read release notes.
+
+In **F9 → User → Application Updates**, choose periodic checks, startup only,
+manual checks or disabled. You can change the interval and silence update
+notifications. Project settings cannot change this policy. Local builds
+offer manual downloads.
+
+DotDir verifies the signed release manifest and package checksum before
+installation. On macOS, move the app out of the disk image first. On Linux,
+run a writable AppImage. Windows uses the existing per-user installer.
+If installation fails, see `desktop-updates/install.log` in your DotDir
+configuration directory. On macOS and Linux the log records the previous
+copy retained beside your installation.
+
 ## Interface font
 
 Open **F9 → DotDir → Interface Font**. Choose **Monospace** or search for
