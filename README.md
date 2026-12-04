@@ -1018,3 +1018,5 @@ local script extensions. Remaining specialized viewers, marketplace/accounts,
 full FSS styling and WASM loaders are tracked explicitly
 in [architecture](docs/architecture.md). Source provenance and visual references
 are recorded in [source reference](docs/source-reference.md).
+
+See the [VS Code API compatibility audit](docs/vscode-api-audit.md) for host coverage and local verification instructions.

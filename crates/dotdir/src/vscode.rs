@@ -24,7 +24,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const API_VERSION: &str = include_str!("vscode-version.txt").trim_ascii();
 const HOST: &str = concat!(
+    "const compatibilityVersion = `",
+    include_str!("vscode-version.txt"),
+    "`.trim();",
     include_str!("vscode_memento.mjs"),
     "\n",
     include_str!("vscode_configuration.mjs"),
@@ -57,6 +61,9 @@ const HOST: &str = concat!(
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
+    "const compatibilityVersion = `",
+    include_str!("vscode-version.txt"),
+    "`.trim();",
     include_str!("vscode_configuration.mjs"),
     "\n",
     include_str!("vscode_fs.mjs"),
@@ -3169,5 +3176,33 @@ fn editor_events_in_both_hosts() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+#[test]
+#[ignore = "requires Node 24 or newer"]
+fn audit_extension_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, language, host) in [("command", "0", HOST), ("language", "1", LANGUAGE_HOST)] {
+        let (setup, _) = host
+            .split_once("\nif (languageSession) {\n  languageSession.registeredCommands")
+            .unwrap();
+        let script = dir.path().join("audit.mjs");
+        std::fs::write(
+            &script,
+            format!(
+                "{setup}\n{}",
+                include_str!("../tests/fixtures/api-audit.mjs")
+            ),
+        )
+        .unwrap();
+        let status = std::process::Command::new("node")
+            .env("DOTDIR_VSCODE_LANGUAGE", language)
+            .env("AUDIT_HOST", name)
+            .env("EXPECTED_VERSION", API_VERSION)
+            .arg(script)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name} host audit failed");
     }
 }

@@ -1,0 +1,32 @@
+# VS Code extension compatibility
+
+DotDir advertises **1.105.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
+
+## Run locally
+
+Use Node 24+, npm and the normal DotDir Rust build prerequisites. From the repository root run
+
+```sh
+npm install --prefix target/vscode-audit --no-save --ignore-scripts typescript@4.9.5
+node scripts/audit-vscode.mjs
+```
+
+Alternatively set `TYPESCRIPT_PATH` to an installed TypeScript compiler package. The first run downloads Microsoft's 1.105.0 and 1.149.0 public declarations. For offline use place the original files in `target/vscode-audit/{version}.d.ts`. Both downloads and cached files must match the pinned SHA-256 hashes.
+
+Pass a local declaration file as the first argument to compare another release or Insiders against 1.105. This exploratory run skips the stable snapshot comparison. Rerun without arguments before updating the baseline. Proposed APIs are outside this audit.
+
+## Read the results
+
+- `target/vscode-audit/changes.json` contains before and after TypeScript signatures, including interface members and overloads. The comparison ignores documentation and can miss changes in semantics.
+- [Host baseline](vscode-api-hosts.tsv) lists runtime exports and namespace members. Instance methods and enum members appear in the declaration comparison only. The audit loads the real per-extension module in both assembled hosts before starting transport.
+- **Missing** means lookup failed. **Placeholder** identifies shared no-op implementations by function identity. **Partial** records manually reviewed gaps in comments and URI dispatch. **Dynamic** means a language proxy returned a registration function. **Unverified** includes other present exports, getters and possible stubs.
+- **Working (probe)** applies only to the exercised behavior. Checks cover version agreement, named localization arguments, Quick Pick resource labels, prompts, button placement and toggling, and semantic range refresh and disposal. A separate account fixture checks optional ID token preservation. These checks do not exercise native rendering.
+
+## Review before raising the target
+
+1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir2/issues/27).
+2. Add behavior probes for newly supported paths. Check both hosts and smoke-test representative extensions, including one outside the advertised engine range.
+3. Review `git diff --no-index docs/vscode-api-hosts.tsv target/vscode-audit/hosts.tsv`. Explain regressions and copy the new TSV into docs only after review.
+4. Update `crates/dotdir/src/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
+
+Run this check locally on host changes. It uses no GitHub Actions minutes.

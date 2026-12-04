@@ -407,7 +407,6 @@ class LanguageSession {
       LinkedEditingRanges: class LinkedEditingRanges {
         constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
       },
-      version: '1.105.0',
       Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
