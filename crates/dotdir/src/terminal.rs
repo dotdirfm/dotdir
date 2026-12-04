@@ -209,6 +209,12 @@ impl Terminal {
         self.term.lock().unwrap().resize(self.size);
         self.dirty.store(true, Ordering::Relaxed);
     }
+    pub fn clear_screen(&mut self) {
+        // Clear the local display without sending keystrokes to the running process.
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut *self.term.lock().unwrap(), b"\x1b[2J");
+        self.dirty.store(true, Ordering::Release);
+    }
     pub fn scroll(&mut self, lines: i32) {
         self.term
             .lock()

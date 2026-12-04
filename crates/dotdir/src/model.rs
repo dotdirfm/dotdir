@@ -753,6 +753,7 @@ pub fn trust_now() -> u64 {
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct Settings {
+    pub toolbar: crate::app::toolbar::Settings,
     pub theme: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<crate::vscode_theme::ThemeSource>,
@@ -797,6 +798,7 @@ impl Default for Settings {
     fn default() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         Self {
+            toolbar: Default::default(),
             theme: "ayu".into(),
             color_theme: None,
             icon_theme: None,

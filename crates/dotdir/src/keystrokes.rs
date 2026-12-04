@@ -148,7 +148,7 @@ fn presentation_label(stroke: &Keystroke, input_preference: InputPreference) -> 
     }))
 }
 
-fn keycap_labels(stroke: &KeybindingKeystroke, os: OperatingSystem) -> Vec<String> {
+pub(crate) fn keycap_labels(stroke: &KeybindingKeystroke, os: OperatingSystem) -> Vec<String> {
     let mac = os == OperatingSystem::Mac;
     let modifiers = stroke.modifiers();
     let mut labels = Vec::new();

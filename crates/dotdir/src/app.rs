@@ -101,6 +101,8 @@ pub(crate) mod settings_page;
 pub(crate) mod source_control;
 #[path = "symbol_commands.rs"]
 mod symbol_commands;
+#[path = "toolbar.rs"]
+pub(crate) mod toolbar;
 #[path = "update_ui.rs"]
 mod update_ui;
 #[path = "webview_tabs.rs"]
@@ -293,6 +295,10 @@ impl DotDir {
             if let Some(&index) = action.matches(request, &value).get(self.palette_cursor) {
                 self.accept_quick_pick(index, window, cx);
             }
+            return;
+        }
+        if matches!(self.modal, Some(Modal::Toolbar(_))) {
+            self.apply_toolbar(window, cx);
             return;
         }
         if matches!(self.modal, Some(Modal::Palette)) {
@@ -4514,6 +4520,7 @@ pub(crate) enum PromptKind {
     },
 }
 pub(crate) enum Modal {
+    Toolbar(Box<toolbar::Draft>),
     NodeRuntime,
     WorkspaceTrust {
         folder: Option<PathBuf>,
@@ -5282,6 +5289,7 @@ impl DotDir {
             .requires_host_reload(&shared.settings.vscode);
         let cache_changed = self.settings.archive_password_cache_minutes
             != shared.settings.archive_password_cache_minutes;
+        self.settings.toolbar = shared.settings.toolbar;
         self.settings.viewer_presentations = shared.settings.viewer_presentations;
         self.settings.theme = shared.settings.theme;
         self.settings.color_theme = shared.settings.color_theme;
@@ -5880,6 +5888,7 @@ impl DotDir {
                 let input = match &this.modal {
                     Some(
                         Modal::Palette
+                        | Modal::Toolbar(_)
                         | Modal::Search
                         | Modal::OpenVsx
                         | Modal::NodeRuntime
@@ -6275,8 +6284,7 @@ impl DotDir {
         PanelLayout::new(
             self.settings.presentation(pane),
             self.pane_widths(window)[pane] - 8.,
-            height
-                - 218.
+            height - 218. + self.toolbar_height_adjustment(window)
                 - if self.operation.is_some() { 30. } else { 0. }
                 - if self.terminal_visible {
                     self.settings.terminal_height
@@ -6878,7 +6886,9 @@ impl DotDir {
     }
 
     pub fn show_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = if matches!(&modal, Modal::OpenVsx) {
+        let placeholder = if matches!(&modal, Modal::Toolbar(_)) {
+            "Search commands to add"
+        } else if matches!(&modal, Modal::OpenVsx) {
             "Search Open VSX"
         } else {
             ""
@@ -6886,6 +6896,7 @@ impl DotDir {
         let has_input = matches!(
             &modal,
             Modal::Palette
+                | Modal::Toolbar(_)
                 | Modal::Search
                 | Modal::OpenVsx
                 | Modal::NodeRuntime
@@ -7651,6 +7662,7 @@ Selected entries will be permanently removed from the archive."
                 self.keystrokes.enabled = !self.keystrokes.enabled;
                 self.keystrokes.clear();
             }
+            "customize-toolbar" => self.customize_toolbar(window, cx),
             "palette" => self.show_modal(Modal::Palette, window, cx),
             "select-color-theme" => self.pick_appearance(false, window, cx),
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
