@@ -417,6 +417,40 @@
   verified.add('Color');
   verified.add('ColorInformation');
   verified.add('ColorPresentation');
+  {
+    const edit=new v.SemanticTokensEdit(3,1,Uint32Array.of(1));
+    const delta=new v.SemanticTokensEdits([edit,new v.SemanticTokensEdit(8,1,[1])],'second');
+    assert.equal(delta.edits[0].start,3);
+    if(languageSession){
+      const s=languageSession,send=s.send,uri=doc.uri.toString(),event=new v.EventEmitter();
+      s.send=()=>{};s.documents.set(uri,doc);
+      let full=0,reply=delta;
+      const legend={tokenTypes:['class','function'],tokenModifiers:[]};
+      const base=[0,0,1,0,0,0,2,1,0,0],expected=[0,0,1,1,0,0,2,1,1,0];
+      const register=()=>v.languages.registerDocumentSemanticTokensProvider(doc.languageId,{
+        onDidChangeSemanticTokens:event.event,
+        provideDocumentSemanticTokens(){full++;return new v.SemanticTokens(base,'first')},
+        provideDocumentSemanticTokensEdits(d,id){assert(['first','second'].includes(id));return reply}
+      },legend);
+      let reg=register();
+      const request=(token={})=>s.handle('dotdir/semanticTokens',{textDocument:{uri},version:doc.version,generation:s.semanticGeneration},token);
+      assert.deepEqual((await request()).data,base);
+      assert.deepEqual((await request()).data,expected);
+      assert.equal(full,1);
+      reply={edits:[{start:99,deleteCount:0}]};
+      assert.deepEqual((await request()).data,base);
+      assert.equal(full,2);
+      const token={},cancelled=request(token);token.isCancellationRequested=true;
+      assert.equal(await cancelled,null);
+      const stale=request();event.fire();
+      assert.equal(await stale,null);
+      await request();assert.equal(full,3);
+      reg.dispose();reg=register();await request();assert.equal(full,4);
+      reg.dispose();s.documents.delete(uri);s.send=send;
+    }
+  }
+  verified.add('SemanticTokensEdit');
+  verified.add('SemanticTokensEdits');
   function classify(path) {
     let owner,
       value = v;

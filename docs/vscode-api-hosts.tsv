@@ -127,8 +127,8 @@ Selection	unverified	unverified
 SelectionRange	missing	unverified
 SemanticTokens	missing	unverified
 SemanticTokensBuilder	missing	unverified
-SemanticTokensEdit	missing	missing
-SemanticTokensEdits	missing	missing
+SemanticTokensEdit	working (probe)	working (probe)
+SemanticTokensEdits	working (probe)	working (probe)
 SemanticTokensLegend	missing	unverified
 ShellExecution	unverified	unverified
 ShellQuoting	unverified	unverified

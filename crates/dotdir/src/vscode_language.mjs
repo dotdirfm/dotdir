@@ -9,6 +9,29 @@ class SemanticTokens {
   constructor(data, resultId) { Object.assign(this, { data, resultId }); }
 }
 
+// Edit offsets refer to the original integer stream, including edits inside a token.
+function patchSemanticTokens(base, edits, legend) {
+  if (!Array.isArray(edits)) return null;
+  const data=[];
+  let cursor=0;
+  for (const {start,deleteCount,data:insert=[]} of [...edits].sort((a,b)=>a.start-b.start)) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(deleteCount) ||
+        start<cursor || deleteCount<0 || start+deleteCount>base.length) return null;
+    while(cursor<start)data.push(base[cursor++]);
+    for(const n of insert){
+      if(!Number.isInteger(n)||n<0||n>0xffffffff)return null;
+      data.push(n);
+    }
+    cursor+=deleteCount;
+  }
+  while(cursor<base.length)data.push(base[cursor++]);
+  if(data.length%5)return null;
+  for(let i=0;i<data.length;i+=5){
+    if(!data[i+2] || data[i+3]>=legend.tokenTypes.length)return null;
+  }
+  return data;
+}
+
 class SemanticTokensBuilder {
   constructor(legend) { this.legend = legend; this.tokens = []; }
 
@@ -247,6 +270,8 @@ class LanguageSession {
   nextSymbol = 0;
   inlayGeneration = 0;
   semanticGeneration = 0;
+  semanticCache = new WeakMap();
+  semanticRequests = new WeakMap();
   signatures = new WeakMap();
   documents = new Map();
   tabs = new Map();
@@ -1305,11 +1330,41 @@ class LanguageSession {
       const document = this.documents.get(params.textDocument.uri);
       const entry = document && this.semanticProvider(document);
       if (!entry || document.version !== params.version || this.semanticGeneration !== params.generation) return null;
-      const value = entry.mode === 'range'
-        ? await entry.provider.provideDocumentRangeSemanticTokens(document, makeRange(params.range), token)
-        : await entry.provider.provideDocumentSemanticTokens(document, token);
-      if (token.isCancellationRequested || document.version !== params.version || this.semanticGeneration !== params.generation) return null;
-      return { language: document.languageId, legend: entry.legend, data: Array.from(value?.data ?? []) };
+      const {provider,legend,mode}=entry;
+      const ticket={};
+      if(mode==='full')this.semanticRequests.set(document,ticket);
+      const current=()=>!token.isCancellationRequested && this.documents.get(params.textDocument.uri)===document &&
+        document.version===params.version && this.semanticGeneration===params.generation &&
+        (mode==='range'||this.semanticRequests.get(document)===ticket);
+      if(!current())return null;
+      const previous=this.semanticCache.get(document);
+      let value;
+      if(mode==='range'){
+        value=await provider.provideDocumentRangeSemanticTokens(document,makeRange(params.range),token);
+      }else{
+        if(previous?.generation===params.generation && previous.provider===provider && provider.provideDocumentSemanticTokensEdits){
+          try{
+            const delta=await provider.provideDocumentSemanticTokensEdits(document,previous.id,token);
+            if(!current())return null;
+            if(delta?.edits!==undefined){
+              const data=patchSemanticTokens(previous.data,delta.edits,legend);
+              if(data)value={data,resultId:delta.resultId};
+            }else if(delta?.data)value=delta;
+          }catch(error){
+            if(!current())return null;
+            console.warn('Requesting full semantic tokens after failed incremental update',error);
+          }
+        }
+        if(!value)value=await provider.provideDocumentSemanticTokens(document,token);
+      }
+      if(!current())return null;
+      const data=Array.from(value?.data??[]);
+      if(mode==='full'){
+        if(typeof value?.resultId==='string' && data.length%5===0)
+          this.semanticCache.set(document,{provider,generation:params.generation,id:value.resultId,data});
+        else this.semanticCache.delete(document);
+      }
+      return {language:document.languageId,legend,data};
     }
     if (method === 'textDocument/inlayHint') {
       await this.activating;
