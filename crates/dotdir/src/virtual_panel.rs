@@ -86,6 +86,7 @@ impl Render for Resize {
 }
 #[derive(Clone)]
 pub(crate) struct Listing {
+    pub collection_id: Option<i64>,
     filter: Filter,
     layout: Columns,
     provider: Option<&'static Provider>,
@@ -149,7 +150,8 @@ impl Listing {
         }
         let total: f32 = v.columns.iter().map(|c| f32::from(c.width)).sum();
         Ok(Self {
-            filter: Filter::default(),
+            collection_id: None,
+            filter: Default::default(),
             layout: Default::default(),
             provider: None,
             title,
@@ -226,7 +228,8 @@ impl Listing {
     }
     pub fn new(provider: &'static Provider, path: String, rows: Vec<Row>) -> Self {
         Self {
-            filter: Filter::default(),
+            collection_id: None,
+            filter: Default::default(),
             layout: Default::default(),
             provider: Some(provider),
             title: provider.title.into(),
@@ -713,6 +716,14 @@ impl DotDir {
                     .gap_2()
                     .flex_wrap()
                     .child(text(list.title.clone()))
+                    .when(list.collection_id.is_some(), |s| {
+                        s.child(self.button(
+                            ("forget", id),
+                            "Forget…",
+                            move |this, w, cx| this.forget_collection(pane, w, cx),
+                            cx,
+                        ))
+                    })
                     .child(self.button(
                         ("filter", id),
                         "Filter",

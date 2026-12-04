@@ -8,6 +8,14 @@ static TEMP: Provider = Provider {
     columns: &[("Name", 0.32), ("Kind", 0.16), ("Original path", 0.52)],
     actions: &[
         PanelAction {
+            label: "Save As…",
+            run: |a, _, w, c| a.run("temp-save", w, c),
+        },
+        PanelAction {
+            label: "Open…",
+            run: |a, _, w, c| a.run("temp-open", w, c),
+        },
+        PanelAction {
             label: "Reveal original",
             run: |a, _, w, c| a.run("temp-reveal", w, c),
         },
@@ -83,12 +91,24 @@ impl Listing {
             seen.insert(path).then(|| (path.clone(), r.folder))
         })
     }
+    fn entries(&self) -> Vec<(SavedLocation, bool)> {
+        self.originals(false)
+            .map(|(p, d)| (SavedLocation::from(&p), d))
+            .collect()
+    }
+    pub(crate) fn load_named(db: &crate::state_db::StateDb, id: i64) -> anyhow::Result<Self> {
+        let (name, entries) = db.collection(id)?;
+        let mut l = Self::restored_collection(entries);
+        l.collection_id = Some(id);
+        l.title = name;
+        Ok(l)
+    }
     pub(crate) fn saved_collection(&self) -> SavedTab {
+        if let Some(id) = self.collection_id {
+            return SavedTab::NamedCollection { id };
+        }
         SavedTab::Temporary {
-            entries: self
-                .originals(false)
-                .map(|(p, d)| (SavedLocation::from(&p), d))
-                .collect(),
+            entries: self.entries(),
         }
     }
     pub(crate) fn restored_collection(entries: Vec<(SavedLocation, bool)>) -> Self {
@@ -118,6 +138,168 @@ impl Listing {
     }
 }
 impl DotDir {
+    pub(super) fn name_collection(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let l = self
+            .temp(self.active)
+            .context("Open a temporary panel first")?;
+        let id = self
+            .workspace
+            .panel_db(|db| db.create_collection(name, &l.entries()))?;
+        let l = self.listing_mut(self.active).unwrap();
+        l.collection_id = Some(id);
+        l.title = name.into();
+        self.persist(cx);
+        cx.notify();
+        Ok(())
+    }
+    pub(super) fn open_collection(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
+        for pane in [self.active, 1 - self.active] {
+            if let Some(i) = self.panes[pane].tabs.iter().position(|t| {
+                matches!(&t.content, TabContent::Listing { snapshot, .. } if snapshot.collection_id == Some(id))
+            }) {
+                self.set_tab(pane, i, w, cx);
+                return;
+            }
+        }
+        match self.workspace.panel_db(|db| Listing::load_named(db, id)) {
+            Ok(snapshot) => {
+                let id = self.id();
+                let pane = self.active;
+                self.panes[pane]
+                    .tabs
+                    .push(Tab::new(TabContent::Listing { id, snapshot }));
+                self.set_tab(pane, self.panes[pane].tabs.len() - 1, w, cx);
+            }
+            Err(e) => self.error(e, cx),
+        }
+    }
+    fn pick_collection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let names = match self.workspace.panel_db(|db| db.collections()) {
+            Ok(v) if v.is_empty() => {
+                self.status = "No saved collections. Use Save As in a temporary panel.".into();
+                cx.notify();
+                return;
+            }
+            Ok(v) => v,
+            Err(e) => {
+                self.error(e, cx);
+                return;
+            }
+        };
+        let (ids, items) = names
+            .into_iter()
+            .map(|(id, label)| {
+                (
+                    id,
+                    vscode::QuickPickItem {
+                        label,
+                        description: None,
+                        detail: None,
+                        separator: false,
+                    },
+                )
+            })
+            .unzip();
+        self.show_modal(
+            Modal::QuickPick {
+                request: vscode::QuickPick {
+                    title: Some("Open Saved Collection".into()),
+                    place_holder: None,
+                    items,
+                    match_on_description: false,
+                    match_on_detail: false,
+                },
+                action: QuickPickAction::Collections(ids),
+            },
+            w,
+            cx,
+        )
+    }
+    fn apply_collection(&mut self, id: i64, rows: Option<&[Row]>, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            if let TabContent::Listing { snapshot: l, .. } = &mut tab.content
+                && l.collection_id == Some(id)
+            {
+                if let Some(rows) = rows {
+                    l.refresh(rows.to_vec())
+                } else {
+                    l.collection_id = None;
+                    l.title = TEMP.title.into()
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist(cx);
+            cx.notify()
+        }
+    }
+    pub(super) fn sync_collection(
+        &mut self,
+        id: i64,
+        rows: Option<&[Row]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_collection(id, rows, cx);
+        for window in self.workspace.other_windows(self.window_id) {
+            let _ = window.update(cx, |other, cx| other.apply_collection(id, rows, cx));
+        }
+    }
+    fn store_collection(&mut self, tab: u64, cx: &mut Context<Self>) {
+        let Some((p, t)) = self.tab_position(tab) else {
+            return;
+        };
+        let TabContent::Listing { snapshot: l, .. } = &self.panes[p].tabs[t].content else {
+            return;
+        };
+        let Some(id) = l.collection_id else { return };
+        match self
+            .workspace
+            .panel_db(|db| db.update_collection(id, &l.entries()))
+        {
+            Ok(()) => {
+                let rows = l.all_rows().to_vec();
+                self.sync_collection(id, Some(&rows), cx)
+            }
+            Err(e) => {
+                self.sync_collection(id, None, cx);
+                self.error(
+                    format!(
+                        "Could not save collection. References remain in the temporary panel. {e}"
+                    ),
+                    cx,
+                )
+            }
+        }
+    }
+    pub(crate) fn forget_collection(
+        &mut self,
+        pane: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(l) = self.temp(pane)
+            && let Some(id) = l.collection_id
+        {
+            let name = l.title.clone();
+            let message = format!(
+                "Enter “{name}” to remove the saved list. Open panels keep their references. Original files are unchanged."
+            );
+            self.prompt(
+                PromptKind::ForgetCollection(id, name),
+                "Forget saved collection",
+                message,
+                String::new(),
+                w,
+                cx,
+            )
+        }
+    }
     pub(crate) fn file_listing(&self, pane: usize) -> Option<&Listing> {
         let panel = &self.panes[pane];
         match &panel.tabs.get(panel.active)?.content {
@@ -152,6 +334,7 @@ impl DotDir {
         }
         if let Some(list) = self.listing_mut(pane).filter(|l| l.temporary()) {
             list.collect_paths(entries);
+            self.store_collection(self.panes[pane].tabs[self.panes[pane].active].id(), cx);
             self.persist(cx);
             cx.notify();
         }
@@ -160,10 +343,14 @@ impl DotDir {
         if sources.is_empty() {
             return;
         }
+        let mut named = std::collections::HashMap::new();
         let mut changed = false;
         for panel in &mut self.panes {
             for tab in &mut panel.tabs {
-                if let TabContent::Listing { snapshot, .. } = &mut tab.content
+                if let TabContent::Listing {
+                    snapshot,
+                    id: tab_id,
+                } = &mut tab.content
                     && snapshot.file_panel()
                 {
                     let paths = snapshot
@@ -173,10 +360,16 @@ impl DotDir {
                         .collect::<HashSet<_>>();
                     if !paths.is_empty() {
                         snapshot.remove_refs(&paths);
+                        if let Some(id) = snapshot.collection_id {
+                            named.insert(id, *tab_id);
+                        }
                         changed = true;
                     }
                 }
             }
+        }
+        for id in named.into_values() {
+            self.store_collection(id, cx)
         }
         if changed {
             self.persist(cx);
@@ -191,6 +384,22 @@ impl DotDir {
     ) -> bool {
         let pane = self.active;
         let other = 1 - pane;
+        if id == "temp-open" {
+            self.pick_collection(w, cx);
+            return true;
+        }
+        if id == "temp-save" {
+            self.prompt(
+                PromptKind::SaveCollection,
+                "Save collection as",
+                "Only references are saved. Changes to this collection are saved automatically."
+                    .into(),
+                String::new(),
+                w,
+                cx,
+            );
+            return true;
+        }
         if id == "temp-new" {
             self.open_temp(pane, w, cx);
             return true;
@@ -264,6 +473,7 @@ impl DotDir {
                 self.listing_mut(pane)
                     .unwrap()
                     .remove_refs(&sources.into_iter().collect());
+                self.store_collection(self.panes[pane].tabs[self.panes[pane].active].id(), cx);
                 self.persist(cx);
                 cx.notify();
             }
@@ -353,6 +563,38 @@ mod tests {
         l.remove_refs(&[b].into_iter().collect());
         assert!(l.rows.is_empty());
         assert_eq!(l.originals(false).next(), Some((a, false)));
+    }
+    #[test]
+    fn named_lists_reopen_independently_and_only_store_references() {
+        use crate::state_db::StateDb;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let file = dir.path().join("original");
+        std::fs::write(&file, "before").unwrap();
+        let mut l = Listing::collection();
+        l.collect_paths([(Location::Local(file.clone()), false)]);
+        l.filter_by("no match");
+        let db = StateDb::open(&path).unwrap();
+        let a = db.create_collection(" Alpha ", &l.entries()).unwrap();
+        let b = db.create_collection("Beta", &l.entries()).unwrap();
+        assert!(db.create_collection("Alpha", &[]).is_err());
+        assert!(db.create_collection(" ", &[]).is_err());
+        db.update_collection(b, &[]).unwrap();
+        drop(db);
+        std::fs::write(&file, "after").unwrap();
+        let db = StateDb::open(&path).unwrap();
+        assert_eq!(
+            db.collections().unwrap(),
+            [(a, "Alpha".into()), (b, "Beta".into())]
+        );
+        let reopened = Listing::load_named(&db, a).unwrap();
+        assert!(matches!(reopened.saved_collection(),SavedTab::NamedCollection{id} if id==a));
+        assert_eq!(reopened.entries(), l.entries());
+        assert!(Listing::load_named(&db, b).unwrap().rows.is_empty());
+        db.delete_collection(a).unwrap();
+        assert!(Listing::load_named(&db, a).is_err());
+        assert_ne!(db.create_collection("Alpha", &[]).unwrap(), a);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "after");
     }
     #[test]
     fn session_round_trip_keeps_missing_paths_and_same_named_files() {

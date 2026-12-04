@@ -2627,6 +2627,9 @@ impl DotDir {
                     content = content.child(self.render_transfer_options(*kind, sources, cx));
                 } else {
                     let label = match kind {
+                        PromptKind::SaveCollection | PromptKind::ForgetCollection(..) => {
+                            Some("Collection name")
+                        }
                         PromptKind::SaveAs(_) | PromptKind::NewFile(_) => Some("Filename"),
                         PromptKind::IconTheme | PromptKind::ColorTheme => Some("Theme path"),
                         PromptKind::Location => Some("Location"),
@@ -2838,6 +2841,7 @@ impl DotDir {
                         "Temporary Panel",
                         &[
                             ("New Temporary Panel", "temp-new"),
+                            ("Open Saved Collection", "temp-open"),
                             ("Send to Temporary Panel", "temp-send"),
                         ][..],
                     ),

@@ -247,6 +247,9 @@ impl Command {
         if self.id == "temp-send" {
             return state.collect_results || state.directory && state.real_entry;
         }
+        if self.id == "temp-save" {
+            return state.temp;
+        }
         if self.id == "temp-reveal" {
             return state.temp_entry;
         }
@@ -634,6 +637,20 @@ pub const COMMANDS: &[Command] = &[
     Command {
         id: "processes",
         title: "Processes",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "temp-open",
+        title: "Open Saved Collection",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "temp-save",
+        title: "Save Temporary Collection As",
         key: "",
         context: "DotDir",
         availability: Availability::Always,

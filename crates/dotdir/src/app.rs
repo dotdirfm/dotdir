@@ -411,6 +411,12 @@ impl DotDir {
                     );
                     self.write_document(id, target, None, window, cx);
                 }
+                PromptKind::SaveCollection => self.name_collection(value.trim(), cx)?,
+                PromptKind::ForgetCollection(id, name) => {
+                    anyhow::ensure!(value.trim() == name, "Enter the collection name to confirm");
+                    self.workspace.panel_db(|db| db.delete_collection(id))?;
+                    self.sync_collection(id, None, cx);
+                }
                 PromptKind::IconTheme => {
                     self.choose_icon_theme(self.resolve_path(value.trim()), window, cx)?;
                 }
@@ -4560,7 +4566,7 @@ mod processes;
 #[path = "temporary.rs"]
 mod temporary;
 impl Pane {
-    fn restore_tabs(saved: SavedPane, next_id: &mut u64) -> Self {
+    fn restore_tabs(saved: SavedPane, next_id: &mut u64, workspace: Option<&Workspace>) -> Self {
         let mut tabs = Vec::new();
         let mut active = 0;
         for (index, tab) in saved.tabs.into_iter().enumerate() {
@@ -4570,6 +4576,14 @@ impl Pane {
                     id,
                     snapshot: crate::virtual_panel::Listing::process_table(),
                 }),
+                SavedTab::NamedCollection { id: key } => {
+                    let Some(snapshot) = workspace.and_then(|ws| {
+                        ws.with_db(|db| crate::virtual_panel::Listing::load_named(db, key))
+                    }) else {
+                        continue;
+                    };
+                    Tab::new(TabContent::Listing { id, snapshot })
+                }
                 SavedTab::Temporary { entries } => Tab::new(TabContent::Listing {
                     id,
                     snapshot: crate::virtual_panel::Listing::restored_collection(entries),
@@ -4630,6 +4644,7 @@ impl Pane {
                 active,
             },
             next_id,
+            None,
         )
     }
 
@@ -4723,6 +4738,8 @@ impl Pane {
 }
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    SaveCollection,
+    ForgetCollection(i64, String),
     Terminate {
         identity: dotdir_processes::Identity,
         force: bool,
@@ -4890,6 +4907,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
     Appearance(Vec<appearance::ThemeChoice>),
     Locations(Vec<(Location, lsp_types::Position)>),
@@ -5188,7 +5206,7 @@ impl DotDir {
         let mut next_id = 1;
         let panes = session
             .panes
-            .map(|pane| Pane::restore_tabs(pane, &mut next_id));
+            .map(|pane| Pane::restore_tabs(pane, &mut next_id, Some(&workspace)));
         let cache = extension_cache_directory();
         let vscode_tx = tx.clone();
         let vscode_host = vscode::Host::new(
@@ -7204,6 +7222,11 @@ impl DotDir {
         };
         self.dismiss(window, cx);
         match action {
+            QuickPickAction::Collections(ids) => {
+                if let Some(&id) = ids.get(index) {
+                    self.open_collection(id, window, cx)
+                }
+            }
             QuickPickAction::Locations(locations) => {
                 if let Some((path, position)) = locations.into_iter().nth(index) {
                     self.open_definition_preview(self.active, path, Some(position), window, cx);
@@ -10259,6 +10282,7 @@ mod tab_tests {
                 active: 1,
             },
             &mut 1,
+            None,
         );
         assert_eq!(pane.active, 1);
         let tab = &pane.tabs[1];
