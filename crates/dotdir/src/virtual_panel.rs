@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
+    Process(dotdir_processes::Identity),
     File(Location),
 }
 
@@ -42,7 +43,7 @@ pub(crate) struct PanelAction {
 }
 pub(crate) struct Provider {
     pub title: &'static str,
-    pub columns: &'static [&'static str],
+    pub columns: &'static [(&'static str, f32)],
     pub actions: &'static [PanelAction],
 }
 #[derive(Clone)]
@@ -108,6 +109,15 @@ impl Listing {
                 .scroll_to_item(self.cursor, ScrollStrategy::Nearest)
         }
     }
+    pub(crate) fn find_prefix(&mut self, query: &str) {
+        if let Some(i) = self.rows.iter().position(|r| {
+            r.cells
+                .first()
+                .is_some_and(|c| c.text.to_lowercase().starts_with(query))
+        }) {
+            self.select(i, false, false)
+        }
+    }
     pub(crate) fn move_cursor(&mut self, id: &str) -> bool {
         let key = id.strip_prefix("mark-").unwrap_or(id);
         let last = self.rows.len().saturating_sub(1);
@@ -125,7 +135,7 @@ impl Listing {
                 }
                 return true;
             }
-            "select-all" => {
+            "select-all" if !self.processes() => {
                 self.marked = self.rows.iter().map(|r| r.key.clone()).collect();
                 return true;
             }
@@ -136,6 +146,11 @@ impl Listing {
     }
     fn select(&mut self, index: usize, toggle: bool, range: bool) {
         if index >= self.rows.len() {
+            return;
+        }
+        if self.processes() {
+            self.cursor = index;
+            self.reveal();
             return;
         }
         if range {
@@ -173,7 +188,7 @@ impl DotDir {
         let p = self.palette;
         let view = cx.entity();
         let mut header = div().flex().px_2().gap_2().bg(p.input);
-        for (i, label) in list.provider.columns.iter().enumerate() {
+        for (i, &(label, width)) in list.provider.columns.iter().enumerate() {
             let arrow = match list.sort {
                 Some((j, desc)) if j == i => {
                     if desc {
@@ -187,7 +202,7 @@ impl DotDir {
             header = header.child(
                 div()
                     .id(("column", i))
-                    .flex_1()
+                    .w(relative(width))
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
@@ -205,7 +220,7 @@ impl DotDir {
             .id(("listing", id))
             .when(list.temporary(), |s| Self::collection_drop(s, pane, cx))
             .when(self.active == pane, |s| s.track_focus(&self.focus))
-            .key_context(if list.temporary() {
+            .key_context(if list.temporary() || list.processes() {
                 "FilePane"
             } else {
                 "ExtensionPane"
@@ -216,6 +231,7 @@ impl DotDir {
             .min_h_0()
             .gap_2()
             .p_2()
+            .on_key_down(cx.listener(Self::pane_key))
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 let Some(list) = this.listing_mut(pane) else {
                     return;
@@ -287,8 +303,11 @@ impl DotDir {
                                             .when(index == list.cursor, |s| {
                                                 s.border_1().border_color(p.accent)
                                             })
-                                            .children(row.cells.iter().map(|c| {
-                                                text(c.text.clone()).flex_1().min_w_0().truncate()
+                                            .children(row.cells.iter().enumerate().map(|(i, c)| {
+                                                text(c.text.clone())
+                                                    .w(relative(list.provider.columns[i].1))
+                                                    .min_w_0()
+                                                    .truncate()
                                             }))
                                             .on_mouse_down(
                                                 MouseButton::Left,
@@ -309,7 +328,10 @@ impl DotDir {
                                                             );
                                                         }
                                                         if e.click_count == 2
-                                                            && this.temp(pane).is_some()
+                                                            && (this.temp(pane).is_some()
+                                                                || this
+                                                                    .process_list(pane)
+                                                                    .is_some())
                                                         {
                                                             this.run("open", w, cx);
                                                         }
@@ -329,11 +351,23 @@ impl DotDir {
                 .min_h_0(),
             )
             .child(
-                text(format!(
-                    "{} items · {} selected",
-                    list.rows.len(),
-                    list.marked.len()
-                ))
+                text(if list.processes() {
+                    format!(
+                        "{} processes  ·  {}",
+                        list.rows.len(),
+                        list.rows
+                            .get(list.cursor)
+                            .and_then(|r| r.cells.first())
+                            .map_or("", |c| c.text.as_str())
+                    )
+                } else if let Some(row) = list.rows.get(list.cursor)
+                    && let Key::File(path) = &row.key
+                {
+                    format!("{} marked · {}", list.marked.len(), path.display())
+                } else {
+                    "No items".into()
+                })
+                .truncate()
                 .text_color(p.muted),
             )
             .into_any_element()
@@ -346,7 +380,7 @@ mod tests {
     use crate::archive::Location;
     static TEST: Provider = Provider {
         title: "Test",
-        columns: &["Size"],
+        columns: &[("Size", 1.)],
         actions: &[],
     };
     fn row(path: &str, size: u64) -> Row {

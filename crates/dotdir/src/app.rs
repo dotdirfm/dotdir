@@ -624,6 +624,10 @@ impl DotDir {
                         self.filesystems.clone(),
                     ));
                 }
+                PromptKind::Terminate { identity, force } => {
+                    identity.terminate(force)?;
+                    self.processes.last = None;
+                }
                 PromptKind::RemoveLocal { paths, permanent } => {
                     let id = self.id();
                     self.operation = Some(Operation::start(
@@ -813,6 +817,9 @@ impl DotDir {
         let editable = document.filter(|d| !d.readonly && !d.saving);
         let location = self.pane_location(self.active);
         CommandState {
+            processes: self.process_list(self.active).is_some(),
+            process_entry: self.current_process().is_some(),
+            can_stop: self.current_process().is_some_and(|p| p.id.can_stop()),
             temp: self.temp(self.active).is_some(),
             temp_entry: self.temp(self.active).is_some_and(|l| !l.rows.is_empty()),
             temp_destination: self.temp(1 - self.active).is_some(),
@@ -821,7 +828,9 @@ impl DotDir {
                 .temp(self.active)
                 .and_then(|l| l.rows.get(l.cursor))
                 .is_some_and(|r| {
-                    let crate::virtual_panel::Key::File(p) = &r.key;
+                    let crate::virtual_panel::Key::File(p) = &r.key else {
+                        return false;
+                    };
                     !r.folder
                         && (p.local().is_some() || p.editable() || self.can_edit_remote_document(p))
                 }),
@@ -2497,6 +2506,11 @@ impl DotDir {
             self.last_typeahead = Instant::now();
             self.typeahead.push_str(text);
             let query = self.typeahead.to_lowercase();
+            if let Some(list) = self.listing_mut(self.active) {
+                list.find_prefix(&query);
+                cx.notify();
+                return;
+            }
             if let Some(d) = self.directory_mut(self.active)
                 && let Some(index) = d
                     .entries
@@ -2764,6 +2778,7 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sample_processes(cx);
         if !self.settings.trusted_folders.is_empty() {
             let pane = &self.panes[self.active];
             let path = window
@@ -2953,7 +2968,7 @@ impl DotDir {
                     } => {
                         for tab in self.panes.iter().flat_map(|pane| &pane.tabs) {
                             if let TabContent::Virtual {
-                                subscription,
+                                subscription: Some(subscription),
                                 input,
                                 ..
                             } = &tab.content
@@ -4127,7 +4142,7 @@ pub(crate) enum TabContent {
         uri: String,
         name: String,
         input: Entity<EditorState>,
-        subscription: Rc<lsp::VirtualSubscription>,
+        subscription: Option<Rc<lsp::VirtualSubscription>>,
     },
     Hex {
         id: u64,
@@ -4337,6 +4352,8 @@ impl TabStripScroll {
     }
 }
 
+#[path = "processes.rs"]
+mod processes;
 #[path = "temporary.rs"]
 mod temporary;
 impl Pane {
@@ -4346,6 +4363,10 @@ impl Pane {
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let id = *next_id;
             let tab = match tab {
+                SavedTab::Processes => Tab::new(TabContent::Listing {
+                    id,
+                    snapshot: crate::virtual_panel::Listing::process_table(),
+                }),
                 SavedTab::Temporary { entries } => Tab::new(TabContent::Listing {
                     id,
                     snapshot: crate::virtual_panel::Listing::restored_collection(entries),
@@ -4499,6 +4520,10 @@ impl Pane {
 }
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    Terminate {
+        identity: dotdir_processes::Identity,
+        force: bool,
+    },
     SaveAs(u64),
     RenameSymbol {
         id: u64,
@@ -4837,6 +4862,7 @@ pub(crate) struct DotDir {
     pub next_id: u64,
     pub open_request: [u64; 2],
     pub extension_request: u64,
+    processes: processes::State,
     pub last_typeahead: Instant,
     pub typeahead: String,
     shift_selection: Option<ShiftSelection>,
@@ -5113,6 +5139,7 @@ impl DotDir {
             next_id,
             open_request: [0; 2],
             extension_request: 0,
+            processes: Default::default(),
             last_typeahead: Instant::now(),
             typeahead: String::new(),
             shift_selection: None,
@@ -5919,7 +5946,8 @@ impl DotDir {
                     ) => true,
                     Some(Modal::Prompt { kind, .. }) => !matches!(
                         kind,
-                        PromptKind::RemoveLocal { .. }
+                        PromptKind::Terminate { .. }
+                            | PromptKind::RemoveLocal { .. }
                             | PromptKind::DeleteArchive(_)
                             | PromptKind::DeleteRemote(_)
                             | PromptKind::CloseTab { .. }
@@ -6647,7 +6675,8 @@ impl DotDir {
         }
         let has_input = !matches!(
             &kind,
-            PromptKind::RemoveLocal { .. }
+            PromptKind::Terminate { .. }
+                | PromptKind::RemoveLocal { .. }
                 | PromptKind::DeleteArchive(_)
                 | PromptKind::DeleteRemote(_)
                 | PromptKind::CloseTab { .. }
@@ -7117,7 +7146,7 @@ impl DotDir {
                 return;
             }
         }
-        if self.temp_command(id, window, cx) {
+        if self.process_command(id, window, cx) || self.temp_command(id, window, cx) {
             return;
         }
         let movement = id.strip_prefix("mark-").unwrap_or(id);
@@ -7775,11 +7804,26 @@ Selected entries will be permanently removed from the archive."
                 {
                     cx.notify();
                     return;
-                } else if self.active_document().is_some() || self.active_hex().is_some() {
+                } else if self.active_document().is_some()
+                    || self.active_hex().is_some()
+                    || matches!(
+                        self.panes[self.active]
+                            .tabs
+                            .get(self.panes[self.active].active)
+                            .map(|t| &t.content),
+                        Some(TabContent::Virtual {
+                            subscription: None,
+                            ..
+                        })
+                    )
+                {
                     let p = &self.panes[self.active];
                     self.request_close_tab(self.active, p.tabs[p.active].id(), window, cx);
                 } else {
                     self.typeahead.clear();
+                    if let Some(list) = self.listing_mut(self.active) {
+                        list.marked.clear();
+                    }
                     if let Some(d) = self.directory_mut(self.active) {
                         d.marked.clear();
                     }
@@ -9137,7 +9181,7 @@ Selected entries will be permanently removed from the archive."
             .find_map(|(i, tab)| match &tab.content {
                 TabContent::Virtual {
                     uri,
-                    subscription: owner,
+                    subscription: Some(owner),
                     input,
                     ..
                 } if *uri == doc.uri && owner.session == subscription.session => {
@@ -9176,7 +9220,7 @@ Selected entries will be permanently removed from the archive."
             uri: doc.uri,
             name: doc.name,
             input,
-            subscription: Rc::new(subscription),
+            subscription: Some(Rc::new(subscription)),
         };
         let mut tab = Tab::new(content);
         tab.preview =
@@ -9748,6 +9792,9 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn saved_tab(&self, tab: &Tab, cx: &App) -> Option<SavedTab> {
+        if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.processes()) {
+            return Some(SavedTab::Processes);
+        }
         if let TabContent::Listing { snapshot, .. } = &tab.content
             && snapshot.temporary()
         {

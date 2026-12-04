@@ -234,7 +234,9 @@ impl DotDir {
                     list.originals(true).collect::<Vec<_>>()
                 } else {
                     let row = list.rows.iter().find(|r| r.key == key)?;
-                    let crate::virtual_panel::Key::File(path) = &key;
+                    let crate::virtual_panel::Key::File(path) = &key else {
+                        return None;
+                    };
                     vec![(path.clone(), row.folder)]
                 };
                 let directory = entries.first()?.0.parent()?;

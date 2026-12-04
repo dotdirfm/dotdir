@@ -31,6 +31,18 @@ F3 views the original and F4 edits it in place. Delete and F8 only remove
 references. With a real folder opposite the collection, F5 copies the originals
 and F6 moves them. Transfer local, remote and archive groups separately.
 
+## Processes
+
+Open **Processes** from F1, F11 or the panel location menu. Click a column
+heading to sort. CPU and resident memory refresh about once a second while
+the panel is visible. CPU can exceed 100% for a multithreaded process.
+
+Type a name prefix to find a process. F3 opens a read-only snapshot and Enter
+reveals its executable when available. Delete asks for confirmation before
+requesting termination. Shift+Delete requests force termination. On Windows
+both use force termination. DotDir checks the PID and start time again before
+sending the request and does not elevate privileges.
+
 ## Run
 
 ```sh

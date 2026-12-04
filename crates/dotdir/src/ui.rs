@@ -1224,7 +1224,26 @@ impl DotDir {
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
             TabContent::References(page) => self.render_references(page, cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
-            TabContent::Virtual { uri, input, .. } => div()
+            TabContent::Virtual {
+                uri,
+                input,
+                subscription,
+                ..
+            } => div()
+                .when(subscription.is_none(), |s| {
+                    s.capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                        if !this.has_dialog()
+                            && e.keystroke.key == "escape"
+                            && !e.keystroke.modifiers.modified()
+                        {
+                            cx.stop_propagation();
+                            w.prevent_default();
+                            if !e.is_held {
+                                this.run("escape", w, cx);
+                            }
+                        }
+                    }))
+                })
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -2674,6 +2693,8 @@ impl DotDir {
                         "Discard Changes"
                     }
                     PromptKind::Quit | PromptKind::QuitApplication => "Close Without Saving",
+                    PromptKind::Terminate { force: true, .. } => "Force Terminate",
+                    PromptKind::Terminate { .. } => "Terminate",
                     PromptKind::OpenExternal { .. } => "Open Anyway",
                     PromptKind::Transfer { .. }
                         if self
@@ -2820,6 +2841,7 @@ impl DotDir {
                             ("Send to Temporary Panel", "temp-send"),
                         ][..],
                     ),
+                    ("Processes", &[("Processes", "processes")][..]),
                     (VIEWER_TITLE, &[("View selected file", "view")][..]),
                     (
                         selection_inspector::TITLE,

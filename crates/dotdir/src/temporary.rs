@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 static TEMP: Provider = Provider {
     title: "Temporary Panel",
-    columns: &["Name", "Kind", "Original path"],
+    columns: &[("Name", 0.32), ("Kind", 0.16), ("Original path", 0.52)],
     actions: &[
         PanelAction {
             label: "Reveal original",
@@ -72,9 +72,9 @@ impl Listing {
                         self.marked.contains(&r.key)
                     }
             })
-            .map(|(_, r)| {
-                let Key::File(path) = &r.key;
-                (path.clone(), r.folder)
+            .filter_map(|(_, r)| {
+                let Key::File(path) = &r.key else { return None };
+                Some((path.clone(), r.folder))
             })
     }
     pub(crate) fn saved_collection(&self) -> SavedTab {
@@ -103,7 +103,7 @@ impl Listing {
             self.rows
                 .iter()
                 .filter(|r| {
-                    let Key::File(p) = &r.key;
+                    let Key::File(p) = &r.key else { return true };
                     !paths.contains(p)
                 })
                 .cloned()
@@ -216,7 +216,9 @@ impl DotDir {
         let Some(row) = list.rows.get(list.cursor) else {
             return false;
         };
-        let Key::File(path) = row.key.clone();
+        let Key::File(path) = row.key.clone() else {
+            return false;
+        };
         let folder = row.folder;
         let sources: Vec<_> = list.originals(true).map(|(p, _)| p).collect();
         match id {

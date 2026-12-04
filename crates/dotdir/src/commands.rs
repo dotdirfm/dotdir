@@ -13,6 +13,9 @@ pub struct RunCommand {
 /// moves focus into an input without changing this command target.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    pub processes: bool,
+    pub process_entry: bool,
+    pub can_stop: bool,
     pub temp: bool,
     pub temp_entry: bool,
     pub temp_destination: bool,
@@ -245,6 +248,14 @@ impl Command {
         if self.id == "temp-reveal" {
             return state.temp_entry;
         }
+        if state.processes {
+            match self.id {
+                "open" | "view" => return state.process_entry,
+                "trash" | "delete-permanently" => return state.can_stop,
+                "refresh" => return true,
+                _ => {}
+            }
+        }
         if state.temp {
             match self.id {
                 "open" | "view" | "trash" | "delete-permanently" => return state.temp_entry,
@@ -267,6 +278,10 @@ impl Command {
 
     pub fn title(&self, state: &CommandState) -> &'static str {
         match self.id {
+            "view" if state.processes => "View Process Information",
+            "trash" if state.processes && !cfg!(windows) => "Terminate Process…",
+            "trash" | "delete-permanently" if state.processes => "Force Terminate Process…",
+            "open" if state.processes => "Reveal Executable",
             "trash" | "delete-permanently" if state.temp => "Remove references",
             "copy" if state.temp_destination => "Add to Temporary Panel",
             "view" if state.directory && state.real_entry && !state.file => "Calculate Folder Size",
@@ -610,6 +625,13 @@ pub const COMMANDS: &[Command] = &[
         id: "extensions",
         title: "Extensions",
         key: "f11",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "processes",
+        title: "Processes",
+        key: "",
         context: "DotDir",
         availability: Availability::Always,
     },

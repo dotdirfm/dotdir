@@ -1,0 +1,8 @@
+[package]
+name = "dotdir-processes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+sysinfo = { version = "0.31.4", default-features = false, features = ["system", "user"] }

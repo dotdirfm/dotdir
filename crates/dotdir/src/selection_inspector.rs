@@ -11,7 +11,7 @@ pub(crate) const SUMMARY: &str = "selection.summary";
 
 static PROVIDER: Provider = Provider {
     title: TITLE,
-    columns: &["Name", "Kind", "Size"],
+    columns: &[("Name", 0.5), ("Kind", 0.25), ("Size", 0.25)],
     actions: &[PanelAction {
         label: "Refresh selection",
         run: |app, pane, _, cx| app.refresh_selection_inspector(pane, cx),
