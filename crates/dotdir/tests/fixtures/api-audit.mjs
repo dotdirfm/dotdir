@@ -451,6 +451,21 @@
   }
   verified.add('SemanticTokensEdit');
   verified.add('SemanticTokensEdits');
+  {
+    const changes=[],listen=v.extensions.onDidChange(()=>{
+      const item=v.extensions.getExtension('Test.Second');
+      assert.equal(v.extensions.all.find(x=>x.id==='test.second'),item);
+      changes.push(item?.packageJSON.version);
+    });
+    const entry={id:'test.second',root,packageJSON:{version:'1'}};
+    for(const entries of [[],[entry],[entry],[],[entry],[]])receiveWindow({kind:'registry',entries});
+    assert.deepEqual(changes,['1',undefined,'1',undefined]);
+    listen.dispose();
+    registry=registryKey=undefined;
+  }
+  verified.add('extensions.all');
+  verified.add('extensions.getExtension');
+  verified.add('extensions.onDidChange');
   function classify(path) {
     let owner,
       value = v;

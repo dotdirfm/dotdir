@@ -56,7 +56,7 @@ function gitFallback(id) {
 }
 function extensionMetadata(id) {
   id = id.toLowerCase();
-  return extensions.get(id)?.metadata ?? gitFallback(id);
+  return (registry ? registry.get(id) : extensions.get(id)?.metadata) ?? gitFallback(id);
 }
 
 function createGitBase() {
