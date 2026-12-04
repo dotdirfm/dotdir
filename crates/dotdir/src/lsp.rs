@@ -2312,10 +2312,22 @@ impl Server {
             let _ =
                 fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":params}));
         });
+        let git_scope = filesystem.git_scope.clone();
+        let extension_host = virtual_workspace.is_none()
+            && command
+                .get_envs()
+                .any(|(k, v)| k == "DOTDIR_VSCODE_LANGUAGE" && v.is_some_and(|v| v == "1"));
+        let git_folder = root.to_owned();
         let write_events = events.clone();
         std::thread::spawn(move || {
             let mut stream = BufWriter::new(stdin);
             for message in queue {
+                if extension_host && message["method"] == "initialize" {
+                    *git_scope.lock().unwrap() = (
+                        Some(git_folder.clone()),
+                        message["params"]["initializationOptions"]["isTrusted"] == true,
+                    );
+                }
                 if let Err(error) = write_message(&mut stream, &message) {
                     let _ = write_events.send(Event::Disconnected(error.to_string()));
                     break;
@@ -6224,6 +6236,64 @@ exports.activate = () => {
             .recv_blocking()??;
         let p = wait(false)?;
         assert!(p.language_configuration.is_none() && p.on_type_triggers.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node.js 22.15 or newer and Git"]
+    fn native_git_dependency_in_language_host() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let repo = root.join("repo");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "-b", "main"])
+                .arg(&repo)
+                .status()?
+                .success()
+        );
+        fs::write(repo.join("sample"), "hello")?;
+        let path = repo.join("source.ts");
+        fs::write(&path, "")?;
+        let ext = root.join("extension");
+        fs::create_dir(&ext)?;
+        fs::write(ext.join("package.json"),json!({"name":"client","publisher":"fixture","version":"1.0.0","main":"main.cjs","extensionDependencies":["vscode.git","vscode.git-base"],"activationEvents":["onLanguage:typescript"],"contributes":{"commands":[{"command":"fixture.run","title":"Run"}]}}).to_string())?;
+        fs::write(
+            ext.join("main.cjs"),
+            include_str!("../tests/fixtures/native-git.cjs"),
+        )?;
+        let settings = vscode::Settings {
+            enabled: vec!["fixture.client".into()],
+            ..Default::default()
+        };
+        let extensions = vscode::discover(&root, &settings);
+        let (send, notices) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
+                let _ = send.send(n);
+            });
+        let text = Rope::from("");
+        let buffer = servers
+            .attach_extension(
+                1,
+                &path,
+                text.clone(),
+                "typescript",
+                &extensions[0],
+                &settings,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !buffer.command_available("fixture.run") {
+            if let Notice::Failed { error, .. } =
+                notices.recv_timeout(deadline.saturating_duration_since(Instant::now()))?
+            {
+                bail!("{error}")
+            }
+        }
+        buffer
+            .execute_command("fixture.run", &text, 0, 0)?
+            .recv_blocking()??;
         Ok(())
     }
 

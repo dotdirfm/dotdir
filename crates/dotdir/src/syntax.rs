@@ -17,6 +17,24 @@ pub(crate) fn register_perl() {
 
 /// VS Code language and scope for bundled TextMate grammars.
 pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static str)> {
+    let name = path.file_name()?.to_str()?;
+    match name {
+        "COMMIT_EDITMSG" | "MERGE_MSG" | "SQUASH_MSG" => {
+            return Some(("git-commit", "text.git-commit"));
+        }
+        "git-rebase-todo" => return Some(("git-rebase", "text.git-rebase")),
+        "done" if path.ends_with("rebase-merge/done") => {
+            return Some(("git-rebase", "text.git-rebase"));
+        }
+        _ if path.ends_with(".git/info/exclude")
+            || [".gitignore", ".gitignore_global", ".git-blame-ignore-revs"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix)) =>
+        {
+            return Some(("ignore", "source.ignore"));
+        }
+        _ => {}
+    }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "jsx" => Some(("javascriptreact", "source.js.jsx")),
         "tsx" => Some(("typescriptreact", "source.tsx")),

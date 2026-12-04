@@ -453,6 +453,11 @@ async function activatePackage(record, caller) {
     record.activating ??= Promise.resolve().then(() => commandLog.run(record.metadata.id, async () => {
       for (const id of record.metadata.packageJSON.extensionDependencies ?? []) {
         const dependency = extensions.get(id.toLowerCase());
+        const fallback = !dependency && gitFallback(id.toLowerCase());
+        if (fallback) {
+          await fallback.activate();
+          continue;
+        }
         if (!dependency) throw new Error(record.metadata.id + ' requires an enabled extension in this host: ' + id);
         await activatePackage(dependency, record);
       }
@@ -794,8 +799,8 @@ const api = {
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   extensions: {
-    get all() { return [...extensions.values()].map(record => record.metadata); },
-    getExtension(id) { return extensions.get(id.toLowerCase())?.metadata; },
+    get all() { return [...new Set([...extensions.keys(),'vscode.git','vscode.git-base'])].map(extensionMetadata).filter(Boolean); },
+    getExtension(id) { return extensionMetadata(id); },
     // Reloading the installed set restarts the host.
     onDidChange() { return { dispose() {} }; }
   },
@@ -982,12 +987,13 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = ['setContext', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
+      const builtins = [...gitCommands.filter(nativeGitCommand), 'setContext', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
       if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (nativeGitCommand(id)) return runGitCommand(id,args);
       if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);
       if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview});
       if(id==='vscode.openWith'){

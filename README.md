@@ -88,13 +88,27 @@ unsaved editors in the current window before changing the working tree.
 
 If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
-Keep Git and Git Base enabled if another extension needs their JavaScript APIs.
+The bundled Git integration works without Node.js. When a JavaScript extension
+requests `vscode.git` or `vscode.git-base`, each host prefers the enabled package
+loaded in that host and otherwise supplies a built-in version 1 compatibility API.
+Disable the Microsoft packages to use both built-ins. Disabling
+`dotdir.git.enabled` also disables these fallbacks.
+
+The bridge discovers the current local repository, supports opening nested
+repositories explicitly, and reports branch, ref, remote and file changes. It
+refreshes after operations and polls every 2.5 seconds while the API is active.
+It supports repository lookup, Git API query commands, Git Base remote pickers
+and provider actions. Staging, unstaging, staged commits and local branch checkout
+require a trusted workspace containing the repository root. Commit and checkout
+use system Git and can run hooks. Extensions needing other Git methods should
+use the Microsoft packages. Commit messages, interactive rebase plans and ignore
+files have bundled syntax highlighting.
 
 Extensions that depend on other enabled extensions share their JavaScript APIs
 in the command host, including dependencies that also contribute languages.
 Sidebar webviews open as reusable tabs. Extension walkthroughs offer their
 declared, argument-free command links in a picker. This supports GitStudio's
-getting-started and commit graph commands with Git and Git Base enabled.
+getting-started and commit graph commands with the bundled Git APIs.
 Some optional VS Code registrations allow activation without a corresponding
 DotDir UI, including CodeLens, timelines, file badges and inline review threads.
 

@@ -1,0 +1,12 @@
+{
+  "name": "Git Ignore",
+  "scopeName": "source.ignore",
+  "patterns": [
+    {"match": "^#.*$", "name": "comment.line.number-sign.ignore"},
+    {"match": "^!", "name": "keyword.operator.negation.ignore"},
+    {"match": "\\\\.", "name": "constant.character.escape.ignore"},
+    {"match": "\\[[^\\]]+\\]", "name": "constant.other.character-class.ignore"},
+    {"match": "[*?]+", "name": "keyword.operator.wildcard.ignore"},
+    {"match": "/", "name": "punctuation.separator.directory.ignore"}
+  ]
+}

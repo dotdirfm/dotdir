@@ -23,6 +23,8 @@ impl Drop for Watch {
 }
 
 pub(crate) struct Endpoint {
+    git_requests: std::sync::OnceLock<mpsc::Sender<Value>>,
+    pub(crate) git_scope: Arc<Mutex<(Option<PathBuf>, bool)>>,
     watches: Mutex<HashMap<u64, Watch>>,
     subscribers: Mutex<Vec<Weak<Endpoint>>>,
     send: Box<dyn Fn(Value) + Send + Sync>,
@@ -35,6 +37,8 @@ impl Endpoint {
     pub fn new(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             send: Box::new(send),
+            git_scope: Default::default(),
+            git_requests: Default::default(),
             watches: Default::default(),
             subscribers: Default::default(),
             calls: Mutex::default(),
@@ -49,7 +53,42 @@ impl Endpoint {
         self.calls.lock().unwrap().clear();
     }
 
-    pub fn receive_result(&self, message: &mut Value) -> bool {
+    pub fn receive_result(self: &Arc<Self>, message: &mut Value) -> bool {
+        // Like filesystem replies, Git requests must be serviced even while
+        // the UI waits for extension activation. Keep protocol readers free.
+        if message["op"] == "request" && message["params"]["kind"] == "nativeGit" {
+            let worker = self.git_requests.get_or_init(|| {
+                let endpoint = Arc::downgrade(self);
+                let (tx, rx) = mpsc::channel::<Value>();
+                std::thread::spawn(move || {
+                    for mut request in rx {
+                        let Some(host) = endpoint.upgrade() else {
+                            return;
+                        };
+                        if host.closed.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let (folder, trusted) = host.git_scope.lock().unwrap().clone();
+                        let result = dotdir_git::extension_request(
+                            folder.as_deref(),
+                            trusted,
+                            &request["params"],
+                        );
+                        let mut reply = json!({"op":"result","id":request["id"].take()});
+                        match result {
+                            Ok(value) => reply["value"] = value,
+                            Err(error) => reply["error"] = json!(format!("{error:#}")),
+                        }
+                        (host.send)(reply);
+                    }
+                });
+                tx
+            });
+            if let Err(error) = worker.send(message.take()) {
+                (self.send)(json!({"op":"result","id":error.0["id"],"error":"Git worker stopped"}));
+            }
+            return true;
+        }
         if message["op"] != "result" {
             return false;
         }
