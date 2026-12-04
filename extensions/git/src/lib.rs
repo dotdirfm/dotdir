@@ -73,6 +73,7 @@ impl Change {
 pub struct Snapshot {
     pub root: PathBuf,
     pub branch: String,
+    pub has_remote: bool,
     pub tracking: Option<(usize, usize)>,
     pub count: usize,
     pub files: Vec<FileChange>,
@@ -153,6 +154,7 @@ impl Snapshot {
         Ok(Self {
             root: root.to_owned(),
             branch,
+            has_remote: !repo.remotes()?.is_empty(),
             tracking,
             count: statuses.len(),
             files,

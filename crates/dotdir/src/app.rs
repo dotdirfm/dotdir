@@ -78,7 +78,7 @@ mod language_editing;
 #[path = "language_interactions.rs"]
 mod language_interactions;
 #[path = "native_git.rs"]
-mod native_git;
+pub(crate) mod native_git;
 #[path = "navigation.rs"]
 mod navigation;
 #[path = "node_ui.rs"]
@@ -2812,6 +2812,12 @@ impl DotDir {
                 }
             }
         }
+        roots.extend(
+            self.native_git
+                .remote_roots()
+                .filter(|p| self.settings.trust_source(p).is_some())
+                .cloned(),
+        );
         self.settings
             .vscode
             .project_layers
@@ -2905,6 +2911,7 @@ impl DotDir {
         self.prune_interactions(cx);
         changed |= self.extension_status.refresh();
         changed |= self.poll_native_git(cx);
+        self.poll_auto_fetch(window, cx);
         changed |= self.poll_git_diffs(cx);
         changed |= self.extension_progress.refresh(window, cx);
         self.poll_project_settings(cx);

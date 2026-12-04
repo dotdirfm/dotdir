@@ -115,6 +115,14 @@ impl DotDir {
                         }
                     }
                 }
+                if result.is_ok()
+                    && matches!(
+                        action,
+                        Some(Operation::Fetch(_) | Operation::Pull(_) | Operation::Push(_))
+                    )
+                {
+                    this.remote_succeeded(&root, w, cx);
+                }
                 if let Err(e) = result.and(menu) {
                     this.report_error("Git", &e, cx);
                 }

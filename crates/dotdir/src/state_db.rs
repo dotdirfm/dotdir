@@ -39,6 +39,7 @@ impl StateDb {
 
     fn initialize(db: Connection) -> Result<Self> {
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS git_fetch_prompt (id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
@@ -48,6 +49,17 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS path_history (id INTEGER PRIMARY KEY CHECK(id=1), entries TEXT NOT NULL);
         ")?;
         Ok(Self(db))
+    }
+
+    pub fn claim_fetch_prompt(&self) -> Result<bool> {
+        Ok(self
+            .0
+            .execute("INSERT OR IGNORE INTO git_fetch_prompt VALUES (1)", [])?
+            == 1)
+    }
+    pub fn defer_fetch_prompt(&self) -> Result<()> {
+        self.0.execute("DELETE FROM git_fetch_prompt", [])?;
+        Ok(())
     }
 
     pub fn updates(&self) -> anyhow::Result<crate::updates::Cache> {

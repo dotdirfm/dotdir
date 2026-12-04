@@ -272,6 +272,7 @@ struct State {
     settings_path: PathBuf,
     updates: Rc<RefCell<crate::updates::State>>,
     db: StateDb,
+    fetches: Rc<RefCell<crate::app::native_git::Schedule>>,
     shared: SharedState,
     committed_color: Option<ImportedTheme>,
     preview: Option<(u64, ThemePreview)>,
@@ -343,6 +344,7 @@ impl Workspace {
                 db.updates().unwrap_or_default(),
             ))),
             db,
+            fetches: Default::default(),
             settings_path,
             shared: SharedState {
                 settings,
@@ -369,6 +371,15 @@ impl Workspace {
     }
     pub fn save_updates(&self, c: &crate::updates::Cache) -> anyhow::Result<()> {
         self.0.borrow().db.save_updates(c)
+    }
+    pub fn fetches(&self) -> Rc<RefCell<crate::app::native_git::Schedule>> {
+        self.0.borrow().fetches.clone()
+    }
+    pub fn claim_fetch_prompt(&self) -> anyhow::Result<bool> {
+        self.0.borrow().db.claim_fetch_prompt()
+    }
+    pub fn defer_fetch_prompt(&self) -> anyhow::Result<()> {
+        self.0.borrow().db.defer_fetch_prompt()
     }
     pub fn settings_path(&self) -> PathBuf {
         self.0.borrow().settings_path.clone()

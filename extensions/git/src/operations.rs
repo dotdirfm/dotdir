@@ -218,3 +218,42 @@ impl Operation {
         }
     }
 }
+
+/// Only called for a trusted work tree. Let Git select the configured default
+/// remote. An independently checked out submodule needs its own trust decision.
+pub fn auto_fetch(root: &Path, all: bool) -> Result<()> {
+    let repo = Repository::open(root)?;
+    ensure!(
+        repo.workdir()
+            .and_then(|p| p.canonicalize().ok())
+            .as_deref()
+            == Some(root),
+        "Git work tree changed"
+    );
+    if repo.remotes()?.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["fetch", "--quiet", "--no-recurse-submodules"];
+    if all {
+        args.push("--all")
+    }
+    crate::actions::run_git(root, &args, true).map(drop)
+}
+
+pub fn authentication_failed(error: &anyhow::Error) -> bool {
+    let message = format!("{error:#}").to_ascii_lowercase();
+    [
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "permission denied (publickey",
+        "invalid username or password",
+        "authentication is required",
+        "returned error: 401",
+        "returned error: 403",
+        "interactive prompts have been disabled",
+    ]
+    .iter()
+    .any(|s| message.contains(s))
+}
