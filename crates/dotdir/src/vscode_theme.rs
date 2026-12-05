@@ -95,6 +95,7 @@ impl ImportedTheme {
     pub fn load(mut source: ThemeSource) -> Result<Self> {
         source.root = source.root.canonicalize()?;
         source.path = theme_path(&source.root, &source.path)?;
+        crate::open_vsx::check_theme(&source.path, &crate::policy::current())?;
         let mut theme = ThemeData::default();
         theme.read(&source.root, &source.path, &mut Vec::new())?;
         let name = source

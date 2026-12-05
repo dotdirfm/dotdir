@@ -3044,6 +3044,9 @@ impl DotDir {
         let policy = crate::policy::current();
         if !std::sync::Arc::ptr_eq(&self.extension_policy, &policy) {
             self.extension_policy = policy;
+            self.workspace
+                .refresh_approved_themes(&self.extension_logs, cx);
+            self.sync_workspace(cx);
             self.load_extensions(cx);
             self.refresh_market_installed();
             self.refresh_provider_directories();

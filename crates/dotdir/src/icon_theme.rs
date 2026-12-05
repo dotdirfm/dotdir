@@ -158,6 +158,7 @@ impl IconTheme {
         let root = extension
             .canonicalize()
             .context("Cannot open icon extension folder")?;
+        crate::open_vsx::check_theme(&root, &crate::policy::current())?;
         let package = Self::package(&root)?;
         let contribution = package
             .contributes
