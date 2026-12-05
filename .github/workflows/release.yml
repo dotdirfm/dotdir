@@ -20,11 +20,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: DotDir-*
           path: release-assets
           merge-multiple: true
+
+      - name: Sign desktop updates
+        env:
+          DOTDIR_UPDATE_KEY: ${{ secrets.DOTDIR_UPDATE_KEY }}
+        run: python3 scripts/sign-update.py release-assets "$GITHUB_REF_NAME"
 
       - name: Publish release with all three packages
         env:
@@ -36,6 +44,7 @@ jobs:
             release-assets/DotDir-macOS-arm64.dmg
             release-assets/DotDir-Windows-x64-Setup.exe
             release-assets/DotDir-Linux-x86_64.AppImage
+            release-assets/stable.json
           )
           if assets=$(gh release view "$RELEASE_TAG" --json assets); then
             for package in "${packages[@]}"; do

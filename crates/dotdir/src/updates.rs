@@ -214,10 +214,12 @@ fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
     versions.into_values().rev().collect()
 }
 pub fn versions(id: &str, until: Option<&str>) -> Result<Vec<Entry>> {
+    let namespace = id.split('.').next().unwrap_or_default();
+    let base = market::registry(namespace);
     let mut entries = vec![];
     for _ in 0..100 {
         let page: Page = market::json(&format!(
-            "https://open-vsx.org/api/-/query?extensionId={id}&includeAllVersions=true&size=50&offset={}",
+            "{base}/api/-/query?extensionId={id}&includeAllVersions=true&size=50&offset={}",
             entries.len()
         ))?;
         if page.extensions.is_empty() {

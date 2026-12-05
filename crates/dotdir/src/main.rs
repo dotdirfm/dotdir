@@ -15,6 +15,7 @@ mod configuration;
 mod cursor_history;
 #[cfg(windows)]
 mod delete_lock;
+mod desktop_update;
 mod diagnostics;
 mod display_name;
 mod downloads;

@@ -24,7 +24,7 @@ Pass a local declaration file as the first argument to compare another release o
 
 ## Review before raising the target
 
-1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir2/issues/27).
+1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir/issues/27).
 2. Add behavior probes for newly supported paths. Check both hosts and smoke-test representative extensions, including one outside the advertised engine range.
 3. Review `git diff --no-index docs/vscode-api-hosts.tsv target/vscode-audit/hosts.tsv`. Explain regressions and copy the new TSV into docs only after review.
 4. Update `crates/dotdir/src/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.

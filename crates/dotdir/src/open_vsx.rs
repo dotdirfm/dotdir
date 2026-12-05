@@ -18,6 +18,19 @@ use url::Url;
 use zip::ZipArchive;
 
 const REGISTRY: &str = "https://open-vsx.org";
+const DOTDIR: &str = "https://extensions.dotdir.dev";
+pub(crate) fn registry(namespace: &str) -> &'static str {
+    if namespace.eq_ignore_ascii_case("dotdirfm") {
+        DOTDIR
+    } else {
+        REGISTRY
+    }
+}
+fn known_origin(url: &Url) -> bool {
+    [REGISTRY, DOTDIR]
+        .iter()
+        .any(|base| url.origin() == Url::parse(base).unwrap().origin())
+}
 const PAGE_SIZE: usize = 24;
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
@@ -89,7 +102,7 @@ impl Entry {
                 self.files
                     .manifest
                     .as_deref()
-                    .context("Open VSX did not provide a feature manifest for this release")?,
+                    .context("The registry did not provide a feature manifest for this release")?,
             )?
         };
         let node = manifest["main"]
@@ -113,7 +126,12 @@ impl Entry {
     }
 
     pub fn page_url(&self) -> String {
-        format!("{REGISTRY}/extension/{}/{}", self.namespace, self.name)
+        format!(
+            "{}/extension/{}/{}",
+            registry(&self.namespace),
+            self.namespace,
+            self.name
+        )
     }
 }
 
@@ -153,6 +171,7 @@ pub(crate) struct Installed {
 
 #[derive(Default)]
 pub(crate) struct Market {
+    pub dotdir_only: bool,
     pub updates_only: bool,
     pub update_revision: u64,
     pub query: String,
@@ -184,7 +203,7 @@ impl Market {
     }
 }
 
-pub(crate) fn search(query: &str, offset: usize) -> Result<SearchPage> {
+pub(crate) fn search(query: &str, offset: usize, dotdir: bool) -> Result<SearchPage> {
     if offset == 0
         && let Some((namespace, name)) = extension_id(query)
         && let Some(entry) = release(&namespace, &name)?
@@ -196,7 +215,8 @@ pub(crate) fn search(query: &str, offset: usize) -> Result<SearchPage> {
             offset,
         });
     }
-    let mut url = Url::parse(&format!("{REGISTRY}/api/-/search"))?;
+    let base = if dotdir { DOTDIR } else { REGISTRY };
+    let mut url = Url::parse(&format!("{base}/api/-/search"))?;
     url.query_pairs_mut()
         .append_pair("size", &PAGE_SIZE.to_string())
         .append_pair("offset", &offset.to_string())
@@ -209,8 +229,11 @@ pub(crate) fn search(query: &str, offset: usize) -> Result<SearchPage> {
             },
         );
     let mut page: SearchPage = json(url.as_str())?;
-    page.extensions
-        .retain(|entry| valid_name(&entry.namespace) && valid_name(&entry.name));
+    page.extensions.retain(|entry| {
+        registry(&entry.namespace) == base
+            && valid_name(&entry.namespace)
+            && valid_name(&entry.name)
+    });
     page.query = Some(query.into());
     page.offset = offset;
     Ok(page)
@@ -218,7 +241,7 @@ pub(crate) fn search(query: &str, offset: usize) -> Result<SearchPage> {
 
 pub(crate) fn details(entry: &Entry) -> Result<Detail> {
     let release =
-        release(&entry.namespace, &entry.name)?.context("No Open VSX release is available")?;
+        release(&entry.namespace, &entry.name)?.context("No registry release is available")?;
     let readme = release.files.readme.as_deref().and_then(|url| {
         let body = String::from_utf8(bytes(url, 512 * 1024).ok()?).ok()?;
         Some(Arc::new(Readme::new(
@@ -246,12 +269,22 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
         valid_name(namespace) && valid_name(name),
         "Invalid extension identifier"
     );
+    let base = registry(namespace);
+    let parse = |data: &[u8]| -> Result<Entry> {
+        let entry: Entry = serde_json::from_slice(data)?;
+        ensure!(
+            entry.namespace.eq_ignore_ascii_case(namespace)
+                && entry.name.eq_ignore_ascii_case(name),
+            "Registry returned a different extension"
+        );
+        Ok(entry)
+    };
     for platform in target_platform().into_iter().chain(["universal"]) {
-        let url = format!("{REGISTRY}/api/{namespace}/{name}/{platform}/latest");
+        let url = format!("{base}/api/{namespace}/{name}/{platform}/latest");
         if let Some(data) = crate::downloads::optional(&url, 2 * 1024 * 1024)
-            .context("Open VSX release lookup failed")?
+            .context("registry release lookup failed")?
         {
-            let entry: Entry = serde_json::from_slice(&data)?;
+            let entry = parse(&data)?;
             if entry
                 .target_platform
                 .as_deref()
@@ -262,10 +295,10 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
         }
     }
     // Show metadata for an extension published only for other platforms.
-    let url = format!("{REGISTRY}/api/{namespace}/{name}/latest");
+    let url = format!("{base}/api/{namespace}/{name}/latest");
     crate::downloads::optional(&url, 2 * 1024 * 1024)
-        .context("Open VSX release lookup failed")?
-        .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
+        .context("registry release lookup failed")?
+        .map(|bytes| parse(&bytes))
         .transpose()
 }
 
@@ -305,7 +338,7 @@ fn valid_name(value: &str) -> bool {
 
 fn extension_id(query: &str) -> Option<(String, String)> {
     let (namespace, name) = if let Ok(url) = Url::parse(query)
-        && url.origin() == Url::parse(REGISTRY).ok()?.origin()
+        && known_origin(&url)
     {
         let mut segments = url.path_segments()?;
         (segments.next()? == "extension").then_some(())?;
@@ -320,8 +353,8 @@ fn extension_id(query: &str) -> Option<(String, String)> {
 fn asset_url(url: &str) -> Result<()> {
     let url = Url::parse(url)?;
     ensure!(
-        url.origin() == Url::parse(REGISTRY)?.origin() && url.path().starts_with("/api/"),
-        "Unexpected Open VSX asset URL"
+        known_origin(&url) && url.path().starts_with("/api/"),
+        "Unexpected registry asset URL"
     );
     Ok(())
 }
@@ -331,7 +364,7 @@ pub(crate) fn read_bytes(reader: impl Read, limit: u64) -> Result<Vec<u8>> {
     reader.take(limit + 1).read_to_end(&mut data)?;
     ensure!(
         data.len() as u64 <= limit,
-        "Open VSX response exceeds the size limit"
+        "Registry response exceeds the size limit"
     );
     Ok(data)
 }
@@ -364,6 +397,22 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         .as_deref()
         .context("No downloadable VSIX")?;
     asset_url(url)?;
+    let origin = Url::parse(registry(&entry.namespace))?.origin();
+    ensure!(
+        Url::parse(url)?.origin() == origin,
+        "Package registry mismatch"
+    );
+    if registry(&entry.namespace) == DOTDIR {
+        let checksum = entry
+            .files
+            .sha256
+            .as_deref()
+            .context("Missing DotDir checksum")?;
+        ensure!(
+            Url::parse(checksum)?.origin() == origin,
+            "Checksum registry mismatch"
+        );
+    }
     crate::downloads::download(url, MAX_DOWNLOAD, &mut download)?;
     download.rewind()?;
     if let Some(url) = &entry.files.sha256 {
@@ -375,7 +424,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
                 .split_whitespace()
                 .next()
                 .is_some_and(|value| value.eq_ignore_ascii_case(&format!("{:x}", hash.finalize()))),
-            "The VSIX checksum did not match Open VSX"
+            "The VSIX checksum did not match the registry"
         );
         download.rewind()?;
     }
@@ -792,6 +841,40 @@ mod tests {
     }
 
     #[test]
+    fn registry_boundaries() {
+        assert_eq!(registry("DotDirFM"), DOTDIR);
+        assert_eq!(registry("dotdirfm-other"), REGISTRY);
+        assert!(asset_url("https://extensions.dotdir.dev.evil.example/api/x").is_err());
+        assert!(asset_url("https://extensions.dotdir.dev/api/x").is_ok());
+    }
+    #[test]
+    #[ignore = "live DotDir registry"]
+    fn dotdir_registry_install() {
+        let page = search("midnight", 0, true).unwrap();
+        let entry = page
+            .extensions
+            .iter()
+            .find(|e| e.id() == "dotdirfm.midnight")
+            .unwrap();
+        let detail = details(entry).unwrap();
+        assert!(detail.readme.is_some());
+        assert!(
+            detail
+                .release
+                .features(None, None)
+                .unwrap()
+                .groups
+                .contains_key("Themes")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert!(install(&detail.release, dir.path()).unwrap().color_theme);
+        assert!(
+            !crate::updates::versions(&entry.id(), None)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[test]
     #[ignore = "uses the public Open VSX registry"]
     fn registry_features_icons_and_readme() {
         let ayu = release("teabyii", "ayu").unwrap().unwrap();
@@ -809,7 +892,7 @@ mod tests {
         );
         let body = &python.readme.unwrap().body;
         assert!(body.contains(r#"InterpreterSelectionZoom.gif" width="280""#));
-        let results = search("", 0).unwrap();
+        let results = search("", 0, false).unwrap();
         for entry in results
             .extensions
             .iter()

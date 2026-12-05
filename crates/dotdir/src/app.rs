@@ -63,6 +63,8 @@ mod appearance;
 pub(crate) mod comments;
 #[path = "custom_editors.rs"]
 pub(crate) mod custom_editors;
+#[path = "desktop_update_ui.rs"]
+mod desktop_update_ui;
 #[path = "editor_assistance.rs"]
 mod editor_assistance;
 #[path = "extension_decorations.rs"]
@@ -3020,6 +3022,7 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.poll_desktop_update(window, cx);
         self.restore_listing_layouts(cx);
         self.poll_extensions();
         self.poll_callback(window, cx);
@@ -7396,7 +7399,7 @@ impl DotDir {
         let placeholder = if matches!(&modal, Modal::Toolbar(_)) {
             "Search commands to add"
         } else if matches!(&modal, Modal::OpenVsx) {
-            "Search Open VSX"
+            "Search extensions"
         } else {
             ""
         };
@@ -8247,6 +8250,9 @@ Selected entries will be permanently removed from the archive."
             "manage-workspace-trust" => {
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);
+            }
+            "desktop-check" | "desktop-download" | "desktop-restart" | "desktop-notes" => {
+                self.desktop_action(id, window, cx)
             }
             "check-extension-updates" | "update-all-extensions" => {
                 self.open_marketplace(window, cx);
@@ -10314,6 +10320,15 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.quit_with_update(confirmed, false, window, cx)
+    }
+    fn quit_with_update(
+        &mut self,
+        confirmed: bool,
+        install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let windows = self.workspace.other_windows(self.window_id);
         let mut busy = false;
         let mut dirty = false;
@@ -10343,6 +10358,11 @@ Selected entries will be permanently removed from the archive."
                 "Finish or cancel pending operations before quitting DotDir.",
                 cx,
             );
+        } else if dirty && install {
+            self.error(
+                "Save or close changed documents in every window before updating.",
+                cx,
+            );
         } else if dirty && !confirmed {
             self.prompt(
                 PromptKind::QuitApplication,
@@ -10356,6 +10376,10 @@ Selected entries will be permanently removed from the archive."
             self.persist(cx);
             for window in windows {
                 let _ = window.update(cx, |this, cx| this.persist(cx));
+            }
+            if install && let Err(e) = desktop_update_ui::install() {
+                self.report_error("Could not install DotDir update", &e, cx);
+                return;
             }
             self.shutting_down = true;
             cx.quit();

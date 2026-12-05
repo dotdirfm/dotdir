@@ -1,5 +1,7 @@
 # DotDir guide
 
+Start with [keyboard shortcuts](#keyboard), or try a walkthrough for [S3](features/s3.md), [Git](features/git.md), [VS Code extensions](features/vscode-extensions.md) or [temporary panels](features/temporary-panels.md).
+
 ## Toolbar
 
 The top bar follows the focused panel or terminal. Hover for the current shortcut
@@ -16,6 +18,29 @@ Open the toolbar’s **⋮** menu to choose **Labels below icons**, labels besid
 icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
+
+## Application updates
+
+If you use 0.7.0 or earlier, install the first updater-enabled release from
+[dotdir.dev](https://dotdir.dev/) manually. Official builds with the updater
+check for stable releases shortly after startup and every six hours while
+a window is active. All windows share one download.
+
+Save your work in every window, then click **Update** in the toolbar or use
+**F1 → DotDir: Restart to Update**. DotDir waits for your explicit restart.
+You can also use F1 to check, download or read release notes.
+
+In **F9 → User → Application Updates**, choose periodic checks, startup only,
+manual checks or disabled. You can change the interval and silence update
+notifications. Project settings cannot change this policy. Local builds
+offer manual downloads.
+
+DotDir verifies the signed release manifest and package checksum before
+installation. On macOS, move the app out of the disk image first. On Linux,
+run a writable AppImage. Windows uses the existing per-user installer.
+If installation fails, see `desktop-updates/install.log` in your DotDir
+configuration directory. On macOS and Linux the log records the previous
+copy retained beside your installation.
 
 ## Interface font
 
@@ -115,6 +140,50 @@ sh scripts/pull-and-build.sh release
 
 Extension webviews open in panel tabs on macOS, Windows and Linux/X11. Native Wayland sessions use a separate window. Windows requires the WebView2 runtime. Linux requires WebKitGTK 4.1, including its web process runtime. On Ubuntu install `libwebkit2gtk-4.1-0` to run DotDir or `libwebkit2gtk-4.1-dev` to build it.
 
+| Platform | Run this artifact |
+| --- | --- |
+| macOS | `dist/macos/DotDir Native.app` |
+| Windows | `dist/windows/dotdir.exe` |
+| Linux | `dist/linux/dotdir` |
+
+Each build replaces that platform's package. The built-in extensions are part
+of the executable. The macOS bundle is signed ad hoc for local use. Linux and
+Windows builds need the platform prerequisites described by
+[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui).
+
+Release builds optimize for executable size, use full link-time optimization,
+and strip symbols. They take longer to compile. A Rust panic terminates the
+process; ordinary application errors and JavaScript exceptions remain handled.
+Development and test builds retain panic unwinding.
+See the [release size measurements](release-size.md) for the build comparison.
+
+### Test packages
+
+**Test packages** runs only when started manually from the Actions tab.
+Download the artifacts from the run summary. Version tags still trigger
+the release workflow automatically.
+
+| Platform | Download | Install |
+| --- | --- | --- |
+| macOS Apple Silicon | `DotDir-macOS-arm64.dmg` | Open the disk image and drag DotDir Native to Applications. |
+| Windows x64 | `DotDir-Windows-x64-Setup.exe` | Run the per-user installer. |
+| Linux x64 | `DotDir-Linux-x86_64.AppImage` | Make the AppImage executable with `chmod +x` and run it. |
+
+The DMG contains an ad-hoc signed app, and the Windows installer is unsigned.
+The Linux job builds on Ubuntu 24.04.
+
+### GitHub Releases
+
+Push a version tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.1.0`)
+on the commit you want to release. The **Release desktop packages** workflow
+builds and verifies the three packages above, then publishes them together on
+GitHub Releases with generated release notes. The release uses the same
+package and signing settings as the test builds. You can also choose a new
+version tag when publishing a release in GitHub's web UI. The workflow then
+attaches the packages to that release and preserves its title and notes.
+
+## Git source control
+
 The bundled Git extension shows the active local branch, change count and
 ahead/behind counts even in Restricted Mode. Reading status does not grant
 workspace trust or run repository hooks. It uses libgit2 and works without
@@ -185,6 +254,8 @@ use system Git and can run hooks. Extensions needing other Git methods should
 use the Microsoft packages. Commit messages, interactive rebase plans and ignore
 files have bundled syntax highlighting.
 
+## Extension editors and views
+
 Extensions that depend on other enabled extensions share their JavaScript APIs
 in the command host, including dependencies that also contribute languages.
 Sidebar webviews open as reusable tabs. Extension walkthroughs offer their
@@ -197,48 +268,6 @@ DotDir UI, including CodeLens, timelines, file badges and inline review threads.
 For local files, **F1 → Open With** lists available custom editors. F4 uses default associations from enabled command extensions. Override a pattern in `workbench.editorAssociations`, for example `{"*.draw": "publisher.drawing"}`, or use `"default"` for the built-in editor. Editors registered by a language extension need its project session to be active.
 
 **New View** shares the same document when the provider allows it. Text editors use a pinned text tab for ordinary editing and undo. Custom documents use provider actions for save, undo, redo and revert. **Save a Copy** leaves the original open. Recovery across host restarts requires provider backup support. Save before changing workspace trust or disabling an extension, as either can stop its host.
-
-| Platform | Run this artifact |
-| --- | --- |
-| macOS | `dist/macos/DotDir Native.app` |
-| Windows | `dist/windows/dotdir.exe` |
-| Linux | `dist/linux/dotdir` |
-
-Each build replaces that platform's package. The built-in extensions are part
-of the executable. The macOS bundle is signed ad hoc for local use. Linux and
-Windows builds need the platform prerequisites described by
-[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui).
-
-Release builds optimize for executable size, use full link-time optimization,
-and strip symbols. They take longer to compile. A Rust panic terminates the
-process; ordinary application errors and JavaScript exceptions remain handled.
-Development and test builds retain panic unwinding.
-See the [release size measurements](release-size.md) for the build comparison.
-
-### Test packages
-
-**Test packages** runs only when started manually from the Actions tab.
-Download the artifacts from the run summary. Version tags still trigger
-the release workflow automatically.
-
-| Platform | Download | Install |
-| --- | --- | --- |
-| macOS Apple Silicon | `DotDir-macOS-arm64.dmg` | Open the disk image and drag DotDir Native to Applications. |
-| Windows x64 | `DotDir-Windows-x64-Setup.exe` | Run the per-user installer. |
-| Linux x64 | `DotDir-Linux-x86_64.AppImage` | Make the AppImage executable with `chmod +x` and run it. |
-
-The DMG contains an ad-hoc signed app, and the Windows installer is unsigned.
-The Linux job builds on Ubuntu 24.04.
-
-### GitHub Releases
-
-Push a version tag in the form `vMAJOR.MINOR.PATCH` (for example, `v0.1.0`)
-on the commit you want to release. The **Release desktop packages** workflow
-builds and verifies the three packages above, then publishes them together on
-GitHub Releases with generated release notes. The release uses the same
-package and signing settings as the test builds. You can also choose a new
-version tag when publishing a release in GitHub's web UI. The workflow then
-attaches the packages to that release and preserves its title and notes.
 
 ## Keyboard
 

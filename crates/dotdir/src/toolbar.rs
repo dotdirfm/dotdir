@@ -900,6 +900,19 @@ impl DotDir {
         if show_views {
             bar = bar.child(self.view_switcher(cx));
         }
+        if desktop_update_ui::busy() {
+            bar = bar.child(div().child("Checking updates…"));
+        } else if desktop_update_ui::ready() && self.update_mode() != "none" {
+            bar = bar.child(
+                Button::new("desktop-update")
+                    .ghost()
+                    .label("↑ Update")
+                    .tooltip("Restart to update DotDir")
+                    .on_click(
+                        cx.listener(|this, _, w, cx| this.desktop_action("desktop-restart", w, cx)),
+                    ),
+            );
+        }
         let customize = item("customize-toolbar").unwrap();
         if !overflow.is_empty() {
             overflow.push(item("|").unwrap())

@@ -606,6 +606,34 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "desktop-check",
+        title: "DotDir: Check for Updates",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "desktop-download",
+        title: "DotDir: Download Update",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "desktop-restart",
+        title: "DotDir: Restart to Update",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "desktop-notes",
+        title: "DotDir: Show Release Notes",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "check-extension-updates",
         title: "Extensions: Check for Updates",
         key: "",
@@ -1736,7 +1764,7 @@ mod tests {
         let keymap = Keymap::new(
             COMMANDS
                 .iter()
-                .map(|c| KeyBinding::new(c.key, RunCommand { id: c.id.into() }, Some(c.context)))
+                .filter_map(super::Command::binding)
                 .collect(),
         );
         let contexts = [
@@ -1802,7 +1830,7 @@ mod tests {
         let mut keymap = Keymap::new(
             COMMANDS
                 .iter()
-                .map(|c| KeyBinding::new(c.key, RunCommand { id: c.id.into() }, Some(c.context)))
+                .filter_map(super::Command::binding)
                 .collect(),
         );
         keymap.add_bindings([
@@ -2089,7 +2117,7 @@ mod tests {
         let keymap = Keymap::new(
             COMMANDS
                 .iter()
-                .map(|c| KeyBinding::new(c.key, RunCommand { id: c.id.into() }, Some(c.context)))
+                .filter_map(super::Command::binding)
                 .collect(),
         );
         for key in ["f3", "cmd-f3"] {
