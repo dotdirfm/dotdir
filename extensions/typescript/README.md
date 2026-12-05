@@ -4,6 +4,18 @@
 TypeScript declarations. DotDir currently distributes it beside the desktop
 executable. The host never searches the project or PATH for this executable.
 
+In **F11 → Installed**, you can disable or uninstall the provider. Removing
+it leaves the bundled executable in the application for offline recovery.
+Choose **Restore bundled TypeScript** to register it again. Signed marketplace
+and offline VSIX builds can override the bundled version. Use **Install Another
+Version** to downgrade, or uninstall and restore the bundled version offline.
+
+Extensions can declare a `dotdirDependencies` object mapping package IDs to
+Node semver ranges, for example `{"dotdirfm.typescript":"^1.0.0"}`. DotDir
+checks the installed graph before activation. Missing or disabled dependencies
+require an explicit install or enable action in Extensions. Updates that would
+break an active dependency are paused.
+
 The first argument selects the process protocol. Version 1 accepts these calls.
 
 | Arguments after `--dotdir-v1` | Result |

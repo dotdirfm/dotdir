@@ -612,6 +612,130 @@ pub(crate) fn approved_packages(
     (packages, dependency_blocks)
 }
 
+// Native dependencies are independently installed by the user. Never infer
+// consent to install or enable executable code from another manifest.
+fn dependency_errors(
+    directory: &Path,
+    packages: &Packages,
+    settings: &Settings,
+) -> BTreeMap<String, String> {
+    fn visit(
+        id: &str,
+        directory: &Path,
+        packages: &Packages,
+        settings: &Settings,
+        stack: &mut Vec<String>,
+        done: &mut std::collections::HashSet<String>,
+    ) -> anyhow::Result<()> {
+        if done.contains(id) {
+            return Ok(());
+        }
+        anyhow::ensure!(stack.len() < 64, "Dependency chain too deep at {id}");
+        anyhow::ensure!(
+            !stack.iter().any(|s| s == id),
+            "Circular dependency {} → {id}",
+            stack.join(" → ")
+        );
+        let manifest = &packages[id].2;
+        let Some(deps) = manifest.get("dotdirDependencies") else {
+            return Ok(());
+        };
+        stack.push(id.to_owned());
+        for (name, range) in deps
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("Invalid dotdirDependencies in {id}"))?
+        {
+            let dep = name.to_ascii_lowercase();
+            let range = range
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Invalid version requirement for {name}"))?;
+            let constraint = node_semver::Range::parse(range)?;
+            let (_,_,m)=packages.get(&dep).ok_or_else(||anyhow::anyhow!("{id} requires {name} {range}. Install an approved copy from Extensions or VSIX."))?;
+            let version = m["version"].as_str().unwrap_or_default();
+            anyhow::ensure!(
+                node_semver::Version::parse(version)?.satisfies(&constraint),
+                "{id} requires {name} {range}. Installed version is {version}. Choose a compatible version in Extensions."
+            );
+            let enabled = if dep == crate::native_package::ID {
+                !crate::native_package::disabled(directory)
+            } else {
+                (!m["main"].is_string()
+                    && !m["contributes"]["dotdirVirtualDocuments"]
+                        .as_array()
+                        .is_some_and(|rules| rules.iter().any(|r| r["script"].is_string())))
+                    || settings.enabled(&dep)
+            };
+            anyhow::ensure!(enabled, "Enable {name} in Extensions to use {id}.");
+            visit(&dep, directory, packages, settings, stack, done)?;
+        }
+        stack.pop();
+        done.insert(id.to_owned());
+        Ok(())
+    }
+    let mut done = std::collections::HashSet::new();
+    packages
+        .keys()
+        .filter_map(|id| {
+            visit(id, directory, packages, settings, &mut vec![], &mut done)
+                .err()
+                .map(|e| (id.clone(), e.to_string()))
+        })
+        .collect()
+}
+
+pub(crate) fn validate_dependency_update(
+    directory: &Path,
+    id: &str,
+    root: &Path,
+    manifest: &Value,
+    settings: &Settings,
+) -> anyhow::Result<()> {
+    let policy = crate::policy::current();
+    let (before, _) = approved_packages(directory, None, &policy);
+    let previous = dependency_errors(directory, &before, settings);
+    let (after, _) = approved_packages(directory, Some((id, root, manifest.clone())), &policy);
+    for (key, error) in dependency_errors(directory, &after, settings) {
+        anyhow::ensure!(
+            key != id && previous.contains_key(&key),
+            "Update paused. {error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn native_dependency_graph_checks_versions_cycles_and_disablement() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let mut packages = Packages::new();
+    let settings = Settings::default();
+    let provider = crate::native_package::ID;
+    let package = |deps: Value| {
+        (
+            version_key("1.2.0"),
+            dir.to_owned(),
+            serde_json::json!({"version":"1.2.0","dotdirDependencies":deps}),
+        )
+    };
+    packages.insert("a".into(), package(serde_json::json!({"b":"^1"})));
+    packages.insert(
+        "b".into(),
+        package(serde_json::json!({(provider):">=1 <2"})),
+    );
+    let errors = || dependency_errors(dir, &packages, &settings);
+    assert_eq!(errors().len(), 2);
+    packages.insert(provider.into(), package(serde_json::json!({})));
+    assert!(dependency_errors(dir, &packages, &settings).is_empty());
+    crate::native_package::set_disabled(dir, true)?;
+    assert_eq!(dependency_errors(dir, &packages, &settings).len(), 2);
+    crate::native_package::set_disabled(dir, false)?;
+    packages.insert(provider.into(), package(serde_json::json!({"a":"^1"})));
+    assert!(dependency_errors(dir, &packages, &settings)["a"].contains("Circular"));
+    packages.insert(provider.into(), package(serde_json::json!({"a":"^2"})));
+    assert!(dependency_errors(dir, &packages, &settings)["a"].contains("compatible"));
+    Ok(())
+}
+
 fn discover_permitted(
     directory: &Path,
     settings: &Settings,
@@ -619,9 +743,28 @@ fn discover_permitted(
     policy: &crate::policy::Snapshot,
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     let locale = Locale::detect(settings.locale.as_deref());
-    let (packages, denied) = approved_packages(directory, candidate, policy);
+    let (mut packages, denied) = approved_packages(directory, candidate, policy);
     let mut catalog = crate::configuration::Catalog::builtin();
     catalog.policy_blocks = denied;
+    for (id, (_, _, manifest)) in &packages {
+        if let Some(deps) = manifest["dotdirDependencies"].as_object() {
+            catalog.native_requirements.insert(
+                id.clone(),
+                deps.iter()
+                    .map(|(name, range)| {
+                        (
+                            name.to_ascii_lowercase(),
+                            range.as_str().unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    }
+    for (id, error) in dependency_errors(directory, &packages, settings) {
+        packages.remove(&id);
+        catalog.policy_blocks.insert(id, error);
+    }
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
         let contributions = &manifest["contributes"];

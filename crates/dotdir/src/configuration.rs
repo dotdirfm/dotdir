@@ -79,6 +79,7 @@ pub(crate) fn setting_namespace<'a>(
 pub(crate) struct Catalog {
     pub astro_grammar: bool,
     pub projections: BTreeMap<String, (PathBuf, Value)>,
+    pub native_requirements: BTreeMap<String, Vec<(String, String)>>,
     pub policy_blocks: BTreeMap<String, String>,
     pub registry: Vec<(bool, Value)>,
     pub languages: crate::app::comments::Registry,

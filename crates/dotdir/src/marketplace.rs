@@ -1619,6 +1619,32 @@ impl DotDir {
             .gap(px(6.))
             .text_size(px(12.));
         let approvals = crate::policy::current();
+        if let Some(deps) = self.config_catalog.native_requirements.get(&id) {
+            for (name, range) in deps {
+                let key = name.clone();
+                let installed = self.market.installed.contains_key(name);
+                actions = actions.child(self.button(
+                    SharedString::from(format!("dependency-{name}")),
+                    format!(
+                        "{} {name} {range}",
+                        if installed { "Manage" } else { "Find" }
+                    ),
+                    move |a, w, cx| {
+                        a.market.updates_only = false;
+                        a.market.dotdir_only = key.starts_with("dotdirfm.");
+                        a.market.query = key
+                            .split_once('.')
+                            .map_or(key.as_str(), |(_, name)| name)
+                            .to_owned();
+                        a.marketplace_tab(installed, w, cx);
+                        if let Some(pkg) = a.market.installed.get(&key) {
+                            a.select_market_entry(pkg.entry.clone(), cx);
+                        }
+                    },
+                    cx,
+                ));
+            }
+        }
         if let Some(current) = installed
             && let Err(reason) = approvals.check(&current.entry)
         {
