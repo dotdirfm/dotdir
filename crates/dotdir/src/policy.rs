@@ -862,3 +862,20 @@ fn revoke_downloads_live() {
     *STATE.write().unwrap() = Arc::new(Snapshot::default());
     assert!(current().policy.distribution.node().is_ok());
 }
+
+#[cfg(test)]
+pub(crate) fn set_test_machine(json: &str) {
+    *STATE.write().unwrap() = Arc::new(Snapshot::load(
+        serde_json::from_str(json).map_err(Into::into),
+    ));
+}
+#[test]
+fn deployment_examples_parse() {
+    for raw in [
+        include_str!("../../../packaging/enterprise/private.json"),
+        include_str!("../../../packaging/enterprise/policy.json"),
+    ] {
+        let policy: Policy = serde_json::from_str(raw).unwrap();
+        assert!(policy.allowed.is_some());
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "AllowedExtensions": {"*": false, "golang.go": "stable"},
+  "Distribution": {
+    "Marketplace": "https://extensions.example.org",
+    "AllowedMarketplaces": ["https://extensions.example.org"],
+    "AllowExtensionUpdates": true,
+    "AllowNodeDownloads": false,
+    "UpdateMode": "manual"
+  }
+}
