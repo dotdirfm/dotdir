@@ -1,6 +1,6 @@
 // Multiplex read-only filesystem requests on the existing private LSP pipes.
 // The reader must keep delivering filesystem replies even while tsrs is busy.
-use crate::lsp::{read_message, write_message};
+use dotdir_language_protocol::{read_message, write_message};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,

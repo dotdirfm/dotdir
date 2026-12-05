@@ -4,6 +4,8 @@ members = [
     "crates/dotdir-archive-api",
     "crates/dotdir-core",
     "crates/dotdir-extension-host",
+    "crates/dotdir-language-protocol",
+    "extensions/typescript",
     "extensions/git",
     "extensions/processes",
     "extensions/remote",
@@ -13,7 +15,7 @@ members = [
     "xtask",
 ]
 exclude = ["vendor/astro2tsx", "vendor/gpui-base", "vendor/gpui-component"]
-default-members = ["crates/dotdir"]
+default-members = ["crates/dotdir", "extensions/typescript"]
 resolver = "2"
 
 [workspace.package]

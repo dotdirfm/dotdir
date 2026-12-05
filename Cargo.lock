@@ -2424,6 +2424,7 @@ dependencies = [
  "dotdir-core",
  "dotdir-extension-host",
  "dotdir-git",
+ "dotdir-language-protocol",
  "dotdir-processes",
  "dotdir-remote",
  "dotdir-sevenz",
@@ -2495,10 +2496,6 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-typescript",
  "ts-parser-perl",
- "tsrs_core",
- "tsrs_lsp",
- "tsrs_lsproto",
- "tsrs_vfs",
  "ttf-parser",
  "url",
  "webkit2gtk",
@@ -2563,6 +2560,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-language-protocol"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "dotdir-processes"
 version = "2.1.1"
 dependencies = [
@@ -2616,6 +2621,19 @@ dependencies = [
  "lzma-rust2",
  "tar",
  "zstd",
+]
+
+[[package]]
+name = "dotdir-typescript"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dotdir-language-protocol",
+ "serde_json",
+ "tsrs_core",
+ "tsrs_lsp",
+ "tsrs_lsproto",
+ "tsrs_vfs",
 ]
 
 [[package]]

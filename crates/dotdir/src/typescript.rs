@@ -1,8 +1,3 @@
-mod bridge;
-use std::{io, sync::Arc, time::Duration};
-use tsrs_core::context::Context;
-use tsrs_vfs::{bundled, osvfs};
-
 pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
     id: ID,
     restricted_mode: false,
@@ -155,10 +150,8 @@ pub fn launch_at(
         name: "TypeScript (bundled)".into(),
         script: None,
         command: Box::new(move || {
-            let mut command = crate::vscode::background_command(&executable);
-            command
-                .args(["--language-server", "typescript"])
-                .args(root.iter());
+            let mut command = server_command(&executable)?;
+            command.arg("serve").args(root.iter());
             Ok(command)
         }),
         options: serde_json::json!({}),
@@ -171,53 +164,30 @@ pub const NOTICES: &str = concat!(
     include_str!("../assets/tsrs/LICENSE")
 );
 
-/// Runs in a separate process, before GPUI initializes or opens a user profile.
-pub fn serve(root: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    let (in_, out, fs, cwd, typings_location) = if let Some(root) = root {
-        let (input, output, fs) = bridge::connect(root.clone());
-        (
-            input,
-            output,
-            fs,
-            root.to_string_lossy().replace('\\', "/"),
-            String::new(),
-        )
-    } else {
-        (
-            tsrs_lsp::to_reader(io::stdin()),
-            tsrs_lsp::to_writer(io::stdout()),
-            Arc::new(osvfs::fs()) as Arc<dyn tsrs_vfs::FS>,
-            osvfs::getwd().map_err(|error| anyhow::anyhow!("{error}"))?,
-            osvfs::get_global_typings_cache_location(),
-        )
-    };
-    let server = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
-        in_,
-        out,
-        err: Box::new(io::stderr()),
-        cwd,
-        fs: Some(Arc::new(bundled::wrap_fs(fs))),
-        default_library_path: bundled::default_lib_path(),
-        typings_location,
-        parse_cache: None,
-        // Project content mappers and automatic package installation can run external code.
-        npm_install: None,
-        spawn: None,
-        progress_delay: Duration::from_millis(250),
-        set_parent_process_id: None,
-    });
-    // tsrs cancels its dispatch context on the LSP exit notification.
-    match server.run(&Context::background()) {
-        Ok(()) => Ok(()),
-        Err(error) if error.is(tsrs_lsproto::ErrorTag::ContextCanceled) => Ok(()),
-        Err(error) => anyhow::bail!("{error}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn server_requires_an_installed_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("dotdir");
+        assert!(server_command(std::path::Path::new("dotdir")).is_err());
+        assert!(
+            server_command(&app)
+                .unwrap_err()
+                .to_string()
+                .contains("TypeScript server missing")
+        );
+        let helper = dir
+            .path()
+            .join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&helper, b"fixture").unwrap();
+        let command = server_command(&app).unwrap();
+        assert_eq!(command.get_program(), helper.as_os_str());
+        assert_eq!(command.get_args().next().unwrap(), "--dotdir-v1");
+    }
+
     #[test]
     fn provider_preference_and_trusted_overrides() {
         assert_eq!(Mode::Auto.external(|| Some(1)), Ok(Some(1)));
@@ -259,4 +229,58 @@ mod tests {
             .insert(root.into(), change.values.unwrap());
         assert_eq!(selection.configured(&catalog, &prefs), Mode::External);
     }
+}
+
+pub fn server_command(app: &std::path::Path) -> anyhow::Result<std::process::Command> {
+    anyhow::ensure!(
+        app.is_absolute(),
+        "Expected an absolute DotDir executable path"
+    );
+    let path = app.with_file_name(format!(
+        "{}{}",
+        dotdir_language_protocol::SERVER,
+        std::env::consts::EXE_SUFFIX
+    ));
+    anyhow::ensure!(
+        path.is_file(),
+        "TypeScript server missing at {}. Reinstall DotDir or build dotdir-typescript alongside the app.",
+        path.display()
+    );
+    let mut command = crate::vscode::background_command(&path);
+    command.arg(dotdir_language_protocol::PROTOCOL);
+    Ok(command)
+}
+
+pub fn serve(root: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    let mut cmd = server_command(&std::env::current_exe()?)?;
+    cmd.arg("serve").args(root);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(cmd.exec().into())
+    }
+    #[cfg(not(unix))]
+    {
+        anyhow::ensure!(
+            cmd.status()?.success(),
+            "TypeScript server exited unsuccessfully"
+        );
+        Ok(())
+    }
+}
+
+pub fn library(args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    #[cfg(test)]
+    let app = std::env::var_os("DOTDIR_TEST_BINARY")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(std::env::current_exe()?);
+    #[cfg(not(test))]
+    let app = std::env::current_exe()?;
+    let output = server_command(&app)?.args(args).output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "TypeScript library request failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(output.stdout)
 }

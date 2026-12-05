@@ -68,7 +68,7 @@ fn main() -> Result<()> {
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
-    let (executable, manifests) = build(workspace, mode.as_deref() != Some("debug"))?;
+    let (executable, server, manifests) = build(workspace, mode.as_deref() != Some("debug"))?;
 
     let dist = workspace.join("dist");
     fs::create_dir_all(&dist)?;
@@ -77,7 +77,14 @@ fn main() -> Result<()> {
         .tempdir_in(&dist)?;
     let package = staging.path().join("package");
     let licenses = notices::generate(workspace, &manifests)?;
-    stage_package(platform, workspace, &executable, &package, &licenses)?;
+    stage_package(
+        platform,
+        workspace,
+        &executable,
+        &server,
+        &package,
+        &licenses,
+    )?;
     if platform == Platform::Macos {
         let status = Command::new("codesign")
             .args(["--force", "--deep", "--sign", "-"])
@@ -93,15 +100,16 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn build(workspace: &Path, release: bool) -> Result<(PathBuf, BTreeSet<PathBuf>)> {
+fn build(workspace: &Path, release: bool) -> Result<(PathBuf, PathBuf, BTreeSet<PathBuf>)> {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
         "--locked",
         "--package",
         "dotdir",
-        "--bin",
-        "dotdir",
+        "--package",
+        "dotdir-typescript",
+        "--bins",
         "--message-format=json-render-diagnostics",
     ]);
     if release {
@@ -115,6 +123,7 @@ fn build(workspace: &Path, release: bool) -> Result<(PathBuf, BTreeSet<PathBuf>)
         .with_context(|| format!("Could not start Cargo in {}", workspace.display()))?;
     let mut manifests = BTreeSet::new();
     let mut executable = None;
+    let mut server = None;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let line = line?;
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -129,15 +138,19 @@ fn build(workspace: &Path, release: bool) -> Result<(PathBuf, BTreeSet<PathBuf>)
             ));
         }
         if message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == "dotdir"
             && let Some(path) = message["executable"].as_str()
         {
-            executable = Some(PathBuf::from(path));
+            match message["target"]["name"].as_str() {
+                Some("dotdir") => executable = Some(PathBuf::from(path)),
+                Some("dotdir-typescript") => server = Some(PathBuf::from(path)),
+                _ => {}
+            }
         }
     }
     ensure!(child.wait()?.success(), "DotDir build failed");
     Ok((
         executable.context("Cargo did not report a DotDir executable")?,
+        server.context("Cargo did not report a TypeScript server executable")?,
         manifests,
     ))
 }
@@ -146,6 +159,7 @@ fn stage_package(
     platform: Platform,
     workspace: &Path,
     executable: &Path,
+    server: &Path,
     package: &Path,
     licenses: &str,
 ) -> Result<()> {
@@ -182,6 +196,12 @@ fn stage_package(
         .join("share/doc/rust/COPYRIGHT-library.html");
     fs::copy(&copyright, docs.join("RUST-STD-NOTICES.html"))
         .with_context(|| format!("Copying {}", copyright.display()))?;
+    let helper = binary.with_file_name(if platform == Platform::Windows {
+        "dotdir-typescript.exe"
+    } else {
+        "dotdir-typescript"
+    });
+    fs::copy(server, &helper).with_context(|| format!("Could not stage {}", helper.display()))?;
     fs::copy(executable, &binary)
         .with_context(|| format!("Could not stage {}", binary.display()))?;
     Ok(())
@@ -231,19 +251,28 @@ mod tests {
     }
 
     #[test]
-    fn stages_each_platform_without_extension_sidecars() -> Result<()> {
+    fn stages_each_platform_with_typescript_server() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let cwd = env::current_dir()?;
         let workspace = workspace_root(&cwd)?;
         let binary = temp.path().join("fake-binary");
         fs::write(&binary, b"binary")?;
+        let server = temp.path().join("server");
+        fs::write(&server, b"server")?;
         for (platform, executable) in [
             (Platform::Macos, "DotDir.app/Contents/MacOS/dotdir"),
             (Platform::Windows, "dotdir.exe"),
             (Platform::Linux, "dotdir"),
         ] {
             let package = temp.path().join(platform.directory());
-            stage_package(platform, workspace, &binary, &package, "sample notices")?;
+            stage_package(
+                platform,
+                workspace,
+                &binary,
+                &server,
+                &package,
+                "sample notices",
+            )?;
             let docs = if platform == Platform::Macos {
                 package.join("DotDir.app/Contents/Resources")
             } else {
@@ -255,7 +284,16 @@ mod tests {
             );
             assert!(docs.join("RUST-STD-NOTICES.html").is_file());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
-            assert!(!package.join("extensions").exists());
+            assert_eq!(
+                fs::read(package.join(executable).with_file_name(
+                    if platform == Platform::Windows {
+                        "dotdir-typescript.exe"
+                    } else {
+                        "dotdir-typescript"
+                    }
+                ))?,
+                b"server"
+            );
         }
         let contents = temp.path().join("macos/DotDir.app/Contents");
         assert!(contents.join("Resources/icon.icns").is_file());
