@@ -1557,6 +1557,17 @@ impl DotDir {
             .items_center()
             .gap(px(6.))
             .text_size(px(12.));
+        let approvals = crate::policy::current();
+        if let Some(current) = installed
+            && let Err(reason) = approvals.check(&current.entry)
+        {
+            actions = actions.child(
+                div()
+                    .w_full()
+                    .text_color(p.error)
+                    .child(format!("Installed extension blocked. {reason}")),
+            );
+        }
         if self.market.installing_open_vsx(&id) {
             return actions.child(text("Installing…").text_color(p.accent));
         }
@@ -1668,6 +1679,10 @@ impl DotDir {
                         ),
                 );
             }
+        } else if self.market.detail.is_some()
+            && let Err(reason) = approvals.check(release)
+        {
+            actions = actions.child(div().text_color(p.error).child(reason.to_string()));
         } else if self.market.detail.is_some()
             && release.installable()
             && self.market.installing.is_none()

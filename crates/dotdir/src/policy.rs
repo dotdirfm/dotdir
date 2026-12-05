@@ -387,8 +387,8 @@ impl Rules {
 
 impl Snapshot {
     pub fn check(&self, entry: &crate::open_vsx::Entry) -> Result<()> {
-        if let Some(error) = &self.error {
-            anyhow::bail!("Cannot read extension policy: {error}")
+        if self.error.is_some() {
+            anyhow::bail!("Cannot read extension policy. Run Show Organization Policies in F1.")
         }
         if let Some(rules) = &self.policy.allowed {
             ensure!(
@@ -399,9 +399,18 @@ impl Snapshot {
                     entry.pre_release,
                     entry.target_platform.as_deref()
                 ),
-                "AllowedExtensions policy blocks {} {}.",
+                "AllowedExtensions policy blocks {} {}. {} Run Show Organization Policies in F1.",
                 entry.id(),
-                entry.version
+                entry.version,
+                [
+                    entry.id().to_ascii_lowercase(),
+                    entry.namespace.to_ascii_lowercase(),
+                    "*".into()
+                ]
+                .into_iter()
+                .find(|key| rules.0.contains_key(key))
+                .map(|key| format!("Matching rule: {key}."))
+                .unwrap_or_else(|| "No approval rule matches.".into())
             );
         }
         Ok(())
@@ -433,4 +442,76 @@ mod rule_tests {
         assert!(!rules.permits("team", "other", "1.0.0", false, None));
         assert!(!rules.permits("team", "editor", "1.0.1", false, None));
     }
+}
+
+pub fn managed_approvals() -> Option<String> {
+    let machine = STATE.read().unwrap();
+    machine
+        .policy
+        .allowed
+        .as_ref()
+        .map(|_| approval_summary(&machine, true))
+}
+
+pub fn report() -> String {
+    let machine = STATE.read().unwrap();
+    let source = if cfg!(windows) {
+        r"HKLM\Software\Policies\DotDir"
+    } else if cfg!(target_os = "macos") {
+        "Managed preferences for dev.dotdir.native"
+    } else {
+        "/etc/dotdir/policy.json"
+    };
+    let managed = machine.policy.allowed.is_some();
+    let user = USER.read().unwrap();
+    let summary = approval_summary(if managed { &machine } else { &user }, managed);
+    format!(
+        "{summary}\n\nMachine source: {source}\nChecked every 15 seconds. Reopen this report to refresh."
+    )
+}
+
+fn approval_summary(snapshot: &Snapshot, managed: bool) -> String {
+    let Some(rules) = &snapshot.policy.allowed else {
+        return "No organization policy or user approval list is configured. Workspace Trust still applies.".into();
+    };
+    let source = if managed {
+        "Managed by your organization. Machine rules override User settings."
+    } else {
+        "No machine approval list. Using extensions.allowed in User settings."
+    };
+    // Parser errors can contain arbitrary input. Never copy them into diagnostics.
+    if snapshot.error.is_some() {
+        return format!(
+            "{source}\n\nExtensions are blocked because the approval list could not be read. Check permissions and JSON syntax at the source."
+        );
+    }
+    let mut lines = vec![
+        source.to_owned(),
+        String::new(),
+        "Allowed Extensions".into(),
+    ];
+    for (id, rule) in &rules.0 {
+        let value = match rule {
+            Rule::Allow(true) => "all versions".into(),
+            Rule::Allow(false) => "blocked".into(),
+            Rule::Channel(_) => "stable releases".into(),
+            Rule::Versions(v) => v.join(", "),
+        };
+        lines.push(format!("{id} — {value}"));
+    }
+    if !rules.0.contains_key("*") {
+        lines.push("Unmatched extensions are blocked.".into());
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn organization_report_distinguishes_sources_and_redacts_errors() {
+    assert!(approval_summary(&Snapshot::default(), false).contains("No organization"));
+    let s = Snapshot::load(from_string(r#"{"sample.tool":["1.0.0"]}"#));
+    assert!(approval_summary(&s, true).contains("Machine rules override"));
+    assert!(approval_summary(&s, false).contains("User settings"));
+    assert!(approval_summary(&s, true).contains("sample.tool — 1.0.0"));
+    let message = approval_summary(&Snapshot::load(Err(anyhow::anyhow!("secret"))), true);
+    assert!(message.contains("blocked") && !message.contains("secret"));
 }

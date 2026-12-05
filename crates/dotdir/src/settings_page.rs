@@ -653,6 +653,15 @@ impl DotDir {
             if !boolean && let Some(desc) = setting_description(&field, &prop.schema) {
                 row = row.child(desc);
             }
+            if key == "extensions.allowed"
+                && let Some(summary) = crate::policy::managed_approvals()
+            {
+                body = body.child(
+                    row.child("Locked by organization policy")
+                        .children(summary.lines().map(|line| div().child(line.to_owned()))),
+                );
+                continue;
+            }
             row = row.child(self.setting_control(
                 page,
                 field,

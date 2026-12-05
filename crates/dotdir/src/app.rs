@@ -8311,6 +8311,20 @@ Selected entries will be permanently removed from the archive."
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);
             }
+            "organization-policies" => {
+                let details = crate::policy::report();
+                let dismissed = window.prompt(
+                    PromptLevel::Info,
+                    "Organization Policies",
+                    Some(&details),
+                    &["OK"],
+                    cx,
+                );
+                cx.spawn(async move |_, _| {
+                    let _ = dismissed.await;
+                })
+                .detach();
+            }
             "about" => {
                 let build = if cfg!(debug_assertions) {
                     "Debug build"
