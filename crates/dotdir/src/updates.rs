@@ -296,6 +296,7 @@ pub fn prepare(
     };
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(new.root.join("package.json"))?)?;
+    vscode::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
         let main = new.root.join(manifest["main"].as_str().unwrap());

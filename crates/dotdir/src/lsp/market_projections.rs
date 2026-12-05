@@ -236,17 +236,33 @@ mod tests {
         let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("extensions");
-        for name in ["dotdirfm.astro", "example.template-projection"] {
-            crate::open_vsx::install_from_vsix(
-                &dist.join(format!("{name}-1.0.0.vsix")),
-                &directory,
-            )
-            .unwrap();
+        crate::native_package::provision(&directory, false).unwrap();
+        for name in ["dotdirfm.astro-1.1.0", "example.template-projection-1.0.0"] {
+            crate::open_vsx::install_from_vsix(&dist.join(format!("{name}.vsix")), &directory)
+                .unwrap();
         }
         let settings = vscode::Settings {
             enabled: vec!["example.template-projection".into()],
             ..Default::default()
         };
+        crate::native_package::set_disabled(&directory, true).unwrap();
+        let (_, blocked) = vscode::discover_with_catalog(&directory, &settings);
+        assert!(blocked.policy_blocks["dotdirfm.astro"].contains("Enable"));
+        assert!(!blocked.projections.contains_key("dotdirfm.astro"));
+        assert!(crate::native_package::disabled(&directory));
+        crate::native_package::set_disabled(&directory, false).unwrap();
+        let incompatible =
+            serde_json::json!({"publisher":"dotdirfm","name":"typescript","version":"2.0.0"});
+        assert!(
+            vscode::validate_dependency_update(
+                &directory,
+                crate::native_package::ID,
+                &directory,
+                &incompatible,
+                &settings
+            )
+            .is_err()
+        );
         let (node, catalog) = vscode::discover_with_catalog(&directory, &settings);
         assert!(node.is_empty());
         let mut servers =
