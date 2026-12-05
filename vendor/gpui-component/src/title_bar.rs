@@ -47,6 +47,7 @@ fn default_title_bar_background(title_bar: Hsla, background: Hsla) -> Background
 pub struct TitleBar {
     style: StyleRefinement,
     children: SmallVec<[AnyElement; 1]>,
+    trailing: Option<AnyElement>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
 }
 
@@ -56,8 +57,15 @@ impl TitleBar {
         Self {
             style: StyleRefinement::default(),
             children: SmallVec::new(),
+            trailing: None,
             on_close_window: None,
         }
+    }
+
+    /// Place an interactive control outside the caption drag region, before window buttons.
+    pub fn trailing(mut self, element: Option<AnyElement>) -> Self {
+        self.trailing = element;
+        self
     }
 
     /// Returns the default title bar options for compatible with the [`crate::TitleBar`].
@@ -488,6 +496,7 @@ impl RenderOnce for TitleBar {
                         })
                         .children(self.children),
                 )
+                .children(self.trailing)
                 .child(WindowControls {
                     id: "window-controls",
                     buttons: button_layout.right,

@@ -14,9 +14,6 @@ struct State {
     result: Option<(bool, anyhow::Result<Option<update::Update>>)>,
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
-pub(super) fn busy() -> bool {
-    STATE.lock().unwrap().busy
-}
 pub(super) fn ready() -> bool {
     STATE
         .lock()

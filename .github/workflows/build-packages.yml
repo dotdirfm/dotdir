@@ -116,9 +116,8 @@ jobs:
           $env:DD_TARGET = "$installDir\dotdir.exe"
           $env:DD_PACKAGE = (Resolve-Path dist/installers/DotDir-Windows-x64-Setup.exe).Path
           $env:DD_SHA256 = (Get-FileHash $env:DD_PACKAGE).Hash
-          $helper = Get-Content crates/dotdir/src/update-windows.ps1 -Raw
           Remove-Item $env:DD_TARGET
-          & ([scriptblock]::Create($helper.Replace('Start-Process -FilePath $env:DD_TARGET', '')))
+          & ./crates/dotdir/src/update-windows.ps1 -SkipRelaunch
           if ((Get-FileHash $env:DD_TARGET).Hash -ne $expected) { throw 'Update failed' }
           $uninstall = Start-Process "$installDir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$installDir\dotdir.exe")) { throw 'DotDir uninstall failed' }

@@ -288,7 +288,7 @@ fn glyph(id: &str) -> Div {
     let name = match id {
         "navigate-back" => "arrow-left",
         "navigate-forward" => "arrow-right",
-        "parent" => "arrow-up",
+        "parent" | "desktop-restart" => "arrow-up",
         "new-file" => "new-file",
         "mkdir" => "new-folder",
         "view" | "quick-view" => "eye",
@@ -628,6 +628,51 @@ fn compact_label(id: &str, title: &str) -> String {
     .into()
 }
 impl DotDir {
+    const UPDATE_WIDTH: f32 = 36.;
+
+    fn show_update_button(&self) -> bool {
+        self.update_mode() != "none" && desktop_update_ui::ready()
+    }
+
+    pub(crate) fn update_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette;
+        self.show_update_button().then(|| {
+            div()
+                .id("desktop-update")
+                .occlude()
+                .role(Role::Button)
+                .aria_label("Restart to update DotDir")
+                .w(px(Self::UPDATE_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.selected))
+                .child(
+                    div()
+                        .size(px(21.))
+                        .rounded_full()
+                        .bg(rgb(0x45c77a))
+                        .text_color(rgb(0x082718))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(glyph("desktop-restart")),
+                )
+                .tooltip(|w, cx| Tooltip::new("Restart to update DotDir").build(w, cx))
+                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(
+                    cx.listener(|this, _, w, cx| this.desktop_action("desktop-restart", w, cx)),
+                )
+                .into_any_element()
+        })
+    }
+
     pub(crate) fn render_toolbar(&self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let scope = self.toolbar_scope(w, cx);
@@ -723,6 +768,11 @@ impl DotDir {
         let show_views = matches!(scope, "Files" | "Archive" | "Remote");
         let mut room = f32::from(workspace::content_bounds(w).size.width)
             - controls
+            - if self.show_update_button() {
+                Self::UPDATE_WIDTH
+            } else {
+                0.
+            }
             - 112.
             - if show_views { view_width(display) } else { 0. };
         let mut overflow = vec![];
@@ -899,19 +949,6 @@ impl DotDir {
         }
         if show_views {
             bar = bar.child(self.view_switcher(cx));
-        }
-        if desktop_update_ui::busy() {
-            bar = bar.child(div().child("Checking updates…"));
-        } else if desktop_update_ui::ready() && self.update_mode() != "none" {
-            bar = bar.child(
-                Button::new("desktop-update")
-                    .ghost()
-                    .label("↑ Update")
-                    .tooltip("Restart to update DotDir")
-                    .on_click(
-                        cx.listener(|this, _, w, cx| this.desktop_action("desktop-restart", w, cx)),
-                    ),
-            );
         }
         let customize = item("customize-toolbar").unwrap();
         if !overflow.is_empty() {

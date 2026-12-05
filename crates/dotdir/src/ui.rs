@@ -4319,6 +4319,7 @@ impl Render for DotDir {
             .when(workspace::show_title_bar(window), |frame| {
                 frame.child(
                     component::TitleBar::new()
+                        .trailing(self.update_button(cx))
                         .h(self.settings.toolbar.height())
                         .bg(p.secondary)
                         .border_color(p.border)
@@ -4350,7 +4351,8 @@ impl Render for DotDir {
                             .flex_shrink_0()
                             .h(self.settings.toolbar.height())
                             .bg(p.secondary)
-                            .child(self.render_toolbar(window, cx)),
+                            .child(self.render_toolbar(window, cx))
+                            .children(self.update_button(cx)),
                     )
                 },
             )

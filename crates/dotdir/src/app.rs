@@ -8251,6 +8251,29 @@ Selected entries will be permanently removed from the archive."
                 let folder = self.active_trust_folder();
                 self.open_workspace_trust(folder, window, cx);
             }
+            "about" => {
+                let build = if cfg!(debug_assertions) {
+                    "Debug build"
+                } else {
+                    "Release build"
+                };
+                let details = format!(
+                    "{build} · {} · {}",
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                );
+                let dismissed = window.prompt(
+                    PromptLevel::Info,
+                    concat!("DotDir ", env!("CARGO_PKG_VERSION")),
+                    Some(&details),
+                    &["OK"],
+                    cx,
+                );
+                cx.spawn(async move |_, _| {
+                    let _ = dismissed.await;
+                })
+                .detach();
+            }
             "desktop-check" | "desktop-download" | "desktop-restart" | "desktop-notes" => {
                 self.desktop_action(id, window, cx)
             }
