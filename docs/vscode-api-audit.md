@@ -72,3 +72,13 @@ requires an explicit confirmation and cancellation propagates to the tool.
 Use F1 → MCP to inspect contributed server definitions. Resolution requires
 confirmation. Inspection keeps environment variables and HTTP headers out of
 the picker. This API does not launch servers or implement an MCP transport.
+
+### Chat participants
+
+In a trusted workspace, search F1 for **Chat with** and the participant name.
+Each invocation opens a separate conversation in an embedded tab. History
+lives in that tab until it closes. Stop cancels the current turn. Response
+references, command buttons and same-participant follow-ups are clickable.
+Markdown is displayed as text. There is no attachment picker, cross-participant
+handoff or persisted history. Participants that need a model require a registered
+provider. A standalone participant can respond without one.

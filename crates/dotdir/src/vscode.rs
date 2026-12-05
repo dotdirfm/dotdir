@@ -64,6 +64,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("vscode_git.mjs"),
     "\n",
+    include_str!("chat.mjs"),
+    "\n",
     include_str!("models.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
@@ -110,6 +112,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_custom.mjs"),
     "\n",
     include_str!("vscode_git.mjs"),
+    "\n",
+    include_str!("chat.mjs"),
     "\n",
     include_str!("models.mjs"),
     "\n",
@@ -735,6 +739,24 @@ fn read_extension(
                 command: format!("dotdir.view.{id}"),
                 title: name.into(),
                 category: Some("View".into()),
+                enablement: None,
+            });
+        }
+    }
+    for participant in package_json["contributes"]["chatParticipants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = participant["id"].as_str() {
+            let label = participant["fullName"]
+                .as_str()
+                .or_else(|| participant["name"].as_str())
+                .unwrap_or(id);
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.chat.{id}"),
+                title: format!("Chat with {label}…"),
+                category: Some("Chat".into()),
                 enablement: None,
             });
         }
