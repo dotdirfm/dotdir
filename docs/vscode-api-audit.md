@@ -46,3 +46,12 @@ no hardware identifiers. The first launch that initializes this identity reports
 F9 user settings `dotdir.shell` and `dotdir.extensionLogLevel` control the default
 for new terminals and the threshold for extension log channels. Changes notify
 running extensions. Existing shells keep running.
+
+### Portable workspace identity
+
+Both hosts implement the proposed edit session identity provider and preparation
+event. Extensions can call `commands.executeCommand('dotdir.workspace.editSessionIdentity', folder.uri)`
+to obtain an opaque identity. Pass a previous identity as the second argument
+to compare it with the current workspace and an optional cancellation token
+as the third argument. Missing providers return undefined. Registrations are
+local to the host. DotDir does not upload identities or synchronize edit sessions.
