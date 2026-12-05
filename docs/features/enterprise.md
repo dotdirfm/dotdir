@@ -2,7 +2,24 @@
 
 Plan which extensions your organization will allow and distribute the same rules to Windows, macOS, and Linux machines.
 
-> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch checks marketplace installs, local VSIX installs and updates. It also filters VS Code extension discovery and refreshes hosts when rules change. Live revocation, previously loaded contributions and manually copied packages still need additional checks. Do not rely on this preview to secure a deployment. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
+Use DotDir 2.1 or later on managed machines. Verify the installed version with **F1 → DotDir: About**. Older binaries can ignore these controls.
+
+## Pilot a private deployment
+
+Start on one machine with a test profile. Keep a copy of the last working machine policy. The [private registry example](https://github.com/dotdirfm/dotdir/blob/main/packaging/enterprise/private.json) approves stable Go releases and routes both catalogs to one HTTPS origin.
+
+1. Mirror the reviewed Go VSIX and its required dependencies in your Open VSX compatible registry. Replace `extensions.example.org` in both fields. Confirm that search, version metadata and asset URLs resolve on the internal network.
+2. Review the manifest, including executable entry points and dependencies. Add a separate approval for each required dependency. For a locked deployment, populate the hash map below before rollout.
+3. On Linux, install the complete JSON document. On Windows and macOS, serialize each top-level value separately as a JSON string under its matching machine key. The platform instructions below describe where to put them.
+4. Open the organization report and check the registry and approvals. Install Go, then try an unlisted extension. Confirm rejection and check proxy logs for unexpected public requests.
+5. Open a second window. Remove the Go approval while it is running. After refresh, check both windows and try its command again. Restore approval and verify that the command works.
+6. For an upgrade, approve both reviewed versions and their hashes during rollout. Allow updates, install the new version and verify it before removing the old approval. For rollback, restore the previous policy and reinstall the earlier reviewed package. Keep the old archive until rollout succeeds.
+
+For disconnected machines, set `AllowedMarketplaces` to `[]`, omit `Marketplace`, allow local VSIX installation and pin every archive. Preinstall required runtimes. Test a modified archive and a modified installed file as well as the original.
+
+### Security boundary
+
+Machine policy governs this DotDir installation. An approved extension runs with the user's permissions and can launch tools, read files and make network requests. Workspace Trust still applies. Protect the policy, executable and installed package directories with OS permissions. Verification detects changes at load time. It cannot prevent a concurrent writer from replacing files afterward, undo earlier execution or constrain another executable. Use application control and network rules where those guarantees matter.
 
 ## Write an approval list
 
@@ -30,7 +47,7 @@ The format follows [VS Code extension policies](https://code.visualstudio.com/do
 
 ## Try the rules in one profile
 
-In a development build, search F9 for **Allowed Extensions** and edit the JSON
+Search F9 for **Allowed Extensions** and edit the JSON
 object in User settings. The key is `extensions.allowed`. A machine policy
 replaces this value entirely. Workspace settings cannot grant exceptions.
 
@@ -124,7 +141,7 @@ third-party extension traffic separately at the OS or network boundary.
 
 ## Windows Group Policy
 
-1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.
+1. Copy [DotDir.admx](https://github.com/dotdirfm/dotdir/blob/main/packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](https://github.com/dotdirfm/dotdir/blob/main/packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.
 2. Under **Computer Configuration → Administrative Templates → DotDir**, enable **Allowed extensions**.
 3. Paste the rules as a single JSON object. Apply Group Policy and inspect the resulting machine value.
 
@@ -136,11 +153,11 @@ The reader expects a `REG_SZ`. To withdraw the policy, select **Not Configured**
 
 ## macOS device management
 
-Adapt the [sample configuration profile](../../packaging/enterprise/DotDir.mobileconfig) and distribute it through MDM. Set `AllowedExtensions` to a JSON string in the forced preferences for `dev.dotdir.native`. Ordinary user preferences are ignored. Remove the managed profile to withdraw the policy.
+Adapt the [sample configuration profile](https://github.com/dotdirfm/dotdir/blob/main/packaging/enterprise/DotDir.mobileconfig) and distribute it through MDM. Set `AllowedExtensions` to a JSON string in the forced preferences for `dev.dotdir.native`. Ordinary user preferences are ignored. Remove the managed profile to withdraw the policy.
 
 ## Linux
 
-Wrap the rules in an `AllowedExtensions` property as in [policy.json](../../packaging/enterprise/policy.json). Install the file as root.
+Wrap the rules in an `AllowedExtensions` property as in [policy.json](https://github.com/dotdirfm/dotdir/blob/main/packaging/enterprise/policy.json). Install the file as root.
 
 ```sh
 sudo install -d -o root -g root -m 0755 /etc/dotdir
@@ -157,9 +174,13 @@ neither control extension approvals. Reopen it after a refresh. If the source
 cannot be read, check its permissions and JSON syntax. The dialog omits raw
 parser errors because they can include sensitive input.
 
+![Managed settings](https://raw.githubusercontent.com/dotdirfm/dotdir/a79d5edd86cba1c83f103e8ece59a5b4ae2ced2b/209/light-settings209.png)
+
+![A blocked extension dependency in the policy report](https://raw.githubusercontent.com/dotdirfm/dotdir/b34db16a5967757697e76c08003f310f2def7620/207/chain207.png)
+
 ## Refresh and recovery
 
-The development reader checks every 15 seconds and shares one policy across all windows. Changing profiles, portable storage, or workspace settings cannot change the machine policy source.
+DotDir checks every 15 seconds and shares one policy across all windows. Changing profiles, portable storage, or workspace settings cannot change the machine policy source.
 
 An absent policy leaves the machine unmanaged. An unreadable or invalid policy produces an empty approval list and a diagnostic on standard error. Correct the source and allow another refresh. On Linux, replace the file atomically to avoid a temporary gap.
 

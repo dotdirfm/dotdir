@@ -474,6 +474,23 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "changes process-wide policy, run alone"]
+    fn managed_rollout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("extensions");
+        package(&dir, "1.0.0");
+        let allow = r#"{"AllowedExtensions":{"*":false,"demo.test":["1.0.0","2.0.0"]}}"#;
+        crate::policy::set_test_machine(allow);
+        let candidate = staged(&dir, "2.0.0");
+        crate::policy::set_test_machine(r#"{"AllowedExtensions":{"demo.test":["1.0.0"]}}"#);
+        assert!(publish(&dir, candidate, |_| panic!("revoked package applied")).is_err());
+        assert_eq!(market::installed(&dir)["demo.test"].entry.version, "1.0.0");
+        crate::policy::set_test_machine(allow);
+        publish(&dir, staged(&dir, "2.0.0"), |_| Ok(())).unwrap();
+        assert_eq!(market::installed(&dir)["demo.test"].entry.version, "2.0.0");
+        crate::policy::set_test_machine("{}");
+    }
+    #[test]
     fn schedule_policy_and_sqlite_roundtrip() {
         let mut p = Preferences::default();
         let mut cache = Cache {
