@@ -324,6 +324,7 @@ struct State {
     db: StateDb,
     fetches: Rc<RefCell<crate::app::native_git::Schedule>>,
     shared: SharedState,
+    appearance_policy: Arc<crate::policy::Snapshot>,
     committed_color: Option<ImportedTheme>,
     preview: Option<(u64, ThemePreview)>,
     logs: ExtensionLogs,
@@ -359,33 +360,7 @@ impl Workspace {
             logs.source("dotdir", "Workspace Trust")
                 .error(&e.to_string());
         }
-        let mut palette = Palette::named(&settings.theme);
-        let mut committed_color = None;
-        if let Some(source) = settings.color_theme.clone() {
-            match ImportedTheme::load(source) {
-                Ok(theme) => {
-                    theme.apply(cx);
-                    palette = theme.palette;
-                    committed_color = Some(theme);
-                }
-                Err(error) => logs
-                    .source("dotdir", "DotDir")
-                    .error(&format!("Color theme: {error:#}")),
-            }
-        }
-        if committed_color.is_none() {
-            palette.apply(cx);
-        }
-        let icon_theme = settings.icon_theme.as_ref().and_then(|path| {
-            match IconTheme::load(path, settings.icon_theme_id.as_deref()) {
-                Ok(theme) => Some(Arc::new(theme)),
-                Err(error) => {
-                    logs.source("dotdir", "DotDir")
-                        .error(&format!("Icon theme: {error:#}"));
-                    None
-                }
-            }
-        });
+        let (palette, committed_color, icon_theme) = Self::load_appearance(&settings, &logs, cx);
         let (sessions, db) =
             StateDb::open(&settings_path.with_file_name(crate::state_db::FILENAME))
                 .and_then(|db| Ok((db.windows()?, db)))
@@ -423,6 +398,7 @@ impl Workspace {
                 appearance_revision: 0,
                 extensions_revision: 0,
             },
+            appearance_policy: crate::policy::current(),
             committed_color,
             preview: None,
             logs,
@@ -500,6 +476,60 @@ impl Workspace {
                 .source("dotdir", "DotDir")
                 .error(&format!("Saving cursor: {error:#}"));
         }
+    }
+
+    fn load_appearance(
+        settings: &Settings,
+        logs: &ExtensionLogs,
+        cx: &mut App,
+    ) -> (Palette, Option<ImportedTheme>, Option<Arc<IconTheme>>) {
+        let mut palette = Palette::named(&settings.theme);
+        let mut committed_color = None;
+        if let Some(source) = settings.color_theme.clone() {
+            match ImportedTheme::load(source) {
+                Ok(theme) => {
+                    theme.apply(cx);
+                    palette = theme.palette;
+                    committed_color = Some(theme);
+                }
+                Err(error) => logs
+                    .source("dotdir", "DotDir")
+                    .error(&format!("Color theme: {error:#}")),
+            }
+        }
+        if committed_color.is_none() {
+            palette.apply(cx);
+        }
+        let icon_theme = settings.icon_theme.as_ref().and_then(|path| {
+            match IconTheme::load(path, settings.icon_theme_id.as_deref()) {
+                Ok(theme) => Some(Arc::new(theme)),
+                Err(error) => {
+                    logs.source("dotdir", "DotDir")
+                        .error(&format!("Icon theme: {error:#}"));
+                    None
+                }
+            }
+        });
+        (palette, committed_color, icon_theme)
+    }
+
+    pub fn refresh_approved_themes(&self, logs: &ExtensionLogs, cx: &mut App) {
+        // Appearance is shared by every window. Apply each policy transition once.
+        let policy = crate::policy::current();
+        if Arc::ptr_eq(&self.0.borrow().appearance_policy, &policy) {
+            return;
+        }
+        let settings = self.0.borrow().shared.settings.clone();
+        let (palette, color, icons) = Self::load_appearance(&settings, logs, cx);
+        let mut state = self.0.borrow_mut();
+        state.appearance_policy = policy;
+        state.preview = None;
+        state.shared.palette = palette;
+        state.shared.color_theme_name = color.as_ref().map(|theme| theme.name.clone());
+        state.committed_color = color;
+        state.shared.icon_theme = icons;
+        state.shared.appearance_revision += 1;
+        state.shared.revision += 1;
     }
 
     pub fn startup_sessions(&self) -> Vec<WindowSession> {

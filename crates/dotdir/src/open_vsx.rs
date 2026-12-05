@@ -676,6 +676,39 @@ pub(crate) fn allowed_manifest(
         && policy.check(entry).is_ok()
 }
 
+pub(crate) fn check_theme(path: &Path, policy: &crate::policy::Snapshot) -> Result<()> {
+    if policy.policy.allowed.is_none() {
+        return Ok(());
+    }
+    let path = path.canonicalize()?;
+    let root = path
+        .ancestors()
+        .find(|p| p.join("package.json").is_file())
+        .context("An extension approval list requires a theme with a package identity")?;
+    policy.check(&read_installed(root)?.entry)
+}
+
+#[test]
+fn theme_approval_checks_enclosing_package_and_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("theme.json");
+    fs::write(&file, "{}").unwrap();
+    let mut policy = crate::policy::Snapshot::default();
+    check_theme(&file, &policy).unwrap();
+    policy.policy.allowed = Some(serde_json::from_str(r#"{"sample.theme":["1.0.0"]}"#).unwrap());
+    assert!(check_theme(&file, &policy).is_err());
+    for version in ["1.0.0", "2.0.0"] {
+        fs::write(
+            dir.path().join("package.json"),
+            serde_json::json!({"publisher":"sample","name":"theme","version":version}).to_string(),
+        )
+        .unwrap();
+        for path in [dir.path(), file.as_path()] {
+            assert_eq!(check_theme(path, &policy).is_ok(), version == "1.0.0");
+        }
+    }
+}
+
 fn read_installed(root: &Path) -> Result<Installed> {
     read_package(root, true)
 }

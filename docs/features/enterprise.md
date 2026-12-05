@@ -40,6 +40,12 @@ on disk so you can uninstall them. Built-in features remain available. Legacy
 an approval list is set. Use publisher IDs directly. Marketplace organization
 aliases are not resolved.
 
+When an approval list is active, imported color and file icon themes need a
+package identity. Standalone theme files without a package manifest cannot load.
+Revoking a theme switches all windows to the built-in fallback. DotDir retains
+the saved choice and reloads it if approval returns. These checks use manifest
+metadata and do not authenticate the package contents.
+
 ## Windows Group Policy
 
 1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.
