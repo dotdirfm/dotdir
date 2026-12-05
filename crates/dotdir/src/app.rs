@@ -911,8 +911,8 @@ impl DotDir {
                         let view = view.read(cx);
                         !view.readonly && !view.buffer.read(cx).saving
                     })),
-            navigate_back: document.is_some() && self.navigation.can_go(true),
-            navigate_forward: document.is_some() && self.navigation.can_go(false),
+            navigate_back: self.can_navigate(true),
+            navigate_forward: self.can_navigate(false),
             line_wrap: document.and_then(|doc| doc.line_wrap),
             show_keystrokes: self.keystrokes.enabled,
             inlay_hints: supports(|p| p.inlay_hints),
@@ -3695,8 +3695,7 @@ impl DotDir {
                         None
                     };
                     if tab.is_none() && !matches!(&result, Ok(OpenedFile::Text { .. })) {
-                        self.navigation
-                            .finish_without_document(pane, request, result.is_err());
+                        self.pending_navigation[pane] = None;
                     }
                     match result {
                         Err(e) => {
@@ -4585,6 +4584,7 @@ impl TabContent {
 }
 /// Tab identity and presentation state survive replacement of preview content.
 pub(crate) struct Tab {
+    navigation: navigation::NavigationHistory,
     pub content: TabContent,
     pub preview: bool,
     pub preview_source: Option<u64>,
@@ -4611,6 +4611,7 @@ struct PreviousPreview {
 impl Tab {
     pub fn new(content: TabContent) -> Self {
         Self {
+            navigation: Default::default(),
             id: content.id(),
             content,
             preview: false,
@@ -5338,7 +5339,7 @@ pub(crate) struct DotDir {
     semantic_views: HashMap<EntityId, semantic_highlights::View>,
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
-    navigation: navigation::NavigationHistory,
+    pending_navigation: [Option<(u64, navigation::NavigationHistory)>; 2],
     project_revisions: HashMap<PathBuf, DiskRevision>,
     next_project_poll: Option<Instant>,
     settings_jump: [Option<(u64, crate::configuration::Target)>; 2],
@@ -5617,7 +5618,7 @@ impl DotDir {
             semantic_views: HashMap::new(),
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
-            navigation: Default::default(),
+            pending_navigation: Default::default(),
             project_revisions: HashMap::new(),
             next_project_poll: Some(Instant::now()),
             settings_jump: [None, None],
@@ -6174,7 +6175,7 @@ impl DotDir {
             self.reload_directory(id, false);
         }
     }
-    fn enter_created_path(
+    fn navigate_preserving_columns(
         &mut self,
         pane: usize,
         path: Location,
@@ -6196,6 +6197,7 @@ impl DotDir {
                             .map(|child| Directory::new(self.id(), child))
                             .collect();
                         let browser = self.browser_mut(pane).unwrap();
+                        browser.record_destination(&path);
                         let removed = browser.columns.drain(depth + 1..).map(|d| d.id).collect();
                         for mut child in children {
                             let parent = browser.columns.last_mut().unwrap();
@@ -6205,7 +6207,15 @@ impl DotDir {
                             browser.columns.push(child);
                         }
                         browser.active = browser.columns.len() - 1;
+                        let reload = browser.columns[depth..]
+                            .iter()
+                            .map(|d| d.id)
+                            .collect::<Vec<_>>();
                         self.unwatch_removed_columns(removed);
+                        // Mark all ancestors loading before any reply can reconcile the chain.
+                        for id in reload {
+                            self.reload(id);
+                        }
                     }
                     break;
                 }
@@ -6243,7 +6253,7 @@ impl DotDir {
             source
         };
         if !self.directory(pane).is_some_and(|d| d.path == location) {
-            self.enter_created_path(pane, location, window, cx);
+            self.navigate_preserving_columns(pane, location, window, cx);
         }
         if !folder && let Some(directory) = self.directory_mut(pane) {
             directory.restore_name = Some(target.label());
@@ -6271,6 +6281,7 @@ impl DotDir {
             .unwrap_or_default();
         let mut reload = None;
         if let Some(browser) = self.browser_mut(pane) {
+            browser.record_destination(&path);
             if columns && let Some(index) = browser.columns.iter().position(|d| d.path == path) {
                 browser.active = index;
             } else if columns
@@ -6353,6 +6364,7 @@ impl DotDir {
             TabContent::Document(id) => {
                 let position = tab.source_position.take();
                 if let Some(saved) = self.visit_document(id, cx) {
+                    self.documents.get_mut(&id).unwrap().editor_options.reveal = None;
                     self.documents[&id].input.update(cx, |editor, cx| {
                         saved.restore(editor, cx);
                         editor.focus(window, cx);
@@ -7013,7 +7025,8 @@ impl DotDir {
         {
             return;
         }
-        browser.active = column;
+        browser.select_column(column);
+        let directory = browser.current_mut();
         let previous = directory.cursor;
         directory.cursor = index;
         let marking = event.modifiers.platform || event.modifiers.control || event.modifiers.shift;
@@ -7736,11 +7749,12 @@ impl DotDir {
                         self.update_column_preview(pane);
                     }
                     if let Some(browser) = self.browser_mut(pane) {
-                        browser.active = if id == "left" {
+                        let next = if id == "left" {
                             browser.active.saturating_sub(1)
                         } else {
                             (browser.active + 1).min(browser.columns.len() - 1)
                         };
+                        browser.select_column(next);
                     }
                     self.reveal_column(pane, false);
                     self.persist(cx);
@@ -8591,6 +8605,7 @@ Selected entries will be permanently removed from the archive."
                 let request = self.id();
                 let refocus = self.has_tab_focus(pane, id, window, cx);
                 if let Some(tab) = self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id) {
+                    tab.navigation = Default::default();
                     tab.begin_preview_load(path.clone(), request, Instant::now());
                 }
                 if refocus {
@@ -8867,7 +8882,6 @@ Selected entries will be permanently removed from the archive."
             let retained =
                 used.contains(id) || self.extension_documents.retains(*id) || document.saving;
             if !retained {
-                self.navigation.remember_cursor(document, cx);
                 self.workspace.remember_cursor(
                     SavedLocation::from(&document.path),
                     CursorPosition::capture(document.input.read(cx)),
@@ -8999,6 +9013,17 @@ Selected entries will be permanently removed from the archive."
             self.panes[pane].active = index;
         } else {
             self.panes[pane].insert_after_active(tab);
+        }
+        let panel = &mut self.panes[pane];
+        let tab = &mut panel.tabs[panel.active];
+        if matches!(tab.content, TabContent::Document(_)) {
+            // Direct opens (including an already open F3/F4 target) start fresh.
+            // Only an explicit jump or traversal carries a trail across the read.
+            tab.navigation = self.pending_navigation[pane]
+                .take()
+                .filter(|(request, _)| *request == self.open_request[pane])
+                .map(|(_, history)| history)
+                .unwrap_or_default();
         }
         if focus {
             self.focus_pane(pane, window, cx);
@@ -9785,9 +9810,6 @@ Selected entries will be permanently removed from the archive."
                 else {
                     return false;
                 };
-                if path == destination && !modifiers.shift && !modifiers.alt {
-                    return false;
-                }
                 let target = params.selection.map(|range| range.start);
                 let weak = weak.clone();
                 window.defer(cx, move |window, cx| {
@@ -9954,6 +9976,10 @@ Selected entries will be permanently removed from the archive."
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
         };
+        if self.jump_in_active_document(pane, &path, position, window, cx) {
+            return;
+        }
+        let history = self.document_history(cx);
         let existing = self.panes[pane].tabs.iter().position(|tab| {
             matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path)
         });
@@ -9982,6 +10008,7 @@ Selected entries will be permanently removed from the archive."
         } else {
             index
         };
+        self.panes[pane].tabs[index].navigation = history;
         if existing.is_some() {
             self.panes[pane].tabs[index].source_position = position;
             self.release_unused_documents(cx);
@@ -10010,6 +10037,13 @@ Selected entries will be permanently removed from the archive."
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
         };
+        if self.jump_in_active_document(pane, &path, position, window, cx) {
+            return;
+        }
+        if position.is_some() {
+            self.pending_navigation[pane] =
+                Some((self.open_request[pane] + 1, self.document_history(cx)));
+        }
         self.open_document_into(pane, path.clone(), false, FileTab::Permanent, window, cx);
         if let Some(position) = position {
             let selected = &self.panes[pane].tabs[self.panes[pane].active];
@@ -10024,18 +10058,24 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn reveal_source_position(
-        &self,
+        &mut self,
         id: u64,
         position: lsp_types::Position,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(doc) = self.documents.get(&id) {
-            doc.input.update(cx, |editor, cx| {
+        if let Some(doc) = self.documents.get_mut(&id) {
+            let centered = doc.input.update(cx, |editor, cx| {
                 let position = lsp::editor_position(editor.text(), position);
                 editor.unfold_at(position, cx);
                 editor.set_cursor_position(position, window, cx);
+                let offset = editor.text().position_to_offset(&position);
+                editor.reveal_offsets(offset..offset, 1, cx)
             });
+            // A new preview may not have a viewport yet. Retry through the
+            // same post-layout path used by TextEditor.revealRange(InCenter).
+            doc.editor_options.reveal =
+                (!centered).then_some((lsp_types::Range::new(position, position), 1));
         }
     }
 

@@ -4,7 +4,7 @@ use gpui_kit::{component::scroll::ScrollableElement, prelude::FluentBuilder, *};
 
 #[path = "file_drag.rs"]
 mod file_drag;
-pub(crate) use file_drag::{DraggedFiles,FileDrag, FilePress, TabHover};
+pub(crate) use file_drag::{DraggedFiles, FileDrag, FilePress, TabHover};
 
 fn modified(entry: &Entry) -> String {
     if entry.parent || (entry.path.local().is_none() && entry.modified == 0.) {
@@ -472,7 +472,7 @@ impl DotDir {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             if let Some(browser) = this.browser_mut(pane) {
-                                browser.active = column;
+                                browser.select_column(column);
                             }
                             this.focus_pane(pane, window, cx);
                         }),
@@ -498,7 +498,7 @@ impl DotDir {
                         cx.stop_propagation();
                         if changed {
                             if let Some(browser) = this.browser_mut(pane) {
-                                browser.active = column;
+                                browser.select_column(column);
                             }
                             this.update_column_preview(pane);
                             cx.notify();
@@ -632,7 +632,7 @@ impl DotDir {
                                 .child(text(title))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(browser) = this.browser_mut(pane) {
-                                        browser.active = index;
+                                        browser.select_column(index);
                                     }
                                     this.focus_pane(pane, window, cx);
                                     this.persist(cx);

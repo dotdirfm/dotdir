@@ -161,6 +161,9 @@ impl InputBaseState<EditorMode> {
         if self.extras.hover_definition.is_same(offset)
             && let Some(location) = self.extras.hover_definition.locations.first().cloned()
         {
+            // Match the uncached path so host navigation records the clicked
+            // symbol even when the caret was elsewhere before the hover.
+            self.move_to(offset, None, cx);
             self.go_to_definition(&location, event.modifiers, window, cx);
         } else {
             self.move_to(offset, None, cx);

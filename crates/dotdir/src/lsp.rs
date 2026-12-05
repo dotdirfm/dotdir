@@ -1749,17 +1749,14 @@ impl DefinitionProvider for EditorProvider {
             })
             .collect();
         let text = text.clone();
-        let uri = self.0.uri.clone();
         cx.spawn(async move |_| {
             let mut links = combined_locations(requests).await?;
             for link in &mut links {
                 if let Some(range) = link.origin_selection_range.as_mut() {
                     *range = editor_range(&text, *range);
                 }
-                if link.target_uri.as_str() == uri {
-                    link.target_range = editor_range(&text, link.target_range);
-                    link.target_selection_range = editor_range(&text, link.target_selection_range);
-                }
+                // DotDir handles both local and cross-file jumps. Keep the target
+                // in UTF-16 until the destination editor converts it exactly once.
             }
             Ok(links)
         })

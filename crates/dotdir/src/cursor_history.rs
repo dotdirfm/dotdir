@@ -13,6 +13,10 @@ pub(crate) struct CursorPosition {
 }
 
 impl CursorPosition {
+    pub fn same_position(self, other: Self) -> bool {
+        self.position == other.position
+    }
+
     pub fn capture(editor: &EditorState) -> Self {
         Self {
             position: editor.cursor_position(),

@@ -148,6 +148,7 @@ pub(crate) fn restore_browser(
         return Some(DirectoryBrowser::new(id, path.restore(&ARCHIVE_FORMATS)?));
     }
     Some(DirectoryBrowser {
+        history: Default::default(),
         id,
         active: active.unwrap_or(restored.len() - 1),
         columns: restored,

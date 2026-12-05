@@ -427,8 +427,6 @@ pub struct Directory {
     pub generation: u64,
     pub loading: bool,
     pub error: Option<String>,
-    pub history: Vec<Location>,
-    pub forward: Vec<Location>,
     pub restore_name: Option<String>,
     pub restore_top: Option<String>,
     pub sort: SortOrder,
@@ -450,8 +448,6 @@ impl Directory {
             generation: 0,
             loading: false,
             error: None,
-            history: vec![],
-            forward: vec![],
             restore_name: None,
             restore_top: None,
             sort: SortOrder::Name,
@@ -525,8 +521,6 @@ impl Directory {
             None
         };
         self.restore_top = None;
-        self.history.push(old);
-        self.forward.clear();
         self.path = path;
         self.canonical_folder = None;
         self.cursor = 0;
@@ -648,10 +642,57 @@ impl Directory {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct DirectoryStop {
+    pub path: Location,
+    pub cursor: Option<String>,
+    pub first: Option<String>,
+}
+impl DirectoryStop {
+    fn capture(d: &Directory) -> Self {
+        Self {
+            path: d.path.clone(),
+            cursor: d
+                .restore_name
+                .clone()
+                .or_else(|| d.focused().map(|e| e.name.clone())),
+            first: d
+                .restore_top
+                .clone()
+                .or_else(|| d.entries.get(d.top).map(|e| e.name.clone())),
+        }
+    }
+}
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DirectoryHistory {
+    back: Vec<DirectoryStop>,
+    forward: Vec<DirectoryStop>,
+}
+impl DirectoryHistory {
+    pub fn can_go(&self, back: bool) -> bool {
+        if back {
+            !self.back.is_empty()
+        } else {
+            !self.forward.is_empty()
+        }
+    }
+    pub fn traverse(&mut self, current: &Directory, back: bool) -> Option<DirectoryStop> {
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        let next = from.pop()?;
+        to.push(DirectoryStop::capture(current));
+        Some(next)
+    }
+}
+
 /// Every column has its own cursor, selection, generation and watch ID.
 /// File operations always use `current`, including when a child is being previewed.
 #[derive(Debug, Clone)]
 pub struct DirectoryBrowser {
+    pub(crate) history: DirectoryHistory,
     pub id: u64,
     pub columns: Vec<Directory>,
     pub restored_scroll: f32,
@@ -661,9 +702,30 @@ impl DirectoryBrowser {
     pub fn new(id: u64, path: Location) -> Self {
         Self {
             id,
+            history: Default::default(),
             columns: vec![Directory::new(id, path)],
             restored_scroll: 0.,
             active: 0,
+        }
+    }
+    pub fn record_destination(&mut self, path: &Location) {
+        if &self.current().path == path {
+            return;
+        }
+        let stop = DirectoryStop::capture(self.current());
+        self.history.back.push(stop);
+        if self.history.back.len() > 256 {
+            self.history.back.remove(0);
+        }
+        self.history.forward.clear();
+    }
+    pub fn select_column(&mut self, index: usize) {
+        if index != self.active {
+            let Some(next) = self.columns.get(index) else {
+                return;
+            };
+            self.record_destination(&next.path.clone());
+            self.active = index;
         }
     }
     pub fn current(&self) -> &Directory {
@@ -1206,6 +1268,49 @@ mod tests {
                 .collect(),
         );
         directory
+    }
+
+    #[test]
+    fn directory_traversal_is_tab_local_and_restores_the_viewport() {
+        let mut browser = DirectoryBrowser::new(1, Path::new("/fixture").into());
+        browser.columns[0] = numbered_directory(5);
+        browser.current_mut().cursor = 3;
+        browser.current_mut().top = 2;
+        let next = Location::from(Path::new("/other"));
+        browser.record_destination(&next);
+        browser.current_mut().navigate(next.clone());
+        let mut history = std::mem::take(&mut browser.history);
+        let previous = history.traverse(browser.current(), true).unwrap();
+        assert_eq!(previous.cursor.as_deref(), Some("003.txt"));
+        assert_eq!(previous.first.as_deref(), Some("002.txt"));
+        browser.current_mut().navigate(previous.path);
+        assert_eq!(
+            history.traverse(browser.current(), false).unwrap().path,
+            next
+        );
+        assert!(!DirectoryBrowser::new(9, next).history.can_go(true));
+    }
+
+    #[test]
+    fn column_focus_records_visits_but_preview_and_refocus_do_not() {
+        let mut b = DirectoryBrowser::new(1, Path::new("/root").into());
+        b.columns
+            .push(Directory::new(2, Path::new("/root/child").into()));
+        assert!(!b.history.can_go(true));
+        b.select_column(1);
+        b.select_column(1);
+        let mut history = std::mem::take(&mut b.history);
+        assert_eq!(
+            history.traverse(b.current(), true).unwrap().path,
+            b.columns[0].path
+        );
+        assert!(!history.can_go(true));
+        b.active = 0;
+        b.history = history;
+        b.select_column(0);
+        assert!(b.history.can_go(false));
+        b.record_destination(&Path::new("/another").into());
+        assert!(!b.history.can_go(false));
     }
 
     #[test]

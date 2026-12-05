@@ -1016,7 +1016,7 @@ pub const COMMANDS: &[Command] = &[
         } else {
             "alt-left"
         },
-        context: "NavigationBack > Input",
+        context: "FilePane || (NavigationBack > Input)",
         availability: Availability::NavigateBack,
     },
     Command {
@@ -1027,7 +1027,7 @@ pub const COMMANDS: &[Command] = &[
         } else {
             "alt-right"
         },
-        context: "NavigationForward > Input",
+        context: "FilePane || (NavigationForward > Input)",
         availability: Availability::NavigateForward,
     },
     Command {
@@ -2071,6 +2071,7 @@ mod tests {
                     KeyContext::parse("Input mode=editor").unwrap(),
                 ]
             };
+            assert_eq!(winner(&[KeyContext::parse("FilePane").unwrap()]), id);
             assert_eq!(winner(&contexts(&format!("TextEditor {marker}"))), id);
             assert_eq!(winner(&contexts("TextEditor")), "movement");
             assert_eq!(winner(&[KeyContext::parse("Input").unwrap()]), "movement");

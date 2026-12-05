@@ -1422,7 +1422,7 @@ pub(super) struct Options {
     pub(super) lines: Option<bool>,
     pub(super) indent: gpui_kit::base::input::TabSize,
     applied: Option<(usize, bool, bool, EntityId)>,
-    reveal: Option<(lsp_types::Range, u8)>,
+    pub(super) reveal: Option<(lsp_types::Range, u8)>,
 }
 impl DotDir {
     pub(super) fn sync_editor_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -10,7 +10,7 @@ struct Stop {
     cursor: CursorPosition,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct NavigationHistory {
     stops: VecDeque<Stop>,
     current: usize,
@@ -48,6 +48,22 @@ impl NavigationHistory {
         if self.stops.get(self.current).is_some_and(matches) {
             return None;
         }
+        self.push(stop);
+        None
+    }
+
+    fn jump_within_document(&mut self, cursor: CursorPosition) {
+        let Some(mut stop) = self.stops.get(self.current).cloned() else {
+            return;
+        };
+        if stop.cursor.same_position(cursor) {
+            return;
+        }
+        stop.cursor = cursor;
+        self.push(stop);
+    }
+
+    fn push(&mut self, stop: Stop) {
         self.pending = None;
         self.stops.truncate(self.current + 1);
         self.stops.push_back(stop);
@@ -55,7 +71,6 @@ impl NavigationHistory {
             self.stops.pop_front();
         }
         self.current = self.stops.len() - 1;
-        None
     }
 
     pub(super) fn remember_cursor(&mut self, doc: &Document, cx: &App) {
@@ -64,18 +79,6 @@ impl NavigationHistory {
             stop.cursor = CursorPosition::capture(doc.input.read(cx));
             stop.path = SavedLocation::from(&doc.path);
             stop.readonly = doc.readonly;
-        }
-    }
-
-    pub(super) fn finish_without_document(&mut self, pane: usize, request: u64, retryable: bool) {
-        if let Some((index, expected)) = self.pending
-            && expected == request
-            && self.stops[index].pane == pane
-        {
-            self.pending = None;
-            if !retryable {
-                self.forget(index);
-            }
         }
     }
 
@@ -90,7 +93,7 @@ impl NavigationHistory {
 
 impl DotDir {
     pub(crate) fn editor_navigation_context(&self) -> &'static str {
-        match (self.navigation.can_go(true), self.navigation.can_go(false)) {
+        match (self.can_navigate(true), self.can_navigate(false)) {
             (true, true) => "TextEditor NavigationBack NavigationForward",
             (true, false) => "TextEditor NavigationBack",
             (false, true) => "TextEditor NavigationForward",
@@ -98,25 +101,66 @@ impl DotDir {
         }
     }
 
+    pub(super) fn can_navigate(&self, back: bool) -> bool {
+        let pane = &self.panes[self.active];
+        pane.tabs
+            .get(pane.active)
+            .is_some_and(|tab| match &tab.content {
+                TabContent::Directory(browser) => browser.history.can_go(back),
+                TabContent::Document(_) => tab.navigation.can_go(back),
+                _ => false,
+            })
+    }
+
+    // Copy the trail only for a deliberate source jump. Merely focusing another
+    // tab must never connect two unrelated files.
+    pub(super) fn document_history(&self, cx: &App) -> NavigationHistory {
+        let Some(doc) = self
+            .active_document()
+            .and_then(|id| self.documents.get(&id))
+        else {
+            return Default::default();
+        };
+        let pane = &self.panes[self.active];
+        let mut history = pane.tabs[pane.active].navigation.clone();
+        history.remember_cursor(doc, cx);
+        history
+    }
+
+    pub(super) fn jump_in_active_document(
+        &mut self,
+        pane: usize,
+        path: &Location,
+        position: Option<lsp_types::Position>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(id), Some(position)) = (self.active_document(), position) else {
+            return false;
+        };
+        if pane != self.active || self.documents[&id].path != *path {
+            return false;
+        }
+        let mut history = self.document_history(cx);
+        self.reveal_source_position(id, position, window, cx);
+        history.jump_within_document(CursorPosition::capture(self.documents[&id].input.read(cx)));
+        let panel = &mut self.panes[pane];
+        panel.tabs[panel.active].navigation = history;
+        cx.notify();
+        true
+    }
+
     pub(super) fn visit_document(&mut self, id: u64, cx: &App) -> Option<CursorPosition> {
         let doc = self.documents.get(&id)?;
         let pane = self.active;
-        // The deferred second focus of the same editor is common. Avoid
-        // capturing it twice, and preserve a forward branch on refocus.
-        if self.navigation.pending.is_none()
-            && self.navigation.live_document == Some(id)
-            && self.navigation.stops[self.navigation.current].pane == pane
-        {
+        let request = self.open_request[pane];
+        let panel = &mut self.panes[pane];
+        let history = &mut panel.tabs[panel.active].navigation;
+        if history.pending.is_none() && history.live_document == Some(id) {
+            history.stops[history.current].pane = pane;
             return None;
         }
-        if let Some(previous) = self
-            .navigation
-            .live_document
-            .and_then(|id| self.documents.get(&id))
-        {
-            self.navigation.remember_cursor(previous, cx);
-        }
-        self.navigation.visit(
+        history.visit(
             id,
             Stop {
                 pane,
@@ -124,7 +168,7 @@ impl DotDir {
                 readonly: doc.readonly,
                 cursor: CursorPosition::capture(doc.input.read(cx)),
             },
-            self.open_request[pane],
+            request,
         )
     }
 
@@ -134,15 +178,36 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        while let Some(target) = self.navigation.target(backward) {
-            let stop = &self.navigation.stops[target];
+        let pane = self.active;
+        if let Some(browser) = self.browser_mut(pane) {
+            // Navigation may rebuild the entire column chain. Preserve the
+            // traversal stacks instead of recording that rebuild as a new visit.
+            let mut history = std::mem::take(&mut browser.history);
+            let Some(stop) = history.traverse(browser.current(), backward) else {
+                browser.history = history;
+                return;
+            };
+            self.navigate_preserving_columns(pane, stop.path, window, cx);
+            if let Some(browser) = self.browser_mut(pane) {
+                browser.history = history;
+                let dir = browser.current_mut();
+                if dir.loading {
+                    dir.restore_name = stop.cursor.or_else(|| dir.restore_name.take());
+                    dir.restore_top = stop.first;
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let mut history = self.document_history(cx);
+        while let Some(target) = history.target(backward) {
+            let stop = &history.stops[target];
             let pane = stop.pane;
             let readonly = stop.readonly;
             // Prefer a live buffer even when its backing file was removed.
-            let document = self
-                .documents
-                .values()
-                .find(|doc| SavedLocation::from(&doc.path) == stop.path);
+            let document = self.documents.values().find(|doc| {
+                doc.readonly == readonly && SavedLocation::from(&doc.path) == stop.path
+            });
             let existing = document.and_then(|doc| {
                 self.panes[pane]
                     .tabs
@@ -157,7 +222,8 @@ impl DotDir {
                     index = self.panes[pane].active;
                     self.release_unused_documents(cx);
                 }
-                self.navigation.pending = Some((target, request));
+                history.pending = Some((target, request));
+                self.panes[pane].tabs[index].navigation = history;
                 self.set_tab(pane, index, window, cx);
                 return;
             }
@@ -165,7 +231,8 @@ impl DotDir {
                 .map(|doc| doc.path.clone())
                 .or_else(|| stop.path.clone().restore_file(&ARCHIVE_FORMATS));
             if let Some(path) = path {
-                self.navigation.pending = Some((target, request));
+                history.pending = Some((target, request));
+                self.pending_navigation[pane] = Some((request, history));
                 self.open_document_into(
                     pane,
                     path,
@@ -176,7 +243,9 @@ impl DotDir {
                 );
                 return;
             }
-            self.navigation.forget(target);
+            history.forget(target);
+            let panel = &mut self.panes[self.active];
+            panel.tabs[panel.active].navigation = history.clone();
         }
         cx.notify();
     }
@@ -199,6 +268,44 @@ mod tests {
             }))
             .unwrap(),
         }
+    }
+
+    #[test]
+    fn same_file_jumps_restore_scroll_and_branch_without_duplicate_stops() {
+        let mut h = NavigationHistory::default();
+        let a = stop(0, "same.ts", 8);
+        let b = stop(0, "same.ts", 90);
+        h.visit(1, a.clone(), 1);
+        h.jump_within_document(b.cursor);
+        h.jump_within_document(b.cursor);
+        assert_eq!(h.stops.len(), 2);
+        h.pending = Some((h.target(true).unwrap(), 2));
+        assert!(h.visit(1, b.clone(), 2) == Some(a.cursor));
+        h.jump_within_document(a.cursor);
+        assert!(h.can_go(false));
+        h.pending = Some((h.target(false).unwrap(), 3));
+        assert!(h.visit(1, a.clone(), 3) == Some(b.cursor));
+        h.pending = Some((0, 4));
+        h.visit(1, b, 4);
+        h.jump_within_document(stop(0, "same.ts", 44).cursor);
+        assert!(h.can_go(true) && !h.can_go(false));
+    }
+
+    #[test]
+    fn independent_opens_do_not_join_definition_trails() {
+        let mut first = NavigationHistory::default();
+        first.visit(1, stop(0, "first.rs", 12), 1);
+        let mut second = NavigationHistory::default();
+        second.visit(2, stop(0, "second.rs", 7), 2);
+        assert!(!second.can_go(true));
+        let mut jump = first.clone();
+        jump.visit(3, stop(1, "definition.rs", 4), 3);
+        assert!(jump.can_go(true));
+        assert!(!first.can_go(false));
+        assert!(!second.can_go(true));
+        jump.pending = Some((0, 4));
+        assert!(jump.visit(1, stop(0, "first.rs", 0), 4) == Some(stop(0, "first.rs", 12).cursor));
+        assert!(jump.can_go(false));
     }
 
     #[test]
@@ -238,12 +345,8 @@ mod tests {
         }
         assert!(history.can_go(true));
         history.pending = Some((0, 2));
-        history.finish_without_document(1, 2, false);
-        history.finish_without_document(0, 1, false);
+        assert!(history.visit(1, stop(1, "shared.rs", 1), 1).is_none());
         assert_eq!(history.pending, Some((0, 2)));
-        history.finish_without_document(0, 2, true);
-        assert!(history.can_go(true));
-        assert!(history.pending.is_none());
         history.forget(0);
         assert_eq!(history.stops[history.current].pane, 1);
         assert!(!history.can_go(true));

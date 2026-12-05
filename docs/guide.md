@@ -315,7 +315,7 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | F2 / ⌘S | Rename entry / save editor |
 | F3 / F4 | View / edit a file in the current pane’s preview tab |
 | ⌘F3 / ⌘F4 (also Option on macOS or Alt on Windows) | Live preview / edit in opposite pane |
-| ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Navigate back / forward between text files, restoring the pane and cursor |
+| ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Go back or forward through folders in the current tab or follow a code navigation trail |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
 | F5 / F6 / F7 / F8 | Copy / move / New Folder / Trash |
 | ⌘⇧C | Copy the selected paths or current file path |
@@ -375,8 +375,16 @@ empty preview until another file is selected.
 Tab moves into the preview, and Tab from a preview returns to its source tab.
 F3 and F4 focus a reusable, italic preview in the current pane for viewing and
 editing respectively. A same-pane preview appears immediately after the tab you
-opened it from and replaces any previous preview in that pane. ⌘F4 opens an editable preview in the opposite pane. Back and Forward
-also use a preview when reopening a file. The first edit pins the tab, even if
+opened it from and replaces any previous preview in that pane. ⌘F4 opens an
+editable preview in the opposite pane.
+
+Each file panel tab keeps its own folder history. Back and Forward also work
+between active columns. Previewing a child column leaves history unchanged.
+
+Opening a file directly starts a fresh navigation history. Following a definition
+centers the target vertically when space allows. Back and Forward remember
+both locations, even when the definition is in the same file.
+Back and Forward use a preview when reopening a file. The first edit pins the tab, even if
 you later undo that edit. Returning to an already pinned file focuses its tab.
 
 Drag a file or folder in any direction to copy it. Hold Shift when dropping to
