@@ -32,7 +32,7 @@ impl Notices {
     }
     fn finish(self) -> String {
         let mut out = String::from(
-            "DotDir Native — Third-party notices\n\nThis inventory includes dependencies compiled for this build, including some build tools. Optional components vary by platform. License alternatives are listed as declared upstream. Identical texts are printed once for the components named above them.\n\nSee RUST-STD-NOTICES.html alongside this file for the Rust standard library. The MPL source section at the end includes the source of option-ext when present.\n\nDotDir modifies the vendored gpui-base and gpui-component sources. See the vendor directory in the DotDir repository for the changes.\n\nComponents\n==========\n",
+            "DotDir — Third-party notices\n\nThis inventory includes dependencies compiled for this build, including some build tools. Optional components vary by platform. License alternatives are listed as declared upstream. Identical texts are printed once for the components named above them.\n\nSee RUST-STD-NOTICES.html alongside this file for the Rust standard library. The MPL source section at the end includes the source of option-ext when present.\n\nDotDir modifies the vendored gpui-base and gpui-component sources. See the vendor directory in the DotDir repository for the changes.\n\nComponents\n==========\n",
         );
         for p in self.packages {
             writeln!(out, "{p}").unwrap()

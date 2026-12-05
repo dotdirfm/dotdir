@@ -2,7 +2,15 @@ from pathlib import Path
 
 app = Path(defines["app"]).resolve()
 files = [str(app)]
-symlinks = {"Applications": "/Applications"}
+# Released updaters copy this exact path with ditto, which follows the source link.
+legacy_name = "DotDir Native.app"
+symlinks = {"Applications": "/Applications", legacy_name: app.name}
+
+def create_hook(mount_point, options):
+    import subprocess
+    # Hide only the compatibility link. Following it would hide DotDir itself.
+    subprocess.run(["chflags", "-h", "hidden", str(Path(mount_point) / "DotDir Native.app")], check=True)
+
 
 background = str(Path(defines["background"]).resolve())
 window_rect = ((180, 160), (600, 330))

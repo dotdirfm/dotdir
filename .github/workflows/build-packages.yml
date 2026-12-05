@@ -30,12 +30,12 @@ jobs:
 
       - name: Verify bundled notices
         run: |
-          resources="dist/macos/DotDir Native.app/Contents/Resources"
+          resources="dist/macos/DotDir.app/Contents/Resources"
           grep -q 'alacritty_terminal' "$resources/THIRD-PARTY-NOTICES.txt"
           test -s "$resources/RUST-STD-NOTICES.html"
 
       - name: Verify packaged TypeScript server without Node
-        run: python3 scripts/test-native-typescript.py "dist/macos/DotDir Native.app/Contents/MacOS/dotdir"
+        run: python3 scripts/test-native-typescript.py "dist/macos/DotDir.app/Contents/MacOS/dotdir"
 
       - name: Build and verify disk image
         run: |
@@ -44,17 +44,20 @@ jobs:
           mkdir -p dist/installers
           dmg=dist/installers/DotDir-macOS-arm64.dmg
           "$RUNNER_TEMP/dmg-tools/bin/dmgbuild" -s packaging/macos/dmg.py \
-            -D 'app=dist/macos/DotDir Native.app' \
-            -D background=packaging/macos/background.png 'DotDir Native' "$dmg"
+            -D 'app=dist/macos/DotDir.app' \
+            -D background=packaging/macos/background.png 'DotDir' "$dmg"
 
           hdiutil verify "$dmg"
-          python3 scripts/test-desktop-update.py "$dmg" "$(plutil -extract CFBundleShortVersionString raw 'dist/macos/DotDir Native.app/Contents/Info.plist')"
+          python3 scripts/test-desktop-update.py "$dmg" "$(plutil -extract CFBundleShortVersionString raw 'dist/macos/DotDir.app/Contents/Info.plist')"
           mount_dir=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "$dmg"
           trap 'hdiutil detach "$mount_dir"' EXIT
           test "$(readlink "$mount_dir/Applications")" = /Applications
           test -s "$mount_dir/.background.tiff"
-          codesign --verify --deep --strict "$mount_dir/DotDir Native.app"
+          codesign --verify --deep --strict "$mount_dir/DotDir.app"
+          # Exercise the copy performed by clients through 2.0.1.
+          ditto "$mount_dir/DotDir Native.app" "$RUNNER_TEMP/legacy-copy.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/legacy-copy.app"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

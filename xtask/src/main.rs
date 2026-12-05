@@ -37,7 +37,7 @@ impl Platform {
 
     fn artifact(self) -> &'static str {
         match self {
-            Self::Macos => "DotDir Native.app",
+            Self::Macos => "DotDir.app",
             Self::Windows => "dotdir.exe",
             Self::Linux => "dotdir",
         }
@@ -238,14 +238,14 @@ mod tests {
         let binary = temp.path().join("fake-binary");
         fs::write(&binary, b"binary")?;
         for (platform, executable) in [
-            (Platform::Macos, "DotDir Native.app/Contents/MacOS/dotdir"),
+            (Platform::Macos, "DotDir.app/Contents/MacOS/dotdir"),
             (Platform::Windows, "dotdir.exe"),
             (Platform::Linux, "dotdir"),
         ] {
             let package = temp.path().join(platform.directory());
             stage_package(platform, workspace, &binary, &package, "sample notices")?;
             let docs = if platform == Platform::Macos {
-                package.join("DotDir Native.app/Contents/Resources")
+                package.join("DotDir.app/Contents/Resources")
             } else {
                 package.clone()
             };
@@ -257,7 +257,7 @@ mod tests {
             assert_eq!(fs::read(package.join(executable))?, b"binary");
             assert!(!package.join("extensions").exists());
         }
-        let contents = temp.path().join("macos/DotDir Native.app/Contents");
+        let contents = temp.path().join("macos/DotDir.app/Contents");
         assert!(contents.join("Resources/icon.icns").is_file());
         assert!(!contents.join("Resources/extensions").exists());
         let plist = fs::read_to_string(contents.join("Info.plist"))?;
