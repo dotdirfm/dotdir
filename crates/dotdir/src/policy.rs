@@ -334,3 +334,88 @@ mod tests {
         assert!(read_file(dir, uid).is_err());
     }
 }
+
+impl Rules {
+    /// IDs come from package metadata. A localized display name is never an identity.
+    fn permits(
+        &self,
+        publisher: &str,
+        name: &str,
+        version: &str,
+        preview: bool,
+        platform: Option<&str>,
+    ) -> bool {
+        let publisher = publisher.to_ascii_lowercase();
+        let id = format!("{publisher}.{}", name.to_ascii_lowercase());
+        let rule = self
+            .0
+            .get(&id)
+            .or_else(|| self.0.get(&publisher))
+            .or_else(|| self.0.get("*"));
+        match rule {
+            None => false,
+            Some(Rule::Allow(allow)) => *allow,
+            Some(Rule::Channel(channel)) => {
+                channel == "stable"
+                    && !preview
+                    && node_semver::Version::parse(version).is_ok_and(|v| v.pre_release.is_empty())
+            }
+            Some(Rule::Versions(versions)) => {
+                versions.iter().any(|pin| match pin.split_once('@') {
+                    Some((v, p)) => version == v && platform == Some(p),
+                    None => pin == version,
+                })
+            }
+        }
+    }
+}
+
+impl Snapshot {
+    pub fn check(&self, entry: &crate::open_vsx::Entry) -> Result<()> {
+        if let Some(error) = &self.error {
+            anyhow::bail!("Cannot read the administrator's extension policy: {error}")
+        }
+        if let Some(rules) = &self.policy.allowed {
+            ensure!(
+                rules.permits(
+                    &entry.namespace,
+                    &entry.name,
+                    &entry.version,
+                    entry.pre_release,
+                    entry.target_platform.as_deref()
+                ),
+                "Your administrator's AllowedExtensions policy blocks {} {}.",
+                entry.id(),
+                entry.version
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    #[test]
+    fn exact_then_publisher_then_default() {
+        let rules: Rules =
+            serde_json::from_str(r#"{"*":true,"team":false,"Team.Editor":"stable"}"#).unwrap();
+        assert!(rules.permits("TEAM", "editor", "1.0.0", false, None));
+        assert!(!rules.permits("team", "editor", "1.0.0", true, None));
+        assert!(!rules.permits("team", "editor", "1.0.0-beta.1", false, None));
+        assert!(!rules.permits("team", "other", "1.0.0", false, None));
+        assert!(rules.permits("else", "other", "1.0.0", true, None));
+    }
+    #[test]
+    fn pins_require_exact_versions_and_known_platforms() {
+        let rules: Rules =
+            serde_json::from_str(r#"{"team.editor":["1.0.0","2.0.0@win32-x64"]}"#).unwrap();
+        assert!(rules.permits("team", "editor", "1.0.0", false, None));
+        assert!(rules.permits("team", "editor", "2.0.0", false, Some("win32-x64")));
+        for target in [None, Some("universal"), Some("unknown"), Some("linux-x64")] {
+            assert!(!rules.permits("team", "editor", "2.0.0", false, target));
+        }
+        assert!(!rules.permits("team", "other", "1.0.0", false, None));
+        assert!(!rules.permits("team", "editor", "1.0.1", false, None));
+    }
+}
