@@ -37,7 +37,19 @@ pub fn hash(path: &Path) -> Result<String> {
     std::io::copy(&mut regular(path, 512 * 1024 * 1024)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
 }
+#[cfg(test)]
+thread_local! { static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }
+
 pub fn verify(root: &Path, version: &str) -> Result<Verified> {
+    #[cfg(test)]
+    if let Some(key) = FIXTURE_KEY.with(|k| k.borrow().clone()) {
+        return verify_with(
+            root,
+            version,
+            crate::open_vsx::target_platform().unwrap(),
+            &key,
+        );
+    }
     let der = STANDARD.decode(
         include_str!("../../../scripts/update-public.pem")
             .lines()
@@ -326,5 +338,29 @@ fn check_upgrade_handshake() -> Result<()> {
     let manifest: serde_json::Value = serde_json::from_str(MANIFEST)?;
     describe(&exe, manifest["version"].as_str().unwrap())?;
     assert!(describe(&exe, "0.0.0").is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires an ephemeral signed VSIX and its test public key"]
+fn offline_provider_roundtrip() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("extensions");
+    provision(&dir, false)?;
+    let archive = PathBuf::from(std::env::var("DOTDIR_TEST_VSIX")?);
+    // An arbitrary test publisher must be rejected by the production trust root.
+    assert!(crate::open_vsx::install_from_vsix(&archive, &dir).is_err());
+    let der = fs::read(std::env::var("DOTDIR_TEST_PUBLIC_DER")?)?;
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
+    let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
+    let run = || resolve(&dir, PathBuf::from("unused"));
+    let exe = run()?;
+    describe(&exe, &package.entry.version)?;
+    set_disabled(&dir, true)?;
+    assert!(run().is_err());
+    set_disabled(&dir, false)?;
+    fs::write(package.root.join("package.sig"), [0; 64])?;
+    assert!(run().is_err());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }

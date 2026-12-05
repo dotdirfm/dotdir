@@ -1,0 +1,66 @@
+"""Run after cargo dist typescript. Only a temporary test key signs this fixture."""
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+system = {"Darwin": "darwin", "Linux": "linux", "Windows": "win32"}[platform.system()]
+arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[
+    platform.machine().lower()
+]
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    target = folder / f"{system}-{arch}"
+    shutil.copytree(root / "dist/typescript", target)
+    key = folder / "key"
+    public = folder / "public"
+    der = folder / "public.der"
+    subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "ED25519", "-out", key], check=True
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", key, "-pubout", "-out", public], check=True
+    )
+    subprocess.run(
+        ["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER", "-out", der],
+        check=True,
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            root / "scripts/package-typescript.py",
+            "--key",
+            key,
+            "--public",
+            public,
+            "--out",
+            folder,
+            target,
+        ],
+        check=True,
+    )
+    (archive,) = folder.glob("*.vsix")
+    subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "dotdir",
+            "--bin",
+            "dotdir",
+            "offline_provider_roundtrip",
+            "--",
+            "--ignored",
+        ],
+        cwd=root,
+        check=True,
+        env=dict(
+            os.environ, DOTDIR_TEST_VSIX=str(archive), DOTDIR_TEST_PUBLIC_DER=str(der)
+        ),
+    )

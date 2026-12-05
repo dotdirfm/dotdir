@@ -22,6 +22,7 @@ jobs:
           mv dist/typescript stage
           if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - stage/dotdir-typescript; fi
           stage/dotdir-typescript${{ matrix.suffix }} --dotdir-v1 describe
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/test-native-typescript.py stage/dotdir-typescript${{ matrix.suffix }} --standalone
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.target }}
