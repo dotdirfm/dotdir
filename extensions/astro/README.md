@@ -30,3 +30,6 @@ The grammar comes from Astro for VS Code 2.17.4 under the MIT license
 in LICENSE.txt. The Rust converter uses the MIT-licensed vendored astro2tsx.
 Each platform directory includes dependency notices and Rust standard
 library notices.
+
+Set `DOTDIR_TEST_ASTRO_VSCODE` to an Astro for VS Code VSIX path to exercise
+external provider selection alongside native Astro during the install test.
