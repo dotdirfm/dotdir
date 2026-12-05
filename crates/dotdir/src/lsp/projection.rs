@@ -5,6 +5,9 @@ use dotdir_core::projection::{Document, Provider, Snapshot};
 pub(super) type Factory = Arc<dyn Provider>;
 
 pub(super) struct View {
+    root: Option<PathBuf>,
+    imports: Vec<ResolvedImport>,
+    rewrites: Vec<Rewrite>,
     metadata: dotdir_core::projection::Metadata,
     provider: Factory,
     source_uri: String,
@@ -22,11 +25,11 @@ fn offset(text: &Rope, p: Position) -> Option<usize> {
 }
 
 impl View {
-    pub fn new(provider: Factory, uri: String, text: &Rope) -> Result<Self> {
+    pub fn new(provider: Factory, uri: String, text: &Rope, root: Option<&Path>) -> Result<Self> {
         let path = Url::parse(&uri)?
             .to_file_path()
             .map_err(|_| anyhow!("Expected local projection"))?;
-        let snapshot = Snapshot::new(path, text.to_string());
+        let snapshot = Snapshot::new(path.clone(), text.to_string());
         let mut metadata = Default::default();
         let mapped = (|| -> Result<Document> {
             let (mut outputs, extra) = snapshot
@@ -39,8 +42,13 @@ impl View {
             metadata = extra;
             Ok(outputs.pop().unwrap())
         })();
-        let text = Rope::from(mapped.as_ref().map_or("export {};", |map| map.text()));
+        let original = mapped.as_ref().map_or("export {};", |map| map.text());
+        let (wire, imports, rewrites) = resolve_imports(original, &metadata.imports, &path, root);
+        let text = Rope::from(wire.as_str());
         Ok(Self {
+            root: root.map(Path::to_owned),
+            imports,
+            rewrites,
             metadata,
             provider,
             source_uri: uri,
@@ -50,7 +58,12 @@ impl View {
         })
     }
     pub fn refresh(&mut self, source: &Rope) -> Result<Value> {
-        let next = Self::new(self.provider.clone(), self.source_uri.clone(), source)?;
+        let next = Self::new(
+            self.provider.clone(),
+            self.source_uri.clone(),
+            source,
+            self.root.as_deref(),
+        )?;
         let change = incremental_change(&self.text, &next.text)
             .unwrap_or_else(|| json!({"text":next.text.to_string()}));
         *self = next;
@@ -59,12 +72,16 @@ impl View {
     fn position(&self, source: &Rope, p: Position) -> Option<Position> {
         let at = offset(source, p)?;
         let spans = self.map.as_ref().ok()?.to_generated(&self.snapshot, at..at);
-        Some(wire_position(&self.text, spans.first()?.start))
+        Some(wire_position(
+            &self.text,
+            translate(&self.rewrites, spans.first()?.start, true)?,
+        ))
     }
     fn range(&self, source: &Rope, r: Range) -> Option<Range> {
         let bytes = self.map.as_ref().ok()?.to_source(
             &self.snapshot,
-            offset(&self.text, r.start)?..offset(&self.text, r.end)?,
+            translate(&self.rewrites, offset(&self.text, r.start)?, false)?
+                ..translate(&self.rewrites, offset(&self.text, r.end)?, false)?,
         )?;
         Some(Range::new(
             wire_position(source, bytes.start),
@@ -74,6 +91,20 @@ impl View {
 }
 
 impl TrackedDocument {
+    // A module specifier names the whole component, whose generated file
+    // starts with unmapped helpers. Navigate directly to the source file.
+    pub(super) fn import_definition(&self, params: &Value) -> Option<Value> {
+        let view = self.view.as_ref()?;
+        let pos = serde_json::from_value(params["position"].clone()).ok()?;
+        let at = offset(&self.text, pos)?;
+        let spans = view.map.as_ref().ok()?.to_generated(&view.snapshot, at..at);
+        let target = view
+            .imports
+            .iter()
+            .find(|i| spans.iter().any(|s| i.range.contains(&s.start)))?;
+        Some(json!([{"uri":file_uri(&target.path)?,"range":Range::default()}]))
+    }
+
     fn map_range(&self, value: &mut Value) -> Option<()> {
         if let Some(view) = &self.view {
             *value = json!(view.range(&self.text, serde_json::from_value(value.clone()).ok()?)?);
@@ -133,12 +164,32 @@ impl TrackedDocument {
         params["textDocument"]["uri"] = json!(self.uri);
         Some(())
     }
+    fn map_edit_range(&self, value: &mut Value) -> Option<()> {
+        // A replacement covering a synthetic module name could write a
+        // generated path back into the user's import.
+        if let Some(view) = &self.view
+            && !view.rewrites.is_empty()
+        {
+            let range: Range = serde_json::from_value(value.clone()).ok()?;
+            let start = offset(&view.text, range.start)?;
+            let end = offset(&view.text, range.end)?;
+            if view
+                .rewrites
+                .iter()
+                .any(|r| start < r.wire.end && end > r.wire.start)
+            {
+                return None;
+            }
+        }
+        self.map_range(value)
+    }
+
     fn edit(&self, edit: &mut Value) -> Option<()> {
         if edit.get("range").is_some() {
-            self.map_range(&mut edit["range"])
+            self.map_edit_range(&mut edit["range"])
         } else {
-            self.map_range(&mut edit["insert"])?;
-            self.map_range(&mut edit["replace"])
+            self.map_edit_range(&mut edit["insert"])?;
+            self.map_edit_range(&mut edit["replace"])
         }
     }
     fn completion(&self, item: &mut Value) -> Option<()> {
@@ -198,7 +249,9 @@ impl Server {
             };
             let generated: Range = serde_json::from_value(item[key].clone()).ok()?;
             if view.metadata.component.as_ref().is_some_and(|span| {
-                offset(&view.text, generated.start).is_some_and(|at| span.contains(&at))
+                offset(&view.text, generated.start)
+                    .and_then(|p| translate(&view.rewrites, p, false))
+                    .is_some_and(|at| span.contains(&at))
             }) {
                 item[key] = json!(Range::default());
                 if link {
@@ -243,7 +296,7 @@ impl Server {
             "textDocument/completion" => {
                 if let Some(range) = result.pointer_mut("/itemDefaults/editRange") {
                     let mapped = if range.get("start").is_some() {
-                        doc.map_range(range)
+                        doc.map_edit_range(range)
                     } else {
                         doc.edit(range)
                     };
@@ -280,20 +333,9 @@ pub(super) struct Dependency {
 
 impl View {
     fn imports(&self) -> Vec<(PathBuf, Factory)> {
-        let Some(path) = Url::parse(&self.source_uri)
-            .ok()
-            .and_then(|u| u.to_file_path().ok())
-        else {
-            return vec![];
-        };
-        let Some(parent) = path.parent() else {
-            return vec![];
-        };
-        self.metadata
-            .imports
+        self.imports
             .iter()
-            .filter(|p| p.is_relative() && p.extension() == path.extension())
-            .map(|p| (parent.join(p), self.provider.clone()))
+            .map(|p| (p.path.clone(), self.provider.clone()))
             .collect()
     }
 }
@@ -346,7 +388,7 @@ impl Server {
                     continue;
                 };
                 let text = Rope::from(content.as_str());
-                let view = View::new(provider, uri, &text)?;
+                let view = View::new(provider, uri, &text, Some(&root))?;
                 if self.dependencies.contains_key(&wire) {
                     self.notify(
                         "textDocument/didClose",
@@ -397,6 +439,117 @@ impl Server {
     }
 }
 
+// Keep the converter's exact source map intact. Only the TypeScript wire
+// document sees rewritten paths. Interior offsets have no exact inverse.
+#[derive(Debug)]
+struct ResolvedImport {
+    range: std::ops::Range<usize>,
+    path: PathBuf,
+}
+struct Rewrite {
+    original: std::ops::Range<usize>,
+    wire: std::ops::Range<usize>,
+}
+fn translate(changes: &[Rewrite], at: usize, forward: bool) -> Option<usize> {
+    for change in changes.iter().rev() {
+        let (from, to) = if forward {
+            (&change.original, &change.wire)
+        } else {
+            (&change.wire, &change.original)
+        };
+        if at >= from.end {
+            return Some(to.end + (at - from.end));
+        }
+        if at == from.start {
+            return Some(to.start);
+        }
+        if at > from.start {
+            return forward.then_some(to.start);
+        }
+    }
+    Some(at)
+}
+
+fn resolve_imports(
+    code: &str,
+    ranges: &[std::ops::Range<usize>],
+    path: &Path,
+    root: Option<&Path>,
+) -> (String, Vec<ResolvedImport>, Vec<Rewrite>) {
+    use oxc_resolver::{ResolveOptions, Resolver, TsconfigDiscovery};
+    let mut output = String::new();
+    let mut imports = vec![];
+    let mut changes = vec![];
+    let Some(root) = root
+        .and_then(|r| r.canonicalize().ok())
+        .filter(|_| !ranges.is_empty())
+    else {
+        return (code.into(), imports, changes);
+    };
+    let resolver = Resolver::new(ResolveOptions {
+        tsconfig: Some(TsconfigDiscovery::Auto),
+        condition_names: vec!["astro".into(), "import".into(), "node".into()],
+        extensions: [".ts", ".tsx", ".js", ".jsx", ".json", ".astro"]
+            .map(String::from)
+            .to_vec(),
+        ..Default::default()
+    });
+    let mut last = 0;
+    for range in ranges {
+        let Some(spec) = code.get(range.clone()).filter(|_| range.start >= last) else {
+            continue;
+        };
+        let Ok(found) = resolver.resolve_file(path, spec) else {
+            continue;
+        };
+        let Ok(target) = found.path().canonicalize() else {
+            continue;
+        };
+        if !target.starts_with(&root) || target.extension() != path.extension() {
+            continue;
+        }
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        // Use an explicit relative path even without a tsconfig or when the
+        // TS resolver cannot see a package export's in-memory TSX sibling.
+        let mut base = parent;
+        let mut prefix = String::new();
+        while !target.starts_with(base) {
+            let Some(up) = base.parent() else { break };
+            base = up;
+            prefix.push_str("../");
+        }
+        let Some(tail) = target.strip_prefix(base).ok().and_then(Path::to_str) else {
+            continue;
+        };
+        if prefix.is_empty() {
+            prefix.push_str("./")
+        }
+        let name = prefix + &tail.replace(std::path::MAIN_SEPARATOR, "/");
+        if name.contains(['\'', '"', '\n', '\r', '\\']) {
+            continue;
+        }
+        imports.push(ResolvedImport {
+            range: range.clone(),
+            path: target,
+        });
+        if name == spec {
+            continue;
+        }
+        output.push_str(&code[last..range.start]);
+        let start = output.len();
+        output.push_str(&name);
+        changes.push(Rewrite {
+            original: range.clone(),
+            wire: start..output.len(),
+        });
+        last = range.end;
+    }
+    output.push_str(&code[last..]);
+    (output, imports, changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,11 +569,69 @@ mod tests {
         }
     }
     #[test]
+    fn rewrites_preserve_boundaries_and_reject_synthetic_offsets() {
+        let changes = [
+            Rewrite {
+                original: 2..6,
+                wire: 2..12,
+            },
+            Rewrite {
+                original: 12..20,
+                wire: 18..21,
+            },
+        ];
+        for (a, b) in [
+            (0, 0),
+            (2, 2),
+            (6, 12),
+            (11, 17),
+            (12, 18),
+            (20, 21),
+            (25, 26),
+        ] {
+            assert_eq!(translate(&changes, a, true), Some(b));
+            assert_eq!(translate(&changes, b, false), Some(a));
+        }
+        assert_eq!(translate(&changes, 8, false), None);
+    }
+
+    #[test]
+    fn aliases_follow_inherited_config_and_respect_workspace_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().canonicalize().unwrap();
+        let root = parent.join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/Card.astro"), "").unwrap();
+        std::fs::write(parent.join("Outside.astro"), "").unwrap();
+        std::fs::write(root.join("tsconfig.json"), r#"{"extends":"./base.json"}"#).unwrap();
+        std::fs::write(
+            root.join("base.json"),
+            r#"{"compilerOptions":{"paths":{"@ui/*":["./src/*"],"outside":["../Outside.astro"]}}}"#,
+        )
+        .unwrap();
+        let (wire, imports, _) = resolve_imports(
+            "@ui/Card.astro outside",
+            &[0..14, 15..22],
+            &root.join("Page.astro"),
+            Some(&root),
+        );
+        assert_eq!(wire, "./src/Card.astro outside");
+        assert_eq!(imports.len(), 1);
+        assert_eq!(imports[0].path, root.join("src/Card.astro"));
+    }
+
+    #[test]
     fn translate_edits_and_diagnostics_without_touching_helpers() {
         let text = Rope::from("value");
         let doc = TrackedDocument {
             view: Some(
-                View::new(Arc::new(Wrapped), "file:///Page.template".into(), &text).unwrap(),
+                View::new(
+                    Arc::new(Wrapped),
+                    "file:///Page.template".into(),
+                    &text,
+                    None,
+                )
+                .unwrap(),
             ),
             uri: "file:///Page.template.tsx".into(),
             text,

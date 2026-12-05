@@ -73,3 +73,14 @@ The [Astro package](../extensions/astro) uses
 This selects a converter compiled into DotDir. Packages cannot load native
 libraries. An installed Astro grammar also selects this converter for
 compatibility. No script enablement is needed for the built-in converter.
+
+In trusted projects, Astro follows relative component imports, package
+exports (including wildcard subpaths), and TypeScript paths from the
+importer's tsconfig and its base configurations. DotDir resolves the
+component on disk and rewrites its import only in the in-memory TSX.
+Navigation and diagnostics use the original source positions.
+
+Closed components must resolve inside the workspace, including after
+following symlinks. The dependency scan loads at most 128 components
+and 16 MiB of source. Aliases defined only in executable Vite or Astro
+configuration are outside this resolver.

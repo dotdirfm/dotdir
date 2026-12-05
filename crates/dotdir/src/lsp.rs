@@ -2761,7 +2761,12 @@ impl Server {
             } => {
                 let view = if let Some(provider) = provider {
                     self.projection_epoch += 1;
-                    Some(projection::View::new(provider, uri.clone(), &text)?)
+                    Some(projection::View::new(
+                        provider,
+                        uri.clone(),
+                        &text,
+                        self.settings_root.as_deref(),
+                    )?)
                 } else {
                     None
                 };
@@ -2933,6 +2938,12 @@ impl Server {
                         self.sync_dependencies()?;
                     }
                     let mut params = params;
+                    if method == "textDocument/definition"
+                        && let Some(location) = self.documents[&id].import_definition(&params)
+                    {
+                        let _ = reply.try_send(Ok(location));
+                        return Ok(());
+                    }
                     let projection = self.documents[&id]
                         .view
                         .as_ref()

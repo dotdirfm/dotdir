@@ -18,7 +18,8 @@ struct Source {
 /// Optional metadata for the primary output. Component anchors are navigation-only.
 #[derive(Default)]
 pub struct Metadata {
-    pub imports: Vec<PathBuf>,
+    /// Byte ranges of module specifiers in the generated document, excluding quotes.
+    pub imports: Vec<Range<usize>>,
     pub diagnostics: Vec<(Range<usize>, String)>,
     pub component: Option<Range<usize>>,
 }

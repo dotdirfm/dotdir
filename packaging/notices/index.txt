@@ -15,6 +15,7 @@ harfrust 0.5.2 harfrust.txt https://raw.githubusercontent.com/harfbuzz/harfrust/
 irosashi 0.3.2 irosashi.txt https://raw.githubusercontent.com/frostybee/irosashi/d04f4582d4a7beabff150cd3c4d0919a02a068e4/LICENSE
 lazy-regex-proc_macros 3.6.2 lazy-regex-proc_macros.txt https://raw.githubusercontent.com/Canop/lazy-regex/3263b3380ef7ca68f134340a44da87b34311edb8/LICENSE
 malloc_buf 0.0.6 malloc_buf.txt https://raw.githubusercontent.com/SSheldon/malloc_buf/master/LICENSE
+nodejs-built-in-modules 1.0.0 nodejs-built-in-modules.txt https://raw.githubusercontent.com/oxc-project/nodejs-built-in-modules/9117efa38fe088325e8a1036a8ddea7f3546c1ac/LICENSE
 objc-foundation 0.1.1 steven-sheldon.txt https://github.com/SSheldon/rust-objc-foundation
 objc-sys 0.3.5 steven-sheldon.txt https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt
 objc2 0.5.3 steven-sheldon.txt https://raw.githubusercontent.com/madsmtm/objc2/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt
@@ -32,6 +33,7 @@ objc2-metal 0.2.2 steven-sheldon.txt https://raw.githubusercontent.com/madsmtm/o
 objc2-quartz-core 0.2.2 steven-sheldon.txt https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt
 objc_exception 0.1.2 steven-sheldon.txt https://github.com/SSheldon/rust-objc-exception
 objc_id 0.1.1 steven-sheldon.txt https://github.com/SSheldon/rust-objc-id
+oxc_resolver 11.25.0 oxc-resolver.txt https://raw.githubusercontent.com/oxc-project/oxc-resolver/f8a70f4fa90140a65fc8bd2aa11cea3a31a406f9/LICENSE
 rquickjs-core 0.14.0 rquickjs-core.txt https://raw.githubusercontent.com/DelSkayn/rquickjs/d7ef5eeae702fea24c03643064de454f1c1dd4b0/LICENSE
 rquickjs-macro 0.14.0 rquickjs-core.txt https://raw.githubusercontent.com/DelSkayn/rquickjs/d7ef5eeae702fea24c03643064de454f1c1dd4b0/LICENSE
 rquickjs-sys 0.14.0 rquickjs-core.txt https://raw.githubusercontent.com/DelSkayn/rquickjs/d7ef5eeae702fea24c03643064de454f1c1dd4b0/LICENSE
