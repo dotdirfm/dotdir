@@ -39,6 +39,7 @@ def check(root, client):
     assert request("textDocument/hover", params)["contents"]
     links = request("textDocument/definition", params)
     uri = links[0].get("targetUri") or links[0]["uri"]
+
     # tsrs can return file:///c%3A/... for a file:///C:/... input.
     def file_key(value):
         parts = urlsplit(value)
@@ -56,7 +57,14 @@ def check(root, client):
 
 with tempfile.TemporaryDirectory() as folder:
     with subprocess.Popen(
-        [str(Path(sys.argv[1]).resolve()), "--language-server", "typescript"],
+        [
+            str(Path(sys.argv[1]).resolve()),
+            *(
+                ["--dotdir-v1", "serve"]
+                if "--standalone" in sys.argv
+                else ["--language-server", "typescript"]
+            ),
+        ],
         cwd=folder,
         env=dict(os.environ, PATH=""),
         stdin=subprocess.PIPE,

@@ -48,3 +48,12 @@ The signature covers the exact package.json bytes prefixed with
 `dotdir.native.package.v1` and a NUL byte. The manifest binds the publisher,
 version, protocol and SHA-256 of each platform executable. Registry checksums
 and enterprise archive pins are additional checks.
+
+## Testing an installed build
+
+After `cargo dist typescript`, run `python3 scripts/test-installed-typescript.py`
+with OpenSSL 3 available. It builds a platform VSIX with a temporary key,
+checks that the production key rejects it, then trusts the test key only in
+the test thread. It exercises installation, launch, disabling and tampering
+in a temporary profile. The manual packaging workflow also runs the standalone
+LSP smoke test on each build machine before signing.
