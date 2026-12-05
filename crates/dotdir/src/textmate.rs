@@ -31,6 +31,7 @@ pub(crate) struct Grammars {
 
 impl Grammars {
     pub fn discover(directory: &Path, mut report: impl FnMut(String)) -> Self {
+        let policy = crate::policy::current();
         let mut packages = BTreeMap::new();
         for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
             let directory = entry.path();
@@ -45,6 +46,9 @@ impl Grammars {
             else {
                 continue;
             };
+            if !crate::open_vsx::allowed_manifest(&policy, &root, &manifest) {
+                continue;
+            }
             let (Some(name), Some(publisher)) =
                 (manifest["name"].as_str(), manifest["publisher"].as_str())
             else {

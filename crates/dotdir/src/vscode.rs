@@ -516,6 +516,14 @@ pub(crate) fn discover_candidate(
     settings: &Settings,
     candidate: Option<(&str, &Path, Value)>,
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+    discover_permitted(directory, settings, candidate, &crate::policy::current())
+}
+fn discover_permitted(
+    directory: &Path,
+    settings: &Settings,
+    candidate: Option<(&str, &Path, Value)>,
+    policy: &crate::policy::Snapshot,
+) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     let locale = Locale::detect(settings.locale.as_deref());
     let mut packages = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
@@ -535,6 +543,9 @@ pub(crate) fn discover_candidate(
         ) else {
             continue;
         };
+        if !crate::open_vsx::allowed_manifest(policy, &root, &manifest) {
+            continue;
+        }
         let id = format!("{publisher}.{name}").to_lowercase();
         let version = version_key(version);
         if packages
@@ -544,7 +555,9 @@ pub(crate) fn discover_candidate(
             packages.insert(id, (version, root, manifest));
         }
     }
-    if let Some((id, root, manifest)) = candidate {
+    if let Some((id, root, manifest)) = candidate
+        && crate::open_vsx::allowed_manifest(policy, root, &manifest)
+    {
         packages.insert(
             id.to_owned(),
             (
@@ -2086,6 +2099,35 @@ mod tests {
     use gpui_kit::component::input::Rope;
     use lsp_types::Position;
     use std::{env, path::PathBuf, sync::mpsc, time::Duration};
+
+    #[test]
+    fn approval_precedes_version_selection_and_catalog_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        for major in [1, 2] {
+            let root = dir.path().join(format!("fixture-{major}/extension"));
+            std::fs::create_dir_all(&root).unwrap();
+            let key = format!("fixture.setting{major}");
+            let manifest = serde_json::json!({"name":"example","publisher":"Fixture","version":format!("{major}.0.0"),"main":"main.js",
+                "contributes":{"commands":[{"command":"fixture.run","title":"Run"}],"configuration":{"properties":{(key):{"type":"boolean","default":false}}}}});
+            std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+            std::fs::write(root.join("main.js"), "exports.activate=()=>{}").unwrap();
+        }
+        let mut policy = crate::policy::Snapshot {
+            policy: serde_json::from_str(r#"{"AllowedExtensions":{"fixture.example":["1.0.0"]}}"#)
+                .unwrap(),
+            error: None,
+        };
+        let (extensions, catalog) =
+            super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
+        assert_eq!(extensions.len(), 1);
+        assert!(catalog.properties.contains_key("fixture.setting1"));
+        assert!(!catalog.properties.contains_key("fixture.setting2"));
+        policy.policy = serde_json::from_str(r#"{"AllowedExtensions":{}}"#).unwrap();
+        let (extensions, catalog) =
+            super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
+        assert!(extensions.is_empty());
+        assert!(!catalog.properties.contains_key("fixture.setting1"));
+    }
 
     fn next_command_event(rx: &mpsc::Receiver<super::Event>) -> anyhow::Result<super::Event> {
         let deadline = std::time::Instant::now() + Duration::from_secs(8);

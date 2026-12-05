@@ -101,7 +101,7 @@ impl DotDir {
                 .market
                 .installed
                 .values()
-                .filter(|p| p.icon_theme)
+                .filter(|p| p.icon_theme && crate::policy::current().check(&p.entry).is_ok())
                 .map(|p| p.root.clone())
                 .collect();
             if let Some(path) = &self.settings.icon_theme {
@@ -130,7 +130,7 @@ impl DotDir {
                 .market
                 .installed
                 .values()
-                .filter(|p| p.color_theme)
+                .filter(|p| p.color_theme && crate::policy::current().check(&p.entry).is_ok())
                 .filter_map(|p| ThemeSource::discover(&p.root, locale).ok())
                 .flatten()
                 .collect();

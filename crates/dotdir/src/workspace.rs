@@ -351,6 +351,7 @@ impl Workspace {
     }
     pub fn load(settings_path: PathBuf, cx: &mut App) -> Self {
         let mut settings = Settings::load(&settings_path);
+        crate::policy::set_user(&settings.vscode);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
         if settings.maintain_trust(crate::model::trust_now(), &[])
             && let Err(e) = settings.save_trust(&settings_path)
@@ -593,6 +594,7 @@ impl Workspace {
         f(&mut settings);
         settings.maintain_trust(crate::model::trust_now(), &[]);
         settings.save(&state.settings_path)?;
+        crate::policy::set_user(&settings.vscode);
         state.shared.settings = settings;
         state.shared.revision += 1;
         Ok(())
@@ -604,6 +606,7 @@ impl Workspace {
         if settings.maintain_trust(crate::model::trust_now(), &[]) {
             settings.save_trust(&state.settings_path)?;
         }
+        crate::policy::set_user(&settings.vscode);
         state.shared.settings = settings;
         state.shared.revision += 1;
         Ok(())

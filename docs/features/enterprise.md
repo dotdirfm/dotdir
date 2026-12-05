@@ -2,7 +2,7 @@
 
 Plan which extensions your organization will allow and distribute the same rules to Windows, macOS, and Linux machines.
 
-> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch checks marketplace installs, local VSIX installs and updates. Existing and manually copied extensions still need runtime enforcement. Do not rely on this preview to secure a deployment. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
+> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch checks marketplace installs, local VSIX installs and updates. It also filters VS Code extension discovery and refreshes hosts when rules change. Live revocation, previously loaded contributions and manually copied packages still need additional checks. Do not rely on this preview to secure a deployment. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
 
 ## Write an approval list
 
@@ -27,6 +27,18 @@ The matching order is extension ID, publisher ID, then `*`. Unmatched extensions
 | `["1.5.0@win32-x64"]` | Allow that version for the specified package platform |
 
 The format follows [VS Code extension policies](https://code.visualstudio.com/docs/enterprise/extensions). Deploy policies under DotDir's own application identity. An ID alone cannot establish who signed a package. Keep Workspace Trust enabled when working with unfamiliar projects.
+
+## Try the rules in one profile
+
+In a development build, search F9 for **Allowed Extensions** and edit the JSON
+object in User settings. The key is `extensions.allowed`. A machine policy
+replaces this value entirely. Workspace settings cannot grant exceptions.
+
+DotDir selects the newest permitted installed version. Blocked packages stay
+on disk so you can uninstall them. Built-in features remain available. Legacy
+`extension.json` packages lack a VSIX publisher identity and are skipped when
+an approval list is set. Use publisher IDs directly. Marketplace organization
+aliases are not resolved.
 
 ## Windows Group Policy
 
