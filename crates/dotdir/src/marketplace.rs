@@ -321,7 +321,12 @@ impl DotDir {
                 .market
                 .installed
                 .get(&entry.id())
-                .is_some_and(|package| package.local_vsix)
+                .is_some_and(|package| {
+                    package.local_vsix
+                        || package.root.ends_with(
+                            std::path::Path::new(crate::native_package::BUILTIN).join("extension"),
+                        )
+                })
         {
             self.market.detail_request = None;
             self.market.detail = Some(Detail {
@@ -990,6 +995,31 @@ impl DotDir {
                         )
                         .when(self.market.updates_only, |d| d.border_color(p.accent)),
                     )
+                    .when(
+                        self.market.installed_only
+                            && !self
+                                .market
+                                .installed
+                                .contains_key(crate::native_package::ID),
+                        |d| {
+                            d.child(self.button(
+                                "restore-typescript",
+                                "Restore bundled TypeScript",
+                                |a, _, cx| match crate::native_package::provision(
+                                    &a.extensions_directory(),
+                                    true,
+                                ) {
+                                    Ok(()) => {
+                                        a.refresh_market_installed();
+                                        a.sync_market_selection(cx);
+                                        a.reload_shared_extensions(cx);
+                                    }
+                                    Err(e) => a.error(e.to_string(), cx),
+                                },
+                                cx,
+                            ))
+                        },
+                    )
                     .when(self.market.updates_only, |d| {
                         d.child(
                             div()
@@ -1166,6 +1196,13 @@ impl DotDir {
         if !release.version.is_empty() {
             metadata.push_str(&format!("  ·  v{}", release.version));
         }
+        if installed.is_some_and(|package| {
+            package
+                .root
+                .ends_with(std::path::Path::new(crate::native_package::BUILTIN).join("extension"))
+        }) {
+            metadata.push_str("  ·  Included with DotDir");
+        }
         if release.pre_release {
             metadata.push_str("  ·  Pre-release");
         }
@@ -1180,8 +1217,13 @@ impl DotDir {
         }
         let page = release.page_url();
         let external = page.clone();
-        let local_vsix =
-            self.market.installed_only && installed.is_some_and(|package| package.local_vsix);
+        let local_vsix = self.market.installed_only
+            && installed.is_some_and(|package| {
+                package.local_vsix
+                    || package.root.ends_with(
+                        std::path::Path::new(crate::native_package::BUILTIN).join("extension"),
+                    )
+            });
         let mut actions =
             self.market_install_controls(release, installed, cx)
                 .when(!local_vsix, |actions| {
@@ -1779,6 +1821,21 @@ impl DotDir {
                             let _ = tx.send(Message::Market(Event::Uninstalled(id, result)));
                         });
                         cx.notify();
+                    },
+                    cx,
+                ));
+            }
+            if id == crate::native_package::ID {
+                let disabled = crate::native_package::disabled(&self.extensions_directory());
+                actions = actions.child(self.button(
+                    "toggle-native",
+                    if disabled { "Enable" } else { "Disable" },
+                    move |a, _, cx| match crate::native_package::set_disabled(
+                        &a.extensions_directory(),
+                        !disabled,
+                    ) {
+                        Ok(()) => a.reload_shared_extensions(cx),
+                        Err(e) => a.error(e.to_string(), cx),
                     },
                     cx,
                 ));

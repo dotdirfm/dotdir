@@ -1144,8 +1144,16 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
             }
             (
                 crate::vscode::version_key(&package.entry.version),
+                !package
+                    .root
+                    .ends_with(Path::new(crate::native_package::BUILTIN).join("extension")),
                 &package.root,
-            ) > (crate::vscode::version_key(&old.entry.version), &old.root)
+            ) > (
+                crate::vscode::version_key(&old.entry.version),
+                !old.root
+                    .ends_with(Path::new(crate::native_package::BUILTIN).join("extension")),
+                &old.root,
+            )
         }) {
             packages.insert(id, package);
         }

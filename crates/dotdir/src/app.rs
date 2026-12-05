@@ -5395,6 +5395,11 @@ impl DotDir {
             });
         let lsp_tx = tx.clone();
         let settings_path = workspace.settings_path();
+        if let Err(error) =
+            crate::native_package::provision(&settings_path.with_file_name("extensions"), false)
+        {
+            eprintln!("Cannot initialize TypeScript package: {error}");
+        }
         let extension_logs = workspace.logs();
         let language_servers = LanguageServers::new(
             settings_path
