@@ -1090,6 +1090,8 @@ cargo fmt --all -- --check
 
 ### Native Astro language support
 
+Install Astro for .dir or keep an existing Astro grammar. See the
+[package build and installation instructions](virtual-documents.md).
 In a trusted local project, open an `.astro` file and use Go to Definition,
 hover or completion in frontmatter and template expressions. DotDir converts
 the buffer to TSX in memory and uses its bundled TypeScript server. No Node.js

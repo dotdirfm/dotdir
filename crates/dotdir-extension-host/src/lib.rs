@@ -827,3 +827,78 @@ mod tests {
         assert_eq!(run("ok").unwrap().message.as_deref(), Some("ready"));
     }
 }
+
+/// Pure, synchronous projection. A fresh realm prevents state leaking between
+/// workspaces. No extension bootstrap, host callbacks or module loader.
+pub fn project_script(
+    script: &str,
+    name: &str,
+    text: &str,
+    cancelled: impl Fn() -> bool + Send + 'static,
+) -> Result<String> {
+    anyhow::ensure!(
+        script.len() <= 512 * 1024 && text.len() <= 2 * 1024 * 1024,
+        "Projection input too large"
+    );
+    let runtime = Runtime::new()?;
+    runtime.set_memory_limit(32 * 1024 * 1024);
+    runtime.set_max_stack_size(512 * 1024);
+    let deadline = Instant::now() + Duration::from_millis(250);
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        cancelled() || Instant::now() >= deadline
+    })));
+    let context = JsContext::full(&runtime)?;
+    let script = script.trim_end().trim_end_matches(';');
+    let source = format!(
+        "((stringify) => (name, text) => stringify((\n{script}\n)(name, text)))(JSON.stringify)"
+    );
+    context.with(|ctx| -> Result<String> {
+        let run: Function = ctx
+            .eval(source)
+            .map_err(|e| anyhow::anyhow!("Invalid projection function: {e:?}"))?;
+        let output: String = run
+            .call((name, text))
+            .map_err(|e| anyhow::anyhow!("Projection failed or exceeded its limits: {e:?}"))?;
+        anyhow::ensure!(
+            output.len() <= 4 * 1024 * 1024,
+            "Projection output too large"
+        );
+        Ok(output)
+    })
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    #[test]
+    fn cancels_running_script() {
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = called.clone();
+        assert!(
+            project_script("()=>{while(true){}}", "x", "", move || {
+                signal.swap(true, std::sync::atomic::Ordering::Relaxed);
+                true
+            })
+            .is_err()
+        );
+        assert!(called.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    #[test]
+    fn isolated_and_bounded() {
+        assert_eq!(
+            project_script(
+                "()=>[typeof process,typeof require,typeof fetch,typeof dotdir]",
+                "x",
+                "",
+                || false
+            )
+            .unwrap(),
+            r#"["undefined","undefined","undefined","undefined"]"#
+        );
+        assert!(project_script("()=>{while(true){}}", "x", "", || false).is_err());
+        assert_eq!(
+            project_script("(_,text)=>text; ", "x", "ok", || false).unwrap(),
+            "\"ok\""
+        );
+    }
+}
