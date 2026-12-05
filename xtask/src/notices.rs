@@ -161,7 +161,10 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         }
         let mut covered = false;
         for path in paths {
-            let relative = path.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
+            let relative = path
+                .strip_prefix(biome.unwrap_or(dir))?
+                .to_string_lossy()
+                .replace('\\', "/");
             let lower = relative.to_ascii_lowercase();
             covered |= lower.starts_with("licen")
                 || lower.starts_with("copying")
