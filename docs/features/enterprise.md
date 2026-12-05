@@ -67,6 +67,14 @@ sudo install -o root -g root -m 0644 policy.json /etc/dotdir/policy.json
 
 Both the directory and file must be root-owned, with no group or public write access. Symbolic links are rejected. Remove the file to withdraw the policy.
 
+## Inspect effective approvals
+
+Run **F1 → DotDir: Show Organization Policies**. The report identifies the
+machine policy source and shows whether machine rules, User settings or
+neither control extension approvals. Reopen it after a refresh. If the source
+cannot be read, check its permissions and JSON syntax. The dialog omits raw
+parser errors because they can include sensitive input.
+
 ## Refresh and recovery
 
 The development reader checks every 15 seconds and shares one policy across all windows. Changing profiles, portable storage, or workspace settings cannot change the machine policy source.

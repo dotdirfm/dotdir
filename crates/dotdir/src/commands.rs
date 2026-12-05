@@ -606,6 +606,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "organization-policies",
+        title: "DotDir: Show Organization Policies",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "about",
         title: "DotDir: About",
         key: "",
