@@ -64,3 +64,26 @@ jobs:
             gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
               --title "DotDir $RELEASE_TAG" "${packages[@]}"
           fi
+
+  verify-delivery:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check public downloads, signed feed and homepage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          base=https://downloads.dotdir.dev
+          gh release download "$tag" -p stable.json
+          until curl -fsSL "$base/updates/stable.json" -o live.json && cmp -s stable.json live.json && curl -fsSL https://dotdir.dev/ -o home && grep -Fq "/$tag/" home; do
+            sleep 30
+          done
+          jq -r '.payload | fromjson | .packages | to_entries[] | [.value.sha256,.key] | @tsv' stable.json |
+          while read -r digest file; do
+            grep -Fq "$base/$tag/$file" home
+            curl --retry 3 -fsSL "$base/$tag/$file" -o package
+            echo "$digest  package" | sha256sum -c -
+          done

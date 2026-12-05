@@ -34,3 +34,26 @@ Updates require an explicit restart. macOS and Linux retain the previous
 installation in a hidden sibling directory. Review the install log before
 removing backups. Windows relies on Inno Setup. There is no automatic
 rollback after a successfully launched application crashes.
+
+## Publishing
+
+Push a stable desktop tag matching the workspace version, for example
+`v2.2.1`. Actions builds the three installers and signs the update feed.
+The server mirrors the latest desktop release, checks its signature and
+hashes, and updates the homepage. The release workflow verifies public delivery.
+
+For a native extension, bump the matching versions in its Cargo.toml and
+package.json and refresh Cargo.lock. Merging to main dispatches only the
+changed packages. To build an existing version for its first publication,
+run **Package native language provider** on main and choose the provider.
+A successful main build triggers **Publish signed extension**. It creates
+a separate GitHub release marked non-latest, with three platform VSIX files
+and a signed index. The server polls every three minutes and imports verified
+packages. Actions checks the public downloads against the index. A published
+version is immutable. Bump again for corrections.
+
+To recover a failed publication before a release exists, dispatch **Publish
+signed extension** with the successful build run ID. If the release already
+exists, inspect the server's dotdir-extensions journal and repair delivery
+without replacing assets. Website templates deploy from the tested deploy
+branch of dotdirfm/dotdir-dev. No server login is required for normal releases.
