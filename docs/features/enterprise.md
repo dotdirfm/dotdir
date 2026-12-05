@@ -2,7 +2,7 @@
 
 Plan which extensions your organization will allow and distribute the same rules to Windows, macOS, and Linux machines.
 
-> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch includes the policy reader and templates. Do not rely on them to block extensions yet. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
+> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch checks marketplace installs, local VSIX installs and updates. Existing and manually copied extensions still need runtime enforcement. Do not rely on this preview to secure a deployment. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
 
 ## Write an approval list
 
@@ -16,7 +16,7 @@ Suppose your team approves stable releases of the Go extension and one specific 
 }
 ```
 
-The planned matching order is extension ID, publisher ID, then `*`. Unmatched extensions are denied when a list is present. A publisher rule approves future extensions from that publisher too.
+The matching order is extension ID, publisher ID, then `*`. Unmatched extensions are denied when a list is present. A publisher rule approves future extensions from that publisher too.
 
 | Value | Intended effect |
 | --- | --- |

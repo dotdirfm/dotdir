@@ -200,8 +200,9 @@ struct Page {
 }
 fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
     let mut versions = BTreeMap::new();
+    let policy = crate::policy::current();
     for e in entries {
-        if e.id() != id || !e.installable() {
+        if e.id() != id || !e.installable() || policy.check(&e).is_err() {
             continue;
         }
         let Ok(v) = Version::parse(&e.version) else {
@@ -391,6 +392,14 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
             moved.push((path, backup));
         }
         ensure!(!moved.is_empty(), "Extension was removed");
+        // Approval can change while a download or Node runtime prompt is pending.
+        let candidate = market::package_in(&p.package).context("Missing staged extension")?;
+        ensure!(
+            candidate.entry.id() == p.job.entry.id()
+                && candidate.entry.version == p.job.entry.version,
+            "Staged extension identity changed"
+        );
+        crate::policy::current().check(&candidate.entry)?;
         fs::rename(&p.package, &dest)?;
         published = true;
         apply(&dest.join("extension"))
@@ -488,7 +497,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("extensions");
         let path = package(&dir, "1.0.0");
-        fs::write(path.join("extension.vsixmanifest"), "").unwrap();
+        fs::write(path.join("extension.vsixmanifest"),r#"<PackageManifest><Metadata><Identity Publisher="demo" Id="test" Version="1.0.0"/></Metadata></PackageManifest>"#).unwrap();
         assert!(check(&dir, &Preferences::default()).is_empty());
         let p = staged(&dir, "2.0.0");
         fs::rename(&path, dir.join("development")).unwrap();

@@ -34,6 +34,7 @@ fn known_origin(url: &Url) -> bool {
 const PAGE_SIZE: usize = 24;
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
+const REGISTRY_MANIFEST: &str = ".dotdir-vsixmanifest";
 const VSIX_MANIFEST: &str = "extension.vsixmanifest";
 const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 
@@ -381,6 +382,7 @@ pub(crate) fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
 }
 
 pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
+    crate::policy::current().check(entry)?;
     ensure!(
         entry.installable(),
         "This release is unavailable for this platform"
@@ -428,7 +430,13 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         );
         download.rewind()?;
     }
-    install_package(download, directory, staging.path(), Some(entry))
+    install_package(
+        download,
+        directory,
+        staging.path(),
+        Some(entry),
+        crate::policy::current,
+    )
 }
 
 pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Installed> {
@@ -444,7 +452,13 @@ pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Install
         "VSIX exceeds the size limit"
     );
     let staging = stage_install(directory)?;
-    install_package(file, directory, staging.path(), None)
+    install_package(
+        file,
+        directory,
+        staging.path(),
+        None,
+        crate::policy::current,
+    )
 }
 
 pub(crate) fn stage_install(directory: &Path) -> Result<tempfile::TempDir> {
@@ -488,63 +502,22 @@ fn install_package(
     directory: &Path,
     staging: &Path,
     expected: Option<&Entry>,
+    policy: impl Fn() -> std::sync::Arc<crate::policy::Snapshot>,
 ) -> Result<Installed> {
     let mut archive = ZipArchive::new(file).context("Invalid VSIX archive")?;
-    let metadata = expected
-        .is_none()
-        .then(|| read_vsix_manifest(&mut archive))
-        .transpose()?;
-    let manifest = metadata
-        .as_deref()
-        .map(roxmltree::Document::parse)
-        .transpose()
-        .context("Invalid VSIX manifest")?;
-    let identity = manifest
-        .as_ref()
-        .map(|manifest| {
-            manifest
-                .root_element()
-                .children()
-                .find(|node| node.has_tag_name("Metadata"))
-                .and_then(|metadata| {
-                    metadata
-                        .children()
-                        .find(|node| node.has_tag_name("Identity"))
-                })
-                .context("Missing VSIX identity")
-        })
-        .transpose()?;
-    let platform = identity.and_then(|identity| identity.attribute("TargetPlatform"));
-    ensure!(
-        supports_platform(platform),
-        "This VSIX targets {}",
-        platform.unwrap_or_default()
-    );
+    let metadata = read_vsix_manifest(&mut archive)?;
     let unpacked = staging.join("package");
     let root = unpacked.join("extension");
     fs::create_dir_all(&root)?;
-    if let Some(metadata) = &metadata {
-        fs::write(unpacked.join(VSIX_MANIFEST), metadata)?;
-    }
+    fs::write(
+        unpacked.join(if expected.is_some() {
+            REGISTRY_MANIFEST
+        } else {
+            VSIX_MANIFEST
+        }),
+        metadata,
+    )?;
     unpack(&mut archive, &root)?;
-    let mut package = if let Some(expected) = expected {
-        check_manifest(&root, expected)?
-    } else {
-        read_installed(&root)?
-    };
-    if let Some(identity) = identity {
-        ensure!(
-            identity
-                .attribute("Publisher")
-                .is_some_and(|value| value.eq_ignore_ascii_case(&package.entry.namespace))
-                && identity
-                    .attribute("Id")
-                    .is_some_and(|value| value.eq_ignore_ascii_case(&package.entry.name))
-                && identity.attribute("Version") == Some(package.entry.version.as_str()),
-            "The VSIX identity does not match extension/package.json"
-        );
-        package.entry.target_platform = platform.map(str::to_owned);
-    }
     if let Some(entry) = expected {
         fs::write(
             unpacked.join(".dotdir-open-vsx"),
@@ -555,6 +528,17 @@ fn install_package(
             },
         )?;
     }
+    let mut package = if let Some(expected) = expected {
+        check_manifest(&root, expected)?
+    } else {
+        read_installed(&root)?
+    };
+    ensure!(
+        supports_platform(package.entry.target_platform.as_deref()),
+        "This VSIX targets {}",
+        package.entry.target_platform.as_deref().unwrap_or_default()
+    );
+    policy().check(&package.entry)?;
     let entry = expected.unwrap_or(&package.entry);
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
@@ -670,10 +654,15 @@ fn check_manifest(root: &Path, expected: &Entry) -> Result<Installed> {
         installed.entry.id() == expected.id() && installed.entry.version == expected.version,
         "VSIX package identity differs from the expected extension"
     );
+    crate::policy::current().check(&installed.entry)?;
     Ok(installed)
 }
 
 fn read_installed(root: &Path) -> Result<Installed> {
+    read_package(root, true)
+}
+
+fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
     let manifest: serde_json::Value =
         serde_json::from_reader(File::open(root.join("package.json"))?)?;
     let namespace = manifest["publisher"]
@@ -693,7 +682,11 @@ fn read_installed(root: &Path) -> Result<Installed> {
             .as_array()
             .is_some_and(|items| !items.is_empty())
     };
-    Ok(Installed {
+    let local_vsix = root.ends_with("extension")
+        && root
+            .parent()
+            .is_some_and(|p| p.join(VSIX_MANIFEST).is_file());
+    let mut installed = Installed {
         entry: Entry {
             namespace: namespace.into(),
             name: name.into(),
@@ -715,11 +708,61 @@ fn read_installed(root: &Path) -> Result<Installed> {
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
         icon: manifest["icon"].as_str().map(PathBuf::from),
-        local_vsix: root.file_name().is_some_and(|name| name == "extension")
-            && root
-                .parent()
-                .is_some_and(|parent| parent.join(VSIX_MANIFEST).is_file()),
-    })
+        local_vsix,
+    };
+    installed.entry.pre_release |=
+        manifest["__metadata"]["isPreReleaseVersion"].as_bool() == Some(true);
+    if verify_identity
+        && root.ends_with("extension")
+        && let Some(parent) = root.parent()
+    {
+        let path = parent.join(if local_vsix {
+            VSIX_MANIFEST
+        } else {
+            REGISTRY_MANIFEST
+        });
+        if path.try_exists()? {
+            let xml = String::from_utf8(read_bytes(File::open(path)?, MAX_VSIX_MANIFEST)?)?;
+            apply_package_identity(&mut installed.entry, &xml)?;
+        }
+    }
+    Ok(installed)
+}
+
+fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
+    let doc = roxmltree::Document::parse(xml).context("Invalid VSIX manifest")?;
+    let metadata = doc
+        .root_element()
+        .children()
+        .find(|n| n.has_tag_name("Metadata"))
+        .context("Missing VSIX metadata")?;
+    let identity = metadata
+        .children()
+        .find(|n| n.has_tag_name("Identity"))
+        .context("Missing VSIX identity")?;
+    ensure!(
+        identity
+            .attribute("Publisher")
+            .is_some_and(|v| v.eq_ignore_ascii_case(&entry.namespace))
+            && identity
+                .attribute("Id")
+                .is_some_and(|v| v.eq_ignore_ascii_case(&entry.name))
+            && identity.attribute("Version") == Some(entry.version.as_str()),
+        "The VSIX identity does not match extension/package.json"
+    );
+    entry.target_platform = Some(
+        identity
+            .attribute("TargetPlatform")
+            .unwrap_or("universal")
+            .to_owned(),
+    );
+    entry.pre_release |= metadata.descendants().any(|n| {
+        n.has_tag_name("Property")
+            && n.attribute("Id") == Some("Microsoft.VisualStudio.Code.PreRelease")
+            && n.attribute("Value")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    });
+    Ok(())
 }
 
 impl Installed {
@@ -749,7 +792,10 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
     let mut roots = Vec::new();
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
-        if let Some(package) = package_in(&path)
+        // A damaged or mismatched VSIX must still be removable.
+        if let Some(package) = [path.join("extension"), path.clone()]
+            .into_iter()
+            .find_map(|root| read_package(&root, false).ok())
             && package.entry.id() == id
         {
             let canonical = package.root.canonicalize()?;
@@ -1021,6 +1067,36 @@ mod tests {
             ("extension/main.js", "exports.activate = () => {};"),
         ]);
         io::copy(&mut source, &mut File::create(path).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn managed_install_checks_embedded_channel_before_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let extensions = dir.path().join("extensions");
+        let stage = stage_install(&extensions).unwrap();
+        let xml = r#"<PackageManifest><Metadata><Identity Publisher="Example" Id="package" Version="1.0.0"/><Properties><Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"/></Properties></Metadata></PackageManifest>"#;
+        let file = package_file(&[
+            (VSIX_MANIFEST, xml),
+            (
+                "extension/package.json",
+                r#"{"publisher":"example","name":"package","version":"1.0.0"}"#,
+            ),
+        ]);
+        let result = install_package(file, &extensions, stage.path(), None, || {
+            std::sync::Arc::new(crate::policy::Snapshot {
+                policy: serde_json::from_str(r#"{"AllowedExtensions":{"example":"stable"}}"#)
+                    .unwrap(),
+                error: None,
+            })
+        });
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("AllowedExtensions")
+        );
+        assert!(!extensions.join("example.package-1.0.0").exists());
     }
 
     #[test]
