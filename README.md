@@ -7,7 +7,7 @@ stage a change, or drop into a shell without losing your place.
 
 DotDir runs natively on macOS, Windows, and Linux. Built with Rust and GPUI.
 
-**[Download .dir](https://github.com/dotdirfm/dotdir2/releases/latest)** · [Manual](https://dotdir.dev/docs/) · [Feature guides](https://dotdir.dev/features/) · [Keyboard shortcuts](https://dotdir.dev/docs/#keyboard) · [Build from source](#build-from-source)
+**[Download .dir](https://github.com/dotdirfm/dotdir/releases/latest)** · [Manual](https://dotdir.dev/docs/) · [Feature guides](https://dotdir.dev/features/) · [Keyboard shortcuts](https://dotdir.dev/docs/#keyboard) · [Build from source](#build-from-source)
 
 ![DotDir browsing its own Rust source, with the file list and editor side by side](docs/screenshots/dotdir.png)
 
@@ -60,8 +60,8 @@ Want to run the code you reviewed? Install Git and [Rust via rustup](https://rus
 then clone the repository. To build a particular release, check out its tag before building.
 
 ```sh
-git clone https://github.com/dotdirfm/dotdir2.git
-cd dotdir2
+git clone https://github.com/dotdirfm/dotdir.git
+cd dotdir
 ```
 
 Run the commands below from the repository root. `cargo dist` is a
@@ -109,4 +109,4 @@ Keep the files in the output directory together. If you want to package a
 DMG, Windows installer, or AppImage, the [release build workflow](.github/workflows/build-packages.yml)
 contains the exact packaging steps. Each package includes [third-party notices and source information](packaging/notices/README.md).
 
-[User guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Report an issue](https://github.com/dotdirfm/dotdir2/issues/new)
+[User guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Report an issue](https://github.com/dotdirfm/dotdir/issues/new)

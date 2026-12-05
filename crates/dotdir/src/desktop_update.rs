@@ -11,7 +11,7 @@ use std::{
     process::{Command, Stdio},
 };
 const MIRROR: &str = "https://downloads.dotdir.dev";
-const GH: &str = "https://github.com/dotdirfm/dotdir2/releases";
+const GH: &str = "https://github.com/dotdirfm/dotdir/releases";
 const KEY: &str = include_str!("../../../scripts/update-public.pem");
 #[derive(Deserialize)]
 struct Envelope {

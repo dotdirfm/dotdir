@@ -52,8 +52,8 @@ interaction checks are recorded in `validation.md`.
 
 The initial server and standard declarations added 2.62–4.23 MiB to the
 distributed packages. These are the downloaded installer files inside the
-Actions artifacts from [the parent commit](https://github.com/dotdirfm/dotdir2/actions/runs/47050347480)
-and [the first tsrs commit](https://github.com/dotdirfm/dotdir2/actions/runs/47064584479).
+Actions artifacts from [the parent commit](https://github.com/dotdirfm/dotdir/actions/runs/47050347480)
+and [the first tsrs commit](https://github.com/dotdirfm/dotdir/actions/runs/47064584479).
 This isolates the initial dependency change from subsequent editor work.
 
 | Package | Before (bytes) | With tsrs (bytes) | Increase |
@@ -62,7 +62,7 @@ This isolates the initial dependency change from subsequent editor work.
 | Windows x64 installer | 12,192,690 | 14,937,849 | 2.62 MiB (22.5%) |
 | Linux x64 AppImage | 18,676,216 | 23,112,184 | 4.23 MiB (23.8%) |
 
-The [desktop package check](https://github.com/dotdirfm/dotdir2/actions/runs/47097195229)
+The [desktop package check](https://github.com/dotdirfm/dotdir/actions/runs/47097195229)
 launches each staged executable with an empty PATH and checks hover, cross-file
 definition, diagnostics on unsaved text and clean shutdown. This exercises
 the server independently of the graphical editor.

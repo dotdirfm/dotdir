@@ -120,7 +120,7 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         let id = format!("{name} {version}");
         let source = format!("https://static.crates.io/crates/{name}/{name}-{version}.crate");
         let url = if dir.starts_with(root.join("vendor")) {
-            "https://github.com/dotdirfm/dotdir2/tree/main/vendor"
+            "https://github.com/dotdirfm/dotdir/tree/main/vendor"
         } else {
             &source
         };
