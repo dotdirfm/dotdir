@@ -77,7 +77,7 @@ Components settings if your version ships it separately.
 
 ```sh
 cargo dist
-open "dist/macos/DotDir Native.app"
+open "dist/macos/DotDir.app"
 ```
 
 ### Windows

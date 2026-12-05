@@ -171,7 +171,7 @@ Extension webviews open in panel tabs on macOS, Windows and Linux/X11. Native Wa
 
 | Platform | Run this artifact |
 | --- | --- |
-| macOS | `dist/macos/DotDir Native.app` |
+| macOS | `dist/macos/DotDir.app` |
 | Windows | `dist/windows/dotdir.exe` |
 | Linux | `dist/linux/dotdir` |
 
@@ -194,7 +194,7 @@ the release workflow automatically.
 
 | Platform | Download | Install |
 | --- | --- | --- |
-| macOS Apple Silicon | `DotDir-macOS-arm64.dmg` | Open the disk image and drag DotDir Native to Applications. |
+| macOS Apple Silicon | `DotDir-macOS-arm64.dmg` | Open the disk image and drag DotDir to Applications. |
 | Windows x64 | `DotDir-Windows-x64-Setup.exe` | Run the per-user installer. |
 | Linux x64 | `DotDir-Linux-x86_64.AppImage` | Make the AppImage executable with `chmod +x` and run it. |
 

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=DotDir Native
+Name=DotDir
 Comment=Two-pane file manager
 Exec=dotdir %u
 MimeType=x-scheme-handler/dotdir;

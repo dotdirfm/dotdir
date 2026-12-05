@@ -1,8 +1,8 @@
 [Setup]
 AppId=dev.dotdir.native
-AppName=DotDir Native
+AppName=DotDir
 AppVersion={#AppVersion}
-DefaultDirName={autopf}\DotDir Native
+DefaultDirName={autopf}\DotDir
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -25,8 +25,11 @@ Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueData: "UR
 Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\dotdir\shell\open\command"; ValueType: string; ValueData: """{app}\dotdir.exe"" ""%1"""
 
+[InstallDelete]
+Type: files; Name: "{autoprograms}\DotDir Native.lnk"
+
 [Icons]
-Name: "{autoprograms}\DotDir Native"; Filename: "{app}\dotdir.exe"; WorkingDir: "{app}"; IconFilename: "{app}\dotdir.ico"
+Name: "{autoprograms}\DotDir"; Filename: "{app}\dotdir.exe"; WorkingDir: "{app}"; IconFilename: "{app}\dotdir.ico"
 
 [Run]
-Filename: "{app}\dotdir.exe"; Description: "Launch DotDir Native"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\dotdir.exe"; Description: "Launch DotDir"; Flags: nowait postinstall skipifsilent

@@ -18,7 +18,7 @@ trap cleanup EXIT
 mkdir "$mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$DD_PACKAGE"
 mounted=true
-ditto "$mount/DotDir Native.app" "$new"
+ditto "$mount/DotDir.app" "$new"
 codesign --verify --deep --strict "$new"
 test "$(plutil -extract CFBundleIdentifier raw "$new/Contents/Info.plist")" = dev.dotdir.native
 test "$(plutil -extract CFBundleShortVersionString raw "$new/Contents/Info.plist")" = "$DD_VERSION"
