@@ -241,7 +241,12 @@ function receiveWindow(event) {
   if (event.kind === 'terminals') updateTerminals(event);
   if (event.kind === 'diagnostics') acceptDiagnostics(event);
   if (event.kind === 'editors') updateEditors(event);
-  if (event.kind === 'remoteCommands') remoteCommands = new Set(event.names);
+  if (event.kind === 'remoteCommands') {
+    const vendors = names => [...names].filter(id=>id.startsWith(modelPrefix)).sort().join('\n');
+    const previous=vendors(remoteCommands);
+    remoteCommands=new Set(event.names);
+    if(previous!==vendors(remoteCommands))modelChanges.fire();
+  }
   if (event.kind === 'invokeCommand') void invokeRemote(event);
   if (event.kind === 'documentResponse') {
     const request = windowRequests.get(event.id);

@@ -64,6 +64,8 @@ const HOST: &str = concat!(
     "\n",
     include_str!("vscode_git.mjs"),
     "\n",
+    include_str!("models.mjs"),
+    "\n",
     include_str!("vscode_host.mjs")
 );
 const LANGUAGE_HOST: &str = concat!(
@@ -108,6 +110,8 @@ const LANGUAGE_HOST: &str = concat!(
     include_str!("extension_custom.mjs"),
     "\n",
     include_str!("vscode_git.mjs"),
+    "\n",
+    include_str!("models.mjs"),
     "\n",
     include_str!("vscode_host.mjs")
 );
