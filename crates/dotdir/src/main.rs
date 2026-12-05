@@ -37,6 +37,7 @@ mod keystrokes;
 mod lsp;
 mod markdown_view;
 mod marketplace;
+mod policy;
 mod media;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod media_mpv;
@@ -147,6 +148,7 @@ fn main() {
     } else {
         first.map(std::path::PathBuf::from)
     };
+    policy::start();
     let app = gpui_kit::application().with_assets(DotDirAssets);
     app.on_open_urls(|urls| {
         for url in urls {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces><target prefix="dotdir" namespace="DotDir.Policies"/></policyNamespaces>
+  <resources minRequiredRevision="1.0"/>
+  <supportedOn><definitions><definition name="Managed" displayName="$(string.Managed)"/></definitions></supportedOn>
+  <categories><category name="DotDir" displayName="$(string.DotDir)"/></categories>
+  <policies>
+    <policy name="AllowedExtensions" class="Machine" displayName="$(string.AllowedExtensions)" explainText="$(string.Help)" presentation="$(presentation.AllowedExtensions)" key="Software\Policies\DotDir">
+      <parentCategory ref="DotDir"/>
+      <supportedOn ref="Managed"/>
+      <elements><text id="Rules" valueName="AllowedExtensions" required="true" maxLength="65535"/></elements>
+    </policy>
+  </policies>
+</policyDefinitions>

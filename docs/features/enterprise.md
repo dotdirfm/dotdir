@@ -1,0 +1,64 @@
+# Enterprise extension policies
+
+Plan which extensions your organization will allow and distribute the same rules to Windows, macOS, and Linux machines.
+
+> **Deployment preview.** DotDir 2.0.1 and earlier do not enforce these policies. The development branch includes the policy reader and templates. Do not rely on them to block extensions yet. Follow [enforcement progress](https://github.com/dotdirfm/dotdir/issues/207).
+
+## Write an approval list
+
+Suppose your team approves stable releases of the Go extension and one specific version of an internal tool. Use extension IDs from the package manifest, such as `golang.go`. Display names can change.
+
+```json
+{
+  "*": false,
+  "golang.go": "stable",
+  "example.internal-tools": ["1.4.2", "1.5.0@win32-x64"]
+}
+```
+
+The planned matching order is extension ID, publisher ID, then `*`. Unmatched extensions are denied when a list is present. A publisher rule approves future extensions from that publisher too.
+
+| Value | Intended effect |
+| --- | --- |
+| `true` | Allow all versions, including previews |
+| `false` | Block the matching extensions |
+| `"stable"` | Exclude prereleases |
+| `["1.4.2"]` | Allow an exact version of one extension |
+| `["1.5.0@win32-x64"]` | Allow that version for the specified package platform |
+
+The format follows [VS Code extension policies](https://code.visualstudio.com/docs/enterprise/extensions). Deploy policies under DotDir's own application identity. An ID alone cannot establish who signed a package. Keep Workspace Trust enabled when working with unfamiliar projects.
+
+## Windows Group Policy
+
+1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.
+2. Under **Computer Configuration → Administrative Templates → DotDir**, enable **Allowed extensions**.
+3. Paste the rules as a single JSON object. Apply Group Policy and inspect the resulting machine value.
+
+```powershell
+reg query HKLM\Software\Policies\DotDir /v AllowedExtensions /reg:64
+```
+
+The reader expects a `REG_SZ`. To withdraw the policy, select **Not Configured** and verify the value is gone.
+
+## macOS device management
+
+Adapt the [sample configuration profile](../../packaging/enterprise/DotDir.mobileconfig) and distribute it through MDM. Set `AllowedExtensions` to a JSON string in the forced preferences for `dev.dotdir.native`. Ordinary user preferences are ignored. Remove the managed profile to withdraw the policy.
+
+## Linux
+
+Wrap the rules in an `AllowedExtensions` property as in [policy.json](../../packaging/enterprise/policy.json). Install the file as root.
+
+```sh
+sudo install -d -o root -g root -m 0755 /etc/dotdir
+sudo install -o root -g root -m 0644 policy.json /etc/dotdir/policy.json
+```
+
+Both the directory and file must be root-owned, with no group or public write access. Symbolic links are rejected. Remove the file to withdraw the policy.
+
+## Refresh and recovery
+
+The development reader checks every 15 seconds and shares one policy across all windows. Changing profiles, portable storage, or workspace settings cannot change the machine policy source.
+
+An absent policy leaves the machine unmanaged. An unreadable or invalid policy produces an empty approval list and a diagnostic on standard error. Correct the source and allow another refresh. On Linux, replace the file atomically to avoid a temporary gap.
+
+Before deployment, test an approved extension, a blocked extension, and an already installed extension whose approval you revoke. Check the running version with **F1 → DotDir: About**.

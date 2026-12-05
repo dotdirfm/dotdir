@@ -1,0 +1,336 @@
+//! Machine policy is independent of profile, portable storage and workspace settings.
+use anyhow::{Context, Result, ensure};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error, MapAccess, Visitor},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock, RwLock},
+    time::Duration,
+};
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Rule {
+    Allow(bool),
+    Channel(String),
+    Versions(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rules(pub BTreeMap<String, Rule>);
+impl<'de> Deserialize<'de> for Rules {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = Rules;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an extension policy object")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Rules, M::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((key, value)) = m.next_entry::<String, Rule>()? {
+                    let id = key.to_ascii_lowercase();
+                    let valid = id == "*"
+                        || (id.split('.').count() <= 2
+                            && id.split('.').all(|s| {
+                                !s.is_empty()
+                                    && s.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                    })
+                            }));
+                    if !valid || out.contains_key(&id) {
+                        return Err(M::Error::custom(format!(
+                            "invalid or duplicate extension policy key {key}"
+                        )));
+                    }
+                    match &value {
+                        Rule::Channel(s) if s != "stable" => {
+                            return Err(M::Error::custom("expected stable"));
+                        }
+                        Rule::Versions(v)
+                            if !id.contains('.')
+                                || v.is_empty()
+                                || v.iter().any(|s| {
+                                    let (version, platform) =
+                                        s.split_once('@').unwrap_or((s, "universal"));
+                                    !matches!(
+                                        platform,
+                                        "universal"
+                                            | "win32-x64"
+                                            | "win32-arm64"
+                                            | "win32-ia32"
+                                            | "darwin-x64"
+                                            | "darwin-arm64"
+                                            | "linux-x64"
+                                            | "linux-arm64"
+                                            | "linux-armhf"
+                                            | "alpine-x64"
+                                            | "alpine-arm64"
+                                            | "web"
+                                    ) || node_semver::Version::parse(version).is_err()
+                                }) =>
+                        {
+                            return Err(M::Error::custom(
+                                "expected exact extension versions with optional @platform",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    out.insert(id, value);
+                }
+                Ok(Rules(out))
+            }
+        }
+        d.deserialize_map(Entries)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    #[serde(rename = "AllowedExtensions", default, deserialize_with = "present")]
+    pub allowed: Option<Rules>,
+}
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Rules>, D::Error> {
+    Rules::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snapshot {
+    pub policy: Policy,
+    pub error: Option<String>,
+}
+impl Snapshot {
+    fn load(result: Result<Policy>) -> Self {
+        match result {
+            Ok(policy) => Self {
+                policy,
+                error: None,
+            },
+            Err(e) => Self {
+                policy: Policy {
+                    allowed: Some(Rules(BTreeMap::new())),
+                },
+                error: Some(format!("{e:#}")),
+            },
+        }
+    }
+}
+static STATE: LazyLock<RwLock<Arc<Snapshot>>> =
+    LazyLock::new(|| RwLock::new(Arc::new(Snapshot::load(read()))));
+pub fn current() -> Arc<Snapshot> {
+    STATE.read().unwrap().clone()
+}
+pub fn start() {
+    let initial = current();
+    if let Some(e) = &initial.error {
+        eprintln!("DotDir machine policy: {e}")
+    }
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            let next = Snapshot::load(read());
+            if *current() != next {
+                if let Some(e) = &next.error {
+                    eprintln!("DotDir machine policy: {e}")
+                }
+                *STATE.write().unwrap() = Arc::new(next);
+            }
+        }
+    });
+}
+#[cfg(any(windows, target_os = "macos", test))]
+fn from_string(raw: &str) -> Result<Policy> {
+    ensure!(raw.len() <= 1048576, "AllowedExtensions exceeds 1 MiB");
+    Ok(Policy {
+        allowed: Some(serde_json::from_str(raw).context("invalid managed AllowedExtensions")?),
+    })
+}
+
+#[cfg(windows)]
+fn read() -> Result<Policy> {
+    use winreg::{RegKey, enums::*};
+    let key = match RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(r"Software\Policies\DotDir", KEY_READ | KEY_WOW64_64KEY)
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
+        r => r.context("opening machine policy registry key")?,
+    };
+    let value = match key.get_raw_value("AllowedExtensions") {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
+        r => r.context("reading AllowedExtensions")?,
+    };
+    ensure!(value.vtype == REG_SZ, "expected REG_SZ");
+    registry_string(&value.bytes)
+}
+#[cfg(any(windows, test))]
+fn registry_string(bytes: &[u8]) -> Result<Policy> {
+    ensure!(bytes.len() % 2 == 0, "invalid UTF-16 length");
+    let units: Vec<_> = bytes
+        .chunks_exact(2)
+        .map(|p| u16::from_le_bytes([p[0], p[1]]))
+        .collect();
+    from_string(&String::from_utf16(
+        units.strip_suffix(&[0]).unwrap_or(&units),
+    )?)
+}
+#[cfg(target_os = "macos")]
+fn read() -> Result<Policy> {
+    use core_foundation::{
+        base::{CFType, TCFType},
+        string::CFString,
+    };
+    use core_foundation_sys::preferences::*;
+    let app = CFString::new("dev.dotdir.native");
+    let key = CFString::new("AllowedExtensions");
+    // Copy returns an owned value. Only accept a forced preference, never defaults write.
+    unsafe {
+        let a = app.as_concrete_TypeRef();
+        let k = key.as_concrete_TypeRef();
+        ensure!(
+            CFPreferencesAppSynchronize(a) != 0,
+            "cannot synchronize managed preferences"
+        );
+        if CFPreferencesAppValueIsForced(k, a) == 0 {
+            return Ok(Policy::default());
+        }
+        let raw = CFPreferencesCopyAppValue(k, a);
+        ensure!(!raw.is_null(), "missing forced AllowedExtensions");
+        let value = CFType::wrap_under_create_rule(raw);
+        ensure!(
+            CFPreferencesAppValueIsForced(k, a) != 0,
+            "managed preference changed during read"
+        );
+        let string = value
+            .downcast::<CFString>()
+            .context("AllowedExtensions must be a JSON string")?;
+        from_string(&string.to_string())
+    }
+}
+#[cfg(target_os = "linux")]
+fn read() -> Result<Policy> {
+    read_file(std::path::Path::new("/etc/dotdir"), 0)
+}
+#[cfg(all(unix, any(test, target_os = "linux")))]
+fn read_file(dir: &std::path::Path, owner: u32) -> Result<Policy> {
+    use std::{
+        fs,
+        io::{ErrorKind, Read},
+        os::unix::fs::MetadataExt,
+    };
+    let check = |m: &fs::Metadata| -> Result<()> {
+        ensure!(
+            m.uid() == owner && m.mode() & 0o022 == 0,
+            "unsafe policy owner or permissions"
+        );
+        Ok(())
+    };
+    let meta = match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Policy::default()),
+        r => r?,
+    };
+    ensure!(meta.is_dir(), "expected a real policy directory");
+    check(&meta)?;
+    let path = dir.join("policy.json");
+    let meta = match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Policy::default()),
+        r => r?,
+    };
+    ensure!(meta.is_file(), "expected a regular policy file");
+    check(&meta)?;
+    let mut data = vec![];
+    fs::File::open(path)?.take(1048577).read_to_end(&mut data)?;
+    ensure!(data.len() <= 1048576, "policy exceeds 1 MiB");
+    Ok(serde_json::from_slice(&data).context("invalid policy.json")?)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_registry_encoding() {
+        let bytes: Vec<_> =
+            r#"{"*":false}"#.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        assert_eq!(
+            registry_string(&bytes).unwrap(),
+            from_string(r#"{"*":false}"#).unwrap()
+        );
+        assert!(registry_string(&[1]).is_err());
+        assert!(registry_string(&[0, 216]).is_err());
+    }
+    #[test]
+    fn managed_profile_matches_linux() {
+        let profile = plist::Value::from_reader_xml(
+            &include_bytes!("../../../packaging/enterprise/DotDir.mobileconfig")[..],
+        )
+        .unwrap();
+        let payload = &profile.as_dictionary().unwrap()["PayloadContent"]
+            .as_array()
+            .unwrap()[0];
+        let domains = payload.as_dictionary().unwrap()["PayloadContent"]
+            .as_dictionary()
+            .unwrap();
+        let forced = &domains["dev.dotdir.native"].as_dictionary().unwrap()["Forced"]
+            .as_array()
+            .unwrap()[0];
+        let prefs = forced.as_dictionary().unwrap()["mcx_preference_settings"]
+            .as_dictionary()
+            .unwrap();
+        assert_eq!(
+            from_string(prefs["AllowedExtensions"].as_string().unwrap()).unwrap(),
+            serde_json::from_str(include_str!("../../../packaging/enterprise/policy.json"))
+                .unwrap()
+        );
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_preferences_can_be_queried() {
+        read().unwrap();
+    }
+    #[test]
+    fn malformed_policy_fails_closed() {
+        for raw in [
+            "null",
+            "[]",
+            "{",
+            r#"{"a":true,"A":false}"#,
+            r#"{"a":"latest"}"#,
+            r#"{"a.b":["*@unknown"]}"#,
+        ] {
+            let state = Snapshot::load(from_string(raw));
+            assert!(state.error.is_some(), "{raw}");
+            assert!(state.policy.allowed.unwrap().0.is_empty());
+        }
+        assert!(serde_json::from_str::<Policy>(r#"{"AllowedExtensions":null}"#).is_err());
+    }
+    #[test]
+    fn native_strings_match_linux_sample() {
+        let policy: Policy =
+            serde_json::from_str(include_str!("../../../packaging/enterprise/policy.json"))
+                .unwrap();
+        assert_eq!(
+            policy,
+            from_string(r#"{"*":false,"golang.go":"stable"}"#).unwrap()
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn ownership_permissions_and_removal() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let uid = dir.metadata().unwrap().uid();
+        let path = dir.join("policy.json");
+        std::fs::write(&path, r#"{"AllowedExtensions":{}}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_file(dir, uid).unwrap().allowed.is_some());
+        assert!(read_file(dir, uid.wrapping_add(1)).is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(read_file(dir, uid).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read_file(dir, uid).unwrap(), Policy::default());
+        symlink("/dev/null", &path).unwrap();
+        assert!(read_file(dir, uid).is_err());
+    }
+}
