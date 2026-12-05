@@ -51,6 +51,38 @@ and their contributed settings and grammars. The F1 report lists the dependency
 chain. Extension packs group optional installs. Approving a pack does not approve
 its members. Bundled Git APIs remain available independently of external copies.
 
+## Block local VSIX installation
+
+Set **Distribution** to a JSON string in Windows Group Policy or macOS forced
+preferences. On Linux, put the same object under `Distribution` in policy.json.
+Keep this value separate from `AllowedExtensions`.
+
+```json
+{
+  "AllowLocalVSIX": false,
+  "ExtensionPackageHashes": {
+    "example.tools@1.0.0@universal": "REPLACE_WITH_64_HEX_DIGITS"
+  }
+}
+```
+
+With local installs disabled, approve the exact marketplace archive too.
+Compute its SHA-256 from a reviewed copy using `shasum -a 256` or
+`Get-FileHash -Algorithm SHA256`. Use the lowercase extension ID, exact version
+and VSIX target platform. Omitted platforms use `universal`.
+
+DotDir checks the local install path before opening the file and again before
+publication. Marketplace installs retain the archive beside the extracted
+extension. At discovery the machine hash authenticates that archive and DotDir
+compares the installed files with a fresh extraction. This costs disk space
+and startup time. Older installs without an archive must be uninstalled and
+installed again. An empty hash list blocks all external packages in this mode.
+
+A copied package can pass only if it reproduces the approved bytes and metadata.
+This proves content equivalence, not the download route. Prevent local users
+from changing running code with OS permissions. DotDir cannot sandbox approved
+extensions, prevent same-user races or enforce policy in a different executable.
+
 ## Windows Group Policy
 
 1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.

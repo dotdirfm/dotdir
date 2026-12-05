@@ -92,6 +92,17 @@ impl<'de> Deserialize<'de> for Rules {
 pub struct Policy {
     #[serde(rename = "AllowedExtensions", default, deserialize_with = "present")]
     pub allowed: Option<Rules>,
+    #[serde(default, rename = "Distribution")]
+    pub distribution: Distribution,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+pub struct Distribution {
+    #[serde(default, rename = "AllowLocalVSIX")]
+    pub allow_local: Option<bool>,
+    #[serde(default)]
+    pub extension_package_hashes: BTreeMap<String, String>,
 }
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Rules>, D::Error> {
     Rules::deserialize(d).map(Some)
@@ -112,6 +123,10 @@ impl Snapshot {
             Err(e) => Self {
                 policy: Policy {
                     allowed: Some(Rules(BTreeMap::new())),
+                    distribution: Distribution {
+                        allow_local: Some(false),
+                        ..Default::default()
+                    },
                 },
                 error: Some(format!("{e:#}")),
             },
@@ -134,10 +149,26 @@ pub fn set_user(settings: &crate::vscode::Settings) {
 pub fn current() -> Arc<Snapshot> {
     let machine = STATE.read().unwrap();
     if machine.policy.allowed.is_some() {
-        machine.clone()
-    } else {
-        USER.read().unwrap().clone()
+        return machine.clone();
     }
+    let user = USER.read().unwrap();
+    if machine.policy.distribution == Distribution::default() {
+        return user.clone();
+    }
+    // Keep the effective Arc stable between polls. Windows use pointer changes
+    // to restart their hosts, even when just one policy source changed.
+    static EFFECTIVE: LazyLock<RwLock<Arc<Snapshot>>> =
+        LazyLock::new(|| RwLock::new(Arc::default()));
+    let mut effective = EFFECTIVE.write().unwrap();
+    if effective.policy.allowed != user.policy.allowed
+        || effective.error != user.error
+        || effective.policy.distribution != machine.policy.distribution
+    {
+        let mut next = (**user).clone();
+        next.policy.distribution = machine.policy.distribution.clone();
+        *effective = Arc::new(next);
+    }
+    effective.clone()
 }
 pub fn start() {
     let initial = current();
@@ -161,6 +192,7 @@ fn from_string(raw: &str) -> Result<Policy> {
     ensure!(raw.len() <= 1048576, "AllowedExtensions exceeds 1 MiB");
     Ok(Policy {
         allowed: Some(serde_json::from_str(raw).context("invalid managed AllowedExtensions")?),
+        ..Default::default()
     })
 }
 
@@ -173,21 +205,37 @@ fn read() -> Result<Policy> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
         r => r.context("opening machine policy registry key")?,
     };
-    let value = match key.get_raw_value("AllowedExtensions") {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
-        r => r.context("reading AllowedExtensions")?,
-    };
-    ensure!(value.vtype == REG_SZ, "expected REG_SZ");
-    registry_string(&value.bytes)
+    read_preferences(|name| {
+        let value = match key.get_raw_value(name) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            r => r.context("reading machine policy")?,
+        };
+        ensure!(value.vtype == REG_SZ, "expected REG_SZ");
+        Ok(Some(registry_text(&value.bytes)?))
+    })
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn read_preferences(mut get: impl FnMut(&str) -> Result<Option<String>>) -> Result<Policy> {
+    let mut policy = get("AllowedExtensions")?
+        .as_deref()
+        .map(from_string)
+        .transpose()?
+        .unwrap_or_default();
+    if let Some(raw) = get("Distribution")? {
+        ensure!(raw.len() <= 1048576, "Distribution exceeds 1 MiB");
+        policy.distribution = serde_json::from_str(&raw).context("invalid Distribution")?;
+    }
+    Ok(policy)
 }
 #[cfg(any(windows, test))]
-fn registry_string(bytes: &[u8]) -> Result<Policy> {
+fn registry_text(bytes: &[u8]) -> Result<String> {
     ensure!(bytes.len() % 2 == 0, "invalid UTF-16 length");
     let units: Vec<_> = bytes
         .chunks_exact(2)
         .map(|p| u16::from_le_bytes([p[0], p[1]]))
         .collect();
-    from_string(&String::from_utf16(
+    Ok(String::from_utf16(
         units.strip_suffix(&[0]).unwrap_or(&units),
     )?)
 }
@@ -199,30 +247,32 @@ fn read() -> Result<Policy> {
     };
     use core_foundation_sys::preferences::*;
     let app = CFString::new("dev.dotdir.native");
-    let key = CFString::new("AllowedExtensions");
-    // Copy returns an owned value. Only accept a forced preference, never defaults write.
-    unsafe {
-        let a = app.as_concrete_TypeRef();
-        let k = key.as_concrete_TypeRef();
-        ensure!(
-            CFPreferencesAppSynchronize(a) != 0,
-            "cannot synchronize managed preferences"
-        );
-        if CFPreferencesAppValueIsForced(k, a) == 0 {
-            return Ok(Policy::default());
+    read_preferences(|name| {
+        let key = CFString::new(name);
+        // Copy returns an owned value. Only accept a forced preference, never defaults write.
+        unsafe {
+            let a = app.as_concrete_TypeRef();
+            let k = key.as_concrete_TypeRef();
+            ensure!(
+                CFPreferencesAppSynchronize(a) != 0,
+                "cannot synchronize managed preferences"
+            );
+            if CFPreferencesAppValueIsForced(k, a) == 0 {
+                return Ok(None);
+            }
+            let raw = CFPreferencesCopyAppValue(k, a);
+            ensure!(!raw.is_null(), "missing forced machine policy");
+            let value = CFType::wrap_under_create_rule(raw);
+            ensure!(
+                CFPreferencesAppValueIsForced(k, a) != 0,
+                "managed preference changed during read"
+            );
+            let string = value
+                .downcast::<CFString>()
+                .context("Machine policy must be a JSON string")?;
+            Ok(Some(string.to_string()))
         }
-        let raw = CFPreferencesCopyAppValue(k, a);
-        ensure!(!raw.is_null(), "missing forced AllowedExtensions");
-        let value = CFType::wrap_under_create_rule(raw);
-        ensure!(
-            CFPreferencesAppValueIsForced(k, a) != 0,
-            "managed preference changed during read"
-        );
-        let string = value
-            .downcast::<CFString>()
-            .context("AllowedExtensions must be a JSON string")?;
-        from_string(&string.to_string())
-    }
+    })
 }
 #[cfg(target_os = "linux")]
 fn read() -> Result<Policy> {
@@ -268,11 +318,11 @@ mod tests {
         let bytes: Vec<_> =
             r#"{"*":false}"#.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
         assert_eq!(
-            registry_string(&bytes).unwrap(),
+            from_string(&registry_text(&bytes).unwrap()).unwrap(),
             from_string(r#"{"*":false}"#).unwrap()
         );
-        assert!(registry_string(&[1]).is_err());
-        assert!(registry_string(&[0, 216]).is_err());
+        assert!(registry_text(&[1]).is_err());
+        assert!(registry_text(&[0, 216]).is_err());
     }
     #[test]
     fn managed_profile_matches_linux() {
@@ -464,9 +514,14 @@ pub fn report() -> String {
     };
     let managed = machine.policy.allowed.is_some();
     let user = USER.read().unwrap();
+    let local = if machine.policy.distribution.allow_local == Some(false) {
+        "blocked"
+    } else {
+        "allowed"
+    };
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
     format!(
-        "{summary}\n\nMachine source: {source}\nChecked every 15 seconds. Reopen this report to refresh."
+        "{summary}\n\nLocal VSIX installation: {local}\nMachine source: {source}\nChecked every 15 seconds. Reopen this report to refresh."
     )
 }
 
@@ -514,4 +569,58 @@ fn organization_report_distinguishes_sources_and_redacts_errors() {
     assert!(approval_summary(&s, true).contains("sample.tool — 1.0.0"));
     let message = approval_summary(&Snapshot::load(Err(anyhow::anyhow!("secret"))), true);
     assert!(message.contains("blocked") && !message.contains("secret"));
+}
+
+impl Snapshot {
+    pub fn check_local(&self) -> Result<()> {
+        ensure!(
+            self.policy.distribution.allow_local != Some(false),
+            "Local VSIX installation is disabled by organization policy. Use an approved marketplace."
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn distribution_is_independent_of_approval_list() {
+    let p = read_preferences(|key| {
+        Ok((key == "Distribution").then(|| r#"{"AllowLocalVSIX":false}"#.into()))
+    })
+    .unwrap();
+    assert!(p.allowed.is_none());
+    assert!(Snapshot::load(Ok(p)).check_local().is_err());
+    assert!(Snapshot::default().check_local().is_ok());
+    assert!(
+        Snapshot::load(read_preferences(|_| Ok(Some("invalid".into()))))
+            .check_local()
+            .is_err()
+    );
+}
+
+impl Snapshot {
+    pub fn requires_archive(&self) -> bool {
+        self.policy.distribution.allow_local == Some(false)
+    }
+    pub fn restricts_packages(&self) -> bool {
+        self.policy.allowed.is_some() || self.requires_archive()
+    }
+    pub fn verify_digest(&self, entry: &crate::open_vsx::Entry, digest: &str) -> Result<()> {
+        let key = format!(
+            "{}@{}@{}",
+            entry.id().to_ascii_lowercase(),
+            entry.version,
+            entry.target_platform.as_deref().unwrap_or("universal")
+        );
+        let expected = self
+            .policy
+            .distribution
+            .extension_package_hashes
+            .get(&key)
+            .with_context(|| format!("No administrator-approved SHA-256 for {key}"))?;
+        ensure!(
+            expected.eq_ignore_ascii_case(digest),
+            "Package SHA-256 differs from organization policy for {key}"
+        );
+        Ok(())
+    }
 }

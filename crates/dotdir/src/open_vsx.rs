@@ -389,7 +389,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
     );
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
-        return check_manifest(&destination.join("extension"), entry);
+        return existing_install(&destination.join("extension"), entry);
     }
     let staging = stage_install(directory)?;
     let mut download = tempfile::tempfile_in(staging.path())?;
@@ -440,6 +440,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
 }
 
 pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Installed> {
+    crate::policy::current().check_local()?;
     ensure!(
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("vsix")),
@@ -504,6 +505,10 @@ fn install_package(
     expected: Option<&Entry>,
     policy: impl Fn() -> std::sync::Arc<crate::policy::Snapshot>,
 ) -> Result<Installed> {
+    let initial = policy();
+    if expected.is_none() {
+        initial.check_local()?;
+    }
     let mut archive = ZipArchive::new(file).context("Invalid VSIX archive")?;
     let metadata = read_vsix_manifest(&mut archive)?;
     let unpacked = staging.join("package");
@@ -538,18 +543,32 @@ fn install_package(
         "This VSIX targets {}",
         package.entry.target_platform.as_deref().unwrap_or_default()
     );
-    policy().check(&package.entry)?;
+    let approvals = policy();
+    if expected.is_none() {
+        approvals.check_local()?;
+    }
+    approvals.check(&package.entry)?;
+    if approvals.requires_archive() {
+        let mut file = archive.into_inner();
+        approvals.verify_digest(&package.entry, &archive_digest(&mut file)?)?;
+        io::copy(&mut file, &mut File::create(unpacked.join(RECEIPT))?)?;
+        verify_install(&package, &approvals)?;
+    }
+    ensure!(
+        *policy() == *approvals,
+        "Extension policy changed during installation. Try again."
+    );
     let entry = expected.unwrap_or(&package.entry);
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
-        return check_manifest(&destination.join("extension"), entry);
+        return existing_install(&destination.join("extension"), entry);
     }
     match fs::rename(&unpacked, &destination) {
         Ok(()) => {
             package.root = destination.join("extension");
             Ok(package)
         }
-        Err(_) if destination.is_dir() => check_manifest(&destination.join("extension"), entry),
+        Err(_) if destination.is_dir() => existing_install(&destination.join("extension"), entry),
         Err(error) => Err(error).context("Could not finish installing the extension"),
     }
 }
@@ -648,10 +667,104 @@ fn valid_file_name(name: &str) -> bool {
     true
 }
 
+const RECEIPT: &str = ".dotdir-approved.vsix";
+
+fn archive_digest(file: &mut File) -> Result<String> {
+    file.rewind()?;
+    ensure!(
+        file.metadata()?.len() <= MAX_DOWNLOAD,
+        "VSIX exceeds size limit"
+    );
+    let mut hash = Sha256::new();
+    io::copy(file, &mut hash)?;
+    file.rewind()?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn tree_digest(root: &Path) -> Result<BTreeMap<PathBuf, String>> {
+    let mut pending = vec![root.to_owned()];
+    let mut result = BTreeMap::new();
+    let mut remaining = MAX_UNPACKED;
+    while let Some(path) = pending.pop() {
+        let meta = fs::symlink_metadata(&path)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                meta.file_attributes() & 0x400 == 0,
+                "Reparse point in extension"
+            );
+        }
+        if meta.is_dir() {
+            for child in fs::read_dir(&path)? {
+                pending.push(child?.path());
+            }
+        } else {
+            ensure!(
+                meta.is_file(),
+                "Unexpected link or special file in extension"
+            );
+            ensure!(meta.len() <= remaining, "Installed package too large");
+            remaining -= meta.len();
+            let mut hash = Sha256::new();
+            io::copy(&mut File::open(&path)?.take(meta.len() + 1), &mut hash)?;
+            result.insert(
+                path.strip_prefix(root)?.to_owned(),
+                format!("{:x}", hash.finalize()),
+            );
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn verify_install(package: &Installed, policy: &crate::policy::Snapshot) -> Result<()> {
+    policy.check(&package.entry)?;
+    if !policy.requires_archive() {
+        return Ok(());
+    }
+    let parent = package.root.parent().context("Missing package directory")?;
+    ensure!(
+        package.root.ends_with("extension") && !package.local_vsix,
+        "An approved marketplace installation is required"
+    );
+    let path = parent.join(RECEIPT);
+    ensure!(
+        fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()),
+        "Reinstall this extension from the approved marketplace"
+    );
+    let mut file = tempfile::tempfile()?;
+    io::copy(&mut File::open(path)?.take(MAX_DOWNLOAD + 1), &mut file)?;
+    policy.verify_digest(&package.entry, &archive_digest(&mut file)?)?;
+    let mut archive = ZipArchive::new(file)?;
+    ensure!(
+        read_vsix_manifest(&mut archive)? == fs::read_to_string(parent.join(REGISTRY_MANIFEST))?,
+        "Modified package identity"
+    );
+    let temp = tempfile::tempdir()?;
+    unpack(&mut archive, temp.path())?;
+    ensure!(
+        tree_digest(temp.path())? == tree_digest(&package.root)?,
+        "Installed extension files differ from the approved package"
+    );
+    Ok(())
+}
+
+fn existing_install(root: &Path, expected: &Entry) -> Result<Installed> {
+    let package = check_manifest(root, expected)?;
+    verify_install(&package, &crate::policy::current())?;
+    Ok(package)
+}
+
 fn check_manifest(root: &Path, expected: &Entry) -> Result<Installed> {
     let installed = read_installed(root)?;
     ensure!(
-        installed.entry.id() == expected.id() && installed.entry.version == expected.version,
+        installed.entry.id() == expected.id()
+            && installed.entry.version == expected.version
+            && expected.target_platform.as_ref().is_none_or(|p| installed
+                .entry
+                .target_platform
+                .as_ref()
+                == Some(p)),
         "VSIX package identity differs from the expected extension"
     );
     crate::policy::current().check(&installed.entry)?;
@@ -663,7 +776,7 @@ pub(crate) fn allowed_manifest(
     root: &Path,
     manifest: &serde_json::Value,
 ) -> bool {
-    if policy.policy.allowed.is_none() {
+    if !policy.restricts_packages() {
         return true;
     }
     let Ok(package) = read_installed(root) else {
@@ -673,11 +786,11 @@ pub(crate) fn allowed_manifest(
     manifest["publisher"] == entry.namespace
         && manifest["name"] == entry.name
         && manifest["version"] == entry.version
-        && policy.check(entry).is_ok()
+        && verify_install(&package, policy).is_ok()
 }
 
 pub(crate) fn check_theme(path: &Path, policy: &crate::policy::Snapshot) -> Result<()> {
-    if policy.policy.allowed.is_none() {
+    if !policy.restricts_packages() {
         return Ok(());
     }
     let path = path.canonicalize()?;
@@ -685,7 +798,7 @@ pub(crate) fn check_theme(path: &Path, policy: &crate::policy::Snapshot) -> Resu
         .ancestors()
         .find(|p| p.join("package.json").is_file())
         .context("An extension approval list requires a theme with a package identity")?;
-    policy.check(&read_installed(root)?.entry)
+    verify_install(&read_installed(root)?, policy)
 }
 
 #[test]
@@ -1125,6 +1238,50 @@ mod tests {
             ("extension/main.js", "exports.activate = () => {};"),
         ]);
         io::copy(&mut source, &mut File::create(path).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn managed_distribution_rejects_sideloads_and_unverified_copies() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let directory = dir.path().join("extensions");
+        let path = dir.path().join("sample.vsix");
+        save_vsix(&path, "1.0.0", "universal", "1.0.0");
+        let digest = archive_digest(&mut File::open(&path)?)?;
+        let mut rules = crate::policy::Snapshot::default();
+        rules.policy.distribution.allow_local = Some(false);
+        rules
+            .policy
+            .distribution
+            .extension_package_hashes
+            .insert("example.package@1.0.0@universal".into(), digest);
+        let policy = Arc::new(rules);
+        let stage = stage_install(&directory)?;
+        assert!(
+            install_package(File::open(&path)?, &directory, stage.path(), None, || {
+                policy.clone()
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read_dir(&directory)?.count(), 0);
+        let expected: Entry = serde_json::from_value(
+            serde_json::json!({"namespace":"example","name":"package","version":"1.0.0","targetPlatform":"universal"}),
+        )?;
+        let stage = stage_install(&directory)?;
+        let package = install_package(
+            File::open(&path)?,
+            &directory,
+            stage.path(),
+            Some(&expected),
+            || policy.clone(),
+        )?;
+        verify_install(&package, &policy)?;
+        let receipt = package.root.parent().unwrap().join(RECEIPT);
+        fs::remove_file(&receipt)?;
+        assert!(verify_install(&package, &policy).is_err());
+        fs::copy(&path, &receipt)?;
+        fs::write(package.root.join("main.js"), "changed")?;
+        assert!(verify_install(&package, &policy).is_err());
+        Ok(())
     }
 
     #[test]
