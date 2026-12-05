@@ -100,7 +100,7 @@ mod tests {
             "---\ninterface Props { title: string }\n---\n<h1>{Astro.props.title}</h1>",
         )
         .unwrap();
-        let path = root.join("Page.astro");
+        let path = root.join("[...path].astro");
         let source = "---\nimport Child from './Child.astro';\nconst greeting = 'hello';\n---\n<Child title={greeting} />";
         std::fs::write(&path, "<!-- disk differs -->").unwrap();
         let (tx, rx) = mpsc::channel();

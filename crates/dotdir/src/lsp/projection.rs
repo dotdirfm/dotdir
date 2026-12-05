@@ -182,12 +182,12 @@ impl Server {
         }
         let link = item.get("targetUri").is_some();
         let key = if link { "targetUri" } else { "uri" };
-        let uri = item[key].as_str()?;
+        let uri = document_key(item[key].as_str()?);
         if let Some(target) = self
             .documents
             .values()
             .find(|d| d.uri == uri)
-            .or_else(|| self.dependencies.get(uri).map(|d| &d.doc))
+            .or_else(|| self.dependencies.get(uri.as_ref()).map(|d| &d.doc))
             && let Some(view) = &target.view
         {
             item[key] = json!(view.source_uri);

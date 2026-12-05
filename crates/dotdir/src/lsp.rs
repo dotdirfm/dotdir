@@ -1093,6 +1093,23 @@ fn file_uri(path: &Path) -> Option<String> {
     Url::from_file_path(path).ok().map(Into::into)
 }
 
+// Servers may escape characters such as brackets in Astro route names.
+// Use the same spelling as file_uri without touching the filesystem: the
+// document may exist only in memory. Preserve non-file identities verbatim.
+fn document_key(uri: &str) -> std::borrow::Cow<'_, str> {
+    if uri.starts_with("file:")
+        && uri.contains('%')
+        && let Ok(url) = Url::parse(uri)
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && let Ok(path) = url.to_file_path()
+        && let Some(key) = file_uri(&path)
+    {
+        return key.into();
+    }
+    uri.into()
+}
+
 pub fn uri_to_path(uri: &lsp_types::Uri) -> Option<PathBuf> {
     let url = Url::parse(uri.as_str()).ok()?;
     if url.scheme() != "file" {
@@ -3327,7 +3344,8 @@ impl Server {
                 "textDocument/publishDiagnostics" => {
                     if !self.pull_diagnostics {
                         let params = serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(message["params"].clone())?;
-                        if let Some((&id, document)) = self.documents.iter().find(|(_, doc)| doc.uri == params.uri.as_str())
+                        let key = document_key(params.uri.as_str());
+                        if let Some((&id, document)) = self.documents.iter().find(|(_, doc)| doc.uri == key)
                             && document.pending.is_none() && params.version.is_none_or(|v| v == document.revision)
                         {
                             send_diagnostics(notify, self.id, id, document, document.revision, params.diagnostics);
@@ -3587,6 +3605,17 @@ pub(crate) fn write_message(writer: &mut impl Write, message: &Value) -> Result<
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn document_keys_decode_file_escapes_once() {
+        let path = std::env::temp_dir().join("[...path] %5B.astro.tsx");
+        let key = file_uri(&path).unwrap();
+        let escaped = key.replace('[', "%5b").replace(']', "%5D");
+        assert_eq!(document_key(&escaped), key);
+        for uri in ["git:///a%5Bb%5D", "file:///a%5Bb%5D?revision=1"] {
+            assert_eq!(document_key(uri), uri);
+        }
+    }
 
     #[test]
     fn edit_ranges_use_utf16_and_keep_crlf_boundaries() {
