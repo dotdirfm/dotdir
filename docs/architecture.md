@@ -338,3 +338,23 @@ negotiation, document synchronization and idle shutdown.
 TypeScript launches the native helper. JSON launches a bundled Node script.
 Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
 `Protocol::ExtensionHost` for their extra messages and per-document capabilities.
+
+### Virtual language documents
+
+The internal Rust API lives in `dotdir_core::projection`. Create a `Snapshot`
+for each buffer revision, including undo, and clone it for concurrent requests.
+A `Provider` receives the original path and unsaved text. It returns one
+`Output` per embedded document, with a stable local ID, language, generated
+text and spans pairing identical slices. Generated helpers have no mapping.
+These documents exist in memory and do not need files on disk.
+
+Offsets are half-open UTF-8 byte ranges. Convert LSP positions against the
+appropriate original or generated text at the protocol boundary. Keep the
+validated `Document` with each request and pass the **current** buffer snapshot
+when mapping the response. Stale snapshots fail even after undo. A source
+range can appear in several generated locations. Reverse mapping requires
+one unambiguous contiguous match. Reject an entire multi-edit operation if
+any required edit cannot be mapped safely.
+
+This interface is internal. Language server routing and marketplace bindings
+are tracked separately in #235 and #237.
