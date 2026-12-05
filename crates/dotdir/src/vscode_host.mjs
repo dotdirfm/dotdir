@@ -525,7 +525,7 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
-      lm:Object.assign(Object.create(languageModels),{registerLanguageModelChatProvider:scoped(registerModel)}),
+      lm:Object.assign(Object.create(languageModels),{registerLanguageModelChatProvider:scoped(registerModel),registerTool:scoped(registerTool),registerMcpServerDefinitionProvider:scoped(registerDefinitions)}),
       authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
@@ -1296,6 +1296,7 @@ const api = {
         if(args[1]==='default')return api.window.showTextDocument(args[0],args[2]);
         return openCustom(args[1],args[0],args[2]);
       }
+      if (id.startsWith('dotdir.mcp.')) return inspectDefinitions(undefined,id.slice(11));
       if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
       if (id.startsWith('dotdir.view.')) {
         const view=id.slice(12);
@@ -1485,7 +1486,7 @@ async function run(request) {
 }
 
 if (languageSession) {
-  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(customProviders.keys(),id=>"dotdir.custom."+id), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), "dotdir.colorPresentation", ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
+  languageSession.registeredCommands = () => [...registered.keys(), ...Array.from(definitionProviders.keys(),id=>"dotdir.mcp."+id), ...Array.from(customProviders.keys(),id=>"dotdir.custom."+id), ...Array.from(taskProviders.keys(),entry=>"dotdir.task."+entry.type), ...Array.from(extensionTrees.keys(),id=>"dotdir.view."+id), "dotdir.colorPresentation", ...Object.keys(hierarchyDirections).map(id => "dotdir.hierarchy." + id)];
   languageSession.start(async (request, context) => {
     updateEnvironment(request.configurationOverrides);
     installPackages([request,...(request.dependencies ?? [])]);

@@ -739,6 +739,21 @@ fn read_extension(
             });
         }
     }
+    for provider in package_json["contributes"]["mcpServerDefinitionProviders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = provider["id"].as_str() {
+            let label = provider["label"].as_str().unwrap_or(id);
+            manifest.contributes.commands.push(ManifestCommand {
+                command: format!("dotdir.mcp.{id}"),
+                title: format!("Inspect {label} Definitions…"),
+                category: Some("MCP".into()),
+                enablement: None,
+            });
+        }
+    }
     for definition in package_json["contributes"]["taskDefinitions"]
         .as_array()
         .into_iter()

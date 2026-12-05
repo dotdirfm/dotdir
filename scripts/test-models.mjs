@@ -17,12 +17,13 @@ function host(){
     'class Uri{} class Position{} class Range{} class Selection{} class WorkspaceEdit{} class TextEdit{}',
     'const providerTypes={},remoteCommands={ [Symbol.iterator]:()=>commands.keys() };',
     section('extension_commands','function pack(','function windowRequest('),
+    'const extensions=new Map(),commandLog={getStore:()=>"fixture",run:(_,fn)=>fn()};',
     read('models'),
     `async function routeCommand(id,args){
       const copy=value=>JSON.parse(JSON.stringify(value));
       return unpack(copy(await commands.get(id)(copy(pack(args)))));
     }
-    Object.assign(api,{pack,unpack});return {...providerTypes,api,lm:languageModels,CancellationTokenSource,EventEmitter};`
+    Object.assign(api,{pack,unpack});return {...providerTypes,inspectDefinitions,api,lm:languageModels,CancellationTokenSource,EventEmitter};`
   ].join('\n'))(api,commands);
 }
 test('Model selection, events, typed command transport and cancellation',async()=>{
@@ -56,4 +57,36 @@ test('Model selection, events, typed command transport and cancellation',async()
   c.cancel();await assert.rejects(pending.text.next(),b.api.CancellationError);assert(cancelled);
   registration.dispose();assert.equal(events,3);assert.equal(commands.size,0);
   assert.deepEqual(await a.lm.selectChatModels(),[]);
+});
+test('Tool preparation, denial, typed results and cancellation on disposal',async()=>{
+  const h=host();let calls=0,prepared=0;
+  const d=h.lm.registerTool('demo',{
+    prepareInvocation(){prepared++;return {confirmationMessages:{title:'Run?',message:'Test'}}},
+    invoke({input}){calls++;return input.wait?new Promise(()=>{}):new h.LanguageModelToolResult([h.LanguageModelDataPart.json(input)])}
+  });
+  assert.equal(h.lm.tools[0].name,'demo');
+  h.api.window.showWarningMessage=()=>undefined;
+  await assert.rejects(h.lm.invokeTool('demo',{input:{}}));assert.equal(calls,0);assert.equal(prepared,1);
+  h.api.window.showWarningMessage=()=> 'Allow';
+  const result=await h.lm.invokeTool('demo',{input:{a:1}});
+  assert.equal(result.content[0].mimeType,'application/json');
+  const pending=h.lm.invokeTool('demo',{input:{wait:true}});
+  await new Promise(resolve=>setImmediate(resolve));d.dispose();
+  await assert.rejects(pending,h.api.CancellationError);assert.equal(h.lm.tools.length,0);
+});
+test('MCP refresh invalidates stale choices and restricted workspaces cannot resolve',async()=>{
+  const h=host(),change=new h.EventEmitter();let calls=0;
+  const d=h.lm.registerMcpServerDefinitionProvider('test',{
+    onDidChangeMcpServerDefinitions:change.event,
+    provideMcpServerDefinitions:()=>[new h.McpStdioServerDefinition('Example','never-run')],
+    resolveMcpServerDefinition(server){calls++;return server}
+  });
+  h.api.window.showQuickPick=items=>items[0];
+  h.api.window.showWarningMessage=()=>{change.fire();return 'Allow'};
+  h.api.window.showInformationMessage=message=>message;
+  await assert.rejects(h.inspectDefinitions(),/changed/);
+  h.api.workspace.isTrusted=false;await assert.rejects(h.inspectDefinitions());assert.equal(calls,0);
+  h.api.workspace.isTrusted=true;h.api.window.showWarningMessage=()=> 'Allow';
+  assert.match(await h.inspectDefinitions(),/stdio/);assert.equal(calls,1);
+  d.dispose();assert.match(await h.inspectDefinitions(),/No MCP/);
 });

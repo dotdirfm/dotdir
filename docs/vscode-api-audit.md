@@ -64,3 +64,11 @@ parts and binary MIME data. Consume responses promptly. Unread requests expire
 after one minute of inactivity. Provider metadata changes notify local listeners.
 Remote listeners see vendor registration changes and can reselect to refresh.
 DotDir supplies no model account or credentials.
+
+### Tools and MCP definitions
+
+Trusted workspaces expose tools registered in the current host. Invocation
+requires an explicit confirmation and cancellation propagates to the tool.
+Use F1 → MCP to inspect contributed server definitions. Resolution requires
+confirmation. Inspection keeps environment variables and HTTP headers out of
+the picker. This API does not launch servers or implement an MCP transport.

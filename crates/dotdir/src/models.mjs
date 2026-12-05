@@ -169,3 +169,103 @@ const languageModels={
     return result;
   }
 };
+
+class McpStdioServerDefinition {
+  constructor(label,command,args=[],env={},version){Object.assign(this,{label,command,args,env,version})}
+}
+class McpHttpServerDefinition {
+  constructor(label,uri,headers={},version){Object.assign(this,{label,uri,headers,version})}
+}
+Object.assign(providerTypes,{McpStdioServerDefinition,McpHttpServerDefinition});
+const registeredTools=new Map(), definitionProviders=new Map();
+function toolInfo(name){
+  for(const record of extensions.values()){
+    const info=record.metadata.packageJSON.contributes?.languageModelTools?.find(t=>t.name===name);
+    if(info)return {name,description:info.modelDescription??info.displayName??name,inputSchema:info.inputSchema,tags:info.tags??[]};
+  }
+  return {name,description:name,tags:[]};
+}
+function registerTool(name,tool){
+  if(registeredTools.has(name))throw new Error('Duplicate tool '+name);
+  const registration={tool,owner:commandLog.getStore(),pending:new Set()};
+  registeredTools.set(name,registration);
+  return new Disposable(()=>{
+    if(registeredTools.get(name)!==registration)return;
+    registeredTools.delete(name);
+    for(const source of registration.pending)source.cancel();
+  });
+}
+async function invokeTool(name,options,token){
+  requireModelTrust();checkModelToken(token);
+  if(!registeredTools.has(name)){
+    const owner=[...extensions.values()].find(r=>r.metadata.packageJSON.contributes?.languageModelTools?.some(t=>t.name===name));
+    if(owner)await activatePackage(owner);
+  }
+  const registration=registeredTools.get(name);
+  if(!registration)throw LanguageModelError.NotFound('No registered tool '+name);
+  const {tool,owner,pending}=registration;
+  const source=new CancellationTokenSource();
+  pending.add(source);
+  const link=token?.onCancellationRequested(()=>source.cancel());
+  if(token?.isCancellationRequested)source.cancel();
+  try{
+    return await commandLog.run(owner,()=>cancellableModel(source.token,async()=>{
+      const prepared=await tool.prepareInvocation?.({input:options.input},source.token);
+      checkModelToken(source.token);
+      const confirmation=prepared?.confirmationMessages;
+      const detail=confirmation?.message?.value??confirmation?.message??'';
+      const answer=await api.window.showWarningMessage(
+        'Allow '+owner+' to run '+name+'?',{modal:true,detail:[confirmation?.title,detail].filter(Boolean).join('\n')},'Allow','Cancel');
+      checkModelToken(source.token);requireModelTrust();
+      if(answer!=='Allow')throw LanguageModelError.NoPermissions('Tool invocation declined');
+      return tool.invoke(options,source.token);
+    }));
+  }finally{link?.dispose();pending.delete(source);source.dispose()}
+}
+function registerDefinitions(id,provider){
+  if(definitionProviders.has(id))throw new Error('Duplicate MCP provider '+id);
+  const entry={provider,owner:commandLog.getStore(),revision:0};
+  const sub=provider.onDidChangeMcpServerDefinitions?.(()=>entry.revision++);
+  definitionProviders.set(id,entry);
+  return new Disposable(()=>{
+    if(definitionProviders.get(id)!==entry)return;
+    definitionProviders.delete(id);sub?.dispose();
+  });
+}
+// Keep secrets in the owning host. Inspection never starts a process or sends HTTP.
+async function inspectDefinitions(token=new CancellationTokenSource().token,only){
+  requireModelTrust();
+  const choices=[];
+  for(const [id,entry] of definitionProviders){
+    if(only && only!==id)continue;
+    const revision=entry.revision;
+    const items=await cancellableModel(token,()=>entry.provider.provideMcpServerDefinitions(token));
+    for(const server of items??[])choices.push({label:server.label,description:id,id,entry,revision,server});
+  }
+  if(!choices.length)return api.window.showInformationMessage('No MCP server definitions in this host.');
+  const choice=await api.window.showQuickPick(choices,{placeHolder:'Inspect an MCP definition without starting it'},token);
+  if(!choice)return;
+  const {id,entry,revision,server}=choice;
+  const valid=()=>{
+    requireModelTrust();checkModelToken(token);
+    if(definitionProviders.get(id)!==entry||revision!==entry.revision)throw new Error('MCP definitions changed. Reopen the list.');
+  };
+  valid();
+  let resolved=server;
+  if(entry.provider.resolveMcpServerDefinition){
+    if(await api.window.showWarningMessage('Allow '+entry.owner+' to resolve '+server.label+'?','Allow','Cancel')!=='Allow')return;
+    valid();
+    resolved=await cancellableModel(token,()=>entry.provider.resolveMcpServerDefinition(server,token));
+    valid();
+  }
+  if(!resolved)return;
+  const type=resolved instanceof McpHttpServerDefinition?'HTTP':'stdio';
+  return api.window.showInformationMessage(resolved.label+' ('+type+'). Definition available. No connection started.');
+}
+Object.assign(languageModels,{registerTool,invokeTool,registerMcpServerDefinitionProvider:registerDefinitions});
+Object.defineProperty(languageModels,'tools',{enumerable:true,get(){
+  if(!api.workspace.isTrusted)return [];
+  const names=new Set(registeredTools.keys());
+  for(const r of extensions.values())for(const t of r.metadata.packageJSON.contributes?.languageModelTools??[])names.add(t.name);
+  return [...names].map(toolInfo);
+}});
