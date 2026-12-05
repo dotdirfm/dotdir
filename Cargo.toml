@@ -6,6 +6,7 @@ members = [
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
     "extensions/typescript",
+    "extensions/astro",
     "extensions/git",
     "extensions/processes",
     "extensions/remote",
