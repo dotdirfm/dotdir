@@ -399,7 +399,7 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
                 && candidate.entry.version == p.job.entry.version,
             "Staged extension identity changed"
         );
-        crate::policy::current().check(&candidate.entry)?;
+        market::verify_install(&candidate, &crate::policy::current())?;
         fs::rename(&p.package, &dest)?;
         published = true;
         apply(&dest.join("extension"))

@@ -10,5 +10,10 @@
       <supportedOn ref="Managed"/>
       <elements><text id="Rules" valueName="AllowedExtensions" required="true" maxLength="65535"/></elements>
     </policy>
+    <policy name="Distribution" class="Machine" displayName="$(string.Distribution)" explainText="$(string.DistributionHelp)" presentation="$(presentation.Distribution)" key="Software\Policies\DotDir">
+      <parentCategory ref="DotDir"/>
+      <supportedOn ref="Managed"/>
+      <elements><text id="Options" valueName="Distribution" required="true" maxLength="65535"/></elements>
+    </policy>
   </policies>
 </policyDefinitions>

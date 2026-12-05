@@ -7,7 +7,9 @@
       <string id="Managed">DotDir builds with managed extension support</string>
       <string id="AllowedExtensions">Allowed extensions</string>
       <string id="Help">Enter a JSON object such as {"*":false,"golang.go":"stable"}. Set to Not Configured to remove the machine rule. Check deployment support at https://dotdir.dev/features/enterprise/ before relying on this policy.</string>
+      <string id="Distribution">Managed distribution</string>
+      <string id="DistributionHelp">Enter the Distribution JSON object described at https://dotdir.dev/features/enterprise/. Set to Not Configured to withdraw it.</string>
     </stringTable>
-    <presentationTable><presentation id="AllowedExtensions"><textBox refId="Rules"><label>Extension rules (JSON)</label></textBox></presentation></presentationTable>
+    <presentationTable><presentation id="AllowedExtensions"><textBox refId="Rules"><label>Extension rules (JSON)</label></textBox></presentation><presentation id="Distribution"><textBox refId="Options"><label>Distribution options (JSON)</label></textBox></presentation></presentationTable>
   </resources>
 </policyDefinitionResources>

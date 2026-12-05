@@ -529,6 +529,9 @@ pub(crate) fn approved_packages(
     let mut denied = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
         let dir = entry.path();
+        if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
+            continue;
+        }
         let Some((root, manifest)) = [dir.join("extension"), dir].into_iter().find_map(|p| {
             let root = p.canonicalize().ok()?;
             let manifest: Value =

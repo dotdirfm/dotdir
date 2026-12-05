@@ -1085,7 +1085,7 @@ impl DotDir {
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
         // Legacy extension.json packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
-        if crate::policy::current().policy.allowed.is_some() {
+        if crate::policy::current().restricts_packages() {
             self.extensions.clear();
             self.pending_extensions.clear();
             self.extension_host = None;
@@ -3933,7 +3933,7 @@ impl DotDir {
                     }
                 }
                 Message::Extension(result) => {
-                    if crate::policy::current().policy.allowed.is_some() {
+                    if crate::policy::current().restricts_packages() {
                         continue;
                     }
                     match result {

@@ -483,6 +483,10 @@ impl DotDir {
         if self.market.installing.is_some() {
             return;
         }
+        if let Err(error) = crate::policy::current().check_local() {
+            self.report_error("Installation blocked", &error, cx);
+            return;
+        }
         self.market.installing = Some(InstallSource::Vsix);
         self.market.vsix_result = None;
         let selection = cx.prompt_for_paths(PathPromptOptions {
