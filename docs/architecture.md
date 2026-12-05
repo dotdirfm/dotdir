@@ -356,5 +356,11 @@ range can appear in several generated locations. Reverse mapping requires
 one unambiguous contiguous match. Reject an entire multi-edit operation if
 any required edit cannot be mapped safely.
 
-This interface is internal. Language server routing and marketplace bindings
-are tracked separately in #235 and #237.
+The bundled TypeScript adapter accepts one TSX output per source. A trusted
+project shares a separate tsrs session for projected documents. The worker
+reprojects after the normal edit debounce or before a query, sends incremental
+changes, and invalidates pending replies whenever the projection set changes.
+Definitions, references, hover, signatures, diagnostics and completion edits
+use the original document coordinates. Unmapped edits and unsupported actions
+are withheld. The adapter skips files whose adjacent .tsx name is already
+occupied. It never writes generated files to disk.

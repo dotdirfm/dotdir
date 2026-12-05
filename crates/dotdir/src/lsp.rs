@@ -1,5 +1,6 @@
 mod bundled;
 mod native_edits;
+mod projection;
 use crate::{
     archive::Location,
     archive_typescript::{self, OpenFiles, Workspace},
@@ -381,6 +382,7 @@ pub(crate) struct Launch {
 }
 
 pub struct LanguageServers {
+    pub(crate) projections: HashMap<String, Arc<dyn dotdir_core::projection::Provider>>,
     config: PathBuf,
     logs: ExtensionLogs,
     pub(crate) workspace_markers: WorkspaceMarkers,
@@ -393,6 +395,12 @@ pub struct LanguageServers {
 }
 
 impl LanguageServers {
+    pub fn projected(&self, path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| self.projections.contains_key(e))
+    }
+
     pub fn new(
         config: PathBuf,
         logs: ExtensionLogs,
@@ -401,6 +409,7 @@ impl LanguageServers {
         Self {
             config,
             logs,
+            projections: Default::default(),
             workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
             active_workspaces: HashMap::new(),
@@ -867,7 +876,9 @@ impl LanguageServers {
         settings: &vscode::Settings,
     ) {
         for ((id, project), connection) in &self.sessions {
-            if id == crate::typescript::ID && project.trusted {
+            if (id == crate::typescript::ID || id == "dotdir.projected-typescript")
+                && project.trusted
+            {
                 let _ = connection.send(Event::StandardConfiguration(
                     crate::typescript::preferences(catalog, settings, &project.root),
                 ));
@@ -1190,7 +1201,18 @@ impl Buffer {
         language: &str,
         connection: Rc<Connection>,
     ) -> Result<Rc<Self>> {
+        Self::open_with_provider(id, uri, text, language, connection, None)
+    }
+    fn open_with_provider(
+        id: u64,
+        uri: String,
+        text: Rope,
+        language: &str,
+        connection: Rc<Connection>,
+        provider: Option<projection::Factory>,
+    ) -> Result<Rc<Self>> {
         connection.send(Event::Open {
+            provider,
             id,
             uri: uri.clone(),
             language: language.into(),
@@ -2311,6 +2333,7 @@ enum Event {
     VirtualChanged(PathBuf),
     PerformCodeAction(u64, CodeAction),
     Open {
+        provider: Option<projection::Factory>,
         id: u64,
         uri: String,
         language: String,
@@ -2336,6 +2359,7 @@ enum Event {
 }
 
 struct TrackedDocument {
+    view: Option<projection::View>,
     uri: String,
     text: Rope,
     revision: i32,
@@ -2349,6 +2373,7 @@ enum Pending {
     PrepareRename(RenameReply, Option<native_edits::Baseline>),
     FileRename,
     Query {
+        projection: Option<(u64, &'static str, u64)>,
         reply: Reply,
         command_document: Option<u64>,
         native: Option<native_edits::Response>,
@@ -2362,6 +2387,7 @@ enum Pending {
 #[path = "typescript_alias.rs"]
 mod typescript_alias;
 struct Server {
+    projection_epoch: u64,
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
     settings_fallback: Option<crate::configuration::Values>,
@@ -2506,6 +2532,7 @@ impl Server {
             next_request: 1,
             documents: HashMap::new(),
             requests: HashMap::new(),
+            projection_epoch: 0,
             standard_providers: None,
             configuration: Value::Null,
             prepare_rename: false,
@@ -2679,11 +2706,25 @@ impl Server {
                 }
             }
             Event::Open {
+                provider,
                 id,
                 uri,
                 language,
                 text,
             } => {
+                let view = if let Some(provider) = provider {
+                    self.projection_epoch += 1;
+                    Some(projection::View::new(provider, uri.clone(), &text)?)
+                } else {
+                    None
+                };
+                let uri = if view.is_some() {
+                    format!("{uri}.tsx")
+                } else {
+                    uri
+                };
+                let wire = view.as_ref().map_or(&text, |v| &v.text);
+                let projected = view.is_some();
                 // A server tracks documents by URI. Retire any older buffer
                 // before opening its replacement, even if the editor still
                 // holds references to the older buffer.
@@ -2695,11 +2736,12 @@ impl Server {
                     self.close_document(old)?;
                 }
                 self.notify("textDocument/didOpen", json!({
-                    "textDocument": {"uri": uri, "languageId": language, "version": 1, "text": text.to_string()},
+                    "textDocument": {"uri": uri, "languageId": language, "version": 1, "text": wire.to_string()},
                 }))?;
                 self.documents.insert(
                     id,
                     TrackedDocument {
+                        view,
                         uri,
                         text,
                         revision: 1,
@@ -2716,7 +2758,11 @@ impl Server {
                     notify(Notice::EditorProviders {
                         session: self.id,
                         document: id,
-                        providers: providers.clone(),
+                        providers: if projected {
+                            projection::capabilities(providers)
+                        } else {
+                            providers.clone()
+                        },
                     });
                     notify(Notice::Ready {
                         session: self.id,
@@ -2726,6 +2772,9 @@ impl Server {
             }
             Event::Change { id, revision, text } => {
                 if let Some(document) = self.documents.get_mut(&id) {
+                    if document.view.is_some() {
+                        self.projection_epoch += 1;
+                    }
                     document.pending = Some((revision, text));
                     document.due = Some(Instant::now() + DEBOUNCE);
                     if let Some(request) = document.diagnostic.take() {
@@ -2806,22 +2855,36 @@ impl Server {
                 reply,
             } => {
                 if !reply.is_closed() && self.documents.contains_key(&id) {
-                    if matches!(
-                        method,
-                        "textDocument/references"
-                            | "textDocument/prepareRename"
-                            | "textDocument/codeAction"
-                            | "dotdir/performCodeAction"
-                            | "dotdir/executeCommand"
-                            | "dotdir/workspaceSymbols"
-                            | "dotdir/renameSymbol"
-                            | "textDocument/implementation"
-                            | "textDocument/declaration"
-                            | "textDocument/typeDefinition"
-                    ) {
+                    if self.documents[&id].view.is_some()
+                        || matches!(
+                            method,
+                            "textDocument/references"
+                                | "textDocument/prepareRename"
+                                | "textDocument/codeAction"
+                                | "dotdir/performCodeAction"
+                                | "dotdir/executeCommand"
+                                | "dotdir/workspaceSymbols"
+                                | "dotdir/renameSymbol"
+                                | "textDocument/implementation"
+                                | "textDocument/declaration"
+                                | "textDocument/typeDefinition"
+                        )
+                    {
                         self.flush_pending_documents()?;
                     } else {
                         self.flush_document(id)?;
+                    }
+                    let mut params = params;
+                    let projection = self.documents[&id]
+                        .view
+                        .as_ref()
+                        .map(|_| (id, method, self.projection_epoch));
+                    if self.documents[&id]
+                        .project_request(method, &mut params)
+                        .is_none()
+                    {
+                        let _ = reply.try_send(Ok(Value::Null));
+                        return Ok(());
                     }
                     let (method, native) = match (self.standard_providers.is_some(), method) {
                         (true, "textDocument/prepareRename") => {
@@ -2856,6 +2919,7 @@ impl Server {
                         (
                             Instant::now() + REQUEST_TIMEOUT,
                             Pending::Query {
+                                projection,
                                 reply,
                                 native,
                                 command_document: matches!(
@@ -2892,6 +2956,9 @@ impl Server {
         let Some(document) = self.documents.remove(&id) else {
             return Ok(());
         };
+        if document.view.is_some() {
+            self.projection_epoch += 1;
+        }
         if let Some(request) = document.diagnostic {
             self.requests.remove(&request);
             self.notify("$/cancelRequest", json!({"id": request}))?;
@@ -2907,7 +2974,11 @@ impl Server {
             return Ok(());
         };
         if let Some((revision, text)) = document.pending.take() {
-            let change = incremental_change(&document.text, &text);
+            let change = if let Some(view) = &mut document.view {
+                Some(view.refresh(&text)?)
+            } else {
+                incremental_change(&document.text, &text)
+            };
             document.text = text;
             document.revision = revision;
             if let Some(change) = change {
@@ -2962,7 +3033,7 @@ impl Server {
             .iter()
             .filter_map(|(&id, (deadline, pending))| {
                 ((*deadline <= now)
-                    || matches!(pending, Pending::Query {reply,..} if reply.is_closed()))
+                    || matches!(pending, Pending::Query {reply,..} if reply.is_closed()) || matches!(pending,Pending::Query{projection:Some((_,_,epoch)),..} if *epoch!=self.projection_epoch))
                 .then_some(id)
             })
             .collect::<Vec<_>>();
@@ -2973,8 +3044,15 @@ impl Server {
                         self.log.error("Timed out synchronizing before file move")
                     }
                     Pending::FileRename => self.log.error("Import update timed out"),
-                    Pending::Query { reply, .. } => {
-                        let _ = reply.try_send(Err(anyhow!("Language server request timed out")));
+                    Pending::Query {
+                        reply, projection, ..
+                    } => {
+                        if projection.is_some_and(|(_, _, epoch)| epoch != self.projection_epoch) {
+                            let _ = reply.try_send(Ok(Value::Null));
+                        } else {
+                            let _ =
+                                reply.try_send(Err(anyhow!("Language server request timed out")));
+                        }
                     }
                     Pending::Diagnostic { document, .. } => {
                         if let Some(document) = self.documents.get_mut(&document) {
@@ -3253,7 +3331,17 @@ impl Server {
                         self.log.error(&format!("Import update failed: {error:#}"));
                     }
                 }
-                Pending::Query { reply, native, .. } => {
+                Pending::Query {
+                    reply,
+                    native,
+                    projection,
+                    ..
+                } => {
+                    let result = if let Some((id, method, epoch)) = projection {
+                        result.and_then(|value| self.project_reply(id, method, epoch, value))
+                    } else {
+                        result
+                    };
                     let result = if let Some(adapter) = native {
                         result.and_then(|value| adapter.convert(value))
                     } else {
@@ -3390,6 +3478,7 @@ fn send_diagnostics(
     revision: i32,
     mut items: Vec<Diagnostic>,
 ) {
+    document.map_diagnostics(&mut items);
     for item in &mut items {
         item.range = editor_range(&document.text, item.range);
     }
@@ -5554,7 +5643,7 @@ mod tests {
     #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_unsaved_projection_roundtrip() {
-        use dotdir_core::projection::{Output, Provider, Snapshot, Span};
+        use dotdir_core::projection::{Output, Provider, Span};
         struct Template;
         impl Provider for Template {
             fn project(&self, _: &Path, source: &str) -> Result<Vec<Output>, String> {
@@ -5589,22 +5678,37 @@ mod tests {
         let mut project = servers
             .typescript_project(&virtual_path, "typescriptreact")
             .unwrap();
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        project.trusted = false;
+        assert!(
+            servers
+                .attach_typescript(
+                    project.clone(),
+                    3,
+                    &path,
+                    Rope::from(""),
+                    "typescriptreact",
+                    exe.clone()
+                )
+                .is_none()
+        );
         project.trusted = true;
+        servers
+            .projections
+            .insert("template".into(), Arc::new(Template));
         let mut live = None;
         for name in ["first", "renamed"] {
             let source = format!("{{{{const {name} = 42; <div>{{{name}}}</div>}}}}");
-            let snapshot = Snapshot::new(path.clone(), source.clone());
-            let doc = snapshot.project(&Template).unwrap().pop().unwrap();
-            let text = Rope::from(doc.text());
+            let text = Rope::from(source.as_str());
             let buffer = live.get_or_insert_with(|| {
                 let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
                 let b = servers
                     .attach_typescript(
                         project.clone(),
                         1,
-                        &virtual_path,
+                        &path,
                         text.clone(),
-                        doc.language(),
+                        "typescriptreact",
                         exe,
                     )
                     .unwrap();
@@ -5619,24 +5723,55 @@ mod tests {
             });
             buffer.change(text.clone());
             let cursor = source.rfind(name).unwrap() + 1;
-            let mapped = doc.to_generated(&snapshot, cursor..cursor);
-            let pos = wire_position(&text, mapped[0].start);
+            let pos = wire_position(&text, cursor);
             let reply = query(buffer, "textDocument/definition", pos.line, pos.character);
             let hit = &reply[0];
+            assert_eq!(
+                hit.get("targetUri").unwrap_or(&hit["uri"]),
+                &json!(buffer.uri()),
+                "{reply}"
+            );
             let range: Range = serde_json::from_value(
                 hit.get("targetSelectionRange")
                     .unwrap_or(&hit["range"])
                     .clone(),
             )
-            .unwrap_or_else(|_| panic!("{reply}"));
-            let byte = |p: Position| text.position_to_offset(&editor_position(&text, p));
-            let original = doc
-                .to_source(&snapshot, byte(range.start)..byte(range.end))
-                .unwrap();
-            assert_eq!(original.start, source.find(name).unwrap());
-            assert_eq!(&source[original], name);
+            .unwrap();
+            assert_eq!(range.start.character as usize, source.find(name).unwrap());
+            let hover = query(buffer, "textDocument/hover", 0, pos.character);
+            assert!(hover.to_string().contains(name), "{hover}");
             assert!(!virtual_path.exists());
         }
+        let other = root.join("Other.template");
+        let other_buffer = servers
+            .attach_typescript(
+                project,
+                2,
+                &other,
+                Rope::from("{{export const shared = 42;}}"),
+                "typescriptreact",
+                exe,
+            )
+            .unwrap();
+        let source = "{{import {shared} from './Other.template'; shared;}}";
+        let buffer = live.unwrap();
+        buffer.change(Rope::from(source));
+        let reply = query(
+            &buffer,
+            "textDocument/definition",
+            0,
+            source.rfind("shared").unwrap() as u32,
+        );
+        let hit = &reply[0];
+        assert_eq!(
+            hit.get("targetUri").unwrap_or(&hit["uri"]),
+            &json!(other_buffer.uri()),
+            "{reply}"
+        );
+        assert_eq!(
+            hit.get("targetSelectionRange").unwrap_or(&hit["range"])["start"]["character"],
+            15
+        );
     }
 
     #[test]

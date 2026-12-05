@@ -9590,6 +9590,7 @@ Selected entries will be permanently removed from the archive."
             use crate::typescript::{Mode, Selection};
             let native = match requested.as_deref() {
                 Some(id) => crate::typescript::by_id(id),
+                None if self.language_servers.projected(local) => Some("typescriptreact"),
                 None => crate::typescript::language(local),
             }
             .and_then(|language| {

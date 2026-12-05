@@ -25,6 +25,21 @@ impl LanguageServers {
         let uri = file_uri(path)?;
         self.expire_idle(Instant::now());
         // A profile schema has different initialization options from project JSON.
+        let projection = (provider.id == crate::typescript::ID)
+            .then(|| self.projections.get(path.extension()?.to_str()?).cloned())
+            .flatten();
+        if projection.is_some()
+            && PathBuf::from(format!("{}.tsx", path.display()))
+                .try_exists()
+                .unwrap_or(true)
+        {
+            return None;
+        }
+        let partition = if projection.is_some() {
+            Some("dotdir.projected-typescript")
+        } else {
+            partition
+        };
         let key = (partition.unwrap_or(provider.id).to_owned(), project);
         let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
             self.next_session += 1;
@@ -38,7 +53,7 @@ impl LanguageServers {
                 self.notify.clone(),
             )
         });
-        Buffer::open(id, uri, text, language, connection.clone()).ok()
+        Buffer::open_with_provider(id, uri, text, language, connection.clone(), projection).ok()
     }
 }
 
