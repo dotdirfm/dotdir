@@ -292,6 +292,8 @@ mod tests {
                 "--locked",
                 "-p",
                 "dotdir",
+                "-p",
+                "dotdir-typescript",
                 "--target",
                 target,
                 "-e",
@@ -320,6 +322,7 @@ mod tests {
             for label in [
                 "alacritty_terminal",
                 "portable-pty",
+                "tsrs_lsp",
                 "Mozilla Public License Version 2.0",
                 "Apache License",
                 "Codicons by Microsoft",

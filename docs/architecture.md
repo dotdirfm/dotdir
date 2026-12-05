@@ -67,8 +67,8 @@ the file panes and application chrome are custom GPUI elements.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- The bundled TypeScript provider runs the DotDir executable in a separate
-  process with tsrs and embedded standard declarations. Local projects can
+- The bundled TypeScript provider starts the adjacent [native server](../extensions/typescript/README.md).
+  Only the server links tsrs and embeds the standard declarations. Local projects can
   instead use the Microsoft extension. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
   positions to Unicode-scalar positions and associates results with revisions.

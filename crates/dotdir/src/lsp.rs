@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, HashSet},
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
@@ -2508,7 +2508,7 @@ impl Server {
         let aliases = (virtual_workspace.is_none()
             && command
                 .get_args()
-                .eq(["--language-server", "typescript"].map(std::ffi::OsStr::new)))
+                .eq([dotdir_language_protocol::PROTOCOL, "serve"].map(std::ffi::OsStr::new)))
         .then(|| Arc::new(RwLock::new(typescript_alias::Aliases::default())));
         let outgoing_aliases = aliases.clone();
         let write_events = events.clone();
@@ -3577,40 +3577,7 @@ fn response_result(mut message: Value) -> Result<Value> {
     Ok(message["result"].take())
 }
 
-pub(crate) fn read_message(reader: &mut impl BufRead) -> Result<Value> {
-    let mut length = None;
-    loop {
-        let mut line = String::new();
-        ensure!(
-            reader.read_line(&mut line)? > 0,
-            "Language server closed its output"
-        );
-        if line.trim_end().is_empty() {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("Content-Length")
-        {
-            length = Some(value.trim().parse::<usize>()?);
-        }
-    }
-    let length = length.context("Missing LSP Content-Length")?;
-    ensure!(
-        length <= 64 * 1024 * 1024,
-        "Language server reply exceeds the message limit"
-    );
-    let mut payload = vec![0; length];
-    reader.read_exact(&mut payload)?;
-    Ok(serde_json::from_slice(&payload)?)
-}
-
-pub(crate) fn write_message(writer: &mut impl Write, message: &Value) -> Result<()> {
-    let payload = serde_json::to_vec(message)?;
-    write!(writer, "Content-Length: {}\r\n\r\n", payload.len())?;
-    writer.write_all(&payload)?;
-    writer.flush()?;
-    Ok(())
-}
+use dotdir_language_protocol::{read_message, write_message};
 
 #[cfg(test)]
 mod tests {

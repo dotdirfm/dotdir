@@ -25,10 +25,7 @@ wry = "0.58.2"
 tao = { version = "0.38", optional = true }
 mime_guess = "2"
 astro2tsx = { path = "../../vendor/astro2tsx" }
-tsrs_core = "=7.1.0-beta.tsrs9"
-tsrs_lsproto = "=7.1.0-beta.tsrs9"
-tsrs_lsp = "=7.1.0-beta.tsrs9"
-tsrs_vfs = "=7.1.0-beta.tsrs9"
+dotdir-language-protocol = { path = "../dotdir-language-protocol" }
 base64 = "0.22"
 encoding_rs = "0.8"
 anyhow.workspace = true

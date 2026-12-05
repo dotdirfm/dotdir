@@ -212,20 +212,17 @@ trait Provider: Send + Sync {
 }
 
 // tsrs returns bundled:///libs/... locations for the standard library.
-// Read the exact declarations used by this build, independent of installed SDKs.
+// Read declarations from the same executable that runs the language server.
 struct TypeScriptLibrary;
 
 impl TypeScriptLibrary {
-    fn source(name: &str) -> Result<&'static str> {
-        let uri = format!("{}/{name}", tsrs_vfs::bundled::lib_path());
-        tsrs_vfs::bundled::embedded_file(&uri)
-            .with_context(|| format!("Unknown TypeScript library {name}"))
+    fn source(name: &str) -> Result<Vec<u8>> {
+        crate::typescript::library(&["read-library", name])
     }
 }
 
 impl Provider for TypeScriptLibrary {
     fn read_directory(&self, path: &ProviderPath, _: &CancelToken) -> Result<Vec<ProviderEntry>> {
-        use tsrs_vfs::{FS, bundled, osvfs};
         match path.parts.as_slice() {
             [] => Ok(vec![ProviderEntry {
                 name: "libs".into(),
@@ -233,19 +230,9 @@ impl Provider for TypeScriptLibrary {
                 size: 0,
                 modified_ms: 0,
             }]),
-            [dir] if dir == "libs" => bundled::wrap_fs(osvfs::fs())
-                .get_accessible_entries(&bundled::lib_path())
-                .files
-                .into_iter()
-                .map(|name| {
-                    Ok(ProviderEntry {
-                        size: Self::source(&name)?.len() as u64,
-                        name,
-                        directory: false,
-                        modified_ms: 0,
-                    })
-                })
-                .collect(),
+            [dir] if dir == "libs" => Ok(serde_json::from_slice(&crate::typescript::library(&[
+                "list-libraries",
+            ])?)?),
             _ => bail!("Unknown bundled directory {path}"),
         }
     }
@@ -256,7 +243,7 @@ impl Provider for TypeScriptLibrary {
         ensure!(dir == "libs", "Unknown bundled directory {dir}");
         let text = Self::source(name)?;
         ensure!(text.len() <= limit, "Library exceeds read limit");
-        Ok(text.as_bytes().to_vec())
+        Ok(text)
     }
 }
 
@@ -1057,6 +1044,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
     fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
         let fs = Filesystems::new(ExtensionLogs::default());
         let folder = address("bundled:///libs");
