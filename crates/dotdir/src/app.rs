@@ -3047,6 +3047,19 @@ impl DotDir {
         let mut changed = self.sync_workspace(cx);
         let policy = crate::policy::current();
         if !std::sync::Arc::ptr_eq(&self.extension_policy, &policy) {
+            let old = &self.extension_policy.policy.distribution;
+            let new = &policy.policy.distribution;
+            if old.marketplace != new.marketplace
+                || old.allowed_marketplaces != new.allowed_marketplaces
+            {
+                self.close_market_media(cx);
+                self.market_search_task = None;
+                let installing = self.market.installing.take();
+                self.market = open_vsx::Market::default();
+                self.market.installing = installing;
+                *self.workspace.updates().borrow_mut() =
+                    crate::updates::State::new(Default::default());
+            }
             self.extension_policy = policy;
             self.workspace
                 .refresh_approved_themes(&self.extension_logs, cx);

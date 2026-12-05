@@ -19,17 +19,69 @@ use zip::ZipArchive;
 
 const REGISTRY: &str = "https://open-vsx.org";
 const DOTDIR: &str = "https://extensions.dotdir.dev";
-pub(crate) fn registry(namespace: &str) -> &'static str {
+fn origin(raw: &str) -> Option<String> {
+    let u = Url::parse(raw).ok()?;
+    (u.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.path() == "/"
+        && u.query().is_none()
+        && u.fragment().is_none())
+    .then(|| u.origin().ascii_serialization())
+}
+pub(crate) fn registry(namespace: &str) -> String {
+    let policy = crate::policy::current();
+    if let Some(base) = &policy.policy.distribution.marketplace {
+        return origin(base).unwrap_or_default();
+    }
     if namespace.eq_ignore_ascii_case("dotdirfm") {
-        DOTDIR
+        DOTDIR.into()
     } else {
-        REGISTRY
+        REGISTRY.into()
     }
 }
-fn known_origin(url: &Url) -> bool {
-    [REGISTRY, DOTDIR]
-        .iter()
-        .any(|base| url.origin() == Url::parse(base).unwrap().origin())
+pub(crate) fn managed_sources() -> bool {
+    let policy = crate::policy::current();
+    let d = &policy.policy.distribution;
+    d.marketplace.is_some() || d.allowed_marketplaces.is_some()
+}
+fn permitted_origin(url: &Url, d: &crate::policy::Distribution) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let actual = url.origin().ascii_serialization();
+    let selected = match &d.marketplace {
+        Some(private) => origin(private).as_ref() == Some(&actual),
+        None => [REGISTRY, DOTDIR].contains(&actual.as_str()),
+    };
+    selected
+        && d.allowed_marketplaces
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|v| origin(v).as_ref() == Some(&actual)))
+}
+pub(crate) fn known_origin(url: &Url) -> bool {
+    permitted_origin(url, &crate::policy::current().policy.distribution)
+}
+#[test]
+fn private_registry_is_exclusive_and_denies_cross_origin_assets() {
+    let mut d = crate::policy::Distribution::default();
+    let permits =
+        |d: &crate::policy::Distribution, url: &str| permitted_origin(&Url::parse(url).unwrap(), d);
+    assert!(permits(&d, REGISTRY));
+    d.marketplace = Some("https://catalog.example:8443/".into());
+    assert!(permits(&d, "https://catalog.example:8443/api/-/search"));
+    for url in [
+        REGISTRY,
+        DOTDIR,
+        "https://catalog.example",
+        "https://user:pass@catalog.example:8443",
+        "https://catalog.example.evil:8443",
+        "http://catalog.example:8443",
+    ] {
+        assert!(!permits(&d, url));
+    }
+    d.allowed_marketplaces = Some(vec![]);
+    assert!(!permits(&d, "https://catalog.example:8443"));
 }
 const PAGE_SIZE: usize = 24;
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
@@ -217,7 +269,7 @@ pub(crate) fn search(query: &str, offset: usize, dotdir: bool) -> Result<SearchP
             offset,
         });
     }
-    let base = if dotdir { DOTDIR } else { REGISTRY };
+    let base = registry(if dotdir { "dotdirfm" } else { "" });
     let mut url = Url::parse(&format!("{base}/api/-/search"))?;
     url.query_pairs_mut()
         .append_pair("size", &PAGE_SIZE.to_string())
@@ -374,7 +426,7 @@ pub(crate) fn read_bytes(reader: impl Read, limit: u64) -> Result<Vec<u8>> {
 pub(super) fn bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     asset_url(url)?;
     let mut bytes = Vec::new();
-    crate::downloads::download(url, limit, &mut bytes)?;
+    crate::downloads::market_download(url, limit, &mut bytes)?;
     Ok(bytes)
 }
 
@@ -383,7 +435,8 @@ pub(crate) fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
 }
 
 pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
-    crate::policy::current().check(entry)?;
+    let started = crate::policy::current();
+    started.check(entry)?;
     ensure!(
         entry.installable(),
         "This release is unavailable for this platform"
@@ -400,7 +453,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         .as_deref()
         .context("No downloadable VSIX")?;
     asset_url(url)?;
-    let origin = Url::parse(registry(&entry.namespace))?.origin();
+    let origin = Url::parse(&registry(&entry.namespace))?.origin();
     ensure!(
         Url::parse(url)?.origin() == origin,
         "Package registry mismatch"
@@ -416,7 +469,7 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
             "Checksum registry mismatch"
         );
     }
-    crate::downloads::download(url, MAX_DOWNLOAD, &mut download)?;
+    crate::downloads::market_download(url, MAX_DOWNLOAD, &mut download)?;
     download.rewind()?;
     if let Some(url) = &entry.files.sha256 {
         let digest = String::from_utf8(bytes(url, 1024)?)?;
@@ -431,6 +484,10 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         );
         download.rewind()?;
     }
+    ensure!(
+        started.policy.distribution == crate::policy::current().policy.distribution,
+        "Marketplace policy changed during download"
+    );
     install_package(
         download,
         directory,
@@ -556,7 +613,7 @@ fn install_package(
         verify_install(&package, &approvals)?;
     }
     ensure!(
-        *policy() == *approvals,
+        *policy() == *approvals && *initial == *approvals,
         "Extension policy changed during installation. Try again."
     );
     let entry = expected.unwrap_or(&package.entry);

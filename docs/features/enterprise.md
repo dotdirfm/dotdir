@@ -83,6 +83,31 @@ This proves content equivalence, not the download route. Prevent local users
 from changing running code with OS permissions. DotDir cannot sandbox approved
 extensions, prevent same-user races or enforce policy in a different executable.
 
+## Use a private marketplace
+
+Set these fields in the machine **Distribution** object. Both catalog buttons
+then use your registry, including search, details, downloads and update queries.
+Serve the DotDir catalog API at the root of an HTTPS origin.
+
+```json
+{
+  "Marketplace": "https://extensions.example.org",
+  "AllowedMarketplaces": ["https://extensions.example.org"]
+}
+```
+
+With no replacement, the built-in catalogs remain routed by publisher.
+`AllowedMarketplaces` narrows those routes. An empty array disables catalog
+network access. A replacement never falls back to a public catalog. Host
+package files, checksums, icons and README images on the same origin. Managed
+requests reject cross-origin redirects. Changing sources clears the visible
+catalog and queued update state. Already started requests can finish.
+
+Install the corporate CA in the operating system trust store. Use an HTTPS
+reverse proxy with network access controls. Embedded URL credentials are
+rejected. DotDir does not supply registry passwords or bearer tokens. Restrict
+third-party extension traffic separately at the OS or network boundary.
+
 ## Windows Group Policy
 
 1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.

@@ -384,7 +384,11 @@ impl Workspace {
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         Self(Rc::new(RefCell::new(State {
             updates: Rc::new(RefCell::new(crate::updates::State::new(
-                db.updates().unwrap_or_default(),
+                if crate::open_vsx::managed_sources() {
+                    Default::default()
+                } else {
+                    db.updates().unwrap_or_default()
+                },
             ))),
             db,
             fetches: Default::default(),
