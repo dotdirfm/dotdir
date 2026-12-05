@@ -148,7 +148,7 @@ impl DotDir {
                 if u.file.is_some() {
                     (
                         format!(
-                            "DotDir {} is ready. Save your work before restarting.",
+                            "DotDir {} is ready. Restart to install the update.",
                             u.version
                         ),
                         Some(("Restart and Update", "desktop-restart")),

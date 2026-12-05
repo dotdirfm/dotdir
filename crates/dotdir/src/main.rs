@@ -37,7 +37,6 @@ mod keystrokes;
 mod lsp;
 mod markdown_view;
 mod marketplace;
-mod policy;
 mod media;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod media_mpv;
@@ -53,6 +52,7 @@ mod operations;
 mod panel_menu;
 mod panels;
 mod path_input;
+mod policy;
 mod project_settings;
 mod prompts;
 mod quick_actions;
@@ -164,7 +164,20 @@ fn main() {
         let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
         let mut sessions = workspace.startup_sessions();
         if let (Some(session), Some(path)) = (sessions.first_mut(), initial) {
-            session.open_initial_path(path);
+            if session.has_drafts() {
+                let mut extra = session.clone();
+                extra.id = workspace.new_id();
+                for pane in &mut extra.panes {
+                    pane.tabs.clear();
+                    pane.active = 0;
+                }
+                extra.open_initial_path(path);
+                if extra.panes.iter().any(|p| !p.tabs.is_empty()) {
+                    sessions.push(extra);
+                }
+            } else {
+                session.open_initial_path(path);
+            }
         }
         for session in sessions {
             if let Err(error) = workspace::open_window(workspace.clone(), session, None, cx) {
