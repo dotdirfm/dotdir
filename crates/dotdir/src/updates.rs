@@ -215,10 +215,12 @@ fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
     versions.into_values().rev().collect()
 }
 pub fn versions(id: &str, until: Option<&str>) -> Result<Vec<Entry>> {
+    crate::policy::current().policy.distribution.extensions()?;
     let namespace = id.split('.').next().unwrap_or_default();
     let base = market::registry(namespace);
     let mut entries = vec![];
     for _ in 0..100 {
+        crate::policy::current().policy.distribution.extensions()?;
         let page: Page = market::json(&format!(
             "{base}/api/-/query?extensionId={id}&includeAllVersions=true&size=50&offset={}",
             entries.len()
@@ -265,6 +267,7 @@ pub fn prepare(
     job: Job,
     previous: Option<Prepared>,
 ) -> Result<Prepared> {
+    crate::policy::current().policy.distribution.extensions()?;
     let id = job.entry.id();
     let all = market::installed(dir);
     let old = all.get(&id).context("Extension is no longer installed")?;
@@ -362,6 +365,7 @@ pub fn prepare(
 // Move superseded packages outside discovery, including older versions that
 // would otherwise win after a downgrade. Restore them if publication fails.
 pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    crate::policy::current().policy.distribution.extensions()?;
     ensure!(p.ranges.is_none(), "Node.js approval required");
     let dest = market::install_destination(&p.job.entry, dir)?;
     let mut moved = vec![];
@@ -393,6 +397,7 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
         }
         ensure!(!moved.is_empty(), "Extension was removed");
         // Approval can change while a download or Node runtime prompt is pending.
+        crate::policy::current().policy.distribution.extensions()?;
         let candidate = market::package_in(&p.package).context("Missing staged extension")?;
         ensure!(
             candidate.entry.id() == p.job.entry.id()
@@ -400,6 +405,7 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
             "Staged extension identity changed"
         );
         market::verify_install(&candidate, &crate::policy::current())?;
+        crate::policy::current().policy.distribution.extensions()?;
         fs::rename(&p.package, &dest)?;
         published = true;
         apply(&dest.join("extension"))

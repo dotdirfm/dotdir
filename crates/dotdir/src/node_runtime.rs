@@ -259,13 +259,20 @@ fn archive(v: &Version) -> Result<String> {
     ))
 }
 fn fetch(base: &str, name: &str, limit: u64) -> Result<Vec<u8>> {
+    crate::policy::current().policy.distribution.node()?;
     let url = format!("{}/{name}", base.trim_end_matches('/'));
     ensure!(
         url::Url::parse(&url)?.scheme() == "https",
         "Use an HTTPS Node distribution URL"
     );
     let mut bytes = vec![];
-    crate::downloads::download(&url, limit, &mut bytes)?;
+    crate::downloads::download(
+        || crate::policy::current().policy.distribution.node(),
+        &url,
+        limit,
+        &mut bytes,
+    )?;
+    crate::policy::current().policy.distribution.node()?;
     Ok(bytes)
 }
 pub fn releases(base: &str, ranges: &[String]) -> Result<Vec<(Version, bool)>> {

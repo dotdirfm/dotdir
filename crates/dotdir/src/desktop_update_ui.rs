@@ -15,6 +15,9 @@ struct State {
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 pub(super) fn ready() -> bool {
+    if crate::policy::desktop_mode() == Some("none") {
+        return false;
+    }
     STATE
         .lock()
         .unwrap()
@@ -24,6 +27,9 @@ pub(super) fn ready() -> bool {
 }
 impl DotDir {
     pub(super) fn update_mode(&self) -> &str {
+        if let Some(mode) = crate::policy::desktop_mode() {
+            return mode;
+        }
         self.settings
             .vscode
             .configuration
@@ -69,7 +75,7 @@ impl DotDir {
         s.last = Some(std::time::Instant::now());
         drop(s);
         std::thread::spawn(move || {
-            let result = update::check(download && update::official());
+            let result = update::check(download && update::official(), manual);
             let mut s = STATE.lock().unwrap();
             s.busy = false;
             s.result = Some((manual, result));
@@ -91,6 +97,11 @@ impl DotDir {
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
         let mut s = STATE.lock().unwrap();
+        if mode == "none" {
+            s.ready = None;
+            s.result = None;
+            return;
+        }
         let first = s.started.is_none();
         let elapsed = s
             .started
@@ -121,6 +132,9 @@ impl DotDir {
             }
             return;
         };
+        if !manual && mode == "manual" {
+            return;
+        }
         let old = s.ready.as_ref().map(|u| u.version.clone());
         if let Ok(u) = &result {
             s.ready = u.clone()

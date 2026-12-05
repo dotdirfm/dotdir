@@ -102,8 +102,8 @@ fn verify(path: &Path, p: &Package) -> Result<()> {
 pub fn directory() -> PathBuf {
     crate::node_runtime::config().join("desktop-updates")
 }
-pub fn check(download: bool) -> Result<Option<Update>> {
-    let mut result = check_at(download, env!("CARGO_PKG_VERSION"), &directory())?;
+pub fn check(download: bool, manual: bool) -> Result<Option<Update>> {
+    let mut result = check_at(download, env!("CARGO_PKG_VERSION"), &directory(), manual)?;
     if !official()
         && let Some(update) = &mut result
     {
@@ -111,16 +111,30 @@ pub fn check(download: bool) -> Result<Option<Update>> {
     }
     Ok(result)
 }
-fn check_at(download: bool, current: &str, cache: &Path) -> Result<Option<Update>> {
+fn check_at(download: bool, current: &str, cache: &Path, manual: bool) -> Result<Option<Update>> {
     let name = package_name()?;
     let der = STANDARD.decode(KEY.lines().nth(1).context("Missing signing key")?)?;
     let key = der.get(12..).context("Invalid signing key")?;
     let mut raw = Vec::new();
-    if crate::downloads::download(&format!("{MIRROR}/updates/stable.json"), 65536, &mut raw)
-        .is_err()
+    crate::policy::current()
+        .policy
+        .distribution
+        .desktop(manual)?;
+    if crate::downloads::download(
+        move || crate::policy::current().policy.distribution.desktop(manual),
+        &format!("{MIRROR}/updates/stable.json"),
+        65536,
+        &mut raw,
+    )
+    .is_err()
     {
+        crate::policy::current()
+            .policy
+            .distribution
+            .desktop(manual)?;
         raw.clear();
         crate::downloads::download(
+            move || crate::policy::current().policy.distribution.desktop(manual),
             &format!("{GH}/latest/download/stable.json"),
             65536,
             &mut raw,
@@ -138,10 +152,23 @@ fn check_at(download: bool, current: &str, cache: &Path) -> Result<Option<Update
         }
         fs::create_dir_all(&dir)?;
         let fetch = |url: &str| -> Result<()> {
+            crate::policy::current()
+                .policy
+                .distribution
+                .desktop(manual)?;
             let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-            crate::downloads::download(url, update.package.size, tmp.as_file_mut())?;
+            crate::downloads::download(
+                move || crate::policy::current().policy.distribution.desktop(manual),
+                url,
+                update.package.size,
+                tmp.as_file_mut(),
+            )?;
             tmp.as_file().sync_all()?;
             verify(tmp.path(), &update.package)?;
+            crate::policy::current()
+                .policy
+                .distribution
+                .desktop(manual)?;
             tmp.persist(&path)?;
             Ok(())
         };
@@ -160,6 +187,7 @@ pub fn notes(v: &str) -> String {
     format!("{GH}/tag/v{v}")
 }
 pub fn install(update: &Update) -> Result<()> {
+    crate::policy::current().policy.distribution.desktop(true)?;
     ensure!(
         official(),
         "Local builds cannot replace themselves. Install the official package from dotdir.dev."
@@ -242,6 +270,7 @@ pub fn install(update: &Update) -> Result<()> {
     );
     let log = fs::File::create(directory().join("install.log"))?;
     // The next launch can report a failed installer even after the original UI exits.
+    crate::policy::current().policy.distribution.desktop(true)?;
     let pending = directory().join("pending-version");
     fs::write(&pending, &update.version)?;
     let launched = cmd
@@ -300,7 +329,7 @@ mod tests {
     fn live_feed() {
         let cache = tempfile::tempdir().unwrap();
         let get = |download| {
-            check_at(download, "0.0.0", cache.path())
+            check_at(download, "0.0.0", cache.path(), true)
                 .unwrap()
                 .unwrap()
                 .file

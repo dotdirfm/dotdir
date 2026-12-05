@@ -28,19 +28,24 @@ pub fn client() -> reqwest::ClientBuilder {
     Client::builder().https_only(true).referer(false)
 }
 
-async fn response(url: &str) -> Result<Response> {
-    static CLIENT: OnceLock<reqwest::Result<Client>> = OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            client()
-                .user_agent("DotDir/0.1 (Open VSX)")
-                .connect_timeout(Duration::from_secs(12))
-                .read_timeout(Duration::from_secs(20))
-                .timeout(Duration::from_secs(180))
-                .build()
-        })
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("Creating download client: {e}"))?;
+async fn response(
+    url: &str,
+    allowed: impl Fn() -> Result<()> + Send + Sync + 'static,
+) -> Result<Response> {
+    allowed()?;
+    let client = client()
+        .user_agent("DotDir")
+        .connect_timeout(Duration::from_secs(12))
+        .read_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::custom(move |a| {
+            if a.previous().len() >= 10 || a.url().scheme() != "https" || allowed().is_err() {
+                a.stop()
+            } else {
+                a.follow()
+            }
+        }))
+        .build()?;
     Ok(client.get(url).send().await?)
 }
 
@@ -64,8 +69,13 @@ pub async fn copy(mut response: Response, limit: u64, mut output: impl Write) ->
     Ok(())
 }
 
-pub fn download(url: &str, limit: u64, output: impl Write) -> Result<()> {
-    run(async { copy(response(url).await?, limit, output).await })
+pub fn download(
+    allowed: impl Fn() -> Result<()> + Send + Sync + 'static,
+    url: &str,
+    limit: u64,
+    output: impl Write,
+) -> Result<()> {
+    run(async { copy(response(url, allowed).await?, limit, output).await })
 }
 
 pub(crate) async fn market_response(raw: &str) -> Result<Response> {
@@ -151,7 +161,7 @@ mod tests {
 
     #[test]
     fn rejects_plain_http_before_connecting() {
-        let err = run(response("http://example.invalid")).unwrap_err();
+        let err = run(response("http://example.invalid", || Ok(()))).unwrap_err();
         assert!(err.downcast_ref::<reqwest::Error>().unwrap().is_builder());
     }
 }
