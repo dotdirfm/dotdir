@@ -1083,6 +1083,16 @@ impl DotDir {
         self.load_vscode_extensions(&directory, cx);
         crate::commands::bind_extensions(&self.vscode_extensions, cx);
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
+        // Legacy extension.json packages lack a VSIX publisher identity. Built-in
+        // providers and bundled workspace markers are initialized separately.
+        if crate::policy::current().policy.allowed.is_some() {
+            self.extensions.clear();
+            self.pending_extensions.clear();
+            self.extension_host = None;
+            self.filesystems = filesystems;
+            self.reset_vscode_host();
+            return;
+        }
         let mut paths = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -3030,6 +3040,16 @@ impl DotDir {
                 cx.notify();
             }
         }
+        let mut changed = self.sync_workspace(cx);
+        let policy = crate::policy::current();
+        if !std::sync::Arc::ptr_eq(&self.extension_policy, &policy) {
+            self.extension_policy = policy;
+            self.load_extensions(cx);
+            self.refresh_market_installed();
+            self.refresh_provider_directories();
+            self.refresh_vscode_language_servers(cx);
+            changed = true;
+        }
         self.poll_desktop_update(window, cx);
         self.restore_listing_layouts(cx);
         self.poll_extensions();
@@ -3061,7 +3081,6 @@ impl DotDir {
                 }
             }
         }
-        let mut changed = self.sync_workspace(cx);
         self.output_channels.retain(|c| c.peer.strong_count() > 0);
         if self
             .output_view
@@ -3911,6 +3930,9 @@ impl DotDir {
                     }
                 }
                 Message::Extension(result) => {
+                    if crate::policy::current().policy.allowed.is_some() {
+                        continue;
+                    }
                     match result {
                         Ok(e) => {
                             self.extension_logs.register(&e.manifest.id);
@@ -5214,6 +5236,7 @@ pub(crate) struct DotDir {
     last_panel_positions: [Option<PanelPosition>; 2],
     shared_revision: u64,
     appearance_revision: u64,
+    extension_policy: std::sync::Arc<crate::policy::Snapshot>,
     extensions_revision: u64,
     pub folder_sizes: FolderSizes,
     pub active: usize,
@@ -5499,6 +5522,7 @@ impl DotDir {
             last_panel_positions: [None, None],
             shared_revision: shared.revision,
             appearance_revision: shared.appearance_revision,
+            extension_policy: crate::policy::current(),
             extensions_revision: shared.extensions_revision,
             active: settings.active_pane,
             documents: HashMap::new(),

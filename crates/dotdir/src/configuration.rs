@@ -109,6 +109,9 @@ impl Catalog {
                 "description":"Keep unsaved local text and untitled tabs in the profile database. Drafts contain the full text and are not encrypted by DotDir."
             },
             "files.encoding":{"type":"string","default":"utf8","scope":"language-overridable","description":"Default text encoding for local files. A byte order mark takes precedence."}}}));
+        catalog.declare("extensions","Extensions",&json!({"properties":{
+            "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}
+        }}));
         catalog.declare("dotdir.environment","Environment",&json!({"properties":{
           "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Leave empty for the system default."},
           "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}

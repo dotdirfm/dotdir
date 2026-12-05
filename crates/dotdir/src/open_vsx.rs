@@ -658,6 +658,24 @@ fn check_manifest(root: &Path, expected: &Entry) -> Result<Installed> {
     Ok(installed)
 }
 
+pub(crate) fn allowed_manifest(
+    policy: &crate::policy::Snapshot,
+    root: &Path,
+    manifest: &serde_json::Value,
+) -> bool {
+    if policy.policy.allowed.is_none() {
+        return true;
+    }
+    let Ok(package) = read_installed(root) else {
+        return false;
+    };
+    let entry = &package.entry;
+    manifest["publisher"] == entry.namespace
+        && manifest["name"] == entry.name
+        && manifest["version"] == entry.version
+        && policy.check(entry).is_ok()
+}
+
 fn read_installed(root: &Path) -> Result<Installed> {
     read_package(root, true)
 }
@@ -824,6 +842,7 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
+    let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
         let Some(package) = package_in(&item.path()) else {
@@ -831,6 +850,12 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
         };
         let id = package.entry.id();
         if packages.get(&id).is_none_or(|old| {
+            // Prefer an approved version, but keep blocked packages visible for uninstall.
+            let allowed = policy.check(&package.entry).is_ok();
+            let old_allowed = policy.check(&old.entry).is_ok();
+            if allowed != old_allowed {
+                return allowed;
+            }
             (
                 crate::vscode::version_key(&package.entry.version),
                 &package.root,

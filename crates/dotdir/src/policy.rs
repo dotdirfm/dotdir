@@ -120,8 +120,24 @@ impl Snapshot {
 }
 static STATE: LazyLock<RwLock<Arc<Snapshot>>> =
     LazyLock::new(|| RwLock::new(Arc::new(Snapshot::load(read()))));
+static USER: LazyLock<RwLock<Arc<Snapshot>>> = LazyLock::new(|| RwLock::new(Arc::default()));
+pub fn set_user(settings: &crate::vscode::Settings) {
+    let user = Snapshot::load(match settings.configuration.get("extensions.allowed") {
+        None => Ok(Policy::default()),
+        Some(v) => from_string(&v.to_string()),
+    });
+    let mut slot = USER.write().unwrap();
+    if **slot != user {
+        *slot = Arc::new(user);
+    }
+}
 pub fn current() -> Arc<Snapshot> {
-    STATE.read().unwrap().clone()
+    let machine = STATE.read().unwrap();
+    if machine.policy.allowed.is_some() {
+        machine.clone()
+    } else {
+        USER.read().unwrap().clone()
+    }
 }
 pub fn start() {
     let initial = current();
@@ -132,7 +148,7 @@ pub fn start() {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let next = Snapshot::load(read());
-            if *current() != next {
+            if **STATE.read().unwrap() != next {
                 if let Some(e) = &next.error {
                     eprintln!("DotDir machine policy: {e}")
                 }
@@ -141,7 +157,6 @@ pub fn start() {
         }
     });
 }
-#[cfg(any(windows, target_os = "macos", test))]
 fn from_string(raw: &str) -> Result<Policy> {
     ensure!(raw.len() <= 1048576, "AllowedExtensions exceeds 1 MiB");
     Ok(Policy {
@@ -373,7 +388,7 @@ impl Rules {
 impl Snapshot {
     pub fn check(&self, entry: &crate::open_vsx::Entry) -> Result<()> {
         if let Some(error) = &self.error {
-            anyhow::bail!("Cannot read the administrator's extension policy: {error}")
+            anyhow::bail!("Cannot read extension policy: {error}")
         }
         if let Some(rules) = &self.policy.allowed {
             ensure!(
@@ -384,7 +399,7 @@ impl Snapshot {
                     entry.pre_release,
                     entry.target_platform.as_deref()
                 ),
-                "Your administrator's AllowedExtensions policy blocks {} {}.",
+                "AllowedExtensions policy blocks {} {}.",
                 entry.id(),
                 entry.version
             );
