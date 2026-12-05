@@ -8315,7 +8315,17 @@ Selected entries will be permanently removed from the archive."
                 self.open_workspace_trust(folder, window, cx);
             }
             "organization-policies" => {
-                let details = crate::policy::report();
+                let mut details = crate::policy::report();
+                let chains = self
+                    .config_catalog
+                    .policy_blocks
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !chains.is_empty() {
+                    details.push_str("\n\nBlocked dependencies\n");
+                    details.push_str(&chains.join("\n"));
+                }
                 let dismissed = window.prompt(
                     PromptLevel::Info,
                     "Organization Policies",

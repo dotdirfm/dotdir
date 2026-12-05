@@ -77,6 +77,7 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub policy_blocks: BTreeMap<String, String>,
     pub registry: Vec<(bool, Value)>,
     pub languages: crate::app::comments::Registry,
     pub json: crate::json_language::Associations,
