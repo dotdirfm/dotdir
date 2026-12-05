@@ -58,7 +58,10 @@ impl Readme {
         {
             urls.push(fallback);
         }
-        Some(MediaRequest(urls))
+        if crate::open_vsx::managed_sources() {
+            urls.retain(crate::open_vsx::known_origin);
+        }
+        (!urls.is_empty()).then_some(MediaRequest(urls))
     }
 
     pub fn image(&self, source: &str) -> ImageSource {
@@ -310,6 +313,10 @@ fn repository_base(repository: &str) -> Option<Url> {
 }
 
 fn normalize_media_url(mut url: Url) -> Option<Url> {
+    if crate::open_vsx::managed_sources() {
+        url.set_fragment(None);
+        return crate::open_vsx::known_origin(&url).then_some(url);
+    }
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -417,6 +424,25 @@ async fn download_media(url: &Url, limit: u64) -> Result<(Vec<u8>, String)> {
     // Literal IPs bypass DNS. Check the initial URL and every redirect.
     let mut url = normalize_media_url(url.clone()).context("Unsupported media URL")?;
     for _ in 0..5 {
+        if crate::open_vsx::managed_sources() {
+            anyhow::ensure!(
+                crate::open_vsx::known_origin(&url),
+                "Media origin blocked by organization policy"
+            );
+            let mut bytes = Vec::new();
+            let response = crate::downloads::market_response(url.as_str()).await?;
+            let kind = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            crate::downloads::copy(response, limit, &mut bytes).await?;
+            return Ok((bytes, kind));
+        }
         let response = agent.get(url.clone()).send().await?;
         let headers = response.headers();
         if response.status().is_redirection() {

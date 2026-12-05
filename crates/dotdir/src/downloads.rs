@@ -68,9 +68,56 @@ pub fn download(url: &str, limit: u64, output: impl Write) -> Result<()> {
     run(async { copy(response(url).await?, limit, output).await })
 }
 
+pub(crate) async fn market_response(raw: &str) -> Result<Response> {
+    let url = url::Url::parse(raw)?;
+    ensure!(
+        crate::open_vsx::known_origin(&url),
+        "Marketplace disabled by organization policy"
+    );
+    let initial = url.origin();
+    let managed = crate::open_vsx::managed_sources();
+    let builder = client();
+    #[cfg(test)]
+    let builder = if let Ok(path) = std::env::var("DOTDIR_TEST_CATALOG_CA") {
+        builder
+            .no_proxy()
+            .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(path)?)?)
+    } else {
+        builder
+    };
+    let client = builder
+        .user_agent("DotDir marketplace")
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10
+                || attempt.url().scheme() != "https"
+                || !attempt.url().username().is_empty()
+                || attempt.url().password().is_some()
+            {
+                return attempt.stop();
+            }
+            if (managed || crate::open_vsx::managed_sources())
+                && (attempt.url().origin() != initial
+                    || !crate::open_vsx::known_origin(attempt.url()))
+            {
+                return attempt.stop();
+            }
+            attempt.follow()
+        }))
+        .build()?;
+    Ok(client
+        .get(url)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?)
+}
+pub fn market_download(url: &str, limit: u64, output: impl Write) -> Result<()> {
+    run(async { copy(market_response(url).await?, limit, output).await })
+}
 pub fn optional(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
     run(async {
-        let response = response(url).await?;
+        let response = market_response(url).await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }

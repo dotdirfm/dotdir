@@ -99,6 +99,10 @@ pub struct Policy {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
 pub struct Distribution {
+    #[serde(default)]
+    pub allowed_marketplaces: Option<Vec<String>>,
+    #[serde(default)]
+    pub marketplace: Option<String>,
     #[serde(default, rename = "AllowLocalVSIX")]
     pub allow_local: Option<bool>,
     #[serde(default)]
@@ -125,6 +129,7 @@ impl Snapshot {
                     allowed: Some(Rules(BTreeMap::new())),
                     distribution: Distribution {
                         allow_local: Some(false),
+                        allowed_marketplaces: Some(vec![]),
                         ..Default::default()
                     },
                 },
@@ -529,9 +534,23 @@ pub fn report() -> String {
     } else {
         "successful"
     };
+    let distribution = &machine.policy.distribution;
+    let catalogs = if distribution.marketplace.is_some() {
+        "organization registry"
+    } else if distribution
+        .allowed_marketplaces
+        .as_ref()
+        .is_some_and(Vec::is_empty)
+    {
+        "offline"
+    } else if distribution.allowed_marketplaces.is_some() {
+        "restricted"
+    } else {
+        "default"
+    };
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
     format!(
-        "{summary}\n\nLocal VSIX installation: {local}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
+        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
     )
 }
 
@@ -633,4 +652,29 @@ impl Snapshot {
         );
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "run alone with scripts/test-private-catalog.py"]
+fn isolated_private_catalog() {
+    let base = std::env::var("DOTDIR_TEST_CATALOG").unwrap();
+    let mut snapshot = Snapshot::default();
+    snapshot.policy.distribution.marketplace = Some(base.clone());
+    *STATE.write().unwrap() = Arc::new(snapshot);
+    for public in [
+        "https://open-vsx.org/api/x",
+        "https://extensions.dotdir.dev/api/x",
+    ] {
+        assert_eq!(
+            crate::open_vsx::bytes(public, 1024)
+                .unwrap_err()
+                .to_string(),
+            "Unexpected registry asset URL"
+        );
+    }
+    for dotdir in [false, true] {
+        let page = crate::open_vsx::search("", 0, dotdir).unwrap();
+        assert_eq!(page.extensions[0].id(), "example.private");
+    }
+    assert!(crate::open_vsx::bytes(&format!("{base}/api/redirect"), 1024).is_err());
 }

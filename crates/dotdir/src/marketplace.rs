@@ -899,12 +899,19 @@ impl DotDir {
                     })),
             );
         }
+        let private = crate::policy::current()
+            .policy
+            .distribution
+            .marketplace
+            .is_some();
         let subtitle = if self.market.installed_only {
             format!("{} installed", self.market.installed.len())
         } else if self.market.search_request.is_some() {
             "Searching…".into()
         } else if self.market.query.is_empty() {
-            if self.market.dotdir_only {
+            if private {
+                "Organization extensions".into()
+            } else if self.market.dotdir_only {
                 "DotDir extensions".into()
             } else {
                 "Popular on Open VSX".into()
@@ -934,10 +941,16 @@ impl DotDir {
                     .child(
                         div().flex().gap(px(6.)).text_size(px(12.)).children(
                             [
-                                ("Open VSX", false, false),
+                                (
+                                    if private { "Organization" } else { "Open VSX" },
+                                    false,
+                                    false,
+                                ),
                                 (".dir", false, true),
                                 ("Installed", true, false),
                             ]
+                            .into_iter()
+                            .filter(|(_, _, dotdir)| !private || !*dotdir)
                             .map(|(label, installed, dotdir)| {
                                 self.button(
                                     label,
@@ -957,7 +970,9 @@ impl DotDir {
                                 .when(
                                     !self.market.updates_only
                                         && self.market.installed_only == installed
-                                        && (installed || self.market.dotdir_only == dotdir),
+                                        && (installed
+                                            || private
+                                            || self.market.dotdir_only == dotdir),
                                     |s| s.bg(p.selected).border_color(p.accent),
                                 )
                             }),
