@@ -5553,6 +5553,94 @@ mod tests {
 
     #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
+    fn bundled_typescript_unsaved_projection_roundtrip() {
+        use dotdir_core::projection::{Output, Provider, Snapshot, Span};
+        struct Template;
+        impl Provider for Template {
+            fn project(&self, _: &Path, source: &str) -> Result<Vec<Output>, String> {
+                // Strip template delimiters and inject a synthetic Unicode prefix.
+                let body = &source[2..source.len() - 2];
+                let prefix = "/* 🦀 */ ";
+                Ok(vec![Output {
+                    id: "template".into(),
+                    language: "typescriptreact".into(),
+                    text: format!("{prefix}{body}"),
+                    spans: vec![Span {
+                        source: 2..source.len() - 2,
+                        generated: prefix.len()..prefix.len() + body.len(),
+                    }],
+                }])
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"jsx":"preserve"}}"#,
+        )
+        .unwrap();
+        let path = root.join("Page.template");
+        let virtual_path = root.join("Page.template.tsx");
+        let (tx, rx) = mpsc::channel();
+        let mut servers =
+            LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
+                let _ = tx.send(n);
+            });
+        let mut project = servers
+            .typescript_project(&virtual_path, "typescriptreact")
+            .unwrap();
+        project.trusted = true;
+        let mut live = None;
+        for name in ["first", "renamed"] {
+            let source = format!("{{{{const {name} = 42; <div>{{{name}}}</div>}}}}");
+            let snapshot = Snapshot::new(path.clone(), source.clone());
+            let doc = snapshot.project(&Template).unwrap().pop().unwrap();
+            let text = Rope::from(doc.text());
+            let buffer = live.get_or_insert_with(|| {
+                let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+                let b = servers
+                    .attach_typescript(
+                        project.clone(),
+                        1,
+                        &virtual_path,
+                        text.clone(),
+                        doc.language(),
+                        exe,
+                    )
+                    .unwrap();
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                        Notice::EditorProviders { .. } => break,
+                        Notice::Failed { error, .. } => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+                b
+            });
+            buffer.change(text.clone());
+            let cursor = source.rfind(name).unwrap() + 1;
+            let mapped = doc.to_generated(&snapshot, cursor..cursor);
+            let pos = wire_position(&text, mapped[0].start);
+            let reply = query(buffer, "textDocument/definition", pos.line, pos.character);
+            let hit = &reply[0];
+            let range: Range = serde_json::from_value(
+                hit.get("targetSelectionRange")
+                    .unwrap_or(&hit["range"])
+                    .clone(),
+            )
+            .unwrap_or_else(|_| panic!("{reply}"));
+            let byte = |p: Position| text.position_to_offset(&editor_position(&text, p));
+            let original = doc
+                .to_source(&snapshot, byte(range.start)..byte(range.end))
+                .unwrap();
+            assert_eq!(original.start, source.find(name).unwrap());
+            assert_eq!(&source[original], name);
+            assert!(!virtual_path.exists());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_typing_annotation() {
         let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
         let temp = tempfile::tempdir().unwrap();
