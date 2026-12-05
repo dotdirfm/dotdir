@@ -1023,6 +1023,14 @@ impl Extension {
         let cache = dirs::cache_dir()
             .unwrap_or_else(env::temp_dir)
             .join("dev.dotdir.native/node");
+        let roots = std::iter::once(self.root.clone())
+            .chain(
+                self.dependency_packages
+                    .iter()
+                    .filter(|(_, allowed)| trusted || *allowed)
+                    .map(|(p, _)| p.root.clone()),
+            )
+            .collect::<Vec<_>>();
         let configured_node = settings.node.clone();
         let ranges = self.ranges.clone();
         crate::lsp::Launch {
@@ -1030,6 +1038,9 @@ impl Extension {
             name: self.title.clone(),
             script: Some(LANGUAGE_HOST),
             command: Box::new(move || {
+                for root in &roots {
+                    crate::open_vsx::check_host_package(root)?;
+                }
                 let node = crate::node_runtime::resolve(configured_node.as_deref(), &ranges)?;
                 let mut command = extension_node(&node);
                 command
@@ -1546,6 +1557,7 @@ impl Host {
             .iter()
             .filter(|e| included.contains(e.id.as_str()))
         {
+            crate::open_vsx::check_host_package(&ext.root)?;
             if self.routes.contains_key(&ext.id) {
                 continue;
             }

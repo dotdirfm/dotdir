@@ -567,6 +567,19 @@ fn install_package(
     if expected.is_none() {
         initial.check_local()?;
     }
+    let mut file = file;
+    if initial.requires_archive() {
+        let digest = archive_digest(&mut file)?;
+        ensure!(
+            initial
+                .policy
+                .distribution
+                .extension_package_hashes
+                .as_ref()
+                .is_some_and(|pins| pins.values().any(|v| v.eq_ignore_ascii_case(&digest))),
+            "The VSIX SHA-256 is not approved by organization policy"
+        );
+    }
     let mut archive = ZipArchive::new(file).context("Invalid VSIX archive")?;
     let metadata = read_vsix_manifest(&mut archive)?;
     let unpacked = staging.join("package");
@@ -775,6 +788,14 @@ fn tree_digest(root: &Path) -> Result<BTreeMap<PathBuf, String>> {
     Ok(result)
 }
 
+pub(crate) fn check_host_package(root: &Path) -> Result<()> {
+    let policy = crate::policy::current();
+    if policy.restricts_packages() {
+        verify_install(&read_installed(root)?, &policy)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_install(package: &Installed, policy: &crate::policy::Snapshot) -> Result<()> {
     policy.check(&package.entry)?;
     if !policy.requires_archive() {
@@ -782,8 +803,15 @@ pub(crate) fn verify_install(package: &Installed, policy: &crate::policy::Snapsh
     }
     let parent = package.root.parent().context("Missing package directory")?;
     ensure!(
-        package.root.ends_with("extension") && !package.local_vsix,
+        package.root.ends_with("extension")
+            && (!package.local_vsix || policy.check_local().is_ok()),
         "An approved marketplace installation is required"
+    );
+    ensure!(
+        [parent, package.root.as_path()]
+            .iter()
+            .all(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())),
+        "Linked package directories are not allowed"
     );
     let path = parent.join(RECEIPT);
     ensure!(
@@ -795,7 +823,12 @@ pub(crate) fn verify_install(package: &Installed, policy: &crate::policy::Snapsh
     policy.verify_digest(&package.entry, &archive_digest(&mut file)?)?;
     let mut archive = ZipArchive::new(file)?;
     ensure!(
-        read_vsix_manifest(&mut archive)? == fs::read_to_string(parent.join(REGISTRY_MANIFEST))?,
+        read_vsix_manifest(&mut archive)?
+            == fs::read_to_string(parent.join(if package.local_vsix {
+                VSIX_MANIFEST
+            } else {
+                REGISTRY_MANIFEST
+            }))?,
         "Modified package identity"
     );
     let temp = tempfile::tempdir()?;
@@ -1314,6 +1347,7 @@ mod tests {
             .policy
             .distribution
             .extension_package_hashes
+            .get_or_insert_with(Default::default)
             .insert("example.package@1.0.0@universal".into(), digest);
         let policy = Arc::new(rules);
         let stage = stage_install(&directory)?;
@@ -1342,6 +1376,52 @@ mod tests {
         fs::copy(&path, &receipt)?;
         fs::write(package.root.join("main.js"), "changed")?;
         assert!(verify_install(&package, &policy).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_offline_archive_rejects_substitution_and_recovers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let directory = dir.path().join("extensions");
+        let path = dir.path().join("sample.vsix");
+        save_vsix(&path, "1.0.0", "universal", "1.0.0");
+        let digest = archive_digest(&mut File::open(&path)?)?;
+        let mut policy = crate::policy::Snapshot::default();
+        policy.policy.distribution.extension_package_hashes = Some(BTreeMap::from([(
+            "example.package@1.0.0@universal".into(),
+            digest,
+        )]));
+        let stage = stage_install(&directory)?;
+        let package = install_package(File::open(&path)?, &directory, stage.path(), None, || {
+            Arc::new(policy.clone())
+        })?;
+        let root = &package.root;
+        verify_install(&package, &policy)?;
+        let extra = root.join("extra.js");
+        fs::write(&extra, "unexpected")?;
+        assert!(verify_install(&package, &policy).is_err());
+        fs::remove_file(&extra)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("main.js"), &extra)?;
+            assert!(verify_install(&package, &policy).is_err());
+            fs::remove_file(&extra)?;
+        }
+        let receipt = root.parent().unwrap().join(RECEIPT);
+        fs::write(&receipt, "forged receipt")?;
+        assert!(verify_install(&package, &policy).is_err());
+        fs::copy(&path, &receipt)?;
+        verify_install(&package, &policy)?;
+        policy.policy.distribution.extension_package_hashes = Some(BTreeMap::new());
+        assert!(verify_install(&package, &policy).is_err());
+        let stage = stage_install(&directory)?;
+        assert!(
+            install_package(File::open(&path)?, &directory, stage.path(), None, || {
+                Arc::new(policy.clone())
+            })
+            .is_err()
+        );
+        assert!(!stage.path().join("package").exists());
         Ok(())
     }
 

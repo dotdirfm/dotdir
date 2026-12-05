@@ -83,6 +83,20 @@ This proves content equivalence, not the download route. Prevent local users
 from changing running code with OS permissions. DotDir cannot sandbox approved
 extensions, prevent same-user races or enforce policy in a different executable.
 
+## Pin packages for offline installation
+
+You can set `ExtensionPackageHashes` independently and leave `AllowLocalVSIX`
+enabled. An explicit hash map is exhaustive. An empty map denies every external
+package. Omit the map to return to ordinary approval rules when local installs
+are enabled. Include every required dependency and each platform variant.
+
+DotDir checks archive bytes before extraction, checks the exact identity before
+publication, and verifies installed content at discovery and host startup.
+Remove a hash to revoke that version. To recover a modified installation,
+uninstall it and reinstall the reviewed archive. Keep writable extension data
+outside package directories. The archive beside the package is untrusted and
+must match the machine hash every time it is verified.
+
 ## Use a private marketplace
 
 Set these fields in the machine **Distribution** object. Both catalog buttons
