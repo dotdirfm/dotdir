@@ -55,3 +55,12 @@ to obtain an opaque identity. Pass a previous identity as the second argument
 to compare it with the current workspace and an optional cancellation token
 as the third argument. Missing providers return undefined. Registrations are
 local to the host. DotDir does not upload identities or synchronize edit sessions.
+
+### Language models
+
+Trusted workspaces can select models from registered providers in either host.
+Requests run in the provider host. The command transport preserves structured
+parts and binary MIME data. Consume responses promptly. Unread requests expire
+after one minute of inactivity. Provider metadata changes notify local listeners.
+Remote listeners see vendor registration changes and can reselect to refresh.
+DotDir supplies no model account or credentials.

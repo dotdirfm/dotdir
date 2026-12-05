@@ -525,6 +525,7 @@ function installPackages(packages) {
     const language = request.localization;
     apiModules.set(record.apiUrl, {
       ...api,
+      lm:Object.assign(Object.create(languageModels),{registerLanguageModelChatProvider:scoped(registerModel)}),
       authentication: extensionAuthentication(id),
       scm: Object.create(scm,{createSourceControl:{value:scoped(createSourceControl)}}),
       window: Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)), {
@@ -1023,6 +1024,7 @@ function updateEnvironment(values={}){
   if(levelDiff)logChanged.fire(next);
 }
 const api = {
+  lm:languageModels,
   version: compatibilityVersion,
   DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
   CancellationError:class CancellationError extends Error {constructor(){super('Canceled');this.name='Canceled';}},
