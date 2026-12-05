@@ -15,8 +15,23 @@ struct Source {
     text: String,
 }
 
+/// Optional metadata for the primary output. Component anchors are navigation-only.
+#[derive(Default)]
+pub struct Metadata {
+    pub imports: Vec<PathBuf>,
+    pub diagnostics: Vec<(Range<usize>, String)>,
+    pub component: Option<Range<usize>>,
+}
+
 pub trait Provider: Send + Sync {
     fn project(&self, path: &Path, text: &str) -> Result<Vec<Output>, String>;
+    fn project_with_metadata(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Result<(Vec<Output>, Metadata), String> {
+        Ok((self.project(path, text)?, Metadata::default()))
+    }
 }
 
 /// A stable, provider-local ID identifies an output across revisions.
@@ -43,9 +58,15 @@ impl Snapshot {
         Self(Arc::new(Source { path, text }))
     }
     pub fn project(&self, provider: &dyn Provider) -> Result<Vec<Document>, String> {
+        Ok(self.project_with_metadata(provider)?.0)
+    }
+    pub fn project_with_metadata(
+        &self,
+        provider: &dyn Provider,
+    ) -> Result<(Vec<Document>, Metadata), String> {
         let mut ids = HashSet::new();
-        provider
-            .project(&self.0.path, &self.0.text)?
+        let (outputs, metadata) = provider.project_with_metadata(&self.0.path, &self.0.text)?;
+        outputs
             .into_iter()
             .map(|mut output| {
                 if output.id.trim().is_empty()
@@ -84,7 +105,8 @@ impl Snapshot {
                     output,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()
+            .map(|docs| (docs, metadata))
     }
 }
 
