@@ -162,6 +162,7 @@ pub(crate) struct Detail {
 }
 
 pub(crate) struct Installed {
+    pub verification_failed: bool,
     pub entry: Entry,
     pub root: PathBuf,
     pub color_theme: bool,
@@ -851,6 +852,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
             .parent()
             .is_some_and(|p| p.join(VSIX_MANIFEST).is_file());
     let mut installed = Installed {
+        verification_failed: false,
         entry: Entry {
             namespace: namespace.into(),
             name: name.into(),
@@ -991,14 +993,16 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let Some(package) = package_in(&item.path()) else {
+        let Some(mut package) = package_in(&item.path()) else {
             continue;
         };
+        package.verification_failed =
+            policy.requires_archive() && verify_install(&package, &policy).is_err();
         let id = package.entry.id();
         if packages.get(&id).is_none_or(|old| {
             // Prefer an approved version, but keep blocked packages visible for uninstall.
-            let allowed = policy.check(&package.entry).is_ok();
-            let old_allowed = policy.check(&old.entry).is_ok();
+            let allowed = !package.verification_failed && policy.check(&package.entry).is_ok();
+            let old_allowed = !old.verification_failed && policy.check(&old.entry).is_ok();
             if allowed != old_allowed {
                 return allowed;
             }

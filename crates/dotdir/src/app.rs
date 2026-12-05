@@ -1421,6 +1421,10 @@ impl DotDir {
             .filter(|document| !document.readonly && document.path.local().is_some())
     }
 
+    pub(crate) fn extension_workspace_trusted(&self) -> bool {
+        self.vscode_host.trusted
+    }
+
     pub fn toggle_vscode_extension(&mut self, id: &str, cx: &mut Context<Self>) {
         let result = self.update_shared_settings(
             |settings| {
