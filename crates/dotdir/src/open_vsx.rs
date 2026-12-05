@@ -635,6 +635,9 @@ fn install_package(
         approvals.check_local()?;
     }
     approvals.check(&package.entry)?;
+    if package.entry.id() == crate::native_package::ID {
+        crate::native_package::verify(&root, &package.entry.version)?;
+    }
     if approvals.requires_archive() {
         let mut file = archive.into_inner();
         approvals.verify_digest(&package.entry, &archive_digest(&mut file)?)?;
