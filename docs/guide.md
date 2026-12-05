@@ -1087,3 +1087,18 @@ cargo test --workspace
 cargo check --workspace
 cargo fmt --all -- --check
 ```
+
+### Native Astro language support
+
+In a trusted local project, open an `.astro` file and use Go to Definition,
+hover or completion in frontmatter and template expressions. DotDir converts
+the buffer to TSX in memory and uses its bundled TypeScript server. No Node.js
+or JavaScript TypeScript SDK is required for this provider. Install your
+project dependencies for Astro's own types.
+
+Auto prefers native Astro. Select External in the TypeScript provider setting
+to use a separately installed language extension instead. Syntax grammars
+remain independent. Relative imports of closed Astro components are followed
+inside the project root (up to 128 components and 16 MiB). Aliased imports,
+standalone script and style tooling, formatting and cross-file rename are
+outside the current Astro provider.

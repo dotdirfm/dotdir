@@ -979,7 +979,7 @@ impl Extension {
         (score < 2 || crate::typescript::language(path).is_none()).then_some(language)
     }
 
-    fn language_match(&self, path: &Path) -> Option<(u8, &str)> {
+    pub(crate) fn language_match(&self, path: &Path) -> Option<(u8, &str)> {
         let name = path.file_name()?.to_str()?;
         let lower = name.to_ascii_lowercase();
         if let Some(language) = self.languages.iter().find(|language| {
@@ -1128,6 +1128,7 @@ pub(crate) fn language_id(path: &Path) -> &'static str {
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
+        Some("astro") => "astro",
         Some("jsx") => "javascriptreact",
         Some("tsx") => "typescriptreact",
         _ if language == "text" => {

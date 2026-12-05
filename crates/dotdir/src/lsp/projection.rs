@@ -5,6 +5,7 @@ use dotdir_core::projection::{Document, Provider, Snapshot};
 pub(super) type Factory = Arc<dyn Provider>;
 
 pub(super) struct View {
+    metadata: dotdir_core::projection::Metadata,
     provider: Factory,
     source_uri: String,
     snapshot: Snapshot,
@@ -26,18 +27,21 @@ impl View {
             .to_file_path()
             .map_err(|_| anyhow!("Expected local projection"))?;
         let snapshot = Snapshot::new(path, text.to_string());
+        let mut metadata = Default::default();
         let mapped = (|| -> Result<Document> {
-            let mut outputs = snapshot
-                .project(provider.as_ref())
+            let (mut outputs, extra) = snapshot
+                .project_with_metadata(provider.as_ref())
                 .map_err(anyhow::Error::msg)?;
             ensure!(
                 outputs.len() == 1 && outputs[0].language() == "typescriptreact",
                 "Expected one TSX projection"
             );
+            metadata = extra;
             Ok(outputs.pop().unwrap())
         })();
         let text = Rope::from(mapped.as_ref().map_or("export {};", |map| map.text()));
         Ok(Self {
+            metadata,
             provider,
             source_uri: uri,
             snapshot,
@@ -94,6 +98,18 @@ impl TrackedDocument {
                 item.related_information = None;
                 true
             });
+            for (span, message) in &view.metadata.diagnostics {
+                items.push(Diagnostic {
+                    range: Range::new(
+                        wire_position(&self.text, span.start),
+                        wire_position(&self.text, span.end),
+                    ),
+                    message: message.clone(),
+                    source: Some("Astro".into()),
+                    severity: Some(lsp_types::DiagnosticSeverity::ERROR),
+                    ..Default::default()
+                });
+            }
         }
     }
     pub fn project_request(&self, method: &str, params: &mut Value) -> Option<()> {
@@ -167,10 +183,29 @@ impl Server {
         let link = item.get("targetUri").is_some();
         let key = if link { "targetUri" } else { "uri" };
         let uri = item[key].as_str()?;
-        if let Some(target) = self.documents.values().find(|d| d.uri == uri)
+        if let Some(target) = self
+            .documents
+            .values()
+            .find(|d| d.uri == uri)
+            .or_else(|| self.dependencies.get(uri).map(|d| &d.doc))
             && let Some(view) = &target.view
         {
             item[key] = json!(view.source_uri);
+            let key = if link {
+                "targetSelectionRange"
+            } else {
+                "range"
+            };
+            let generated: Range = serde_json::from_value(item[key].clone()).ok()?;
+            if view.metadata.component.as_ref().is_some_and(|span| {
+                offset(&view.text, generated.start).is_some_and(|at| span.contains(&at))
+            }) {
+                item[key] = json!(Range::default());
+                if link {
+                    item["targetRange"] = json!(Range::default());
+                }
+                return Some(());
+            }
             if link {
                 target.map_range(&mut item["targetSelectionRange"])?;
                 if target.map_range(&mut item["targetRange"]).is_none() {
@@ -235,6 +270,130 @@ impl Server {
             }
         }
         Ok(result)
+    }
+}
+
+pub(super) struct Dependency {
+    doc: TrackedDocument,
+    stamp: (std::time::SystemTime, u64),
+}
+
+impl View {
+    fn imports(&self) -> Vec<(PathBuf, Factory)> {
+        let Some(path) = Url::parse(&self.source_uri)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+        else {
+            return vec![];
+        };
+        let Some(parent) = path.parent() else {
+            return vec![];
+        };
+        self.metadata
+            .imports
+            .iter()
+            .filter(|p| p.is_relative() && p.extension() == path.extension())
+            .map(|p| (parent.join(p), self.provider.clone()))
+            .collect()
+    }
+}
+impl Server {
+    // Closed components are read-only overlays. An open editor always wins.
+    pub(super) fn sync_dependencies(&mut self) -> Result<()> {
+        let Some(root) = self
+            .settings_root
+            .as_ref()
+            .and_then(|p| p.canonicalize().ok())
+        else {
+            return Ok(());
+        };
+        let mut queue: Vec<_> = self
+            .documents
+            .values()
+            .filter_map(|d| d.view.as_ref())
+            .flat_map(View::imports)
+            .collect();
+        let mut keep = HashSet::new();
+        let mut budget = 16 * 1024 * 1024u64;
+        while let Some((path, provider)) = queue.pop() {
+            if keep.len() >= 128 {
+                break;
+            }
+            let Ok(path) = path.canonicalize() else {
+                continue;
+            };
+            if !path.starts_with(&root) || PathBuf::from(format!("{}.tsx", path.display())).exists()
+            {
+                continue;
+            }
+            let Some(uri) = file_uri(&path) else { continue };
+            let wire = format!("{uri}.tsx");
+            if keep.contains(&wire) || self.documents.values().any(|d| d.uri == wire) {
+                continue;
+            }
+            let Ok(meta) = path.metadata() else { continue };
+            if !meta.is_file() || meta.len() > budget {
+                continue;
+            }
+            budget -= meta.len();
+            let stamp = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len());
+            if self
+                .dependencies
+                .get(&wire)
+                .is_none_or(|d| d.stamp != stamp)
+            {
+                let Ok(content) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let text = Rope::from(content.as_str());
+                let view = View::new(provider, uri, &text)?;
+                if self.dependencies.contains_key(&wire) {
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument":{"uri":wire}}),
+                    )?;
+                }
+                self.notify("textDocument/didOpen",json!({"textDocument":{"uri":wire,"languageId":"typescriptreact","version":1,"text":view.text.to_string()}}))?;
+                self.dependencies.insert(
+                    wire.clone(),
+                    Dependency {
+                        stamp,
+                        doc: TrackedDocument {
+                            uri: wire.clone(),
+                            text,
+                            view: Some(view),
+                            revision: 1,
+                            pending: None,
+                            due: None,
+                            diagnostic: None,
+                            ready_deadline: None,
+                        },
+                    },
+                );
+                self.projection_epoch += 1;
+            }
+            queue.extend(
+                self.dependencies[&wire]
+                    .doc
+                    .view
+                    .as_ref()
+                    .unwrap()
+                    .imports(),
+            );
+            keep.insert(wire);
+        }
+        let retired = self
+            .dependencies
+            .keys()
+            .filter(|key| !keep.contains(*key))
+            .cloned()
+            .collect::<Vec<_>>();
+        for uri in retired {
+            self.dependencies.remove(&uri);
+            self.projection_epoch += 1;
+            self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+        }
+        Ok(())
     }
 }
 

@@ -9589,8 +9589,8 @@ Selected entries will be permanently removed from the archive."
             };
             use crate::typescript::{Mode, Selection};
             let native = match requested.as_deref() {
+                None | Some("astro") if self.language_servers.projected(local) => Some("astro"),
                 Some(id) => crate::typescript::by_id(id),
-                None if self.language_servers.projected(local) => Some("typescriptreact"),
                 None => crate::typescript::language(local),
             }
             .and_then(|language| {
@@ -9639,7 +9639,13 @@ Selected entries will be permanently removed from the archive."
                 project.trusted = restricted_folder.is_none();
                 Some((extension, language, project, restricted_folder))
             };
-            let preferred = match mode.external(|| candidate(false)) {
+            let preferred = match mode.external(|| {
+                if self.language_servers.projected(local) && mode == Mode::Auto {
+                    None
+                } else {
+                    candidate(false)
+                }
+            }) {
                 Ok(value) => value,
                 Err(status) => {
                     self.documents.get_mut(&id).unwrap().lsp_status = Some(status.into());

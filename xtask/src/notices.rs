@@ -110,7 +110,32 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         }
         let doc: toml::Value = toml::from_str(&fs::read_to_string(&manifest)?)?;
         let p = &doc["package"];
-        let field = |key: &str| p.get(key).and_then(toml::Value::as_str).unwrap_or("");
+        let biome = dir.ancestors().find(|d| {
+            d.join("crates/biome_html_parser/Cargo.toml").is_file()
+                && d.join("LICENSE-MIT").is_file()
+        });
+        let inherited = biome
+            .map(|d| {
+                toml::from_str::<toml::Value>(&fs::read_to_string(d.join("Cargo.toml"))?)
+                    .map_err(anyhow::Error::from)
+            })
+            .transpose()?;
+        let field = |key: &str| {
+            p.get(key)
+                .and_then(|v| {
+                    if v.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                        inherited
+                            .as_ref()?
+                            .get("workspace")?
+                            .get("package")?
+                            .get(key)?
+                            .as_str()
+                    } else {
+                        v.as_str()
+                    }
+                })
+                .unwrap_or("")
+        };
         let (name, version, license) = (field("name"), field("version"), field("license"));
         ensure!(
             !name.is_empty() && !version.is_empty() && !license.is_empty(),
@@ -119,14 +144,21 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         );
         let id = format!("{name} {version}");
         let source = format!("https://static.crates.io/crates/{name}/{name}-{version}.crate");
-        let url = if dir.starts_with(root.join("vendor")) {
+        let url = if biome.is_some() {
+            "https://github.com/biomejs/biome/tree/4eadd575d6890a785998279193ceeff9d3098850"
+        } else if dir.starts_with(root.join("vendor")) {
             "https://github.com/dotdirfm/dotdir/tree/main/vendor"
         } else {
             &source
         };
         notices.packages.insert(format!("{id}  [{license}]  {url}"));
         let mut paths = BTreeSet::new();
-        discover(dir, &mut paths, false)?;
+        if let Some(root) = biome {
+            paths.insert(root.join("LICENSE-MIT"));
+            paths.insert(root.join("LICENSE-APACHE"));
+        } else {
+            discover(dir, &mut paths, false)?;
+        }
         let mut covered = false;
         for path in paths {
             let relative = path.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");

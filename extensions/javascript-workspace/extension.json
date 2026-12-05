@@ -6,6 +6,10 @@
   "runtime": "declarative",
   "workspaceRootMarkers": [
     {
+      "languages": ["astro"],
+      "files": ["astro.config.mjs", "astro.config.ts", "astro.config.js", "tsconfig.json", "package.json"]
+    },
+    {
       "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact", "svelte"],
       "files": ["tsconfig.json", "package.json"]
     }

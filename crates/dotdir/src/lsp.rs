@@ -1,3 +1,4 @@
+mod astro;
 mod bundled;
 mod native_edits;
 mod projection;
@@ -395,6 +396,11 @@ pub struct LanguageServers {
 }
 
 impl LanguageServers {
+    pub(crate) fn builtin_projections() -> HashMap<String, projection::Factory> {
+        let mut providers = HashMap::<String, projection::Factory>::new();
+        providers.insert("astro".into(), Arc::new(astro::Astro));
+        providers
+    }
     pub fn projected(&self, path: &Path) -> bool {
         path.extension()
             .and_then(|e| e.to_str())
@@ -409,7 +415,7 @@ impl LanguageServers {
         Self {
             config,
             logs,
-            projections: Default::default(),
+            projections: Self::builtin_projections(),
             workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
             active_workspaces: HashMap::new(),
@@ -672,6 +678,13 @@ impl LanguageServers {
         trusted: impl Fn(&Path) -> bool,
     ) {
         for ext in extensions {
+            if self.projected(path)
+                && ext
+                    .language_match(path)
+                    .is_some_and(|(score, _)| score >= 2)
+            {
+                continue;
+            }
             if !settings.enabled(&ext.id) || services.extension(&ext.id).is_some() {
                 continue;
             }
@@ -2387,6 +2400,7 @@ enum Pending {
 #[path = "typescript_alias.rs"]
 mod typescript_alias;
 struct Server {
+    dependencies: HashMap<String, projection::Dependency>,
     projection_epoch: u64,
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
@@ -2532,6 +2546,7 @@ impl Server {
             next_request: 1,
             documents: HashMap::new(),
             requests: HashMap::new(),
+            dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
             configuration: Value::Null,
@@ -2725,6 +2740,14 @@ impl Server {
                 };
                 let wire = view.as_ref().map_or(&text, |v| &v.text);
                 let projected = view.is_some();
+                let language = if projected {
+                    "typescriptreact"
+                } else {
+                    &language
+                };
+                if self.dependencies.remove(&uri).is_some() {
+                    self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+                }
                 // A server tracks documents by URI. Retire any older buffer
                 // before opening its replacement, even if the editor still
                 // holds references to the older buffer.
@@ -2874,6 +2897,9 @@ impl Server {
                     } else {
                         self.flush_document(id)?;
                     }
+                    if self.documents[&id].view.is_some() {
+                        self.sync_dependencies()?;
+                    }
                     let mut params = params;
                     let projection = self.documents[&id]
                         .view
@@ -3001,6 +3027,9 @@ impl Server {
             .collect::<Vec<_>>();
         for id in due {
             self.flush_document(id)?;
+            if self.documents[&id].view.is_some() {
+                self.sync_dependencies()?;
+            }
             let document = self.documents.get_mut(&id).expect("tracked document");
             document.due = None;
             if self.pull_diagnostics && document.diagnostic.is_none() {
