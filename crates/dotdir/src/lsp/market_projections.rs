@@ -246,17 +246,60 @@ mod tests {
         let template = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../dist/example.template-projection-1.0.0.vsix");
         crate::open_vsx::install_from_vsix(&template, &directory).unwrap();
-        let other = directory.join("astro-build.astro-vscode");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("package.json"),r#"{"publisher":"astro-build","name":"astro-vscode","version":"1.0.0","contributes":{"grammars":[{"language":"astro","scopeName":"source.astro"}]}}"#).unwrap();
+        let external = std::env::var_os("DOTDIR_TEST_ASTRO_VSCODE");
+        if let Some(path) = &external {
+            crate::open_vsx::install_from_vsix(Path::new(path), &directory).unwrap();
+        } else {
+            let other = directory.join("astro-build.astro-vscode");
+            std::fs::create_dir_all(&other).unwrap();
+            let manifest = serde_json::json!({"publisher":"astro-build","name":"astro-vscode","version":"1.0.0","contributes":{"grammars":[{"language":"astro","scopeName":"source.astro"}]}});
+            std::fs::write(other.join("package.json"), manifest.to_string()).unwrap();
+        }
         let mut settings = vscode::Settings {
-            enabled: vec!["example.template-projection".into()],
+            enabled: vec![
+                "example.template-projection".into(),
+                "astro-build.astro-vscode".into(),
+            ],
             ..Default::default()
         };
         let mut servers =
             LanguageServers::new(temp.path().into(), ExtensionLogs::default(), |_| {});
+        let incompatible =
+            serde_json::json!({"publisher":"dotdirfm","name":"typescript","version":"2.0.0"});
+        assert!(
+            vscode::validate_dependency_update(
+                &directory,
+                crate::native_package::ID,
+                &directory,
+                &incompatible,
+                &settings
+            )
+            .is_err()
+        );
+        let mut invalid = crate::configuration::Catalog::default();
+        invalid.projections.insert(
+            "dotdirfm.astro".into(),
+            (
+                directory.clone(),
+                serde_json::json!([{"version":2,"extension":"astro","native":true}]),
+            ),
+        );
+        let errors = servers.load_projections(&invalid, &settings);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("Invalid projection version"))
+        );
+        assert!(!servers.projected(Path::new("Page.astro")));
         let mut check = |settings: &vscode::Settings, expected: bool| {
-            let (_, catalog) = vscode::discover_with_catalog(&directory, settings);
+            let (extensions, catalog) = vscode::discover_with_catalog(&directory, settings);
+            if external.is_some() {
+                let (extension, language) =
+                    vscode::language_extension(&extensions, settings, Path::new("Page.astro"))
+                        .expect("External Astro must remain selectable");
+                assert_eq!(extension.id, "astro-build.astro-vscode");
+                assert_eq!(language, "astro");
+            }
             assert_eq!(
                 servers.load_projections(&catalog, settings),
                 Vec::<String>::new()
@@ -273,6 +316,10 @@ mod tests {
                 assert!(metadata.component.is_some());
             }
         };
+        check(&settings, false);
+        settings.enabled.push("dotdirfm.astro".into());
+        check(&settings, true);
+        settings.enabled.retain(|id| id != "dotdirfm.astro");
         check(&settings, false);
         settings.enabled.push("dotdirfm.astro".into());
         check(&settings, true);
