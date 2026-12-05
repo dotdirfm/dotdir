@@ -2409,7 +2409,6 @@ version = "2.1.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
- "astro2tsx",
  "async-channel",
  "base64 0.22.1",
  "block2 0.6.2",
@@ -2421,6 +2420,7 @@ dependencies = [
  "dirs 6.0.0",
  "dispatch2",
  "dotdir-archive-api",
+ "dotdir-astro",
  "dotdir-core",
  "dotdir-extension-host",
  "dotdir-git",
@@ -2512,6 +2512,17 @@ version = "2.1.1"
 dependencies = [
  "anyhow",
  "zeroize",
+]
+
+[[package]]
+name = "dotdir-astro"
+version = "2.0.0"
+dependencies = [
+ "astro2tsx",
+ "dotdir-core",
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-typescript",
 ]
 
 [[package]]

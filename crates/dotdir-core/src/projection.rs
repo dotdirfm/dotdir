@@ -17,6 +17,7 @@ struct Source {
 
 /// Optional metadata for the primary output. Component anchors are navigation-only.
 #[derive(Default)]
+#[derive(serde::Serialize,serde::Deserialize)]
 pub struct Metadata {
     /// Byte ranges of module specifiers in the generated document, excluding quotes.
     pub imports: Vec<Range<usize>>,
@@ -46,6 +47,7 @@ pub trait Provider: Send + Sync {
 
 /// A stable, provider-local ID identifies an output across revisions.
 /// Each span pairs identical source and generated text. Helpers have no span.
+#[derive(serde::Serialize,serde::Deserialize)]
 pub struct Output {
     pub id: String,
     pub language: String,
@@ -53,6 +55,7 @@ pub struct Output {
     pub spans: Vec<Span>,
 }
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize,serde::Deserialize)]
 pub struct Span {
     pub source: Range<usize>,
     pub generated: Range<usize>,

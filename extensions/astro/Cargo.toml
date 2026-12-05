@@ -1,0 +1,12 @@
+[package]
+name = "dotdir-astro"
+version = "2.0.0"
+edition.workspace = true
+license = "MIT"
+
+[dependencies]
+astro2tsx = { path = "../../vendor/astro2tsx" }
+dotdir-core = { path = "../../crates/dotdir-core" }
+serde_json.workspace = true
+tree-sitter = "0.26"
+tree-sitter-typescript = "0.23"
