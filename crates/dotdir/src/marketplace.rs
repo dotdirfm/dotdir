@@ -1580,6 +1580,31 @@ impl DotDir {
         {
             actions = actions.child(div().w_full().text_color(p.error).child(reason.clone()));
         }
+        if let Some(package) = installed
+            && approvals.check(&package.entry).is_ok()
+            && !self.config_catalog.policy_blocks.contains_key(&id)
+        {
+            let message = if package.verification_failed {
+                Some(
+                    "Package verification failed. Check the approved version and SHA-256, then uninstall and reinstall the approved package.",
+                )
+            } else if let Some(extension) = self.vscode_extensions.iter().find(|e| e.id == id) {
+                if !self.settings.vscode.enabled(&id) {
+                    Some("Disabled in this profile. Choose Enable to activate it.")
+                } else if !extension.available(self.extension_workspace_trusted()) {
+                    Some(
+                        "Disabled by Workspace Trust. Review this folder in Manage Workspace Trust.",
+                    )
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(message) = message {
+                actions = actions.child(div().w_full().text_color(p.muted).child(message));
+            }
+        }
         if self.market.installing_open_vsx(&id) {
             return actions.child(text("Installing…").text_color(p.accent));
         }

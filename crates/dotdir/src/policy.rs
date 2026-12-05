@@ -170,7 +170,10 @@ pub fn current() -> Arc<Snapshot> {
     }
     effective.clone()
 }
+static LAST_CHECK: LazyLock<RwLock<std::time::Instant>> =
+    LazyLock::new(|| RwLock::new(std::time::Instant::now()));
 pub fn start() {
+    LazyLock::force(&LAST_CHECK);
     let initial = current();
     if let Some(e) = &initial.error {
         eprintln!("DotDir machine policy: {e}")
@@ -179,6 +182,7 @@ pub fn start() {
         loop {
             std::thread::sleep(Duration::from_secs(15));
             let next = Snapshot::load(read());
+            *LAST_CHECK.write().unwrap() = std::time::Instant::now();
             if **STATE.read().unwrap() != next {
                 if let Some(e) = &next.error {
                     eprintln!("DotDir machine policy: {e}")
@@ -519,15 +523,21 @@ pub fn report() -> String {
     } else {
         "allowed"
     };
+    let age = LAST_CHECK.read().unwrap().elapsed().as_secs();
+    let status = if machine.error.is_some() {
+        "failed"
+    } else {
+        "successful"
+    };
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
     format!(
-        "{summary}\n\nLocal VSIX installation: {local}\nMachine source: {source}\nChecked every 15 seconds. Reopen this report to refresh."
+        "{summary}\n\nLocal VSIX installation: {local}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
     )
 }
 
 fn approval_summary(snapshot: &Snapshot, managed: bool) -> String {
     let Some(rules) = &snapshot.policy.allowed else {
-        return "No organization policy or user approval list is configured. Workspace Trust still applies.".into();
+        return "No extension approval list is configured. Workspace Trust still applies.".into();
     };
     let source = if managed {
         "Managed by your organization. Machine rules override User settings."
@@ -562,7 +572,7 @@ fn approval_summary(snapshot: &Snapshot, managed: bool) -> String {
 
 #[test]
 fn organization_report_distinguishes_sources_and_redacts_errors() {
-    assert!(approval_summary(&Snapshot::default(), false).contains("No organization"));
+    assert!(approval_summary(&Snapshot::default(), false).contains("No extension"));
     let s = Snapshot::load(from_string(r#"{"sample.tool":["1.0.0"]}"#));
     assert!(approval_summary(&s, true).contains("Machine rules override"));
     assert!(approval_summary(&s, false).contains("User settings"));
