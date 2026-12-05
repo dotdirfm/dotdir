@@ -7,7 +7,6 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
-    "astro": ("extensions/astro", ["LICENSE.txt", "syntaxes/astro.tmLanguage.json"]),
     "template": ("examples/template-projection", ["project.js"]),
 }
 

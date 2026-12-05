@@ -1095,7 +1095,7 @@ cargo fmt --all -- --check
 
 ### Native Astro language support
 
-Install Astro for .dir or keep an existing Astro grammar. See the
+Install and enable Astro for .dir 2.x and TypeScript 1.x in F11. See the
 [package build and installation instructions](virtual-documents.md).
 In a trusted local project, open an `.astro` file and use Go to Definition,
 hover or completion in frontmatter and template expressions. DotDir converts
@@ -1106,6 +1106,5 @@ project dependencies for Astro's own types.
 Auto prefers native Astro. Select External in the TypeScript provider setting
 to use a separately installed language extension instead. Syntax grammars
 remain independent. Relative imports of closed Astro components are followed
-inside the project root (up to 128 components and 16 MiB). Aliased imports,
-standalone script and style tooling, formatting and cross-file rename are
+inside the project root (up to 128 components and 16 MiB). Package exports and tsconfig aliases are supported. Standalone script and style tooling, formatting and cross-file rename are
 outside the current Astro provider.

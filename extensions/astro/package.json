@@ -1,7 +1,8 @@
 {
   "publisher": "dotdirfm",
   "name": "astro",
-  "version": "1.1.0",
+  "version": "2.0.0",
+  "dotdirNative": {"protocol":1,"capabilities":["projection"]},
   "dotdirDependencies": { "dotdirfm.typescript": "^1.0.0" },
   "displayName": "Astro for .dir",
   "description": "Astro syntax highlighting and native TypeScript navigation, completion and diagnostics. No Node.js required.",
@@ -60,7 +61,7 @@
       {
         "version": 1,
         "extension": "astro",
-        "builtin": "astro"
+        "native": true
       }
     ]
   }

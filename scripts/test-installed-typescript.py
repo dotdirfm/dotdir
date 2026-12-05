@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+provider = "astro" if "--astro" in sys.argv else "typescript"
 root = Path(__file__).resolve().parents[1]
 system = {"Darwin": "darwin", "Linux": "linux", "Windows": "win32"}[platform.system()]
 arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[
@@ -16,7 +17,7 @@ arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     target = folder / f"{system}-{arch}"
-    shutil.copytree(root / "dist/typescript", target)
+    shutil.copytree(root / "dist" / provider, target)
     key = folder / "key"
     public = folder / "public"
     der = folder / "public.der"
@@ -34,6 +35,8 @@ with tempfile.TemporaryDirectory() as tmp:
         [
             sys.executable,
             root / "scripts/package-typescript.py",
+            "--provider",
+            provider,
             "--key",
             key,
             "--public",
@@ -54,13 +57,20 @@ with tempfile.TemporaryDirectory() as tmp:
             "dotdir",
             "--bin",
             "dotdir",
-            "offline_provider_roundtrip",
+            (
+                "install_projection_packages_without_node"
+                if provider == "astro"
+                else "offline_provider_roundtrip"
+            ),
             "--",
             "--ignored",
         ],
         cwd=root,
         check=True,
         env=dict(
-            os.environ, DOTDIR_TEST_VSIX=str(archive), DOTDIR_TEST_PUBLIC_DER=str(der)
+            os.environ,
+            DOTDIR_CONFIG_DIR=str(folder / "profile"),
+            DOTDIR_TEST_VSIX=str(archive),
+            DOTDIR_TEST_PUBLIC_DER=str(der),
         ),
     )

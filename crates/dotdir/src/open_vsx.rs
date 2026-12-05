@@ -671,6 +671,18 @@ fn install_package(
         *policy() == *approvals && *initial == *approvals,
         "Extension policy changed during installation. Try again."
     );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
+    if manifest["contributes"]["dotdirVirtualDocuments"]
+        .as_array()
+        .is_some_and(|rules| rules.iter().any(|r| r["native"] == true))
+    {
+        crate::native_package::check_projection(
+            &root,
+            &package.entry.id(),
+            &package.entry.version,
+        )?;
+    }
     if package.entry.id() == crate::native_package::ID {
         crate::native_package::probe(&root, &package.entry.version)?;
         ensure!(

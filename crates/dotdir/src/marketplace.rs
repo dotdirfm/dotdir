@@ -1877,9 +1877,10 @@ impl DotDir {
                     .projections
                     .get(&id)
                     .is_some_and(|(_, rules)| {
-                        rules
-                            .as_array()
-                            .is_some_and(|rs| rs.iter().any(|r| r["script"].is_string()))
+                        rules.as_array().is_some_and(|rs| {
+                            rs.iter()
+                                .any(|r| r["script"].is_string() || r["native"] == true)
+                        })
                     })
             {
                 let label = if self.settings.vscode.enabled(&id) {

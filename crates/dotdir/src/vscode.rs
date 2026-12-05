@@ -662,7 +662,11 @@ fn dependency_errors(
                 (!m["main"].is_string()
                     && !m["contributes"]["dotdirVirtualDocuments"]
                         .as_array()
-                        .is_some_and(|rules| rules.iter().any(|r| r["script"].is_string())))
+                        .is_some_and(|rules| {
+                            rules
+                                .iter()
+                                .any(|r| r["script"].is_string() || r["native"] == true)
+                        }))
                     || settings.enabled(&dep)
             };
             anyhow::ensure!(enabled, "Enable {name} in Extensions to use {id}.");
@@ -768,9 +772,6 @@ fn discover_permitted(
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
         let contributions = &manifest["contributes"];
-        catalog.astro_grammar |= contributions["grammars"]
-            .as_array()
-            .is_some_and(|rules| rules.iter().any(|r| r["language"] == "astro"));
         if let Some(rules) = contributions.get("dotdirVirtualDocuments") {
             catalog
                 .projections

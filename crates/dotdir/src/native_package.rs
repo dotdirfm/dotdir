@@ -38,12 +38,16 @@ pub fn hash(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 #[cfg(test)]
-thread_local! { static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { pub(crate) static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }
 
 pub fn verify(root: &Path, version: &str) -> Result<Verified> {
+    verify_provider(root, version, ID)
+}
+fn verify_provider(root: &Path, version: &str, id: &str) -> Result<Verified> {
     #[cfg(test)]
     if let Some(key) = FIXTURE_KEY.with(|k| k.borrow().clone()) {
-        return verify_with(
+        return verify_with_id(
+            id,
             root,
             version,
             crate::open_vsx::target_platform().unwrap(),
@@ -56,36 +60,61 @@ pub fn verify(root: &Path, version: &str) -> Result<Verified> {
             .nth(1)
             .context("Missing publisher key")?,
     )?;
-    verify_with(
+    verify_with_id(
+        id,
         root,
         version,
-        crate::open_vsx::target_platform().context("Unsupported TypeScript platform")?,
+        crate::open_vsx::target_platform().context("Unsupported provider platform")?,
         der.get(12..).context("Invalid publisher key")?,
     )
 }
-fn verify_with(root: &Path, version: &str, target: &str, key: &[u8]) -> Result<Verified> {
+fn verify_with_id(
+    id: &str,
+    root: &Path,
+    version: &str,
+    target: &str,
+    key: &[u8],
+) -> Result<Verified> {
     let raw = bytes(&root.join("package.json"), 256 * 1024)?;
     let signature = bytes(&root.join("package.sig"), 64)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(&[DOMAIN, &raw].concat(), &signature)
-        .map_err(|_| anyhow::anyhow!("Invalid TypeScript publisher signature"))?;
+        .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
     let m: serde_json::Value = serde_json::from_slice(&raw)?;
+    let name = id
+        .strip_prefix("dotdirfm.")
+        .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        .context("Expected a signed .dir provider")?;
     ensure!(
-        m["publisher"] == "dotdirfm" && m["name"] == "typescript" && m["version"] == version,
-        "Signed TypeScript package identity mismatch"
+        m["publisher"] == "dotdirfm" && m["name"] == name && m["version"] == version,
+        "Signed provider package identity mismatch"
     );
     node_semver::Version::parse(version)?;
     let native = &m["dotdirNative"];
+    let capability = if id == ID {
+        "projectedDocuments"
+    } else {
+        "projection"
+    };
+    if id != ID {
+        let rules = m["contributes"]["dotdirVirtualDocuments"]
+            .as_array()
+            .context("Missing projection rules")?;
+        ensure!(
+            rules.iter().any(|r| r["native"] == true) && rules.iter().all(|r| r["version"] == 1),
+            "Unsupported native projection version"
+        );
+    }
     ensure!(
         native["protocol"] == 1
             && native["capabilities"]
                 .as_array()
-                .is_some_and(|c| c.iter().any(|x| x == "projectedDocuments")),
-        "Incompatible native TypeScript protocol"
+                .is_some_and(|c| c.iter().any(|x| x == capability)),
+        "Incompatible native provider protocol"
     );
     let expected = native["platforms"][target]
         .as_str()
-        .with_context(|| format!("No TypeScript binary for {target}"))?;
+        .with_context(|| format!("No provider binary for {target}"))?;
     let bin = root.join("bin");
     let platform = bin.join(target);
     for dir in [root, bin.as_path(), platform.as_path()] {
@@ -94,11 +123,11 @@ fn verify_with(root: &Path, version: &str, target: &str, key: &[u8]) -> Result<V
             "Linked native package directories are not allowed"
         );
     }
-    let binary = platform.join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
+    let binary = platform.join(format!("dotdir-{name}{}", std::env::consts::EXE_SUFFIX));
     let digest = hash(&binary)?;
     ensure!(
         digest == expected,
-        "TypeScript executable does not match the signed package"
+        "provider executable does not match the signed package"
     );
     Ok(Verified { binary, digest })
 }
@@ -130,18 +159,18 @@ mod tests {
             Ok(())
         };
         sign(&m)?;
-        let verified = verify_with(root, &version, "test", key)?;
+        let verified = verify_with_id(ID, root, &version, "test", key)?;
         assert_eq!(verified.binary, path);
         assert_eq!(verified.digest, hash(&path)?);
-        assert!(verify_with(root, "9.9.9", "test", key).is_err());
-        assert!(verify_with(root, &version, "other", key).is_err());
-        assert!(verify_with(root, &version, "test", &[0; 32]).is_err());
+        assert!(verify_with_id(ID, root, "9.9.9", "test", key).is_err());
+        assert!(verify_with_id(ID, root, &version, "other", key).is_err());
+        assert!(verify_with_id(ID, root, &version, "test", &[0; 32]).is_err());
         fs::write(&path, b"changed")?;
-        assert!(verify_with(root, &version, "test", key).is_err());
+        assert!(verify_with_id(ID, root, &version, "test", key).is_err());
         fs::write(&path, b"fixture")?;
         m["dotdirNative"]["protocol"] = 2.into();
         sign(&m)?;
-        assert!(verify_with(root, &version, "test", key).is_err());
+        assert!(verify_with_id(ID, root, &version, "test", key).is_err());
         Ok(())
     }
 }
@@ -202,6 +231,26 @@ pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
         return Ok(sibling);
     }
     let verified = verify(&package.root, &package.entry.version)?;
+    cache_binary(dir, verified)
+}
+pub fn projection_binary(root: &Path, id: &str) -> Result<PathBuf> {
+    let parent = root.parent().context("Missing package directory")?;
+    let package =
+        crate::open_vsx::package_in(parent).context("Missing installed native package")?;
+    ensure!(
+        package.root == root && package.entry.id() == id && id != ID,
+        "Projection identity mismatch"
+    );
+    crate::open_vsx::verify_install(&package, &crate::policy::current())?;
+    let verified = verify_provider(root, &package.entry.version, id)?;
+    cache_binary(&crate::node_runtime::config().join("extensions"), verified)
+}
+pub fn check_projection(root: &Path, id: &str, version: &str) -> Result<()> {
+    ensure!(id != ID, "Invalid projection identity");
+    verify_provider(root, version, id)?;
+    Ok(())
+}
+fn cache_binary(dir: &Path, verified: Verified) -> Result<PathBuf> {
     // Keep running executables outside the install tree so Windows can replace packages.
     let cache = dir
         .parent()
@@ -209,7 +258,7 @@ pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
         .join("native-cache");
     fs::create_dir_all(&cache)?;
     let target = cache.join(format!(
-        "typescript-{}{}",
+        "provider-{}{}",
         verified.digest,
         std::env::consts::EXE_SUFFIX
     ));
@@ -218,7 +267,7 @@ pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
         fs::copy(verified.binary, temp.path())?;
         ensure!(
             hash(temp.path())? == verified.digest,
-            "TypeScript changed during installation"
+            "Provider changed during installation"
         );
         #[cfg(unix)]
         {
@@ -233,7 +282,7 @@ pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
     }
     ensure!(
         hash(&target)? == verified.digest,
-        "Cached TypeScript failed verification"
+        "Cached provider failed verification"
     );
     Ok(target)
 }

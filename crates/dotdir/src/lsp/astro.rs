@@ -1,4 +1,3 @@
-pub use dotdir_astro::Astro;
 #[cfg(test)]
 mod tests {
     use crate::lsp::*;
@@ -47,6 +46,11 @@ mod tests {
             LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
                 let _ = tx.send(n);
             });
+        let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_ASTRO").unwrap());
+        servers.projections.insert(
+            "astro".into(),
+            Arc::new(external_projection::External::new(exe).unwrap()),
+        );
         let mut project = servers
             .typescript_project(&path, "typescriptreact")
             .unwrap();
