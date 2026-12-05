@@ -19,6 +19,7 @@ use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum SavedTab {
+    Draft(Box<TextDraft>),
     Webview {
         path: SavedLocation,
         owner: String,
@@ -54,6 +55,31 @@ pub(crate) struct SavedColumn {
     first: Option<String>,
     #[serde(default)]
     sort: SortOrder,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) enum DraftTarget {
+    Local(PathBuf),
+    Untitled {
+        path: ProviderPath,
+        uri: String,
+        language: String,
+    },
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct TextDraft {
+    pub id: u64,
+    pub target: DraftTarget,
+    pub codec: crate::encoding::Codec,
+    pub saved: crate::text_file::ContentHash,
+    pub settings_root: Option<PathBuf>,
+    pub language: Option<String>,
+    pub forced_text: bool,
+    pub cursor: CursorPosition,
+    // The text lives in a separate SQLite row so ordinary session updates
+    // never serialize large buffers into the window layout.
+    #[serde(skip)]
+    pub text: Arc<str>,
 }
 
 impl SavedTab {
@@ -190,6 +216,19 @@ pub(crate) struct WindowSession {
 }
 
 impl WindowSession {
+    pub fn drafts(&self) -> impl Iterator<Item = &TextDraft> {
+        self.panes
+            .iter()
+            .flat_map(|p| &p.tabs)
+            .filter_map(|t| match t {
+                SavedTab::Draft(d) => Some(d.as_ref()),
+                _ => None,
+            })
+    }
+    pub fn has_drafts(&self) -> bool {
+        self.drafts().next().is_some()
+    }
+
     fn from_settings(settings: &Settings) -> Self {
         let pane = |paths: &[SavedLocation], active| SavedPane {
             tabs: paths.iter().cloned().map(SavedTab::directory).collect(),
@@ -719,18 +758,28 @@ impl Workspace {
         cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
     ) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
-        state.db.save_window(&session, cursors)?;
+        let State { db, sessions, .. } = &mut *state;
+        db.save_session(&session, cursors, sessions.get(&session.id))?;
         state.sessions.insert(session.id, session);
         Ok(())
     }
 
-    pub fn close_window(&self, id: u64) -> anyhow::Result<()> {
+    pub fn durable(&self) -> bool {
+        self.0.borrow().db.durable()
+    }
+    pub fn close_window(&self, id: u64, keep: bool) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
-        state.live.remove(&id);
-        if !state.live.is_empty() {
+        if state.live.len() > 1
+            && !(keep
+                && state
+                    .sessions
+                    .get(&id)
+                    .is_some_and(WindowSession::has_drafts))
+        {
             state.db.remove_window(id)?;
             state.sessions.remove(&id);
         }
+        state.live.remove(&id);
         Ok(())
     }
 }
@@ -883,10 +932,10 @@ mod directory_tests {
         let mut first = StateDb::open(&path)?;
         let mut second = StateDb::open(&path)?;
         let mut session = WindowSession::from_settings(&Settings::default());
-        first.save_window(&session, std::iter::empty())?;
+        first.save_session(&session, std::iter::empty(), None)?;
         session.id = 2;
         session.split = 0.6;
-        second.save_window(&session, std::iter::empty())?;
+        second.save_session(&session, std::iter::empty(), None)?;
         first.remove_window(1)?;
 
         let folder = temp.path().into();
@@ -973,5 +1022,109 @@ mod directory_tests {
         list(dir);
         assert!(dir.focused().unwrap().parent);
         assert_eq!(dir.top, 0);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::{
+        DraftTarget, PathBuf, ProviderPath, SavedTab, Settings, StateDb, TextDraft, WindowSession,
+    };
+    use crate::{encoding::Codec, text_file::ContentHash};
+    fn draft(path: PathBuf, text: &str) -> SavedTab {
+        SavedTab::Draft(Box::new(TextDraft {
+            id: 7,
+            target: DraftTarget::Local(path),
+            codec: Codec::named("utf8bom").unwrap(),
+            saved: ContentHash::new(b"original"),
+            settings_root: None,
+            language: Some("rust".into()),
+            forced_text: false,
+            cursor: serde_json::from_str(
+                r#"{"position":{"line":1,"character":2},"scroll_x":0,"scroll_y":0}"#,
+            )
+            .unwrap(),
+            text: text.into(),
+        }))
+    }
+    #[test]
+    fn restart_keeps_independent_drafts_and_original_conflict_baseline() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db_path = dir.path().join("state.sqlite3");
+        let file = dir.path().join("sample.rs");
+        std::fs::write(&file, "original")?;
+        let mut session = WindowSession::from_settings(&Settings::default());
+        let mut db = StateDb::open(&db_path)?;
+        assert!(db.durable());
+        assert!(!StateDb::temporary()?.durable());
+        session.panes[0].tabs = vec![draft(file.clone(), "first\nλ")];
+        db.save_session(&session, [].into_iter(), None)?;
+        session.id += 1;
+        session.panes[0].tabs = vec![draft(file.clone(), "second")];
+        db.save_session(&session, [].into_iter(), None)?;
+        drop(db);
+        assert_eq!(std::fs::read_to_string(&file)?, "original");
+        std::fs::write(&file, "external")?;
+        let mut db = StateDb::open(&db_path)?;
+        let sessions = db.windows()?;
+        let d = sessions[&1].drafts().next().unwrap();
+        assert_eq!(&*d.text, "first\nλ");
+        assert_eq!(d.codec.name(), "utf8bom");
+        assert!(crate::operations::save_bytes(&file, Some(d.saved), d.text.as_bytes()).is_err());
+        assert_eq!(std::fs::read_to_string(&file)?, "external");
+        std::fs::remove_file(&file)?;
+        assert_eq!(&*db.windows()?[&2].drafts().next().unwrap().text, "second");
+        session.panes[0].tabs.clear();
+        db.save_session(&session, [].into_iter(), None)?;
+        db.remove_window(1)?;
+        assert!(!db.windows()?[&2].has_drafts());
+        Ok(())
+    }
+    #[test]
+    fn failed_layout_write_rolls_back_draft_replacement() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.sqlite3");
+        let mut db = StateDb::open(&path)?;
+        let mut session = WindowSession::from_settings(&Settings::default());
+        session.panes[0].tabs = vec![draft("a".into(), "recover me")];
+        db.save_session(&session, std::iter::empty(), None)?;
+        let sql = rusqlite::Connection::open(&path)?;
+        sql.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON windows BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;")?;
+        session.panes[0].tabs = vec![draft("b".into(), "new text")];
+        assert!(db.save_session(&session, std::iter::empty(), None).is_err());
+        assert_eq!(
+            &*db.windows()?[&1].drafts().next().unwrap().text,
+            "recover me"
+        );
+        sql.execute_batch("DROP TRIGGER fail")?;
+        session.panes[0].tabs.clear();
+        db.save_session(&session, std::iter::empty(), None)?;
+        assert_eq!(
+            sql.query_row("SELECT count(*) FROM text_drafts", [], |row| row
+                .get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    }
+    #[test]
+    fn untitled_draft_survives_without_a_disk_file() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.sqlite3");
+        let mut s = WindowSession::from_settings(&Settings::default());
+        let SavedTab::Draft(mut d) = draft(PathBuf::new(), "unsaved") else {
+            unreachable!()
+        };
+        d.target = DraftTarget::Untitled {
+            path: ProviderPath::root("untitled"),
+            uri: "untitled:Untitled-1".into(),
+            language: "typescript".into(),
+        };
+        s.panes[1].tabs = vec![SavedTab::Draft(d)];
+        StateDb::open(&path)?.save_session(&s, [].into_iter(), None)?;
+        let sessions = StateDb::open(&path)?.windows()?;
+        let d = sessions[&1].drafts().next().unwrap();
+        assert_eq!(&*d.text, "unsaved");
+        assert!(matches!(&d.target,DraftTarget::Untitled{language,..} if language=="typescript"));
+        Ok(())
     }
 }

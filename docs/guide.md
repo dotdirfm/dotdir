@@ -44,6 +44,33 @@ If installation fails, see `desktop-updates/install.log` in your DotDir
 configuration directory. On macOS and Linux the log records the previous
 copy retained beside your installation.
 
+## Restore unsaved changes
+
+**Available after 2.0.1.** Quit DotDir with an edited local text file open.
+On the next launch the tab returns in the same pane, marked as modified,
+with its cursor and scroll position restored. Untitled text tabs work too.
+The original file stays untouched until you save. If it changed or disappeared
+while DotDir was closed, review the warning before overwriting it or use **Save As**.
+
+In **F9 → User**, search for **Hot Exit** (`files.hotExit`).
+
+| Setting | When DotDir keeps drafts |
+| --- | --- |
+| `onExit` (default) | Quit, restart to update, or close the last window |
+| `onExitAndWindowClose` | Also keep drafts from individual windows and reopen those windows at the next launch |
+| `off` | Disable draft backups and prompt before discarding edits |
+
+Closing an edited tab still asks what to do. Save remote files, archive members,
+hex edits and custom editors before restarting. Undo history starts fresh.
+
+DotDir checkpoints edits about once a second and flushes pending drafts before
+a normal restart. A crash can lose the latest keystrokes. If a backup fails,
+DotDir keeps the window open so you can save manually.
+
+Drafts contain the full text in the profile's `state.sqlite3`. DotDir does
+not encrypt this database. Saving or discarding removes the active draft,
+but database journals and backups may retain copies.
+
 ## Interface font
 
 Open **F9 → DotDir → Interface Font**. Choose **Monospace** or search for

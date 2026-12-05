@@ -3022,6 +3022,14 @@ impl DotDir {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft_due.is_some_and(|due| Instant::now() >= due) {
+            self.draft_due = None;
+            if let Err(e) = self.persist_checked(cx) {
+                self.draft_due = Some(Instant::now() + Duration::from_secs(15));
+                self.status = format!("Draft recovery unavailable: {e}");
+                cx.notify();
+            }
+        }
         self.poll_desktop_update(window, cx);
         self.restore_listing_layouts(cx);
         self.poll_extensions();
@@ -3807,6 +3815,7 @@ impl DotDir {
                                     buffer.save();
                                 }
                                 d.settings_draft_root = None;
+                                d.draft_cache.replace(None);
                                 d.saved = hash;
                                 d.saved_version = version;
                                 d.remote_edit = remote_edit;
@@ -3858,6 +3867,8 @@ impl DotDir {
                     }
                     if retargeted {
                         self.enable_language_server(id, cx);
+                    }
+                    if saved {
                         self.persist(cx);
                     }
                     self.focus_pane(self.active, window, cx);
@@ -4308,6 +4319,7 @@ struct InactiveEditor {
 }
 
 pub(crate) struct Document {
+    draft_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<str>)>>,
     pub id: u64,
     pub path: Location,
     pub input: Entity<EditorState>,
@@ -4540,6 +4552,7 @@ pub(crate) struct Tab {
     load_request: u64,
     preview_path: Option<Location>,
     source_position: Option<lsp_types::Position>,
+    draft: Option<Box<workspace::TextDraft>>,
     pending_view: Option<(bool, Option<ByteViewMode>)>,
     previous_preview: Option<PreviousPreview>,
 }
@@ -4564,6 +4577,7 @@ impl Tab {
             load_request: 0,
             preview_path: None,
             source_position: None,
+            draft: None,
             pending_view: None,
             previous_preview: None,
         }
@@ -4714,6 +4728,8 @@ impl TabStripScroll {
 
 #[path = "processes.rs"]
 mod processes;
+#[path = "recovery.rs"]
+mod recovery;
 #[path = "temporary.rs"]
 mod temporary;
 impl Pane {
@@ -4723,6 +4739,15 @@ impl Pane {
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let id = *next_id;
             let tab = match tab {
+                SavedTab::Draft(draft) => {
+                    let mut tab = Tab::new(TabContent::Pending {
+                        id,
+                        path: None,
+                        error: None,
+                    });
+                    tab.draft = Some(draft);
+                    tab
+                }
                 SavedTab::Webview {
                     path,
                     owner,
@@ -5184,6 +5209,7 @@ pub(crate) struct DotDir {
     window_id: u64,
     window_handle: AnyWindowHandle,
     placement: WindowPlacement,
+    draft_due: Option<Instant>,
     session_changed_at: Option<Instant>,
     last_panel_positions: [Option<PanelPosition>; 2],
     shared_revision: u64,
@@ -5468,6 +5494,7 @@ impl DotDir {
             window_handle: window.window_handle(),
             workspace,
             placement,
+            draft_due: None,
             session_changed_at: None,
             last_panel_positions: [None, None],
             shared_revision: shared.revision,
@@ -5583,7 +5610,11 @@ impl DotDir {
             shutting_down: false,
             quit_pending: false,
         };
+        this.restore_drafts(window, cx);
         this.load_extensions(cx);
+        for id in this.documents.keys().copied().collect::<Vec<_>>() {
+            this.enable_language_server(id, cx);
+        }
         let ids = this
             .panes
             .iter()
@@ -5812,6 +5843,11 @@ impl DotDir {
         }
         if self.settings.vscode.workspaces != shared.settings.vscode.workspaces {
             self.project_revisions.clear();
+        }
+        if self.settings.vscode.configuration.get("files.hotExit")
+            != shared.settings.vscode.configuration.get("files.hotExit")
+        {
+            self.draft_due = Some(Instant::now());
         }
         self.settings.vscode = shared.settings.vscode;
         self.settings.vscode.project_layers = layers;
@@ -8657,6 +8693,9 @@ Selected entries will be permanently removed from the archive."
             move |this, input, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.typing_edit(id, window, cx);
+                    // Bound the crash-loss interval even during continuous typing.
+                    this.draft_due
+                        .get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
                 }
                 if matches!(event, InputEvent::Change)
                     && let Some(doc) = this.documents.get_mut(&id)
@@ -8706,6 +8745,7 @@ Selected entries will be permanently removed from the archive."
         self.documents.insert(
             id,
             Document {
+                draft_cache: Default::default(),
                 id,
                 path,
                 input,
@@ -10310,15 +10350,20 @@ Selected entries will be permanently removed from the archive."
             .iter()
             .flat_map(|pane| &pane.tabs)
             .filter_map(|tab| self.file_changes(&tab.content, cx));
-        if documents.clone().any(|(_, saving, _)| saving) {
+        if documents.any(|(_, saving, _)| saving) {
             self.error("Wait for pending saves before closing", cx);
             return;
         }
-        if documents.any(|(_, _, dirty)| dirty) || self.operation.is_some() {
+        let keep = self.keep_on_window_close();
+        if self.has_unprotected_changes(keep, cx) || self.operation.is_some() {
             self.prompt(
                 PromptKind::Quit,
                 "Close Window",
-                "Discard unsaved buffers and cancel any active operation in this window?".into(),
+                if keep {
+                    "Local text drafts will be restored. Discard other unsaved changes and cancel active operations?".into()
+                } else {
+                    "Discard unsaved buffers and cancel any active operation in this window?".into()
+                },
                 String::new(),
                 window,
                 cx,
@@ -10329,9 +10374,12 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn finish_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.persist(cx);
-        if let Err(error) = self.workspace.close_window(self.window_id) {
-            eprintln!("Cannot save window session: {error:#}");
+        if let Err(error) = self.persist_checked(cx).and_then(|_| {
+            self.workspace
+                .close_window(self.window_id, self.keep_on_window_close())
+        }) {
+            self.report_error("Could not preserve window session", &error, cx);
+            return;
         }
         self.shutting_down = true;
         window.remove_window();
@@ -10365,10 +10413,7 @@ Selected entries will be permanently removed from the archive."
                         Modal::RemoteConnections { busy: true, .. } | Modal::ArchivePassword { .. }
                     )
                 );
-            dirty |= this.panes.iter().flat_map(|pane| &pane.tabs).any(|tab| {
-                this.file_changes(&tab.content, cx)
-                    .is_some_and(|(_, _, dirty)| dirty)
-            });
+            dirty |= this.has_unprotected_changes(this.hot_exit() != "off", cx);
         };
         check(self, cx);
         for window in &windows {
@@ -10383,22 +10428,31 @@ Selected entries will be permanently removed from the archive."
             );
         } else if dirty && install {
             self.error(
-                "Save or close changed documents in every window before updating.",
+                "Save or close changes that cannot be restored before updating.",
                 cx,
             );
         } else if dirty && !confirmed {
             self.prompt(
                 PromptKind::QuitApplication,
                 "Quit DotDir",
-                "Discard unsaved changes in all windows?".into(),
+                "Discard unsaved changes that cannot be restored across all windows?".into(),
                 String::new(),
                 window,
                 cx,
             );
         } else {
-            self.persist(cx);
-            for window in windows {
-                let _ = window.update(cx, |this, cx| this.persist(cx));
+            let result = (|| -> anyhow::Result<()> {
+                self.persist_checked(cx)?;
+                for window in windows {
+                    if let Some(entity) = window.upgrade() {
+                        entity.read(cx).persist_checked(cx)?;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(e) = result {
+                self.report_error("Could not preserve window sessions", &e, cx);
+                return;
             }
             if install && let Err(e) = desktop_update_ui::install() {
                 self.report_error("Could not install DotDir update", &e, cx);
@@ -10472,8 +10526,9 @@ Selected entries will be permanently removed from the archive."
             let mut active = 0;
             let mut tabs = Vec::new();
             for (index, tab) in pane.tabs.iter().enumerate() {
-                if !tab.preview
-                    && let Some(saved) = self.saved_tab(tab, cx)
+                if let Some(saved) = self
+                    .draft_tab(tab, cx)
+                    .or_else(|| (!tab.preview).then(|| self.saved_tab(tab, cx)).flatten())
                 {
                     if index <= pane.active {
                         active = tabs.len();
@@ -10569,6 +10624,11 @@ Selected entries will be permanently removed from the archive."
     }
 
     pub fn persist(&self, cx: &App) {
+        if let Err(error) = self.persist_checked(cx) {
+            eprintln!("Cannot save window session: {error:#}");
+        }
+    }
+    fn persist_checked(&self, cx: &App) -> anyhow::Result<()> {
         let active = self.active_document();
         let cursors = self
             .documents
@@ -10581,9 +10641,12 @@ Selected entries will be permanently removed from the archive."
                     CursorPosition::capture(doc.input.read(cx)),
                 )
             });
-        if let Err(error) = self.workspace.save_window(self.window_session(cx), cursors) {
-            eprintln!("Cannot save window session: {error:#}");
-        }
+        let session = self.window_session(cx);
+        anyhow::ensure!(
+            !session.has_drafts() || self.workspace.durable(),
+            "The profile database is unavailable. Save your changes before closing."
+        );
+        self.workspace.save_window(session, cursors)
     }
 }
 

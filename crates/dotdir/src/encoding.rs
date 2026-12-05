@@ -6,6 +6,19 @@ pub(crate) struct Codec {
     encoding: &'static Encoding,
     bom: bool,
 }
+impl serde::Serialize for Codec {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&(self.encoding.name(), self.bom), s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for Codec {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (label, bom): (String, bool) = serde::Deserialize::deserialize(d)?;
+        let encoding = Encoding::for_label_no_replacement(label.as_bytes())
+            .ok_or_else(|| serde::de::Error::custom("unknown draft encoding"))?;
+        Ok(Self { encoding, bom })
+    }
+}
 impl Default for Codec {
     fn default() -> Self {
         Self {

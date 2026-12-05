@@ -6,7 +6,12 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    time::Duration,
+};
 
 pub(crate) const FILENAME: &str = "state.sqlite3";
 const CURSOR_CAPACITY: i64 = 256;
@@ -49,6 +54,9 @@ impl StateDb {
                 .to_string(),
         )
     }
+    pub fn durable(&self) -> bool {
+        self.0.path().is_some_and(|p| !p.is_empty())
+    }
     pub fn temporary() -> Result<Self> {
         Self::initialize(Connection::open_in_memory()?)
     }
@@ -59,6 +67,7 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS panel_layouts (provider TEXT PRIMARY KEY, layout TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS git_fetch_prompt (id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS text_drafts (window INTEGER NOT NULL, document INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(window,document));
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
@@ -168,20 +177,60 @@ impl StateDb {
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut windows = BTreeMap::new();
         for row in rows {
-            let session: WindowSession = serde_json::from_str(&row?)?;
+            let mut session: WindowSession = serde_json::from_str(&row?)?;
+            for tab in session.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+                if let crate::workspace::SavedTab::Draft(d) = tab {
+                    d.text = self
+                        .0
+                        .query_row(
+                            "SELECT text FROM text_drafts WHERE window=? AND document=?",
+                            params![session.id, d.id],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .context("Missing text draft")?
+                        .into();
+                }
+            }
             windows.insert(session.id, session);
         }
         Ok(windows)
     }
 
-    pub fn save_window(
+    pub fn save_session(
         &mut self,
         session: &WindowSession,
         cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+        previous: Option<&WindowSession>,
     ) -> Result<()> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut old: BTreeSet<u64> = {
+            let mut stmt = tx.prepare("SELECT document FROM text_drafts WHERE window=?")?;
+            stmt.query_map([session.id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for draft in session.drafts() {
+            let exists = old.remove(&draft.id);
+            if exists
+                && previous.is_some_and(|s| {
+                    s.drafts()
+                        .any(|d| d.id == draft.id && std::sync::Arc::ptr_eq(&d.text, &draft.text))
+                })
+            {
+                continue;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO text_drafts VALUES (?,?,?)",
+                params![session.id, draft.id, draft.text.as_ref()],
+            )?;
+        }
+        for id in old {
+            tx.execute(
+                "DELETE FROM text_drafts WHERE window=? AND document=?",
+                params![session.id, id],
+            )?;
+        }
         tx.execute("INSERT INTO windows (id, session) VALUES (?1, ?2)
                     ON CONFLICT(id) DO UPDATE SET session=excluded.session WHERE session<>excluded.session",
                    params![session.id, serde_json::to_string(session)?])?;
@@ -191,7 +240,10 @@ impl StateDb {
     }
 
     pub fn remove_window(&self, id: u64) -> Result<()> {
-        self.0.execute("DELETE FROM windows WHERE id=?1", [id])?;
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute("DELETE FROM text_drafts WHERE window=?1", [id])?;
+        tx.execute("DELETE FROM windows WHERE id=?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
