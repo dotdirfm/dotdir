@@ -624,6 +624,15 @@ fn discover_permitted(
     catalog.policy_blocks = denied;
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
+        let contributions = &manifest["contributes"];
+        catalog.astro_grammar |= contributions["grammars"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().any(|r| r["language"] == "astro"));
+        if let Some(rules) = contributions.get("dotdirVirtualDocuments") {
+            catalog
+                .projections
+                .insert(id.clone(), (root.clone(), rules.clone()));
+        }
         let messages = locale.manifest(root);
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
         catalog

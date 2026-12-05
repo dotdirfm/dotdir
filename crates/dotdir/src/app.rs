@@ -1167,6 +1167,12 @@ impl DotDir {
         self.refresh_grammar_highlighters(cx);
         (self.vscode_extensions, self.config_catalog) =
             vscode::discover_with_catalog(directory, &self.settings.vscode);
+        for error in self
+            .language_servers
+            .load_projections(&self.config_catalog, &self.settings.vscode)
+        {
+            self.report_extension_error(error);
+        }
         self.retiring_registry();
         if !self.vscode_extensions.is_empty() || crate::node_runtime::has_downloads() {
             self.scan_runtimes(cx);
@@ -1442,7 +1448,7 @@ impl DotDir {
         if let Err(error) = result {
             self.report_error("Could Not Update Extension Settings", &error, cx);
         }
-        if self.settings.vscode.enabled(id) {
+        if self.settings.vscode.enabled(id) && self.vscode_extensions.iter().any(|e| e.id == id) {
             self.node_ui.pending = Some(id.to_owned());
         }
         cx.notify();
@@ -9589,7 +9595,13 @@ Selected entries will be permanently removed from the archive."
             };
             use crate::typescript::{Mode, Selection};
             let native = match requested.as_deref() {
-                None | Some("astro") if self.language_servers.projected(local) => Some("astro"),
+                None | Some("astro") if self.language_servers.projected(local) => {
+                    Some(if local.extension().is_some_and(|x| x == "astro") {
+                        "astro"
+                    } else {
+                        "typescriptreact"
+                    })
+                }
                 Some(id) => crate::typescript::by_id(id),
                 None => crate::typescript::language(local),
             }

@@ -53,7 +53,8 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "configurationDefaults"
+        "dotdirVirtualDocuments"
+        | "configurationDefaults"
         | "semanticTokenTypes"
         | "semanticTokenModifiers"
         | "semanticTokenScopes"

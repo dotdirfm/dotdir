@@ -1789,6 +1789,15 @@ impl DotDir {
                 .vscode_extensions
                 .iter()
                 .any(|extension| extension.id.eq_ignore_ascii_case(&id))
+                || self
+                    .config_catalog
+                    .projections
+                    .get(&id)
+                    .is_some_and(|(_, rules)| {
+                        rules
+                            .as_array()
+                            .is_some_and(|rs| rs.iter().any(|r| r["script"].is_string()))
+                    })
             {
                 let label = if self.settings.vscode.enabled(&id) {
                     "Disable"

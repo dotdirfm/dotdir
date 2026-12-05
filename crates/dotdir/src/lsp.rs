@@ -1,5 +1,6 @@
 mod astro;
 mod bundled;
+mod market_projections;
 mod native_edits;
 mod projection;
 use crate::{
@@ -33,7 +34,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -1181,6 +1182,7 @@ impl Drop for Services {
 }
 
 pub struct Buffer {
+    projection_epoch: Option<Arc<AtomicU64>>,
     pub ready: Cell<bool>,
     pub report: RefCell<Vec<Diagnostic>>,
     pub language: String,
@@ -1224,6 +1226,12 @@ impl Buffer {
         connection: Rc<Connection>,
         provider: Option<projection::Factory>,
     ) -> Result<Rc<Self>> {
+        let projection_epoch = provider.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
+        let provider = provider.map(|p| {
+            p.clone()
+                .bind(projection_epoch.clone().unwrap())
+                .unwrap_or(p)
+        });
         connection.send(Event::Open {
             provider,
             id,
@@ -1234,6 +1242,7 @@ impl Buffer {
         connection.documents.set(connection.documents.get() + 1);
         connection.idle_until.set(None);
         Ok(Rc::new(Self {
+            projection_epoch,
             language: language.into(),
             id,
             uri,
@@ -1271,6 +1280,9 @@ impl Buffer {
 
     pub fn close(&self) {
         if !self.closed.replace(true) {
+            if let Some(epoch) = &self.projection_epoch {
+                epoch.fetch_add(1, Ordering::Relaxed);
+            }
             let _ = self.connection.send(Event::Close(self.id));
             let remaining = self.connection.documents.get() - 1;
             self.connection.documents.set(remaining);
@@ -1354,6 +1366,9 @@ impl Buffer {
                 .zip(text.chunks())
                 .all(|(old, new)| std::ptr::eq(old, new));
         if !same_snapshot {
+            if let Some(epoch) = &self.projection_epoch {
+                epoch.fetch_add(1, Ordering::Relaxed);
+            }
             let revision = self.revision.get() + 1;
             self.revision.set(revision);
             self.report.borrow_mut().clear();

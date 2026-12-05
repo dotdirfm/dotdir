@@ -24,6 +24,15 @@ pub struct Metadata {
 }
 
 pub trait Provider: Send + Sync {
+    /// Providers that can interrupt long conversions may bind a per-buffer epoch.
+    /// Editing or closing the buffer increments it without waiting for the worker.
+    fn bind(
+        self: Arc<Self>,
+        _epoch: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Option<Arc<dyn Provider>> {
+        None
+    }
+
     fn project(&self, path: &Path, text: &str) -> Result<Vec<Output>, String>;
     fn project_with_metadata(
         &self,
