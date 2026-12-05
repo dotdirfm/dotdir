@@ -243,3 +243,88 @@ fn default_install_respects_disable_removal_restore_and_tampering() -> Result<()
     assert!(run().is_err());
     Ok(())
 }
+
+// Probe a private executable copy only after policy and signature checks.
+// The unpacked package stays byte-for-byte identical to its receipt.
+pub fn probe(root: &Path, version: &str) -> Result<()> {
+    let verified = verify(root, version)?;
+    let dir = tempfile::tempdir_in(root.parent().context("Missing staging directory")?)?;
+    let exe = dir
+        .path()
+        .join(format!("provider{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(verified.binary, &exe)?;
+    ensure!(
+        hash(&exe)? == verified.digest,
+        "Provider changed while staging"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    }
+    describe(&exe, version)
+}
+
+fn describe(exe: &Path, version: &str) -> Result<()> {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let mut child = crate::vscode::background_command(exe)
+        .args([dotdir_language_protocol::PROTOCOL, "describe"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Cannot start the new TypeScript provider")?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("TypeScript provider startup timed out");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    ensure!(
+        status.success(),
+        "TypeScript startup check failed ({status})"
+    );
+    let info: serde_json::Value = serde_json::from_reader(
+        child
+            .stdout
+            .take()
+            .context("Missing provider response")?
+            .take(4096),
+    )?;
+    ensure!(
+        info["id"] == ID
+            && info["version"] == version
+            && info["protocol"] == 1
+            && [
+                "projectedDocuments",
+                "standardLibraries",
+                "readOnlyWorkspace"
+            ]
+            .iter()
+            .all(|required| info["capabilities"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == *required))),
+        "TypeScript provider reported incompatible identity, version or capabilities"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires packaged TypeScript server"]
+fn check_upgrade_handshake() -> Result<()> {
+    let app = PathBuf::from(std::env::var("DOTDIR_TEST_BINARY")?);
+    let exe = app.with_file_name(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
+    let manifest: serde_json::Value = serde_json::from_str(MANIFEST)?;
+    describe(&exe, manifest["version"].as_str().unwrap())?;
+    assert!(describe(&exe, "0.0.0").is_err());
+    Ok(())
+}
