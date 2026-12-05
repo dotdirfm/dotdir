@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitionResources">
+  <displayName>DotDir</displayName><description>Machine policies for DotDir</description>
+  <resources>
+    <stringTable>
+      <string id="DotDir">DotDir</string>
+      <string id="Managed">DotDir builds with managed extension support</string>
+      <string id="AllowedExtensions">Allowed extensions</string>
+      <string id="Help">Enter a JSON object such as {"*":false,"golang.go":"stable"}. Set to Not Configured to remove the machine rule. Check deployment support at https://dotdir.dev/features/enterprise/ before relying on this policy.</string>
+    </stringTable>
+    <presentationTable><presentation id="AllowedExtensions"><textBox refId="Rules"><label>Extension rules (JSON)</label></textBox></presentation></presentationTable>
+  </resources>
+</policyDefinitionResources>

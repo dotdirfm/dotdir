@@ -35,3 +35,5 @@ Only enable executable extensions you trust. Workspace Trust can also limit what
 Use **F9 → DotDir → Extension updates** to change the check interval. To keep one package at its current version, turn off **Auto Update** on its extension page.
 
 Read the [extension guide](../guide.md#extensions) for runtime installation, updates and workspace settings.
+
+For centrally managed installations, see the [enterprise policy deployment preview](enterprise.md).

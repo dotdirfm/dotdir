@@ -1968,6 +1968,8 @@ dependencies = [
  "cc",
  "chrono",
  "color",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
  "dirs 6.0.0",
  "dispatch2",
  "dotdir-archive-api",
@@ -2051,6 +2053,7 @@ dependencies = [
  "webkit2gtk",
  "webview2-com",
  "windows 0.62.2",
+ "winreg 0.56.0",
  "wry",
  "zip",
 ]

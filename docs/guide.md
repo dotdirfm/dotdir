@@ -2,6 +2,8 @@
 
 Start with [keyboard shortcuts](#keyboard), or try a walkthrough for [S3](features/s3.md), [Git](features/git.md), [VS Code extensions](features/vscode-extensions.md) or [temporary panels](features/temporary-panels.md).
 
+Managing a fleet? See the [enterprise policy deployment preview](features/enterprise.md).
+
 ## Toolbar
 
 The top bar follows the focused panel or terminal. Hover for the current shortcut
@@ -26,7 +28,7 @@ If you use 0.7.0 or earlier, install the first updater-enabled release from
 check for stable releases shortly after startup and every six hours while
 a window is active. All windows share one download.
 
-Save your work in every window, then click **Update** in the toolbar or use
+Save your work in every window, then click the green update arrow in the title bar or use
 **F1 → DotDir: Restart to Update**. DotDir waits for your explicit restart.
 You can also use F1 to check, download or read release notes.
 
