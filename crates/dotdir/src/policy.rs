@@ -99,6 +99,9 @@ pub struct Policy {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
 pub struct Distribution {
+    pub allow_extension_updates: Option<bool>,
+    pub allow_node_downloads: Option<bool>,
+    pub update_mode: Option<UpdateMode>,
     #[serde(default)]
     pub allowed_marketplaces: Option<Vec<String>>,
     #[serde(default)]
@@ -107,6 +110,69 @@ pub struct Distribution {
     pub allow_local: Option<bool>,
     #[serde(default, deserialize_with = "pins")]
     pub extension_package_hashes: Option<BTreeMap<String, String>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateMode {
+    Default,
+    Start,
+    Manual,
+    None,
+}
+impl UpdateMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Start => "start",
+            Self::Manual => "manual",
+            Self::None => "none",
+        }
+    }
+}
+impl Distribution {
+    pub fn extensions(&self) -> Result<()> {
+        ensure!(
+            self.allow_extension_updates != Some(false),
+            "Extension updates are disabled by organization policy"
+        );
+        Ok(())
+    }
+    pub fn node(&self) -> Result<()> {
+        ensure!(
+            self.allow_node_downloads != Some(false),
+            "Node.js downloads are disabled by organization policy"
+        );
+        Ok(())
+    }
+    pub fn desktop(&self, manual: bool) -> Result<()> {
+        ensure!(
+            !matches!(self.update_mode, Some(UpdateMode::None))
+                && (manual || self.update_mode != Some(UpdateMode::Manual)),
+            "Application updates are restricted by organization policy"
+        );
+        Ok(())
+    }
+}
+pub fn desktop_mode() -> Option<&'static str> {
+    current()
+        .policy
+        .distribution
+        .update_mode
+        .map(UpdateMode::name)
+}
+#[test]
+fn distribution_controls_are_independent() {
+    let p: Distribution =
+        serde_json::from_str(r#"{"AllowExtensionUpdates":false,"UpdateMode":"manual"}"#).unwrap();
+    assert!(
+        p.extensions().is_err()
+            && p.node().is_ok()
+            && p.desktop(false).is_err()
+            && p.desktop(true).is_ok()
+    );
+    let bad = Snapshot::load(Err(anyhow::anyhow!("invalid")));
+    let p = bad.policy.distribution;
+    assert!(p.extensions().is_err() && p.node().is_err() && p.desktop(true).is_err());
 }
 fn pins<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeMap<String, String>>, D::Error> {
     struct Pins;
@@ -180,6 +246,9 @@ impl Snapshot {
                 policy: Policy {
                     allowed: Some(Rules(BTreeMap::new())),
                     distribution: Distribution {
+                        allow_extension_updates: Some(false),
+                        allow_node_downloads: Some(false),
+                        update_mode: Some(UpdateMode::None),
                         allow_local: Some(false),
                         allowed_marketplaces: Some(vec![]),
                         ..Default::default()
@@ -611,9 +680,23 @@ pub fn report() -> String {
     } else {
         "default"
     };
+    let updates = if distribution.extensions().is_ok() {
+        "allowed"
+    } else {
+        "blocked"
+    };
+    let node = if distribution.node().is_ok() {
+        "allowed"
+    } else {
+        "blocked"
+    };
+    let desktop = distribution
+        .update_mode
+        .map(UpdateMode::name)
+        .unwrap_or("user preference");
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
     format!(
-        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nPackage integrity: {pins}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
+        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nPackage integrity: {pins}\nExtension updates: {updates}\nNode.js downloads: {node}\nApplication updates: {desktop}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
     )
 }
 
@@ -742,4 +825,40 @@ fn isolated_private_catalog() {
         assert_eq!(page.extensions[0].id(), "example.private");
     }
     assert!(crate::open_vsx::bytes(&format!("{base}/api/redirect"), 1024).is_err());
+}
+
+#[test]
+#[ignore = "changes process-wide machine policy, run alone"]
+fn revoke_downloads_live() {
+    let before = current();
+    assert!(before.policy.distribution.node().is_ok());
+    let mut blocked = Snapshot::default();
+    blocked.policy.distribution.allow_node_downloads = Some(false);
+    blocked.policy.distribution.allow_extension_updates = Some(false);
+    blocked.policy.distribution.update_mode = Some(UpdateMode::None);
+    *STATE.write().unwrap() = Arc::new(blocked);
+    assert_eq!(desktop_mode(), Some("none"));
+    assert!(
+        crate::desktop_update::check(true, true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("organization policy")
+    );
+    assert!(
+        crate::node_runtime::releases("https://mirror.invalid", &[])
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("organization policy")
+    );
+    assert!(
+        crate::updates::versions("test.tool", None)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("organization policy")
+    );
+    *STATE.write().unwrap() = Arc::new(Snapshot::default());
+    assert!(current().policy.distribution.node().is_ok());
 }

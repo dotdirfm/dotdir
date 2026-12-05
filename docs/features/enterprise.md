@@ -164,3 +164,21 @@ The development reader checks every 15 seconds and shares one policy across all 
 An absent policy leaves the machine unmanaged. An unreadable or invalid policy produces an empty approval list and a diagnostic on standard error. Correct the source and allow another refresh. On Linux, replace the file atomically to avoid a temporary gap.
 
 Before deployment, test an approved extension, a blocked extension, and an already installed extension whose approval you revoke. Check the running version with **F1 → DotDir: About**.
+
+## Control downloads and updates
+
+Set these independent keys inside `Distribution`. Omitted keys leave the user's
+preferences in effect. F1 → Organization Policies shows the effective controls.
+
+- `AllowExtensionUpdates: false` blocks automatic and manual version changes.
+  Queued work and pending approvals are discarded. Fresh installs are still
+  possible. Pin exact versions or hashes to prevent uninstall and reinstall.
+- `AllowNodeDownloads: false` blocks runtime downloads including mirrors.
+  Compatible installed runtimes and verified offline archives remain usable.
+- `UpdateMode` accepts `default` (periodic), `start` (startup), `manual`
+  (explicit checks only), or `none` (also blocks installing staged updates).
+  Cached packages can remain on disk and must pass signature and digest checks
+  before use. F9 shows the managed value.
+
+A policy refresh cannot recall requests already sent or an installer already
+launched. Use an OS firewall to control third-party extension traffic.

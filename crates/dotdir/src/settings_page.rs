@@ -653,6 +653,12 @@ impl DotDir {
             if !boolean && let Some(desc) = setting_description(&field, &prop.schema) {
                 row = row.child(desc);
             }
+            if key == "update.mode"
+                && let Some(mode) = crate::policy::desktop_mode()
+            {
+                body = body.child(row.child(format!("Locked by organization policy ({mode})")));
+                continue;
+            }
             if key == "extensions.allowed"
                 && let Some(summary) = crate::policy::managed_approvals()
             {

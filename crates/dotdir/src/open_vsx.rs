@@ -434,9 +434,25 @@ pub(crate) fn json<T: DeserializeOwned>(url: &str) -> Result<T> {
     Ok(serde_json::from_slice(&bytes(url, 4 * 1024 * 1024)?)?)
 }
 
+fn check_replacement(dir: &Path, entry: &Entry) -> Result<()> {
+    let p = crate::policy::current();
+    if p.policy.distribution.extensions().is_ok() || !dir.try_exists()? {
+        return Ok(());
+    }
+    for item in fs::read_dir(dir)? {
+        if let Some(old) = package_in(&item?.path())
+            && old.entry.id() == entry.id()
+            && old.entry.version != entry.version
+        {
+            return p.policy.distribution.extensions();
+        }
+    }
+    Ok(())
+}
 pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
     let started = crate::policy::current();
     started.check(entry)?;
+    check_replacement(directory, entry)?;
     ensure!(
         entry.installable(),
         "This release is unavailable for this platform"
@@ -634,6 +650,7 @@ fn install_package(
     if destination.exists() {
         return existing_install(&destination.join("extension"), entry);
     }
+    check_replacement(directory, entry)?;
     match fs::rename(&unpacked, &destination) {
         Ok(()) => {
             package.root = destination.join("extension");

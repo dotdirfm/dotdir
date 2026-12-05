@@ -26,6 +26,10 @@ impl DotDir {
         cx.notify();
     }
     pub(crate) fn check_updates(&mut self, all: bool, cx: &mut Context<Self>) {
+        if let Err(e) = crate::policy::current().policy.distribution.extensions() {
+            self.error(e, cx);
+            return;
+        }
         let shared = self.workspace.updates();
         let mut state = shared.borrow_mut();
         state.revision += 1;
@@ -44,6 +48,10 @@ impl DotDir {
         cx.notify();
     }
     pub(crate) fn request_update(&mut self, entry: open_vsx::Entry, cx: &mut Context<Self>) {
+        if let Err(e) = crate::policy::current().policy.distribution.extensions() {
+            self.error(e, cx);
+            return;
+        }
         let shared = self.workspace.updates();
         let mut s = shared.borrow_mut();
         s.revision += 1;
@@ -61,6 +69,21 @@ impl DotDir {
     pub(super) fn poll_updates(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let shared = self.workspace.updates();
         let mut s = shared.borrow_mut();
+        if crate::policy::current()
+            .policy
+            .distribution
+            .extensions()
+            .is_err()
+        {
+            if s.status != "Extension updates disabled by organization policy" {
+                let revision = s.revision + 1;
+                *s = u::State::new(Default::default());
+                s.revision = revision;
+                s.status = "Extension updates disabled by organization policy".into();
+                cx.notify();
+            }
+            return;
+        }
         if self.market.update_revision != s.revision {
             self.market.update_revision = s.revision;
             drop(s);
