@@ -241,6 +241,13 @@ pub fn server_command(app: &std::path::Path) -> anyhow::Result<std::process::Com
         dotdir_language_protocol::SERVER,
         std::env::consts::EXE_SUFFIX
     ));
+    #[cfg(not(test))]
+    let profile = crate::node_runtime::config();
+    #[cfg(test)]
+    let isolated = tempfile::tempdir()?;
+    #[cfg(test)]
+    let profile = isolated.path();
+    let path = crate::native_package::resolve(&profile.join("extensions"), path)?;
     anyhow::ensure!(
         path.is_file(),
         "TypeScript server missing at {}. Reinstall DotDir or build dotdir-typescript alongside the app.",

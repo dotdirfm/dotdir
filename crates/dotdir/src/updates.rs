@@ -189,7 +189,8 @@ fn managed(root: &Path, entry: &Entry) -> bool {
     root.ends_with("extension")
         && !root.is_symlink()
         && !dir.is_symlink()
-        && (name == prefix
+        && ((entry.id() == crate::native_package::ID && name == format!("{prefix}-builtin"))
+            || name == prefix
             || market::target_platform().is_some_and(|t| name == format!("{prefix}-{t}")))
 }
 #[derive(Deserialize)]

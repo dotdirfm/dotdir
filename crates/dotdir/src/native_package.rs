@@ -133,3 +133,113 @@ mod tests {
         Ok(())
     }
 }
+
+pub const BUILTIN: &str = "dotdirfm.typescript-1.0.0-builtin";
+
+pub fn disabled(dir: &Path) -> bool {
+    !matches!(dir.join(".typescript-disabled").try_exists(), Ok(false))
+}
+
+pub fn set_disabled(dir: &Path, value: bool) -> Result<()> {
+    let marker = dir.join(".typescript-disabled");
+    if value {
+        fs::write(marker, b"")?;
+    } else if marker.try_exists()? {
+        fs::remove_file(marker)?;
+    }
+    Ok(())
+}
+
+pub fn provision(dir: &Path, restore: bool) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let marker = dir.join(".typescript-initialized");
+    if !restore && marker.try_exists()? {
+        return Ok(());
+    }
+    let dest = dir.join(BUILTIN);
+    if !dest.try_exists()? && (restore || !crate::open_vsx::installed(dir).contains_key(ID)) {
+        let stage = tempfile::tempdir_in(dir.parent().context("Missing profile")?)?;
+        let root = stage.path().join("extension");
+        fs::create_dir(&root)?;
+        fs::write(root.join("package.json"), MANIFEST)?;
+        fs::write(
+            root.join("README.md"),
+            include_str!("../../../extensions/typescript/README.md"),
+        )?;
+        fs::rename(stage.path(), dest)?;
+    }
+    fs::write(marker, b"")?;
+    Ok(())
+}
+
+pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
+    ensure!(
+        !disabled(dir),
+        "TypeScript is disabled. Enable it in Extensions."
+    );
+    provision(dir, false)?;
+    let package = crate::open_vsx::installed(dir)
+        .remove(ID)
+        .context("Install dotdirfm.typescript or restore bundled TypeScript in Extensions")?;
+    crate::open_vsx::verify_install(&package, &crate::policy::current())?;
+    if package.root == dir.join(BUILTIN).join("extension") {
+        ensure!(
+            fs::read(package.root.join("package.json"))? == MANIFEST.as_bytes(),
+            "Invalid bundled TypeScript descriptor"
+        );
+        return Ok(sibling);
+    }
+    let verified = verify(&package.root, &package.entry.version)?;
+    // Keep running executables outside the install tree so Windows can replace packages.
+    let cache = dir
+        .parent()
+        .context("Missing profile")?
+        .join("native-cache");
+    fs::create_dir_all(&cache)?;
+    let target = cache.join(format!(
+        "typescript-{}{}",
+        verified.digest,
+        std::env::consts::EXE_SUFFIX
+    ));
+    if !target.try_exists()? {
+        let temp = tempfile::NamedTempFile::new_in(&cache)?;
+        fs::copy(verified.binary, temp.path())?;
+        ensure!(
+            hash(temp.path())? == verified.digest,
+            "TypeScript changed during installation"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700))?;
+        }
+        if let Err(e) = temp.persist_noclobber(&target)
+            && !target.try_exists()?
+        {
+            return Err(e.error.into());
+        }
+    }
+    ensure!(
+        hash(&target)? == verified.digest,
+        "Cached TypeScript failed verification"
+    );
+    Ok(target)
+}
+
+#[test]
+fn default_install_respects_disable_removal_restore_and_tampering() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("extensions");
+    let run = || resolve(&dir, PathBuf::from("sibling"));
+    assert_eq!(run()?, PathBuf::from("sibling"));
+    set_disabled(&dir, true)?;
+    assert!(run().is_err());
+    set_disabled(&dir, false)?;
+    fs::remove_dir_all(dir.join(BUILTIN))?;
+    assert!(run().is_err());
+    provision(&dir, true)?;
+    assert!(run().is_ok());
+    fs::rename(dir.join(BUILTIN), dir.join("unsigned"))?;
+    assert!(run().is_err());
+    Ok(())
+}
