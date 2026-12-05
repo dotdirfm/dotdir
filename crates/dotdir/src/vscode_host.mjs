@@ -937,6 +937,76 @@ async function commandHoverResults(uri, position) {
     return results;
   } finally { source.dispose(); }
 }
+// Providers and opaque identity values stay in the requesting extension host.
+const EditSessionIdentityMatch = Object.freeze({
+  None:0, Partial:50, Complete:100, 0:'None', 50:'Partial', 100:'Complete'
+});
+const identityProviders = new Map();
+const identityListeners = new Set();
+
+function registerIdentity(scheme, provider) {
+  const key = scheme.toLowerCase();
+  if (identityProviders.has(key)) throw new Error('Identity provider already registered for ' + key);
+  const registration = {provider};
+  identityProviders.set(key, registration);
+  return new Disposable(() => {
+    if (identityProviders.get(key) === registration) identityProviders.delete(key);
+  });
+}
+
+function beforeIdentity(listener, receiver, subscriptions) {
+  const invoke = event => listener.call(receiver, event);
+  identityListeners.add(invoke);
+  const disposable = new Disposable(() => identityListeners.delete(invoke));
+  subscriptions?.push(disposable);
+  return disposable;
+}
+
+async function requestIdentity(resource, previous, token = new CancellationTokenSource().token) {
+  const folder = resource ? api.workspace.getWorkspaceFolder(resource.uri ?? resource)
+                          : api.workspace.workspaceFolders?.[0];
+  if (!folder) return;
+  const key = folder.uri.scheme.toLowerCase();
+  const registration = identityProviders.get(key);
+  if (!registration) return;
+  const current = () => {
+    if (token.isCancellationRequested || identityProviders.get(key) !== registration)
+      throw new api.CancellationError();
+  };
+  current();
+  let subscription;
+  const cancelled = new Promise((_, reject) => {
+    subscription = token.onCancellationRequested(() => reject(new api.CancellationError()));
+  });
+  const run = async () => {
+    for (const listener of [...identityListeners]) {
+      current();
+      const pending = [];
+      let open = true;
+      try {
+        listener({workspaceFolder:folder, token, waitUntil(value) {
+          if (!open) throw new Error('Call waitUntil during event delivery');
+          pending.push(Promise.resolve(value));
+        }});
+      } finally {
+        open = false;
+        await Promise.all(pending);
+      }
+    }
+    current();
+    const provider = registration.provider;
+    const identity = await provider.provideEditSessionIdentity(folder, token);
+    current();
+    if (identity == null || previous === undefined) return identity ?? undefined;
+    if (previous === identity) return EditSessionIdentityMatch.Complete;
+    const match = await provider.provideEditSessionIdentityMatch(previous, identity, token);
+    current();
+    return match ?? EditSessionIdentityMatch.None;
+  };
+  try { return await Promise.race([cancelled, run()]); }
+  finally { subscription.dispose(); }
+}
+
 const inactiveEvent = () => new Disposable(() => {});
 const identity=JSON.parse(process.env.DOTDIR_HOST_IDENTITY||'{}');
 delete process.env.DOTDIR_HOST_IDENTITY;
@@ -982,7 +1052,7 @@ const api = {
   ProgressLocation: progressLocations,
   TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
   TreeItemCheckboxState:{Unchecked:0,Checked:1},
-  ColorThemeKind, FileDecoration, ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
+  EditSessionIdentityMatch, ColorThemeKind, FileDecoration, ThemeIcon, ThemeColor:class ThemeColor { constructor(id) {this.id=id;} }, CancellationTokenSource, QuickInputButtons:{Back:backButton}, InputBoxValidationSeverity:{Info:1,Warning:2,Error:3},
   QuickInputButtonLocation:{Title:1,Inline:2,Input:3}, QuickPickItemKind:{Separator:-1, Default:0},
   Uri, RelativePattern, Disposable, EventEmitter, FileSystemError, FileType: fileTypes, FileChangeType: { Changed:1, Created:2, Deleted:3 }, FilePermission: { Readonly:1 },
   TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
@@ -1098,8 +1168,8 @@ const api = {
   },
   workspace: {
     get textDocuments() { return knownTextDocuments(current?.editor ? [current.editor.document] : []); },
-    registerEditSessionIdentityProvider:unsupportedRegistration,
-    onWillCreateEditSessionIdentity:inactiveEvent,
+    registerEditSessionIdentityProvider:registerIdentity,
+    onWillCreateEditSessionIdentity:beforeIdentity,
     registerTimelineProvider:(id,label,schemes,p)=>registerTimeline(id,label,schemes,p,false),
     registerWorkspaceTimelineProvider:(id,label,p)=>registerTimeline(id,label,[],p,true),
     encode:(content,options)=>transcode(true,content,options),decode:(content,options)=>transcode(false,content,options),
@@ -1216,6 +1286,7 @@ const api = {
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (id === 'dotdir.workspace.editSessionIdentity') return requestIdentity(...args);
       if (nativeGitCommand(id)) return runGitCommand(id,args);
       if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);
       if(id.startsWith('dotdir.custom.'))return openCustom(id.slice(14),Uri.file(args[0].path),{viewColumn:args[0].column,preview:args[0].preview,oppositeSource:args[0].oppositeSource});
