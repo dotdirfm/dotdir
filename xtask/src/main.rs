@@ -62,13 +62,29 @@ fn main() -> Result<()> {
     let mode = args.next();
     let mode = mode.as_deref().map(|mode| mode.to_string_lossy());
     ensure!(
-        matches!(mode.as_deref(), None | Some("debug" | "release")) && args.next().is_none(),
-        "Usage: cargo dist [debug|release]"
+        matches!(
+            mode.as_deref(),
+            None | Some("debug" | "release" | "typescript")
+        ) && args.next().is_none(),
+        "Usage: cargo dist [debug|release|typescript]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
-    let (executable, server, manifests) = build(workspace, mode.as_deref() != Some("debug"))?;
+    let standalone = mode.as_deref() == Some("typescript");
+    let (executable, server, manifests) =
+        build(workspace, mode.as_deref() != Some("debug"), standalone)?;
+    if standalone {
+        let out = workspace.join("dist/typescript");
+        fs::create_dir_all(&out)?;
+        fs::copy(
+            &server,
+            out.join(server.file_name().context("Missing binary name")?),
+        )?;
+        stage_notices(&out, &notices::generate(workspace, &manifests)?)?;
+        return Ok(());
+    }
+    let executable = executable.context("Cargo did not report a DotDir executable")?;
 
     let dist = workspace.join("dist");
     fs::create_dir_all(&dist)?;
@@ -100,18 +116,23 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn build(workspace: &Path, release: bool) -> Result<(PathBuf, PathBuf, BTreeSet<PathBuf>)> {
+fn build(
+    workspace: &Path,
+    release: bool,
+    standalone: bool,
+) -> Result<(Option<PathBuf>, PathBuf, BTreeSet<PathBuf>)> {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
         "--locked",
         "--package",
-        "dotdir",
-        "--package",
         "dotdir-typescript",
         "--bins",
         "--message-format=json-render-diagnostics",
     ]);
+    if !standalone {
+        cargo.args(["--package", "dotdir"]);
+    }
     if release {
         cargo.arg("--release");
     } else if env::var_os("DOTDIR_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("pre")) {
@@ -149,7 +170,7 @@ fn build(workspace: &Path, release: bool) -> Result<(PathBuf, PathBuf, BTreeSet<
     }
     ensure!(child.wait()?.success(), "DotDir build failed");
     Ok((
-        executable.context("Cargo did not report a DotDir executable")?,
+        executable,
         server.context("Cargo did not report a TypeScript server executable")?,
         manifests,
     ))
@@ -185,6 +206,19 @@ fn stage_package(
     } else {
         package.to_owned()
     };
+    stage_notices(&docs, licenses)?;
+    let helper = binary.with_file_name(if platform == Platform::Windows {
+        "dotdir-typescript.exe"
+    } else {
+        "dotdir-typescript"
+    });
+    fs::copy(server, &helper).with_context(|| format!("Could not stage {}", helper.display()))?;
+    fs::copy(executable, &binary)
+        .with_context(|| format!("Could not stage {}", binary.display()))?;
+    Ok(())
+}
+
+fn stage_notices(docs: &Path, licenses: &str) -> Result<()> {
     fs::write(docs.join(notices::FILE), licenses)?;
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let sysroot = Command::new(rustc).args(["--print", "sysroot"]).output()?;
@@ -196,14 +230,6 @@ fn stage_package(
         .join("share/doc/rust/COPYRIGHT-library.html");
     fs::copy(&copyright, docs.join("RUST-STD-NOTICES.html"))
         .with_context(|| format!("Copying {}", copyright.display()))?;
-    let helper = binary.with_file_name(if platform == Platform::Windows {
-        "dotdir-typescript.exe"
-    } else {
-        "dotdir-typescript"
-    });
-    fs::copy(server, &helper).with_context(|| format!("Could not stage {}", helper.display()))?;
-    fs::copy(executable, &binary)
-        .with_context(|| format!("Could not stage {}", binary.display()))?;
     Ok(())
 }
 

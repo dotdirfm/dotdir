@@ -45,6 +45,7 @@ mod mnemonics;
 mod model;
 mod node_runtime;
 mod notifications;
+mod native_package;
 mod open_vsx;
 mod open_vsx_features;
 mod open_vsx_media;

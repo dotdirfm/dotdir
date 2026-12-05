@@ -1,0 +1,135 @@
+//! Native code is authorized by a product signature, independently of the registry.
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+pub const ID: &str = "dotdirfm.typescript";
+pub const MANIFEST: &str = include_str!("../../../extensions/typescript/package.json");
+const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
+
+pub struct Verified {
+    pub binary: PathBuf,
+    pub digest: String,
+}
+fn regular(path: &Path, limit: u64) -> Result<fs::File> {
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= limit,
+        "Invalid native package file {}",
+        path.display()
+    );
+    Ok(fs::File::open(path)?)
+}
+fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    regular(path, limit)?
+        .take(limit + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= limit, "Oversized native metadata");
+    Ok(data)
+}
+pub fn hash(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut regular(path, 512 * 1024 * 1024)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+pub fn verify(root: &Path, version: &str) -> Result<Verified> {
+    let der = STANDARD.decode(
+        include_str!("../../../scripts/update-public.pem")
+            .lines()
+            .nth(1)
+            .context("Missing publisher key")?,
+    )?;
+    verify_with(
+        root,
+        version,
+        crate::open_vsx::target_platform().context("Unsupported TypeScript platform")?,
+        der.get(12..).context("Invalid publisher key")?,
+    )
+}
+fn verify_with(root: &Path, version: &str, target: &str, key: &[u8]) -> Result<Verified> {
+    let raw = bytes(&root.join("package.json"), 256 * 1024)?;
+    let signature = bytes(&root.join("package.sig"), 64)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(&[DOMAIN, &raw].concat(), &signature)
+        .map_err(|_| anyhow::anyhow!("Invalid TypeScript publisher signature"))?;
+    let m: serde_json::Value = serde_json::from_slice(&raw)?;
+    ensure!(
+        m["publisher"] == "dotdirfm" && m["name"] == "typescript" && m["version"] == version,
+        "Signed TypeScript package identity mismatch"
+    );
+    node_semver::Version::parse(version)?;
+    let native = &m["dotdirNative"];
+    ensure!(
+        native["protocol"] == 1
+            && native["capabilities"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|x| x == "projectedDocuments")),
+        "Incompatible native TypeScript protocol"
+    );
+    let expected = native["platforms"][target]
+        .as_str()
+        .with_context(|| format!("No TypeScript binary for {target}"))?;
+    let bin = root.join("bin");
+    let platform = bin.join(target);
+    for dir in [root, bin.as_path(), platform.as_path()] {
+        ensure!(
+            dir.symlink_metadata()?.is_dir(),
+            "Linked native package directories are not allowed"
+        );
+    }
+    let binary = platform.join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
+    let digest = hash(&binary)?;
+    ensure!(
+        digest == expected,
+        "TypeScript executable does not match the signed package"
+    );
+    Ok(Verified { binary, digest })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn binds_identity_protocol_platform_and_executable() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let bin = root.join("bin/test");
+        fs::create_dir_all(&bin)?;
+        let path = bin.join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&path, b"fixture")?;
+        let mut m: serde_json::Value = serde_json::from_str(MANIFEST)?;
+        m["dotdirNative"]["platforms"]["test"] = hash(&path)?.into();
+        let version = m["version"].as_str().unwrap().to_owned();
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let key = pair.public_key().as_ref();
+        let sign = |m: &serde_json::Value| -> Result<()> {
+            let raw = serde_json::to_vec(m)?;
+            fs::write(root.join("package.json"), &raw)?;
+            fs::write(
+                root.join("package.sig"),
+                pair.sign(&[DOMAIN, &raw].concat()).as_ref(),
+            )?;
+            Ok(())
+        };
+        sign(&m)?;
+        let verified = verify_with(root, &version, "test", key)?;
+        assert_eq!(verified.binary, path);
+        assert_eq!(verified.digest, hash(&path)?);
+        assert!(verify_with(root, "9.9.9", "test", key).is_err());
+        assert!(verify_with(root, &version, "other", key).is_err());
+        assert!(verify_with(root, &version, "test", &[0; 32]).is_err());
+        fs::write(&path, b"changed")?;
+        assert!(verify_with(root, &version, "test", key).is_err());
+        fs::write(&path, b"fixture")?;
+        m["dotdirNative"]["protocol"] = 2.into();
+        sign(&m)?;
+        assert!(verify_with(root, &version, "test", key).is_err());
+        Ok(())
+    }
+}

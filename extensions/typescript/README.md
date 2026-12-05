@@ -22,3 +22,17 @@ information for compatibility checks and does not authenticate a publisher.
 Run `cargo test -p dotdir-typescript` for the process contract. After
 `cargo dist debug`, run `python3 scripts/test-native-typescript.py PATH_TO_DOTDIR`
 to exercise the desktop compatibility entry point and the packaged server.
+
+## Distribution
+
+Run the manual TypeScript package workflow on main after bumping the version
+in both manifests. It builds the server independently using
+`cargo dist typescript`, signs the package manifest with the desktop update
+key and exports VSIX artifacts. Import the universal artifact into the .dir
+registry. Single-platform artifacts can be installed offline. The workflow
+does not publish automatically.
+
+The signature covers the exact package.json bytes prefixed with
+`dotdir.native.package.v1` and a NUL byte. The manifest binds the publisher,
+version, protocol and SHA-256 of each platform executable. Registry checksums
+and enterprise archive pins are additional checks.
