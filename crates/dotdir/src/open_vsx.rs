@@ -282,6 +282,10 @@ pub(crate) fn search(query: &str, offset: usize, dotdir: bool) -> Result<SearchP
                 query
             },
         );
+    if dotdir {
+        url.query_pairs_mut()
+            .append_pair("targetPlatform", target_platform().unwrap_or("universal"));
+    }
     let mut page: SearchPage = json(url.as_str())?;
     page.extensions.retain(|entry| {
         registry(&entry.namespace) == base
@@ -333,6 +337,7 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
         );
         Ok(entry)
     };
+    let mut best = None;
     for platform in target_platform().into_iter().chain(["universal"]) {
         let url = format!("{base}/api/{namespace}/{name}/{platform}/latest");
         if let Some(data) = crate::downloads::optional(&url, 2 * 1024 * 1024)
@@ -344,9 +349,17 @@ fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
                 .as_deref()
                 .is_none_or(|target| target == platform)
             {
-                return Ok(Some(entry));
+                if !namespace.eq_ignore_ascii_case("dotdirfm") {
+                    return Ok(Some(entry));
+                }
+                if prefer_release(&entry, best.as_ref()) {
+                    best = Some(entry);
+                }
             }
         }
+    }
+    if best.is_some() {
+        return Ok(best);
     }
     // Show metadata for an extension published only for other platforms.
     let url = format!("{base}/api/{namespace}/{name}/latest");
@@ -376,6 +389,19 @@ impl Entry {
     pub fn installable(&self) -> bool {
         self.files.download.is_some() && supports_platform(self.target_platform.as_deref())
     }
+}
+
+fn prefer_release(candidate: &Entry, previous: Option<&Entry>) -> bool {
+    let rank = |e: &Entry| {
+        (
+            crate::vscode::version_key(&e.version),
+            e.target_platform
+                .as_deref()
+                .is_some_and(|p| p != "universal"),
+        )
+    };
+    supports_platform(candidate.target_platform.as_deref())
+        && previous.is_none_or(|old| rank(candidate) > rank(old))
 }
 
 fn supports_platform(target: Option<&str>) -> bool {
@@ -1130,6 +1156,24 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_release_preference() {
+        let Some(host) = target_platform() else {
+            return;
+        };
+        let entry = |version: &str, platform: &str| {
+            serde_json::from_value::<Entry>(serde_json::json!({
+            "namespace":"dotdirfm","name":"test","version":version,"targetPlatform":platform,"files":{}
+        })).unwrap()
+        };
+        let native = entry("1.0.0", host);
+        let universal = entry("1.0.0", "universal");
+        assert!(prefer_release(&native, Some(&universal)));
+        assert!(!prefer_release(&universal, Some(&native)));
+        assert!(prefer_release(&entry("1.1.0", "universal"), Some(&native)));
+        assert!(!prefer_release(&entry("2.0.0", "foreign"), None));
+    }
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
 

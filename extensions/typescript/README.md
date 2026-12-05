@@ -28,8 +28,8 @@ to exercise the desktop compatibility entry point and the packaged server.
 Run the manual TypeScript package workflow on main after bumping the version
 in both manifests. It builds the server independently using
 `cargo dist typescript`, signs the package manifest with the desktop update
-key and exports VSIX artifacts. Import the universal artifact into the .dir
-registry. Single-platform artifacts can be installed offline. The workflow
+key and exports VSIX artifacts. Import each platform artifact into the .dir registry. The optional universal
+artifact is convenient for offline deployments covering multiple platforms. The workflow
 does not publish automatically.
 
 The signature covers the exact package.json bytes prefixed with
