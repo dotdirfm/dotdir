@@ -301,21 +301,24 @@ pub fn releases(base: &str, ranges: &[String]) -> Result<Vec<(Version, bool)>> {
     );
     Ok(out)
 }
+fn verify_release_signature(sums: &[u8], signature: &[u8], now: u64) -> Result<()> {
+    use irongall::{cert, document, keyring::Keyring, policy::Policy};
+
+    // Only the bundled public keys establish trust, even for offline installs.
+    let keys: Keyring = cert::certificates(include_bytes!("../../../assets/node/release-keys.gpg"))
+        .collect::<Result<_, _>>()
+        .context("Invalid bundled Node release keyring")?;
+    let sig = document::detached(signature).context("Invalid Node checksum signature")?;
+    keys.verify(&Policy::new(), now, sig.signatures(), sums)
+        .context("Node checksum signature did not match a bundled release key")?;
+    Ok(())
+}
+
 fn verify(sums: &[u8], signature: &[u8], name: &str, bytes: &[u8]) -> Result<()> {
-    use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
-    let sig = DetachedSignature::from_bytes(signature)?;
-    let keys = SignedPublicKey::from_bytes_many(
-        &include_bytes!("../../../assets/node/release-keys.gpg")[..],
-    )?;
-    ensure!(
-        keys.flatten()
-            .any(|key| sig.verify(&key.primary_key, sums).is_ok()
-                || key
-                    .public_subkeys
-                    .iter()
-                    .any(|sub| sig.verify(&sub.key, sums).is_ok())),
-        "Node checksum signature did not match a bundled release key"
-    );
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_secs();
+    verify_release_signature(sums, signature, now)?;
     let digest = format!("{:x}", Sha256::digest(bytes));
     ensure!(
         std::str::from_utf8(sums)?
@@ -501,6 +504,31 @@ mod tests {
         let path = download(&base, &list[0].0).unwrap();
         assert_eq!(probe(&path).as_ref(), Some(&list[0].0));
     }
+    #[test]
+    fn official_node_release_signatures() {
+        // Check at 2026-07-01 so key expiration does not make fixtures flaky.
+        const WHEN: u64 = 1_782_864_000;
+        for (sums, signature) in [
+            (
+                include_bytes!("../tests/fixtures/node/v24.18.0/SHASUMS256.txt").as_slice(),
+                include_bytes!("../tests/fixtures/node/v24.18.0/SHASUMS256.txt.sig").as_slice(),
+            ),
+            (
+                include_bytes!("../tests/fixtures/node/v24.15.0/SHASUMS256.txt").as_slice(),
+                include_bytes!("../tests/fixtures/node/v24.15.0/SHASUMS256.txt.sig").as_slice(),
+            ),
+        ] {
+            verify_release_signature(sums, signature, WHEN).unwrap();
+            let mut altered = sums.to_vec();
+            altered[0] ^= 1;
+            assert!(verify_release_signature(&altered, signature, WHEN).is_err());
+            let mut forged = signature.to_vec();
+            *forged.last_mut().unwrap() ^= 1;
+            assert!(verify_release_signature(sums, &forged, WHEN).is_err());
+            assert!(verify_release_signature(sums, &signature[..8], WHEN).is_err());
+        }
+    }
+
     #[test]
     #[ignore = "requires official archive and detached checksums in an isolated profile"]
     fn signed_install() {
