@@ -10,7 +10,6 @@ Run these commands from the repository root.
 
 ```sh
 python3 scripts/package-projection.py template
-python3 scripts/package-projection.py astro
 ```
 
 Install the desired VSIX from `dist/` through Extensions. Enable the template
@@ -68,11 +67,24 @@ on the language worker after the normal edit debounce or before a query.
 
 ## Native Astro
 
-The [Astro package](../extensions/astro) uses
-`{"version":1,"extension":"astro","builtin":"astro"}` and supplies a grammar.
-This selects a converter compiled into DotDir. Packages cannot load native
-libraries. An installed Astro grammar also selects this converter for
-compatibility. No script enablement is needed for the built-in converter.
+Install and enable [Astro for .dir 2.x](../extensions/astro) in F11.
+It requires the TypeScript 1.x provider. If you used the old built-in
+converter or installed only a grammar, upgrade the extension. Grammar files
+alone provide highlighting. Choose External to use Astro for VS Code instead.
+
+Signed .dir providers can declare
+`{"version":1,"extension":"astro","native":true}` in
+`contributes.dotdirVirtualDocuments`. DotDir verifies the package identity,
+publisher signature, protocol and platform executable digest. Native code
+runs with your user permissions. Enable only providers you trust.
+
+Each request launches the provider with `--dotdir-project-v1`. Standard
+input carries a JSON pair of basename and source text. Standard output
+returns a JSON pair containing an array with one TSX output and its metadata.
+Ranges use UTF-8 byte offsets. See the serializable types in
+[projection.rs](../crates/dotdir-core/src/projection.rs).
+The host limits source to 8 MiB, output to 64 MiB and runtime to ten seconds.
+Cancellation stops the child. A later conversion starts a fresh process.
 
 In trusted projects, Astro follows relative component imports, package
 exports (including wildcard subpaths), and TypeScript paths from the

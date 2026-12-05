@@ -77,7 +77,6 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
-    pub astro_grammar: bool,
     pub projections: BTreeMap<String, (PathBuf, Value)>,
     pub native_requirements: BTreeMap<String, Vec<(String, String)>>,
     pub policy_blocks: BTreeMap<String, String>,

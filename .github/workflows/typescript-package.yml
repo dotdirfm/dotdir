@@ -1,5 +1,13 @@
-name: Package native TypeScript
-on: workflow_dispatch
+name: Package native language provider
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        type: choice
+        options: [typescript, astro]
+        default: typescript
+env:
+  PROVIDER: ${{ inputs.provider }}
 permissions:
   contents: read
 jobs:
@@ -18,11 +26,15 @@ jobs:
       - name: Build server with distribution notices
         shell: bash
         run: |
-          cargo dist typescript
-          mv dist/typescript stage
-          if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - stage/dotdir-typescript; fi
+          cargo dist "$PROVIDER"
+          mv "dist/$PROVIDER" stage
+          if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - stage/dotdir-$PROVIDER; fi
+          if [[ "$PROVIDER" == astro ]]; then
+            echo '["Page.astro","<h1>Hello</h1>"]' | stage/dotdir-astro${{ matrix.suffix }} --dotdir-project-v1
+            exit 0
+          fi
           stage/dotdir-typescript${{ matrix.suffix }} --dotdir-v1 describe
-          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/test-native-typescript.py stage/dotdir-typescript${{ matrix.suffix }} --standalone
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/test-native-typescript.py stage/dotdir-$PROVIDER${{ matrix.suffix }} --standalone
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.target }}
@@ -47,11 +59,11 @@ jobs:
           trap 'unlink "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           unset SIGNING_KEY
-          python3 scripts/package-typescript.py --key "$key" platforms/*
+          python3 scripts/package-typescript.py --provider "$PROVIDER" --key "$key" platforms/*
           for platform in platforms/*; do
-            python3 scripts/package-typescript.py --key "$key" "$platform"
+            python3 scripts/package-typescript.py --provider "$PROVIDER" --key "$key" "$platform"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: signed-typescript
+          name: signed-${{ inputs.provider }}
           path: dist/*.vsix

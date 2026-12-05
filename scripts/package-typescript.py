@@ -1,4 +1,5 @@
 """Sign one or more platform builds. The signing key never enters the VSIX."""
+
 import argparse
 import hashlib
 import json
@@ -10,11 +11,12 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "extensions/typescript"
+
 DOMAIN = b"dotdir.native.package.v1\0"
 
 
-def build(inputs, destination, key, public):
+def build(inputs, destination, key, public, name="typescript"):
+    SOURCE = ROOT / "extensions" / name
     manifest = json.loads((SOURCE / "package.json").read_bytes())
     version = manifest["version"]
     if (
@@ -24,6 +26,9 @@ def build(inputs, destination, key, public):
         raise ValueError("Update both TypeScript package versions")
     platforms = {}
     files = {"README.md": SOURCE / "README.md"}
+    if name == "astro":
+        for asset in ["LICENSE.txt", "syntaxes/astro.tmLanguage.json"]:
+            files[asset] = SOURCE / asset
     for folder in inputs:
         target = folder.name
         if (
@@ -39,9 +44,9 @@ def build(inputs, destination, key, public):
             or target in platforms
         ):
             raise ValueError(f"Invalid or duplicate platform {target}")
-        binary = "dotdir-typescript" + (".exe" if target.startswith("win32") else "")
-        for name in [binary, "THIRD-PARTY-NOTICES.txt", "RUST-STD-NOTICES.html"]:
-            files[f"bin/{target}/{name}"] = folder / name
+        binary = "dotdir-" + name + (".exe" if target.startswith("win32") else "")
+        for asset in [binary, "THIRD-PARTY-NOTICES.txt", "RUST-STD-NOTICES.html"]:
+            files[f"bin/{target}/{asset}"] = folder / asset
         with (folder / binary).open("rb") as stream:
             platforms[target] = hashlib.file_digest(stream, "sha256").hexdigest()
     manifest["dotdirNative"]["platforms"] = platforms
@@ -92,7 +97,7 @@ def build(inputs, destination, key, public):
         meta,
         "Identity",
         Publisher="dotdirfm",
-        Id="typescript",
+        Id=name,
         Version=version,
         TargetPlatform=target,
         Language="en-US",
@@ -117,7 +122,7 @@ def build(inputs, destination, key, public):
             types, "Default", Extension=ext, ContentType="application/octet-stream"
         )
     destination.mkdir(parents=True, exist_ok=True)
-    out = destination / f"dotdirfm.typescript-{version}-{target}.vsix"
+    out = destination / f"dotdirfm.{name}-{version}-{target}.vsix"
     with ZipFile(out, "w", ZIP_DEFLATED) as z:
         for name, content in [
             ("extension.vsixmanifest", ET.tostring(xml)),
@@ -130,7 +135,7 @@ def build(inputs, destination, key, public):
             info = ZipInfo("extension/" + name)
             info.create_system = 3
             info.external_attr = (
-                0o100755 if path.name.startswith("dotdir-typescript") else 0o100644
+                0o100755 if path.name.startswith("dotdir-") else 0o100644
             ) << 16
             z.writestr(info, path.read_bytes(), ZIP_DEFLATED)
     return out
@@ -142,5 +147,6 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, default=ROOT / "dist")
     p.add_argument("--key", type=Path, required=True)
     p.add_argument("--public", type=Path, default=ROOT / "scripts/update-public.pem")
+    p.add_argument("--provider", choices=["typescript", "astro"], default="typescript")
     a = p.parse_args()
-    print(build(a.inputs, a.out, a.key, a.public))
+    print(build(a.inputs, a.out, a.key, a.public, a.provider))

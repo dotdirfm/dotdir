@@ -64,18 +64,20 @@ fn main() -> Result<()> {
     ensure!(
         matches!(
             mode.as_deref(),
-            None | Some("debug" | "release" | "typescript")
+            None | Some("debug" | "release" | "typescript" | "astro")
         ) && args.next().is_none(),
-        "Usage: cargo dist [debug|release|typescript]"
+        "Usage: cargo dist [debug|release|typescript|astro]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
-    let standalone = mode.as_deref() == Some("typescript");
+    let standalone = mode
+        .as_deref()
+        .filter(|m| matches!(*m, "typescript" | "astro"));
     let (executable, server, manifests) =
         build(workspace, mode.as_deref() != Some("debug"), standalone)?;
-    if standalone {
-        let out = workspace.join("dist/typescript");
+    if let Some(name) = standalone {
+        let out = workspace.join("dist").join(name);
         fs::create_dir_all(&out)?;
         fs::copy(
             &server,
@@ -119,18 +121,18 @@ fn main() -> Result<()> {
 fn build(
     workspace: &Path,
     release: bool,
-    standalone: bool,
+    standalone: Option<&str>,
 ) -> Result<(Option<PathBuf>, PathBuf, BTreeSet<PathBuf>)> {
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
         "--locked",
         "--package",
-        "dotdir-typescript",
+        &format!("dotdir-{}", standalone.unwrap_or("typescript")),
         "--bins",
         "--message-format=json-render-diagnostics",
     ]);
-    if !standalone {
+    if standalone.is_none() {
         cargo.args(["--package", "dotdir"]);
     }
     if release {
@@ -163,7 +165,7 @@ fn build(
         {
             match message["target"]["name"].as_str() {
                 Some("dotdir") => executable = Some(PathBuf::from(path)),
-                Some("dotdir-typescript") => server = Some(PathBuf::from(path)),
+                Some("dotdir-typescript" | "dotdir-astro") => server = Some(PathBuf::from(path)),
                 _ => {}
             }
         }
@@ -171,7 +173,7 @@ fn build(
     ensure!(child.wait()?.success(), "DotDir build failed");
     Ok((
         executable,
-        server.context("Cargo did not report a TypeScript server executable")?,
+        server.context("Cargo did not report a provider executable")?,
         manifests,
     ))
 }

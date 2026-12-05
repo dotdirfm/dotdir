@@ -1,5 +1,7 @@
+#[cfg(test)]
 mod astro;
 mod bundled;
+mod external_projection;
 mod market_projections;
 mod native_edits;
 mod projection;
@@ -397,11 +399,6 @@ pub struct LanguageServers {
 }
 
 impl LanguageServers {
-    pub(crate) fn builtin_projections() -> HashMap<String, projection::Factory> {
-        let mut providers = HashMap::<String, projection::Factory>::new();
-        providers.insert("astro".into(), Arc::new(astro::Astro));
-        providers
-    }
     pub fn projected(&self, path: &Path) -> bool {
         path.extension()
             .and_then(|e| e.to_str())
@@ -416,7 +413,7 @@ impl LanguageServers {
         Self {
             config,
             logs,
-            projections: Self::builtin_projections(),
+            projections: HashMap::new(),
             workspace_markers: WorkspaceMarkers::bundled(),
             sessions: HashMap::new(),
             active_workspaces: HashMap::new(),
