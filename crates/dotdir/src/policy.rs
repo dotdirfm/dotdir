@@ -105,8 +105,60 @@ pub struct Distribution {
     pub marketplace: Option<String>,
     #[serde(default, rename = "AllowLocalVSIX")]
     pub allow_local: Option<bool>,
-    #[serde(default)]
-    pub extension_package_hashes: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "pins")]
+    pub extension_package_hashes: Option<BTreeMap<String, String>>,
+}
+fn pins<'de, D: Deserializer<'de>>(d: D) -> Result<Option<BTreeMap<String, String>>, D::Error> {
+    struct Pins;
+    impl<'de> Visitor<'de> for Pins {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("exact package identities mapped to SHA-256 digests")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut result = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, String>()? {
+                let parts = key.split('@').collect::<Vec<_>>();
+                if parts.len() != 3
+                    || parts.iter().any(|p| p.is_empty())
+                    || !parts[0].contains('.')
+                    || value.len() != 64
+                    || !value.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(A::Error::custom(
+                        "Invalid package identity or SHA-256 digest",
+                    ));
+                }
+                let key = format!(
+                    "{}@{}@{}",
+                    parts[0].to_ascii_lowercase(),
+                    parts[1],
+                    parts[2]
+                );
+                if result.insert(key, value).is_some() {
+                    return Err(A::Error::custom("Duplicate package hash"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    d.deserialize_map(Pins).map(Some)
+}
+#[test]
+fn malformed_pins_fail_closed() {
+    for raw in ["null", "[]", r#"{"a.b@1@universal":"bad"}"#] {
+        assert!(
+            serde_json::from_str::<Distribution>(&format!(r#"{{"ExtensionPackageHashes":{raw}}}"#))
+                .is_err()
+        );
+    }
+    let h = "a".repeat(64);
+    assert!(
+        serde_json::from_str::<Distribution>(&format!(
+            r#"{{"ExtensionPackageHashes":{{"a.b@1@universal":"{h}","A.B@1@universal":"{h}"}}}}"#
+        ))
+        .is_err()
+    );
 }
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Rules>, D::Error> {
     Rules::deserialize(d).map(Some)
@@ -535,6 +587,17 @@ pub fn report() -> String {
         "successful"
     };
     let distribution = &machine.policy.distribution;
+    let pins = distribution
+        .extension_package_hashes
+        .as_ref()
+        .map(|m| format!("{} approved archives", m.len()))
+        .unwrap_or_else(|| {
+            if local == "blocked" {
+                "no approved archives".into()
+            } else {
+                "not configured".into()
+            }
+        });
     let catalogs = if distribution.marketplace.is_some() {
         "organization registry"
     } else if distribution
@@ -550,7 +613,7 @@ pub fn report() -> String {
     };
     let summary = approval_summary(if managed { &machine } else { &user }, managed);
     format!(
-        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
+        "{summary}\n\nLocal VSIX installation: {local}\nMarketplaces: {catalogs}\nPackage integrity: {pins}\nMachine source: {source}\nLast machine check {status}, {age}s ago. Rechecked every 15 seconds. Reopen to refresh."
     )
 }
 
@@ -629,6 +692,7 @@ fn distribution_is_independent_of_approval_list() {
 impl Snapshot {
     pub fn requires_archive(&self) -> bool {
         self.policy.distribution.allow_local == Some(false)
+            || self.policy.distribution.extension_package_hashes.is_some()
     }
     pub fn restricts_packages(&self) -> bool {
         self.policy.allowed.is_some() || self.requires_archive()
@@ -644,7 +708,8 @@ impl Snapshot {
             .policy
             .distribution
             .extension_package_hashes
-            .get(&key)
+            .as_ref()
+            .and_then(|hashes| hashes.get(&key))
             .with_context(|| format!("No administrator-approved SHA-256 for {key}"))?;
         ensure!(
             expected.eq_ignore_ascii_case(digest),
