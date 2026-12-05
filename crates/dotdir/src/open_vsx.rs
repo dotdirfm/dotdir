@@ -661,9 +661,6 @@ fn install_package(
         approvals.check_local()?;
     }
     approvals.check(&package.entry)?;
-    if package.entry.id() == crate::native_package::ID {
-        crate::native_package::verify(&root, &package.entry.version)?;
-    }
     if approvals.requires_archive() {
         let mut file = archive.into_inner();
         approvals.verify_digest(&package.entry, &archive_digest(&mut file)?)?;
@@ -674,6 +671,13 @@ fn install_package(
         *policy() == *approvals && *initial == *approvals,
         "Extension policy changed during installation. Try again."
     );
+    if package.entry.id() == crate::native_package::ID {
+        crate::native_package::probe(&root, &package.entry.version)?;
+        ensure!(
+            *policy() == *approvals,
+            "Extension policy changed during provider validation"
+        );
+    }
     let entry = expected.unwrap_or(&package.entry);
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
@@ -913,6 +917,19 @@ pub(crate) fn allowed_manifest(
     root: &Path,
     manifest: &serde_json::Value,
 ) -> bool {
+    // This reserved provider is launched only via the verified native protocol.
+    if manifest["publisher"]
+        .as_str()
+        .is_some_and(|s| s.eq_ignore_ascii_case("dotdirfm"))
+        && manifest["name"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("typescript"))
+        && ["main", "browser", "contributes"]
+            .iter()
+            .any(|key| manifest.get(key).is_some())
+    {
+        return false;
+    }
     if !policy.restricts_packages() {
         return true;
     }
