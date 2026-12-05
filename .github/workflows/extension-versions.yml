@@ -1,0 +1,26 @@
+name: Build changed extension versions
+on:
+  push:
+    branches: [main]
+    paths: ['extensions/*/package.json']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          for name in typescript astro pdf font sqlite; do
+            path="extensions/$name/package.json"
+            old=$(git show "$BEFORE:$path" 2>/dev/null | jq -r .version || true)
+            if [[ "$(jq -r .version "$path")" != "$old" ]]; then
+              gh workflow run typescript-package.yml --ref main -f provider="$name"
+            fi
+          done

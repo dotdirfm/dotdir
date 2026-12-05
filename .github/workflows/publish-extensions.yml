@@ -1,0 +1,48 @@
+name: Publish signed extension
+on:
+  workflow_run:
+    workflows: [Package native language provider]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful package workflow run ID
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require a successful main build from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run || github.event.workflow_run.id }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name==$repo and .head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/typescript-package.yml" and .conclusion=="success"' run.json
+          echo "SOURCE_SHA=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
+          gh run download "$RUN" -p 'signed-*' -D signed
+      - name: Sign registry index and publish offline installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOTDIR_UPDATE_KEY: ${{ secrets.DOTDIR_UPDATE_KEY }}
+        run: python3 scripts/publish-extensions.py
+      - name: Verify marketplace delivery
+        timeout-minutes: 15
+        run: |
+          for file in $(jq -r '.files|keys[]' signed/extensions.json); do
+            name=${file#dotdirfm.}; name=${name%%-*}
+            version=${file#dotdirfm.$name-}; version=${version%%-*}
+            target=${file#dotdirfm.$name-$version-}; target=${target%.vsix}
+            url="https://extensions.dotdir.dev/api/files/$name/$target/$version/$name.vsix"
+            until curl -fsSL "$url" -o downloaded; do sleep 20; done
+            echo "$(jq -r --arg f "$file" '.files[$f]' signed/extensions.json)  downloaded" | sha256sum -c -
+          done
