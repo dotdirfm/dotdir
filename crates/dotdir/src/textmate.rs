@@ -7,15 +7,7 @@ use gpui_kit::{
 };
 use irosashi::{Registry, RegistryBuilder, Session, StateStack, Token, TokenizeOptions};
 use serde_json::Value;
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap},
-    fs,
-    ops::Range,
-    path::Path,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, collections::HashMap, fs, ops::Range, path::Path, rc::Rc, sync::Arc};
 
 pub(crate) struct ActiveTheme(pub Option<Arc<irosashi::Theme>>);
 impl gpui_kit::Global for ActiveTheme {}
@@ -32,38 +24,7 @@ pub(crate) struct Grammars {
 impl Grammars {
     pub fn discover(directory: &Path, mut report: impl FnMut(String)) -> Self {
         let policy = crate::policy::current();
-        let mut packages = BTreeMap::new();
-        for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-            let directory = entry.path();
-            let Some((root, manifest)) = [directory.join("extension"), directory]
-                .into_iter()
-                .find_map(|p| {
-                    let root = p.canonicalize().ok()?;
-                    let manifest: Value =
-                        serde_json::from_slice(&fs::read(root.join("package.json")).ok()?).ok()?;
-                    Some((root, manifest))
-                })
-            else {
-                continue;
-            };
-            if !crate::open_vsx::allowed_manifest(&policy, &root, &manifest) {
-                continue;
-            }
-            let (Some(name), Some(publisher)) =
-                (manifest["name"].as_str(), manifest["publisher"].as_str())
-            else {
-                continue;
-            };
-            let version = crate::vscode::version_key(manifest["version"].as_str().unwrap_or(""));
-            let id = format!("{publisher}.{name}").to_lowercase();
-            if packages
-                .get(&id)
-                .is_none_or(|(v, p, _)| (&version, &root) > (v, p))
-            {
-                packages.insert(id, (version, root, manifest));
-            }
-        }
-
+        let (packages, _) = crate::vscode::approved_packages(directory, None, &policy);
         let mut result = Self::default();
         // Extension grammars can include other languages by scope or repository
         // rule (e.g. source.ts#type). Installed contributions override these defaults.

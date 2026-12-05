@@ -132,6 +132,19 @@ impl DotDir {
         }
     }
     pub(crate) fn poll_webview_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A custom editor can retain unsaved state. Keep its tab, but detach
+        // the native page as soon as the owning extension host is gone.
+        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if let TabContent::Custom(editor) = &mut tab.content
+                && let Some(view) = editor.webview.as_mut()
+                && view.peer.strong_count() == 0
+                && let Some(surface) = view.surface.take()
+            {
+                surface.hide();
+                view.failed = true;
+                cx.notify();
+            }
+        }
         let mut pending = Vec::new();
         for (pane, p) in self.panes.iter().enumerate() {
             for (index, tab) in p.tabs.iter().enumerate() {
@@ -231,6 +244,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if peer.strong_count() == 0 {
+            return;
+        }
         let position = self.panes.iter().enumerate().find_map(|(pane, panel)| {
             let index = panel.tabs.iter().position(|tab| {
                 tab.content

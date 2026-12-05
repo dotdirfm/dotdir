@@ -1568,6 +1568,14 @@ impl DotDir {
                     .child(format!("Installed extension blocked. {reason}")),
             );
         }
+        if installed.is_some_and(|p| approvals.check(&p.entry).is_ok())
+            && let Some(reason) = self
+                .config_catalog
+                .policy_blocks
+                .get(&id.to_ascii_lowercase())
+        {
+            actions = actions.child(div().w_full().text_color(p.error).child(reason.clone()));
+        }
         if self.market.installing_open_vsx(&id) {
             return actions.child(text("Installing…").text_color(p.accent));
         }

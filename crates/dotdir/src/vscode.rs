@@ -518,14 +518,15 @@ pub(crate) fn discover_candidate(
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     discover_permitted(directory, settings, candidate, &crate::policy::current())
 }
-fn discover_permitted(
+type Packages = BTreeMap<String, ((Vec<u32>, bool), PathBuf, Value)>;
+
+pub(crate) fn approved_packages(
     directory: &Path,
-    settings: &Settings,
     candidate: Option<(&str, &Path, Value)>,
     policy: &crate::policy::Snapshot,
-) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
-    let locale = Locale::detect(settings.locale.as_deref());
+) -> (Packages, BTreeMap<String, String>) {
     let mut packages = BTreeMap::new();
+    let mut denied = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
         let dir = entry.path();
         let Some((root, manifest)) = [dir.join("extension"), dir].into_iter().find_map(|p| {
@@ -543,10 +544,11 @@ fn discover_permitted(
         ) else {
             continue;
         };
+        let id = format!("{publisher}.{name}").to_lowercase();
         if !crate::open_vsx::allowed_manifest(policy, &root, &manifest) {
+            denied.insert(id.clone(), format!("{id} is blocked by extension policy"));
             continue;
         }
-        let id = format!("{publisher}.{name}").to_lowercase();
         let version = version_key(version);
         if packages
             .get(&id)
@@ -567,7 +569,48 @@ fn discover_permitted(
             ),
         );
     }
+    // A rejected newer version must not poison an approved installed version.
+    denied.retain(|id, _| {
+        !packages.contains_key(id) && !matches!(id.as_str(), "vscode.git" | "vscode.git-base")
+    });
+    let mut dependency_blocks = BTreeMap::new();
+    // Required dependencies propagate denial. Extension pack members are optional
+    // and are checked individually. Do not remove unrelated cycles or built-ins.
+    loop {
+        let before = packages.len();
+        packages.retain(|id, (_, _, manifest)| {
+            let reason = manifest["extensionDependencies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find_map(|dep| denied.get(&dep.to_ascii_lowercase()).cloned());
+            if let Some(reason) = reason {
+                let chain = format!("{id} requires {reason}");
+                dependency_blocks.insert(id.clone(), chain.clone());
+                denied.insert(id.clone(), chain);
+                false
+            } else {
+                true
+            }
+        });
+        if packages.len() == before {
+            break;
+        }
+    }
+    (packages, dependency_blocks)
+}
+
+fn discover_permitted(
+    directory: &Path,
+    settings: &Settings,
+    candidate: Option<(&str, &Path, Value)>,
+    policy: &crate::policy::Snapshot,
+) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+    let locale = Locale::detect(settings.locale.as_deref());
+    let (packages, denied) = approved_packages(directory, candidate, policy);
     let mut catalog = crate::configuration::Catalog::builtin();
+    catalog.policy_blocks = denied;
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
         let messages = locale.manifest(root);
@@ -2127,6 +2170,36 @@ mod tests {
             super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
         assert!(extensions.is_empty());
         assert!(!catalog.properties.contains_key("fixture.setting1"));
+    }
+
+    #[test]
+    fn denied_dependencies_propagate_before_contributions_but_packs_are_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, deps) in [
+            ("a", vec!["Fixture.B"]),
+            ("b", vec!["fixture.c"]),
+            ("c", vec![]),
+            ("pack", vec![]),
+        ] {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            let key = format!("fixture.{name}");
+            let manifest = serde_json::json!({"name":name,"publisher":"fixture","version":"1.0.0","extensionDependencies":deps,"extensionPack":["fixture.c"],"contributes":{"configuration":{"properties":{(key):{"type":"boolean"}}}}});
+            std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        }
+        let policy = crate::policy::Snapshot {
+            policy: serde_json::from_str(r#"{"AllowedExtensions":{"*":true,"fixture.c":false}}"#)
+                .unwrap(),
+            error: None,
+        };
+        let (_, catalog) =
+            super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
+        assert!(catalog.policy_blocks["fixture.a"].contains("fixture.b requires fixture.c"));
+        assert!(!catalog.properties.contains_key("fixture.a"));
+        assert!(catalog.properties.contains_key("fixture.pack"));
+        let (_, catalog) =
+            super::discover_permitted(dir.path(), &Settings::default(), None, &Default::default());
+        assert!(catalog.properties.contains_key("fixture.a"));
     }
 
     fn next_command_event(rx: &mpsc::Receiver<super::Event>) -> anyhow::Result<super::Event> {

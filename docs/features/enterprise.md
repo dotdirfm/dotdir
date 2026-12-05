@@ -46,6 +46,11 @@ Revoking a theme switches all windows to the built-in fallback. DotDir retains
 the saved choice and reloads it if approval returns. These checks use manifest
 metadata and do not authenticate the package contents.
 
+If an installed dependency is denied, DotDir excludes dependent extensions
+and their contributed settings and grammars. The F1 report lists the dependency
+chain. Extension packs group optional installs. Approving a pack does not approve
+its members. Bundled Git APIs remain available independently of external copies.
+
 ## Windows Group Policy
 
 1. Copy [DotDir.admx](../../packaging/enterprise/DotDir.admx) into your PolicyDefinitions directory and [DotDir.adml](../../packaging/enterprise/en-US/DotDir.adml) into its `en-US` subdirectory.
