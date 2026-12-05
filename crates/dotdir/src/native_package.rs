@@ -91,12 +91,15 @@ fn verify_with_id(
     );
     node_semver::Version::parse(version)?;
     let native = &m["dotdirNative"];
-    let capability = if id == ID {
+    let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
+    let capability = if viewer {
+        "viewer"
+    } else if id == ID {
         "projectedDocuments"
     } else {
         "projection"
     };
-    if id != ID {
+    if id != ID && !viewer {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -233,7 +236,7 @@ pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
     let verified = verify(&package.root, &package.entry.version)?;
     cache_binary(dir, verified)
 }
-pub fn projection_binary(root: &Path, id: &str) -> Result<PathBuf> {
+pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -245,7 +248,7 @@ pub fn projection_binary(root: &Path, id: &str) -> Result<PathBuf> {
     let verified = verify_provider(root, &package.entry.version, id)?;
     cache_binary(&crate::node_runtime::config().join("extensions"), verified)
 }
-pub fn check_projection(root: &Path, id: &str, version: &str) -> Result<()> {
+pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
     ensure!(id != ID, "Invalid projection identity");
     verify_provider(root, version, id)?;
     Ok(())

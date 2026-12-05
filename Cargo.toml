@@ -6,7 +6,11 @@ members = [
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
     "extensions/typescript",
+    "extensions/pdf",
+    "extensions/font",
+    "extensions/sqlite",
     "extensions/astro",
+    "extensions/iso",
     "extensions/git",
     "extensions/processes",
     "extensions/remote",
@@ -21,7 +25,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.1.1"
+version = "2.2.0"
 
 [workspace.dependencies]
 anyhow = "1"

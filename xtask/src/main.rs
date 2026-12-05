@@ -64,16 +64,16 @@ fn main() -> Result<()> {
     ensure!(
         matches!(
             mode.as_deref(),
-            None | Some("debug" | "release" | "typescript" | "astro")
+            None | Some("debug" | "release" | "typescript" | "astro" | "pdf" | "font" | "sqlite")
         ) && args.next().is_none(),
-        "Usage: cargo dist [debug|release|typescript|astro]"
+        "Usage: cargo dist [debug|release|typescript|astro|pdf|font|sqlite]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
     let standalone = mode
         .as_deref()
-        .filter(|m| matches!(*m, "typescript" | "astro"));
+        .filter(|m| matches!(*m, "typescript" | "astro" | "pdf" | "font" | "sqlite"));
     let (executable, server, manifests) =
         build(workspace, mode.as_deref() != Some("debug"), standalone)?;
     if let Some(name) = standalone {
@@ -165,7 +165,10 @@ fn build(
         {
             match message["target"]["name"].as_str() {
                 Some("dotdir") => executable = Some(PathBuf::from(path)),
-                Some("dotdir-typescript" | "dotdir-astro") => server = Some(PathBuf::from(path)),
+                Some(
+                    "dotdir-typescript" | "dotdir-astro" | "dotdir-pdf" | "dotdir-font"
+                    | "dotdir-sqlite",
+                ) => server = Some(PathBuf::from(path)),
                 _ => {}
             }
         }

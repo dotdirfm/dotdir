@@ -1028,7 +1028,26 @@ impl DotDir {
         let (displayed, retained) =
             self.panes[pane].tabs[self.panes[pane].active].displayed_content();
         let content = match displayed {
-            TabContent::Directory(_) => self.render_directory(pane, window, cx),
+            TabContent::Directory(b) => {
+                let menu = b
+                    .current()
+                    .path
+                    .iso_source()
+                    .map(|p| self.viewer_menu(viewer_tab, p, ViewerPresentation::Archive, cx));
+                let body = self.render_directory(pane, window, cx);
+                if let Some(menu) = menu {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+                        .child(div().flex().justify_end().child(menu))
+                        .into_any_element()
+                } else {
+                    body
+                }
+            }
             TabContent::Pending { path, error, .. } => div()
                 .when(active, |s| s.track_focus(&self.focus))
                 .flex()
@@ -1413,6 +1432,32 @@ impl DotDir {
                     .child(div().flex_1().min_h_0().child(view.clone()))
                     .into_any_element()
             }
+            TabContent::Image {
+                path,
+                viewer: Some(view),
+                ..
+            } => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .when(active && !retained, |s| s.track_focus(&self.focus))
+                .key_context("PreviewPane")
+                .child(self.render_breadcrumbs(pane, path, true, cx))
+                .child(view.clone())
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px(px(12.))
+                        .child(self.viewer_menu(
+                            viewer_tab,
+                            path,
+                            ViewerPresentation::Extension,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
             TabContent::Image { path, image, .. } => div()
                 .flex()
                 .flex_col()

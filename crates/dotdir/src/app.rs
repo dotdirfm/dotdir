@@ -3729,6 +3729,7 @@ impl DotDir {
                                 TabContent::Image {
                                     id,
                                     path,
+                                    viewer: None,
                                     image: Some(Arc::new(Image::from_bytes(format, bytes))),
                                 },
                                 target,
@@ -4545,6 +4546,7 @@ pub(crate) enum TabContent {
         _subscription: Subscription,
     },
     Image {
+        viewer: Option<Entity<native_viewer::View>>,
         id: u64,
         path: Location,
         image: Option<Arc<Image>>,
@@ -6776,10 +6778,16 @@ impl DotDir {
                 },
                 None,
             ),
-            TabContent::Image { path, image, .. } => (
+            TabContent::Image {
+                path,
+                image,
+                viewer,
+                ..
+            } => (
                 TabContent::Image {
                     id,
                     path: path.clone(),
+                    viewer: viewer.clone(),
                     image: image.clone(),
                 },
                 None,
@@ -8148,7 +8156,13 @@ impl DotDir {
                         );
                         return;
                     }
-                    if id == "view" && ARCHIVE_FORMATS.for_path(e.path.name_path()).is_some() {
+                    // ISO has a selectable presentation. Route F3 through the viewer
+                    // so it respects the saved mode and preserves the source tab.
+                    if id == "view"
+                        && ARCHIVE_FORMATS
+                            .for_path(e.path.name_path())
+                            .is_some_and(|f| f.info().id != "iso")
+                    {
                         self.open_entry(pane, e, false, window, cx);
                     } else {
                         self.open_document_into(
@@ -9206,6 +9220,7 @@ Selected entries will be permanently removed from the archive."
             tab,
             path: path.clone(),
             current,
+            extension: self.provider(path).map(|v| v.2),
             preference: self.preferred_viewer(path),
             palette: self.palette,
         }
@@ -9231,6 +9246,7 @@ Selected entries will be permanently removed from the archive."
                 .get(id)
                 .filter(|d| d.readonly)
                 .map(|d| &d.path),
+            TabContent::Directory(b) => b.current().path.iso_source(),
             TabContent::Hex { path, view, .. } if view.read(cx).readonly => Some(path),
             TabContent::Image { path, .. } | TabContent::Media { path, .. } => Some(path),
             _ => None,
@@ -9296,6 +9312,57 @@ Selected entries will be permanently removed from the archive."
             }
             generation
         });
+        if readonly
+            && matches!(
+                mode,
+                ViewerPresentation::Auto
+                    | ViewerPresentation::Extension
+                    | ViewerPresentation::Archive
+            )
+        {
+            if ViewerPresentation::file_type(path.name_path()) == ".iso"
+                && let Ok(root) =
+                    crate::archive::Archive::mount_location(path.clone(), &dotdir_iso::ISO)
+            {
+                if tab.is_none() {
+                    self.open_request[pane] += 1;
+                }
+                let id = self.id();
+                self.install_content(
+                    pane,
+                    TabContent::Directory(DirectoryBrowser::new(id, root)),
+                    target,
+                    window,
+                    cx,
+                );
+                self.reload(id);
+                return;
+            }
+            if let Some(provider) = self.provider(&path) {
+                if tab.is_none() {
+                    self.open_request[pane] += 1;
+                }
+                let id = self.id();
+                let owner = cx.weak_entity();
+                let fs = self.filesystems.clone();
+                let viewer = cx.new(|cx| {
+                    native_viewer::View::new(owner, fs, path.clone(), provider, window, cx)
+                });
+                self.install_content(
+                    pane,
+                    TabContent::Image {
+                        id,
+                        path,
+                        image: None,
+                        viewer: Some(viewer),
+                    },
+                    target,
+                    window,
+                    cx,
+                );
+                return;
+            }
+        }
         if let (Some(id), Some(mode)) = (tab, byte_mode)
             && let Some(TabContent::Hex {
                 path: existing,
@@ -9470,6 +9537,7 @@ Selected entries will be permanently removed from the archive."
                 TabContent::Image {
                     id,
                     path,
+                    viewer: None,
                     image: None,
                 },
                 target,
@@ -11071,6 +11139,7 @@ mod tab_tests {
         tab.content = TabContent::Image {
             id: 31,
             path: next.unwrap(),
+            viewer: None,
             image: None,
         };
         assert_eq!(tab.id(), 10);
@@ -11154,3 +11223,6 @@ mod tab_tests {
         assert!(next.preview);
     }
 }
+
+#[path = "native_viewer.rs"]
+pub(crate) mod native_viewer;

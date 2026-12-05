@@ -23,6 +23,8 @@ pub(crate) enum Presentation {
     Hex,
     Dump,
     Media,
+    Extension,
+    Archive,
 }
 
 impl Presentation {
@@ -51,6 +53,8 @@ impl Presentation {
 
     fn label(self, video: bool) -> &'static str {
         match self {
+            Self::Extension => "Viewer",
+            Self::Archive => "Archive",
             Self::Auto => "Automatic",
             Self::Text => "Text",
             Self::Hex => "Hex",
@@ -75,6 +79,7 @@ pub(crate) struct ViewerMenu {
     pub owner: WeakEntity<DotDir>,
     pub tab: u64,
     pub path: Location,
+    pub extension: Option<String>,
     pub current: Presentation,
     pub preference: Presentation,
     pub palette: Palette,
@@ -83,7 +88,15 @@ pub(crate) struct ViewerMenu {
 impl RenderOnce for ViewerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let video = is_video(self.path.name_path());
-        let title = self.current.label(video);
+        let label = self.extension.clone();
+        let name = move |mode: Presentation| {
+            if mode == Presentation::Extension {
+                label.clone().unwrap_or_default()
+            } else {
+                mode.label(video).to_owned()
+            }
+        };
+        let title = name(self.current);
         let state = window.use_keyed_state(("viewer-menu-state", self.tab), cx, |_, _| {
             None::<Entity<PopupMenu>>
         });
@@ -116,11 +129,19 @@ impl RenderOnce for ViewerMenu {
                     }
                     for mode in [
                         Presentation::Auto,
+                        Presentation::Extension,
+                        Presentation::Archive,
                         Presentation::Text,
                         Presentation::Hex,
                         Presentation::Dump,
                         Presentation::Media,
                     ] {
+                        if mode == Presentation::Extension && self.extension.is_none()
+                            || mode == Presentation::Archive
+                                && Presentation::file_type(self.path.name_path()) != ".iso"
+                        {
+                            continue;
+                        }
                         if mode == Presentation::Media && !media {
                             continue;
                         }
@@ -128,7 +149,7 @@ impl RenderOnce for ViewerMenu {
                         let path = self.path.clone();
                         let tab = self.tab;
                         menu = menu.item(
-                            PopupMenuItem::new(mode.label(video))
+                            PopupMenuItem::new(name(mode))
                                 .checked(mode == self.preference)
                                 .on_click(move |_, window, cx| {
                                     let _ = owner.update(cx, |app, cx| {

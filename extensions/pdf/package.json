@@ -1,0 +1,24 @@
+{
+  "publisher": "dotdirfm",
+  "name": "pdf",
+  "version": "1.0.0",
+  "displayName": "PDF Viewer",
+  "description": "Open pdf files in the PDF Viewer with F3.",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "dotdirNative": {
+    "protocol": 1,
+    "capabilities": [
+      "viewer"
+    ]
+  },
+  "contributes": {
+    "dotdirViewer": {
+      "label": "PDF",
+      "extensions": [
+        "pdf"
+      ]
+    }
+  }
+}

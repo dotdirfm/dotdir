@@ -37,6 +37,7 @@ dotdir-processes = { path = "../../extensions/processes" }
 dotdir-remote = { path = "../../extensions/remote" }
 dotdir-sevenz = { path = "../../extensions/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/tar", optional = true }
+dotdir-iso = { path = "../../extensions/iso" }
 dotdir-zip = { path = "../../extensions/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",

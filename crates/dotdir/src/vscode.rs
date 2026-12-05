@@ -772,6 +772,16 @@ fn discover_permitted(
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
         let contributions = &manifest["contributes"];
+        if let Some(v) = contributions.get("dotdirViewer")
+            && let (Some(label), Some(exts)) = (v["label"].as_str(), v["extensions"].as_array())
+        {
+            for ext in exts.iter().filter_map(|x| x.as_str()) {
+                catalog.viewers.insert(
+                    ext.to_ascii_lowercase(),
+                    (id.clone(), root.clone(), label.into()),
+                );
+            }
+        }
         if let Some(rules) = contributions.get("dotdirVirtualDocuments") {
             catalog
                 .projections

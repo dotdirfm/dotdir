@@ -147,6 +147,6 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, default=ROOT / "dist")
     p.add_argument("--key", type=Path, required=True)
     p.add_argument("--public", type=Path, default=ROOT / "scripts/update-public.pem")
-    p.add_argument("--provider", choices=["typescript", "astro"], default="typescript")
+    p.add_argument("--provider", choices=["typescript", "astro", "pdf", "font", "sqlite"], default="typescript")
     a = p.parse_args()
     print(build(a.inputs, a.out, a.key, a.public, a.provider))

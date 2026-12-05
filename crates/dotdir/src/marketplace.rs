@@ -1872,6 +1872,7 @@ impl DotDir {
                 .vscode_extensions
                 .iter()
                 .any(|extension| extension.id.eq_ignore_ascii_case(&id))
+                || self.config_catalog.viewers.values().any(|v| v.0 == id)
                 || self
                     .config_catalog
                     .projections

@@ -454,7 +454,27 @@ Vertical wheel input moves the cursor and viewport together, keeping the cursor
 visible. In Large icons it advances grid rows. Small trackpad deltas accumulate,
 and file-list bounds limit movement without changing marked entries.
 
+## File presentations
+
+Press **F3** and click the presentation name at the bottom right. DotDir
+remembers the choice by file extension. Choose **Automatic** to restore
+automatic detection, or **Hex** to inspect the original bytes.
+
+Three optional signed .dir extensions add presentations.
+
+- **PDF** renders one page at a time. Use Previous and Next to turn pages.
+- **Font** previews TTF, OTF, collections, WOFF and WOFF2 without installing
+  the font. Type sample text and choose Apply.
+- **SQLite** lists tables and views, with 50 rows per page. In a trusted
+  local database, select a scalar cell in a rowid table and choose Save cell.
+  This commits immediately and can run database triggers. Refresh to see
+  external changes. Views, blobs and long or multiline values are read-only.
+
 ## Archives
+
+Open an ISO image with **Enter** or **F3** to browse and copy files without
+mounting it. The built-in reader supports single-extent ISO 9660 files,
+Joliet names and basic Rock Ridge names. UDF-only images are unsupported.
 
 The bundled **ZIP**, **7-Zip**, and **TAR** providers use DotDir's shared archive
 API and appear under **F11 → Extensions**. TAR browsing includes plain TAR and
