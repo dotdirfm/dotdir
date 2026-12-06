@@ -41,6 +41,16 @@ gpui-component = { path = "vendor/gpui-component" }
 # Based on longbridge/gpui-kit c770887, with display-only inlay text.
 gpui-base = { path = "vendor/gpui-base" }
 
+# Temporary until smb releases with the RSA 0.10 fix (RUSTSEC-2023-0071).
+# Devolutions/sspi-rs#819 and Devolutions/picky-rs#606. Keep the ASN.1
+# types from the same source as picky so SSPI sees one set of Rust types.
+sspi = { git = "https://github.com/Devolutions/sspi-rs", rev = "50393423d1f53008e3c852fb900bae2a5de35c3a" }
+picky = { version = "=7.0.0-rc.31", git = "https://github.com/Devolutions/picky-rs", rev = "4809f5bfed906cd923acb7960a682ebda369d19d" }
+picky-asn1 = { version = "=0.10.2", git = "https://github.com/Devolutions/picky-rs", rev = "4809f5bfed906cd923acb7960a682ebda369d19d" }
+picky-asn1-der = { version = "=0.5.8", git = "https://github.com/Devolutions/picky-rs", rev = "4809f5bfed906cd923acb7960a682ebda369d19d" }
+picky-asn1-x509 = { version = "=0.16.0", git = "https://github.com/Devolutions/picky-rs", rev = "4809f5bfed906cd923acb7960a682ebda369d19d" }
+picky-krb = { version = "=0.13.3", git = "https://github.com/Devolutions/picky-rs", rev = "4809f5bfed906cd923acb7960a682ebda369d19d" }
+
 [profile.dev]
 debug = 1
 

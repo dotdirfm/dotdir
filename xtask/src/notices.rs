@@ -102,6 +102,24 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
     }
     let apache = extra.join("Apache-2.0.txt");
     let root = root.canonicalize()?;
+    // Git patches can have the same version as a registry release with different
+    // code. Link to the exact locked source, including for workspace members.
+    let lock: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.lock"))?)?;
+    let git_sources: BTreeMap<_, _> = lock["package"]
+        .as_array()
+        .context("Missing locked packages")?
+        .iter()
+        .filter_map(|pkg| {
+            let source = pkg
+                .get("source")?
+                .as_str()?
+                .strip_prefix("git+https://github.com/")?;
+            let (repo, rev) = source.rsplit_once('#')?;
+            let repo = repo.split('?').next()?.trim_end_matches(".git");
+            let id = format!("{} {}", pkg["name"].as_str()?, pkg["version"].as_str()?);
+            Some((id, format!("https://github.com/{repo}/tree/{rev}")))
+        })
+        .collect();
     for manifest in manifests {
         let manifest = manifest.canonicalize()?;
         let dir = manifest.parent().context("Missing package directory")?;
@@ -150,8 +168,8 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         );
         let id = format!("{name} {version}");
         let source = format!("https://static.crates.io/crates/{name}/{name}-{version}.crate");
-        let url = if biome.is_some() {
-            "https://github.com/biomejs/biome/tree/4eadd575d6890a785998279193ceeff9d3098850"
+        let url = if let Some(git) = git_sources.get(&id) {
+            git.as_str()
         } else if dir.starts_with(root.join("vendor")) {
             "https://github.com/dotdirfm/dotdir/tree/main/vendor"
         } else {
@@ -165,10 +183,27 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
         } else {
             discover(dir, &mut paths, false)?;
         }
+        // Some Git workspace members ship their dual license at the repository root.
+        let mut license_root = biome.unwrap_or(dir);
+        if git_sources.contains_key(&id)
+            && license == "MIT OR Apache-2.0"
+            && let Some(repo) = dir.ancestors().find(|d| d.join(".git").exists())
+        {
+            license_root = repo;
+            for file in ["LICENSE-MIT", "LICENSE-APACHE"] {
+                if !dir.join(file).is_file() && repo.join(file).is_file() {
+                    paths.insert(repo.join(file));
+                }
+            }
+        }
         let mut covered = false;
         for path in paths {
             let relative = path
-                .strip_prefix(biome.unwrap_or(dir))?
+                .strip_prefix(if path.starts_with(dir) {
+                    dir
+                } else {
+                    license_root
+                })?
                 .to_string_lossy()
                 .replace('\\', "/");
             let lower = relative.to_ascii_lowercase();
@@ -313,11 +348,18 @@ mod tests {
                 .collect();
             let mut manifests = BTreeSet::new();
             let mut mpl = None;
+            let mut revisions = BTreeSet::new();
             for p in meta["packages"].as_array().unwrap() {
                 let name = p["name"].as_str().unwrap();
                 let version = p["version"].as_str().unwrap();
                 if ids.contains(&format!("{name} v{version}")) {
                     let path = PathBuf::from(p["manifest_path"].as_str().unwrap());
+                    if let Some(source) = p["source"].as_str()
+                        && source.starts_with("git+https://github.com/")
+                        && let Some((_, rev)) = source.rsplit_once('#')
+                    {
+                        revisions.insert(rev);
+                    }
                     if name == "option-ext" {
                         mpl = Some(path.parent().unwrap().to_owned())
                     }
@@ -325,6 +367,12 @@ mod tests {
                 }
             }
             let text = generate(&root(), &manifests)?;
+            for rev in revisions {
+                assert!(
+                    text.contains(&format!("/tree/{rev}")),
+                    "{target}: missing Git revision {rev}"
+                );
+            }
             for label in [
                 "alacritty_terminal",
                 "portable-pty",
