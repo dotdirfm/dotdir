@@ -400,6 +400,11 @@ impl DotDir {
                             "up" => this.palette_cursor.saturating_sub(1),
                             _ => (this.palette_cursor + 1).min(last),
                         };
+                        if count > 0 && matches!(this.modal, Some(Modal::Palette)) {
+                            this.command_scroll
+                                .scroll_to_item(next, ScrollStrategy::Nearest);
+                            cx.notify();
+                        }
                         if this.palette_cursor != next {
                             this.palette_cursor = next;
                             this.preview_highlighted_theme(cx);

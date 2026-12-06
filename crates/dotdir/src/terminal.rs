@@ -332,20 +332,23 @@ pub struct CellRun {
     pub bg: Color,
     pub cursor: bool,
 }
-pub fn color(color: Color, foreground: bool) -> u32 {
+pub fn color(
+    color: Color,
+    palette: &crate::theme::Palette,
+    fallback: gpui_kit::Hsla,
+) -> gpui_kit::Hsla {
     const ANSI: [u32; 16] = [
         0x191e2a, 0xf28779, 0xbae67e, 0xffd580, 0x73d0ff, 0xd4bfff, 0x95e6cb, 0xcac8be, 0x707a8c,
         0xf28779, 0xbae67e, 0xffd580, 0x73d0ff, 0xd4bfff, 0x95e6cb, 0xffffff,
     ];
-    match color {
+    gpui_kit::rgb(match color {
         Color::Spec(c) => (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b),
-        Color::Named(NamedColor::Foreground) => 0xcac8be,
-        Color::Named(NamedColor::Background) => 0x171b24,
-        Color::Named(n) => {
-            ANSI.get(n as usize)
-                .copied()
-                .unwrap_or(if foreground { 0xcac8be } else { 0x171b24 })
-        }
+        Color::Named(NamedColor::Foreground) => return palette.fg,
+        Color::Named(NamedColor::Background) => return palette.bg,
+        Color::Named(n) => match ANSI.get(n as usize) {
+            Some(&color) => color,
+            None => return fallback,
+        },
         Color::Indexed(i) if i < 16 => ANSI[i as usize],
         Color::Indexed(i) if i >= 232 => {
             let c = 8 + 10 * (i as u32 - 232);
@@ -356,13 +359,27 @@ pub fn color(color: Color, foreground: bool) -> u32 {
             let c = |v| if v == 0 { 0 } else { 55 + 40 * v };
             (c(n / 36) << 16) | (c(n / 6 % 6) << 8) | c(n % 6)
         }
-    }
+    })
+    .into()
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn terminal_defaults_follow_panel_colors_without_replacing_ansi() {
+        for name in ["light", "ayu"] {
+            let p = crate::theme::Palette::named(name);
+            assert_eq!(color(Color::Named(NamedColor::Background), &p, p.fg), p.bg);
+            assert_eq!(color(Color::Named(NamedColor::Foreground), &p, p.bg), p.fg);
+            assert_eq!(
+                color(Color::Indexed(196), &p, p.bg),
+                gpui_kit::Hsla::from(gpui_kit::rgb(0xff0000))
+            );
+        }
+    }
+
     #[test]
     fn extension_shells_have_separate_directories_and_environments() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];

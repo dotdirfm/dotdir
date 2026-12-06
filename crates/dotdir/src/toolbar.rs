@@ -967,25 +967,24 @@ impl DotDir {
         if show_views {
             bar = bar.child(self.view_switcher(cx));
         }
-        let customize = item("customize-toolbar").unwrap();
         if !overflow.is_empty() {
-            overflow.push(item("|").unwrap())
+            let owner = cx.weak_entity();
+            bar = bar.child(
+                div().occlude().child(
+                    Button::new("toolbar-overflow")
+                        .ghost()
+                        .icon(IconName::ChevronRight)
+                        .accessibility_label("More actions")
+                        .tooltip("More actions")
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, _| {
+                            menu(m, &overflow, &owner)
+                        }),
+                ),
+            );
         }
-        overflow.push(customize.clone());
-        let owner = cx.weak_entity();
-        let context = owner.clone();
-        bar.child(
-            div().occlude().child(
-                Button::new("toolbar-overflow")
-                    .ghost()
-                    .icon(IconName::EllipsisVertical)
-                    .tooltip("More actions and toolbar settings")
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, _| {
-                        display_menu(menu(m, &overflow, &owner), display, &owner)
-                    }),
-            ),
-        )
-        .context_menu(move |m, _, _| {
+        let customize = item("customize-toolbar").unwrap();
+        let context = cx.weak_entity();
+        bar.context_menu(move |m, _, _| {
             display_menu(
                 menu(m, std::slice::from_ref(&customize), &context),
                 display,

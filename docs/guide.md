@@ -8,15 +8,15 @@ Managing a fleet? See the [enterprise policy deployment preview](features/enterp
 
 The top bar follows the focused panel or terminal. Hover for the current shortcut
 or hold Alt (Option on macOS) to reveal shortcuts. Arrows beside actions open
-related commands. The overflow menu holds actions that do not fit.
+related commands. A right chevron appears when more actions are available than fit on the toolbar.
 
-Choose **Customize Toolbar** from F1 or the overflow menu. Click to add or
+Right-click the toolbar or press F1 and choose **Customize Toolbar**. Click to add or
 remove commands, including extension commands, and drag to reorder them.
 Edit **Everywhere** for shared actions and the position of the panel group.
 Use the current panel category for its own actions. Separators and flexible
 space can be repeated.
 
-Open the toolbar’s **⋮** menu to choose **Labels below icons**, labels beside
+Right-click the toolbar to choose **Labels below icons**, labels beside
 icons, icons only, text only, or hide the toolbar. The view buttons on the right
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
@@ -363,6 +363,10 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | Ctrl+L | Focus the command line |
 | ⌘O | Toggle file panes over terminal |
 | Escape | Cancel dialog or close document with dirty-buffer confirmation |
+
+With the terminal and file panels visible, drag the divider above the terminal
+to resize it one text row at a time. DotDir remembers the height. Double-click
+the divider to restore the default height.
 
 DotDir stores settings and keybindings in its profile folder.
 
@@ -949,8 +953,8 @@ Clicking a button returns its original string or `MessageItem` object.
 Closing the toast returns `undefined`. Messages with actions stay open until
 answered or dismissed. Messages without actions close automatically.
 
-Both extension hosts support `window.withProgress`. Window progress appears beside
-the terminal tabs. Notification progress appears in a bottom-right toast with a
+Both extension hosts support `window.withProgress`. Window progress appears in
+the bottom status bar. Notification progress appears in a bottom-right toast with a
 progress bar and, when requested by the extension, a **Cancel** button.
 Cancel signals the extension. The indicator clears when the task settles or its
 host exits.

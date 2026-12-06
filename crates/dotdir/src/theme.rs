@@ -63,6 +63,16 @@ pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsl
 }
 
 impl Palette {
+    /// One opaque surface across the title, tab rails and panel gap.
+    pub fn window_background(self, active: bool) -> Hsla {
+        let surface = self.bg.blend(self.secondary);
+        if active {
+            surface
+        } else {
+            surface.blend(self.muted.opacity(0.12))
+        }
+    }
+
     /// Shared edge for inactive panels, inputs and secondary buttons.
     pub fn inactive_outline(self) -> Hsla {
         self.bg.blend(if self.mode.is_dark() {
@@ -257,3 +267,21 @@ pub(crate) const BUILTIN_THEMES: [(&str, &str); 14] = [
     ("solarized-light", "Solarized Light"),
     ("solarized-dark", "Solarized Dark"),
 ];
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn window_background_tracks_focus_in_both_theme_modes() {
+        for name in ["light", "ayu"] {
+            let mut palette = Palette::named(name);
+            palette.secondary = palette.secondary.opacity(0.5);
+            let active = palette.window_background(true);
+            let inactive = palette.window_background(false);
+            assert_eq!(active, palette.bg.blend(palette.secondary));
+            assert_ne!(active, inactive);
+            assert_eq!(inactive.a, 1.);
+        }
+    }
+}

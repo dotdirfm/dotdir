@@ -9,7 +9,7 @@ use gpui_kit::{
     base::{Checkbox, CheckboxState},
     component::{
         Icon, IconName,
-        button::Button,
+        button::{Button, ButtonVariants},
         input::{Editor, Input, Redo, Undo},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         popover::Popover,
@@ -42,13 +42,15 @@ pub(crate) fn panel_status(p: Palette) -> Div {
 }
 
 const TAB_BORDER_WIDTH: Pixels = px(1.);
-const TAB_BAR_HEIGHT: Pixels = px(28.);
+const TAB_BAR_HEIGHT: Pixels = px(TAB_HEIGHT);
+const COMMAND_ROW_HEIGHT: Pixels = px(34.);
 const PANE_CORNER_RADIUS: Pixels = px(8.);
 
 struct TabDrag {
     id: u64,
 }
 
+struct TerminalResize;
 struct PanelResize;
 
 impl Render for PanelResize {
@@ -145,6 +147,224 @@ fn trace_tab_edge(path: &mut PathBuilder, bounds: Bounds<Pixels>, flush_left: bo
     path.curve_to(point(right, bottom), point(right - radius, bottom));
 }
 
+// Shell titles often look like user@host:~/project/src. Keep the shortest
+// recognizable path suffix, adding parents only when another tab needs them.
+fn terminal_tab_labels(titles: &[String]) -> Vec<String> {
+    fn path(title: &str) -> Option<&str> {
+        let value = title
+            .split_once(':')
+            .filter(|(prefix, _)| prefix.contains('@') && !prefix.contains(char::is_whitespace))
+            .map_or(title, |(_, path)| path.trim_start());
+        let drive = value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+            && value.get(1..3).is_some_and(|s| matches!(s, ":\\" | ":/"));
+        if !(drive
+            || value.starts_with('/')
+            || value.starts_with("~/")
+            || value == "~"
+            || value.starts_with("\\\\"))
+        {
+            return None;
+        }
+        let trimmed = value.trim_end_matches(['/', '\\']);
+        Some(if trimmed.is_empty() || (drive && trimmed.len() == 2) {
+            value
+        } else {
+            trimmed
+        })
+    }
+
+    let paths: Vec<_> = titles.iter().map(|title| path(title)).collect();
+    titles
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let Some(path) = paths[i] else {
+                return title.clone();
+            };
+            if paths
+                .iter()
+                .enumerate()
+                .any(|(j, other)| i != j && *other == Some(path) && titles[j] != *title)
+            {
+                if let Some((host, _)) =
+                    title.split_once(':').filter(|(host, _)| host.contains('@'))
+                {
+                    let leaf = path
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(path);
+                    return format!("{host} · {leaf}");
+                }
+                return title.clone();
+            }
+            for (offset, _) in path.rmatch_indices(['/', '\\']) {
+                let suffix = &path[offset + 1..];
+                if !suffix.is_empty()
+                    && !titles.iter().enumerate().any(|(j, other)| {
+                        let other = paths[j].unwrap_or(other);
+                        other != path
+                            && other.strip_suffix(suffix).is_some_and(|prefix| {
+                                prefix.is_empty() || prefix.ends_with(['/', '\\'])
+                            })
+                    })
+                {
+                    return suffix.to_owned();
+                }
+            }
+            path.to_owned()
+        })
+        .collect()
+}
+
+struct TabStrip<'a> {
+    palette: Palette,
+    selected: usize,
+    count: usize,
+    scroll: &'a ScrollHandle,
+    outline: Hsla,
+}
+
+impl TabStrip<'_> {
+    fn frame(&self) -> impl IntoElement + use<> {
+        let scroll = self.scroll.clone();
+        let selected_index = self.selected;
+        let p = self.palette;
+        let outline = self.outline;
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let mut corners = Corners::all(PANE_CORNER_RADIUS);
+                let left = scroll.bounds().left();
+                let offset = scroll.offset().x;
+                if scroll.bounds_for_item(selected_index).is_some_and(|tab| {
+                    tab_overlaps_pane_corner(tab.left() + offset, tab.right() + offset, left)
+                }) {
+                    corners.top_left = px(0.);
+                }
+                window.paint_quad(quad(
+                    bounds,
+                    corners,
+                    p.bg,
+                    Edges::all(TAB_BORDER_WIDTH),
+                    outline,
+                    BorderStyle::Solid,
+                ));
+            },
+        )
+        .absolute()
+        .inset_0()
+        .top(TAB_BAR_HEIGHT - TAB_BORDER_WIDTH)
+    }
+
+    fn foreground(&self, index: usize) -> Hsla {
+        if index == self.selected {
+            self.palette.fg
+        } else {
+            self.palette.muted
+        }
+    }
+
+    fn header(&self, id: impl Into<ElementId>, index: usize, label: String) -> Stateful<Div> {
+        let p = self.palette;
+        let selected = index == self.selected;
+        let tab_fg = self.foreground(index);
+        let surface = if selected {
+            p.bg
+        } else {
+            p.bg.blend(black().opacity(if p.mode.is_dark() { 0.10 } else { 0.032 }))
+        };
+        div()
+            .id(id)
+            .relative()
+            .role(Role::Tab)
+            .aria_label(label)
+            .aria_selected(selected)
+            .group("strip-tab")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h_full()
+            .flex_shrink_0()
+            .min_w(px(64.))
+            .max_w(px(200.))
+            .px(px(11.))
+            .when(index == 0, |tab| tab.pl(px(13.)))
+            .text_color(tab_fg)
+            .text_size(px(12.))
+            .cursor_pointer()
+            .child(tab_surface(
+                surface,
+                self.outline,
+                selected.then(|| self.scroll.clone()),
+            ))
+            .when(
+                !selected && index + 1 < self.count && index + 1 != self.selected,
+                |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top(px(6.))
+                            .bottom(px(6.))
+                            .w(px(1.))
+                            .bg(p.fg.opacity(0.12))
+                            .group_hover("strip-tab", |s| s.invisible()),
+                    )
+                },
+            )
+    }
+
+    fn close(&self, id: u64, index: usize, dirty: bool) -> Stateful<Div> {
+        let tab_fg = self.foreground(index);
+        div()
+            .id(("close-tab", id as usize))
+            .relative()
+            .role(Role::Button)
+            .aria_label("Close tab")
+            .group("strip-tab-close")
+            .ml_auto()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .flex_shrink_0()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(!dirty, |s| {
+                s.invisible().group_hover("strip-tab", |s| s.visible())
+            })
+            .hover(move |s| s.bg(tab_fg.opacity(0.14)))
+            .when(dirty, |s| {
+                s.child(
+                    div()
+                        .size(px(8.))
+                        .rounded_full()
+                        .bg(tab_fg)
+                        .group_hover("strip-tab-close", |s| s.invisible()),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(dirty, |s| {
+                        s.invisible()
+                            .group_hover("strip-tab-close", |s| s.visible())
+                    })
+                    .child(icon(IconName::Close, tab_fg).size(px(14.))),
+            )
+    }
+}
+
 fn tab_surface(color: Hsla, border: Hsla, selected: Option<ScrollHandle>) -> impl IntoElement {
     let is_selected = selected.is_some();
     let shape = canvas(
@@ -201,7 +421,9 @@ fn tab_surface(color: Hsla, border: Hsla, selected: Option<ScrollHandle>) -> imp
         .absolute()
         .inset_0()
         .when(!is_selected, |surface| {
-            surface.invisible().group_hover("file-tab", |s| s.visible())
+            surface
+                .invisible()
+                .group_hover("strip-tab", |s| s.visible())
         })
         .child(shape)
 }
@@ -719,8 +941,6 @@ impl DotDir {
         let selected_index = self.panes[pane].active;
         let tab_count = self.panes[pane].tabs.len();
         let tab = self.panes[pane].tabs[selected_index].id();
-        let dark = p.mode.is_dark();
-        let rail = p.bg.blend(black().opacity(if dark { 0.25 } else { 0.08 }));
         let outline = if active {
             p.command_bg.blend(p.accent.opacity(0.55))
         } else {
@@ -729,6 +949,13 @@ impl DotDir {
         let scroll = &mut self.tab_strip_scrolls[pane];
         scroll.follow(selected_index, tab, cx.reduce_motion(), window);
         let scroll = scroll.handle.clone();
+        let strip = TabStrip {
+            palette: p,
+            selected: selected_index,
+            count: tab_count,
+            scroll: &scroll,
+            outline,
+        };
         let mut tabs = div()
             .id(("pane-tabs", pane))
             .role(Role::TabList)
@@ -760,16 +987,9 @@ impl DotDir {
         for (index, tab) in self.panes[pane].tabs.iter().enumerate() {
             let id = tab.id();
             let preview = tab.preview;
-            let selected = selected_index == index;
             let dirty = self
                 .file_changes(&tab.content, cx)
                 .is_some_and(|(_, _, dirty)| dirty);
-            let tab_fg = if selected { p.fg } else { p.muted };
-            let surface = if selected {
-                p.bg
-            } else {
-                rail.blend(p.bg.opacity(0.6))
-            };
             let (label, mut tab_icon) = match &tab.content {
                 TabContent::Webview(view) => {
                     (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
@@ -833,12 +1053,7 @@ impl DotDir {
                 }
             }
             tabs = tabs.child(
-                div()
-                    .id(("tab", id as usize))
-                    .relative()
-                    .role(Role::Tab)
-                    .aria_label(label.clone())
-                    .aria_selected(selected)
+                strip.header(("tab", id as usize), index, label.clone())
                     .aria_description(if dirty {
                         "Unsaved changes"
                     } else if preview {
@@ -846,19 +1061,6 @@ impl DotDir {
                     } else {
                         "Permanent tab"
                     })
-                    .group("file-tab")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h_full()
-                    .flex_shrink_0()
-                    .min_w(px(64.))
-                    .max_w(px(200.))
-                    .px(px(11.))
-                    .when(index == 0, |tab| tab.pl(px(13.)))
-                    .text_color(tab_fg)
-                    .text_size(px(12.))
-                    .cursor_pointer()
                     .when(matches!(tab.content, TabContent::Directory(_))||matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.temporary()), |header| {
                         header
                             .on_drop(cx.listener(
@@ -893,26 +1095,6 @@ impl DotDir {
                             this.request_close_tab(pane, id, window, cx);
                         }
                     }))
-                    .child(tab_surface(
-                        surface,
-                        outline,
-                        selected.then(|| scroll.clone()),
-                    ))
-                    .when(
-                        !selected && index + 1 < tab_count && index + 1 != selected_index,
-                        |tab| {
-                            tab.child(
-                                div()
-                                    .absolute()
-                                    .right_0()
-                                    .top(px(6.))
-                                    .bottom(px(6.))
-                                    .w(px(1.))
-                                    .bg(p.fg.opacity(0.12))
-                                    .group_hover("file-tab", |s| s.invisible()),
-                            )
-                        },
-                    )
                     .child(tab_icon.render(p))
                     .children(self.file_decorations.badges(
                         self.tab_location(&tab.content).and_then(|location| location.local()),
@@ -920,48 +1102,7 @@ impl DotDir {
                         cx,
                     ))
                     .child(text(label).min_w_0().when(preview, |text| text.italic()))
-                    .child(
-                        div()
-                            .id(("close-tab", id as usize))
-                            .relative()
-                            .role(Role::Button)
-                            .aria_label("Close tab")
-                            .group("file-tab-close")
-                            .ml_auto()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(18.))
-                            .flex_shrink_0()
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .when(!dirty, |s| {
-                                s.invisible().group_hover("file-tab", |s| s.visible())
-                            })
-                            .hover(move |s| s.bg(tab_fg.opacity(0.14)))
-                            .when(dirty, |s| {
-                                s.child(
-                                    div()
-                                        .size(px(8.))
-                                        .rounded_full()
-                                        .bg(tab_fg)
-                                        .group_hover("file-tab-close", |s| s.invisible()),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(dirty, |s| {
-                                        s.invisible().group_hover("file-tab-close", |s| s.visible())
-                                    })
-                                    .child(icon(IconName::Close, tab_fg).size(px(14.))),
-                            )
+                    .child(strip.close(id, index, dirty)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.request_close_tab(pane, id, window, cx);
@@ -1612,48 +1753,7 @@ impl DotDir {
             .w(px(width))
             .min_w_0()
             .h_full()
-            .child(
-                // Extend the rail beneath the frame's upper corners so the
-                // background outside each curve stays filled.
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(TAB_BAR_HEIGHT + PANE_CORNER_RADIUS - TAB_BORDER_WIDTH)
-                    .rounded_t(PANE_CORNER_RADIUS)
-                    .bg(rail),
-            )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        let mut corners = Corners::all(PANE_CORNER_RADIUS);
-                        let left = scroll.bounds().left();
-                        let offset = scroll.offset().x;
-                        if scroll.bounds_for_item(selected_index).is_some_and(|tab| {
-                            tab_overlaps_pane_corner(
-                                tab.left() + offset,
-                                tab.right() + offset,
-                                left,
-                            )
-                        }) {
-                            corners.top_left = px(0.);
-                        }
-                        window.paint_quad(quad(
-                            bounds,
-                            corners,
-                            p.bg,
-                            Edges::all(TAB_BORDER_WIDTH),
-                            outline,
-                            BorderStyle::Solid,
-                        ));
-                    },
-                )
-                .absolute()
-                .inset_0()
-                .top(TAB_BAR_HEIGHT - TAB_BORDER_WIDTH),
-            )
+            .child(strip.frame())
             .child(tab_bar)
             .child(
                 div()
@@ -1740,6 +1840,52 @@ impl DotDir {
         ))
     }
 
+    fn render_terminal_splitter(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let height = self.terminal_height_for(window, self.settings.terminal_height);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .justify_center()
+            .h(px(PANEL_SPLITTER_WIDTH))
+            .w_full()
+            .bg(self.palette.window_background(window.is_window_active()))
+            .child(
+                div().relative().h(px(1.)).w_full().child(
+                    resize_handle("terminal-splitter", Axis::Vertical)
+                        .with_appearance(component::resizable::indicator_only_appearance())
+                        .role(Role::Splitter)
+                        .aria_label("Resize terminal")
+                        .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| PanelResize))
+                        .on_drag_move(cx.listener(
+                            move |this, event: &DragMoveEvent<TerminalResize>, window, cx| {
+                                if this.has_dialog()
+                                    || event.event.pressed_button != Some(MouseButton::Left)
+                                {
+                                    return;
+                                }
+                                // Measure against the rendered divider, including any output pane below it.
+                                let delta =
+                                    f32::from(event.bounds.center().y - event.event.position.y);
+                                let next = this.terminal_height_for(window, height + delta);
+                                if next != height {
+                                    this.settings.terminal_height = next;
+                                    this.split_unsaved = true;
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                            if event.click_count() == 2 && !this.has_dialog() {
+                                this.settings.terminal_height = DEFAULT_TERMINAL_HEIGHT;
+                                this.persist(cx);
+                                cx.notify();
+                            }
+                        })),
+                ),
+            )
+    }
+
     fn render_panel_splitter(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -1750,6 +1896,7 @@ impl DotDir {
             .child(
                 div().relative().w(px(1.)).h_full().child(
                     resize_handle("panel-splitter", Axis::Horizontal)
+                        .with_appearance(component::resizable::indicator_only_appearance())
                         .role(Role::Splitter)
                         .aria_label("Resize file panels")
                         .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| PanelResize))
@@ -1767,7 +1914,7 @@ impl DotDir {
                                     && split != this.settings.panel_split
                                 {
                                     this.settings.panel_split = split;
-                                    this.panel_split_unsaved = true;
+                                    this.split_unsaved = true;
                                     cx.notify();
                                 }
                             },
@@ -1857,16 +2004,29 @@ impl DotDir {
             }))
     }
 
+    fn close_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal_focus.focus(window, cx);
+        self.remove_terminal(index, window, cx);
+    }
+
     fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use gpui_kit::component::tooltip::Tooltip;
         let p = self.palette;
         let area = workspace::content_bounds(window).size;
-        let width: f32 = area.width.into();
+        let width = f32::from(area.width) - 2. * PANEL_MARGIN;
         let height = if self.panels_visible {
-            self.settings.terminal_height
+            self.terminal_height_for(window, self.settings.terminal_height)
         } else {
-            f32::from(area.height) - 80. - self.toolbar_extra_height(window)
+            f32::from(area.height)
+                - 80.
+                - self.toolbar_extra_height(window)
+                - if self.output_view.is_some() {
+                    OUTPUT_HEIGHT
+                } else {
+                    0.
+                }
         };
+        let height = (height - f32::from(TAB_BAR_HEIGHT)).max(0.);
         let mut body = div()
             .id("terminal")
             .key_context("TerminalPane")
@@ -1874,12 +2034,12 @@ impl DotDir {
             .h(px(height))
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(rgb(0x171b24))
+            .text_color(p.fg)
             .font_family("Menlo")
             .text_size(px(13.))
-            .line_height(px(18.))
+            .line_height(px(TERMINAL_ROW_HEIGHT))
             .px(px(8.))
-            .py(px(4.))
+            .py(px(TERMINAL_PADDING))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.terminal_focus.focus(window, cx)),
@@ -1887,15 +2047,15 @@ impl DotDir {
             .on_key_down(cx.listener(Self::terminal_key))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 if let Some(t) = this.terminals.get_mut(this.terminal_active) {
-                    let delta: f32 = e.delta.pixel_delta(px(18.)).y.into();
-                    t.scroll((delta / 18.).round() as i32);
+                    let delta: f32 = e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y.into();
+                    t.scroll((delta / TERMINAL_ROW_HEIGHT).round() as i32);
                     cx.notify();
                 }
             }));
         if let Some(t) = self.terminals.get_mut(self.terminal_active) {
             t.resize(
                 ((width - 16.) / 7.83) as usize,
-                ((height - 8.) / 18.) as usize,
+                ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
             );
             let rows = t.snapshot();
             let id = t.id;
@@ -1920,22 +2080,16 @@ impl DotDir {
                     highlights.push((
                         start..line.len(),
                         HighlightStyle {
-                            color: Some(
-                                rgb(if run.cursor {
-                                    0x171b24
-                                } else {
-                                    terminal::color(run.fg, true)
-                                })
-                                .into(),
-                            ),
-                            background_color: Some(
-                                rgb(if run.cursor {
-                                    0xffcc66
-                                } else {
-                                    terminal::color(run.bg, false)
-                                })
-                                .into(),
-                            ),
+                            color: Some(if run.cursor {
+                                p.accent_fg
+                            } else {
+                                terminal::color(run.fg, &p, p.fg)
+                            }),
+                            background_color: Some(if run.cursor {
+                                p.accent
+                            } else {
+                                terminal::color(run.bg, &p, p.bg)
+                            }),
                             ..Default::default()
                         },
                     ));
@@ -1944,7 +2098,7 @@ impl DotDir {
                 if links.is_empty() {
                     body = body.child(
                         div()
-                            .h(px(18.))
+                            .h(px(TERMINAL_ROW_HEIGHT))
                             .child(StyledText::new(line).with_highlights(highlights)),
                     );
                     continue;
@@ -1961,7 +2115,7 @@ impl DotDir {
                             .collect::<Vec<_>>(),
                     )
                 };
-                let mut strip = div().flex().h(px(18.)).whitespace_nowrap();
+                let mut strip = div().flex().h(px(TERMINAL_ROW_HEIGHT)).whitespace_nowrap();
                 let mut pos = 0;
                 for link in links {
                     if pos < link.start {
@@ -1988,10 +2142,101 @@ impl DotDir {
                 }
                 body = body.child(strip);
             }
-        } else {
-            body = body.child(text("No shell running").text_color(p.muted));
         }
-        body.into_any_element()
+        if let Some(t) = self.terminals.get(self.terminal_active) {
+            self.terminal_scroll
+                .follow(self.terminal_active, t.id, cx.reduce_motion(), window);
+        }
+        let strip = TabStrip {
+            palette: p,
+            selected: self.terminal_active,
+            count: self.terminals.len(),
+            scroll: &self.terminal_scroll.handle,
+            outline: p.inactive_outline(),
+        };
+        let mut tabs = div()
+            .id("terminal-sessions")
+            .role(Role::TabList)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_x_scroll()
+            .track_scroll(strip.scroll)
+            .on_scroll(
+                cx.listener(|this, _: &ScrollEvent, _, _| this.terminal_scroll.manual_scroll()),
+            );
+        let titles: Vec<_> = self
+            .terminals
+            .iter()
+            .map(|t| crate::display_name::sanitize_label(&t.title.lock().unwrap()).into_owned())
+            .collect();
+        for (i, (t, label)) in self
+            .terminals
+            .iter()
+            .zip(terminal_tab_labels(&titles))
+            .enumerate()
+        {
+            let title = titles[i].clone();
+            let closed = t.closed.load(std::sync::atomic::Ordering::Relaxed);
+            tabs = tabs.child(
+                strip
+                    .header(("terminal-tab", t.id as usize), i, title.clone())
+                    .aria_description(t.shell.clone())
+                    .child(if closed { "○" } else { "●" })
+                    .child(text(label).min_w_0().text_ellipsis_start())
+                    .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.terminal_active = i;
+                        this.terminal_focus.focus(window, cx);
+                        cx.notify();
+                    }))
+                    .on_aux_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if e.is_middle_click() {
+                            cx.stop_propagation();
+                            this.close_terminal_tab(i, window, cx);
+                        }
+                    }))
+                    .child(strip.close(t.id, i, false).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_terminal_tab(i, window, cx);
+                        },
+                    ))),
+            );
+        }
+        let header = div()
+            .flex()
+            .items_center()
+            .h(TAB_BAR_HEIGHT)
+            .pr(px(8.))
+            .gap(px(6.))
+            .child(tabs)
+            .child(
+                Button::new("new-terminal")
+                    .ghost()
+                    .compact()
+                    .label("+")
+                    .accessibility_label("New Terminal")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.pick_terminal(window, cx);
+                        cx.notify();
+                    })),
+            );
+        div()
+            .flex_shrink_0()
+            .px(px(PANEL_MARGIN))
+            .bg(p.window_background(window.is_window_active()))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .child(strip.frame())
+                    .child(header)
+                    .child(body),
+            )
+            .into_any_element()
     }
 
     fn transfer_dropdown<T: Copy + PartialEq + 'static>(
@@ -2516,6 +2761,57 @@ impl DotDir {
             .child(actions)
     }
 
+    fn command_row(
+        &self,
+        index: usize,
+        command: &(String, String, &'static str),
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, title, source) = command.clone();
+        let selected = index == self.palette_cursor;
+        let p = self.palette;
+        div().h(COMMAND_ROW_HEIGHT).child(
+            div()
+                .id(("command", index))
+                .role(Role::Button)
+                .aria_label(title.clone())
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px(px(8.))
+                .rounded(px(3.))
+                .when(selected, |s| {
+                    s.bg(p.selected)
+                        .when_some(p.selected_fg, |style, fg| style.text_color(fg))
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.selected))
+                .gap(px(8.))
+                .child(text(title).min_w_0().flex_1())
+                .map(|row| {
+                    if let Some(binding) = self.palette_bindings.get(&id) {
+                        row.child(crate::keystrokes::shortcut_keycaps(
+                            binding,
+                            cx.platform_info().os,
+                            p,
+                        ))
+                    } else if !source.is_empty() {
+                        row.child(text(source).text_size(px(11.)).text_color(if selected {
+                            p.selected_fg.unwrap_or(p.accent)
+                        } else {
+                            p.accent
+                        }))
+                    } else {
+                        row
+                    }
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dismiss(window, cx);
+                    this.run(&id, window, cx);
+                })),
+        )
+    }
+
     fn render_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(modal) = &self.modal else {
@@ -2853,65 +3149,24 @@ impl DotDir {
                     .child(Input::new(&self.dialog_input));
                 let commands = self.filtered_commands(window, cx);
                 self.palette_cursor = self.palette_cursor.min(commands.len().saturating_sub(1));
-                let start = self
-                    .palette_cursor
-                    .saturating_sub(COMMAND_ROWS - 2)
-                    .min(commands.len().saturating_sub(COMMAND_ROWS));
-                let mut list = div().flex().flex_col().gap(px(2.));
-                if commands.is_empty() {
-                    list = list.child(text("No available commands").text_color(p.muted));
-                }
-                for (index, (id, title, source)) in commands
-                    .into_iter()
-                    .enumerate()
-                    .skip(start)
-                    .take(COMMAND_ROWS)
-                {
-                    let selected = index == self.palette_cursor;
-                    list = list.child(
-                        div()
-                            .id(("command", index))
-                            .role(Role::Button)
-                            .aria_label(title.clone())
-                            .flex()
-                            .items_center()
-                            .h(px(32.))
-                            .px(px(8.))
-                            .rounded(px(3.))
-                            .when(selected, |s| {
-                                s.bg(p.selected)
-                                    .when_some(p.selected_fg, |style, fg| style.text_color(fg))
+                let count = commands.len();
+                if count == 0 {
+                    content = content.child(text("No available commands").text_color(p.muted));
+                } else {
+                    let view = cx.entity();
+                    content = content.child(
+                        uniform_list("palette-commands", count, move |range, _, cx| {
+                            view.update(cx, |this, cx| {
+                                range
+                                    .map(|index| this.command_row(index, &commands[index], cx))
+                                    .collect()
                             })
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.selected))
-                            .gap(px(8.))
-                            .child(text(title).min_w_0().flex_1())
-                            .map(|row| {
-                                if let Some(binding) = self.palette_bindings.get(&id) {
-                                    row.child(crate::keystrokes::shortcut_keycaps(
-                                        binding,
-                                        cx.platform_info().os,
-                                        p,
-                                    ))
-                                } else if !source.is_empty() {
-                                    row.child(text(source).text_size(px(11.)).text_color(
-                                        if selected {
-                                            p.selected_fg.unwrap_or(p.accent)
-                                        } else {
-                                            p.accent
-                                        },
-                                    ))
-                                } else {
-                                    row
-                                }
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.dismiss(window, cx);
-                                this.run(&id, window, cx);
-                            })),
+                        })
+                        .track_scroll(&self.command_scroll)
+                        .h(COMMAND_ROW_HEIGHT * count.min(COMMAND_ROWS) as f32)
+                        .flex_shrink_0(),
                     );
                 }
-                content = content.child(list);
             }
             Modal::ExtensionPrompt(form) => {
                 content = content.child(self.prompt_content(&mut footer, form, cx))
@@ -3834,6 +4089,7 @@ impl Render for DotDir {
             }
         }
         let p = self.palette;
+        let chrome = p.window_background(window.is_window_active());
         let radii = component::window_corner_radii(window, cx);
         let activity = self.last_window_activity.clone();
         let mut root = div()
@@ -4084,13 +4340,16 @@ impl Render for DotDir {
                 .flex_1()
                 .min_h_0()
                 .px(px(PANEL_MARGIN))
-                .bg(p.command_bg)
+                .bg(chrome)
                 .child(self.render_pane(0, left, window, cx))
                 .child(self.render_panel_splitter(cx))
                 .child(self.render_pane(1, right, window, cx));
             root = root.child(panes);
         }
         if self.terminal_visible {
+            if self.panels_visible {
+                root = root.child(self.render_terminal_splitter(window, cx));
+            }
             root = root.child(self.render_terminal(window, cx));
         }
         let location = self.pane_location(self.active);
@@ -4107,7 +4366,7 @@ impl Render for DotDir {
                 .items_center()
                 .gap(px(6.))
                 .px(px(6.))
-                .bg(p.command_bg)
+                .bg(chrome)
                 .font_family("Menlo")
                 .text_size(px(12.))
                 .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
@@ -4152,7 +4411,7 @@ impl Render for DotDir {
                 div()
                     .flex()
                     .flex_col()
-                    .h(px(160.))
+                    .h(px(OUTPUT_HEIGHT))
                     .border_t_1()
                     .border_color(p.border)
                     .child(div().flex().child(tabs).child(self.button(
@@ -4172,7 +4431,8 @@ impl Render for DotDir {
                     ),
             );
         }
-        let mut terminal_tabs = div()
+        let mut status_bar = div()
+            .bg(p.bg)
             .h(px(30.))
             .flex_shrink_0()
             .flex()
@@ -4181,61 +4441,6 @@ impl Render for DotDir {
             .px(px(8.))
             .border_t_1()
             .border_color(p.border);
-        for (i, t) in self.terminals.iter().enumerate() {
-            let label = format!(
-                "{} {}",
-                if t.closed.load(std::sync::atomic::Ordering::Relaxed) {
-                    "○"
-                } else {
-                    "●"
-                },
-                t.title.lock().unwrap()
-            );
-            terminal_tabs = terminal_tabs.child(
-                self.button(
-                    ("terminal-tab", t.id as usize),
-                    label,
-                    move |this, window, cx| {
-                        this.terminal_active = i;
-                        this.terminal_visible = true;
-                        this.terminal_focus.focus(window, cx);
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .aria_description(t.shell.clone())
-                .when(i == self.terminal_active, |s| s.border_color(p.accent)),
-            );
-            terminal_tabs = terminal_tabs.child(self.button(
-                ("terminal-close", i),
-                "×",
-                move |this, _, cx| {
-                    this.terminals.remove(i);
-                    this.terminal_active = this
-                        .terminal_active
-                        .min(this.terminals.len().saturating_sub(1));
-                    cx.notify();
-                },
-                cx,
-            ));
-        }
-        if self.terminals.is_empty() {
-            terminal_tabs = terminal_tabs.child(
-                self.button(
-                    "start-shell",
-                    "●  zsh",
-                    |this, window, cx| {
-                        this.ensure_terminal(cx);
-                        this.terminal_visible = true;
-                        this.terminal_focus.focus(window, cx);
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .bg(p.accent)
-                .text_color(p.accent_fg),
-            );
-        }
         let document = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
@@ -4357,7 +4562,7 @@ impl Render for DotDir {
             if repo.tracking.is_some() {
                 tip.push_str("\nAhead and behind reflect the last fetch. Use Repository → Fetch to check the remote.");
             }
-            terminal_tabs = terminal_tabs.child(
+            status_bar = status_bar.child(
                 div()
                     .id("native-git-status")
                     .cursor_pointer()
@@ -4379,7 +4584,7 @@ impl Render for DotDir {
         }
         let left_status = status_items(1);
         let right_status = status_items(2);
-        terminal_tabs = terminal_tabs
+        status_bar = status_bar
             .children(left_status)
             .child(
                 div()
@@ -4392,27 +4597,8 @@ impl Render for DotDir {
                     .text_size(px(11.))
                     .text_color(p.muted),
             )
-            .children(right_status)
-            .child(
-                self.button(
-                    "new-terminal",
-                    "+",
-                    |this, window, cx| {
-                        this.pick_terminal(window, cx);
-                        cx.notify();
-                    },
-                    cx,
-                )
-                .bg(p.accent)
-                .text_color(p.accent_fg),
-            )
-            .child(text("SHELL").text_size(px(11.)).text_color(p.muted))
-            .child(
-                text(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()))
-                    .text_size(px(12.))
-                    .font_family("Menlo"),
-            );
-        root = root.child(terminal_tabs);
+            .children(right_status);
+        root = root.child(status_bar);
         self.mnemonics
             .begin(self.has_dialog(), cx.keyboard_layout().id());
         if !self.has_dialog() {
@@ -4459,7 +4645,7 @@ impl Render for DotDir {
                     component::TitleBar::new()
                         .trailing(self.update_button(cx))
                         .h(self.settings.toolbar.height())
-                        .bg(p.secondary)
+                        .bg(chrome)
                         .border_color(p.border)
                         .text_color(if window.is_window_active() {
                             p.fg
@@ -4488,7 +4674,7 @@ impl Render for DotDir {
                             .flex()
                             .flex_shrink_0()
                             .h(self.settings.toolbar.height())
-                            .bg(p.secondary)
+                            .bg(chrome)
                             .child(self.render_toolbar(window, cx))
                             .children(self.update_button(cx)),
                     )
@@ -4501,6 +4687,37 @@ impl Render for DotDir {
 #[cfg(test)]
 mod tab_outline_tests {
     use super::{px, tab_overlaps_pane_corner};
+
+    #[test]
+    fn terminal_titles_keep_distinguishing_folders_and_preserve_commands() {
+        let titles = [
+            "mike@iMac:~/.oh-my-zsh",
+            "mike@iMac:~/one/src",
+            "/work/two/src/",
+            r"C:\work\проект",
+            "cargo test --workspace",
+            "/",
+            "user@server:~",
+        ]
+        .map(String::from);
+        assert_eq!(
+            super::terminal_tab_labels(&titles),
+            [
+                ".oh-my-zsh",
+                "one/src",
+                "two/src",
+                "проект",
+                "cargo test --workspace",
+                "/",
+                "~",
+            ]
+        );
+        let hosts = ["me@one:/srv/app", "me@two:/srv/app"].map(String::from);
+        assert_eq!(
+            super::terminal_tab_labels(&hosts),
+            ["me@one · app", "me@two · app"]
+        );
+    }
 
     #[test]
     fn selected_tab_squares_the_corner_while_it_overlaps_the_left_edge() {

@@ -2755,19 +2755,43 @@ impl DotDir {
             self.invoke_listing(id, None, true);
         }
     }
-    pub fn ensure_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.terminals.is_empty() {
-            self.new_terminal(cx);
+    pub(crate) fn remove_terminal(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminals.remove(index);
+        self.terminal_active = self
+            .terminal_active
+            .saturating_sub(usize::from(index < self.terminal_active))
+            .min(self.terminals.len().saturating_sub(1));
+        if self.terminals.is_empty() && self.terminal_visible {
+            self.terminal_visible = false;
+            self.panels_visible = true;
+            if self.terminal_focus.is_focused(window) {
+                self.focus_pane(self.active, window, cx);
+            }
+            self.persist(cx);
         }
+        cx.notify();
     }
-    pub fn new_terminal(&mut self, cx: &mut Context<Self>) {
+
+    fn ensure_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        !self.terminals.is_empty() || self.new_terminal(cx)
+    }
+    pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) -> bool {
         let id = self.id();
         match self.spawn_shell(id, &self.cwd(self.active), &serde_json::Value::Null) {
             Ok(t) => {
                 self.terminals.push(t);
                 self.terminal_active = self.terminals.len() - 1;
+                true
             }
-            Err(e) => self.error(e, cx),
+            Err(e) => {
+                self.error(e, cx);
+                false
+            }
         }
     }
     pub fn execute_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2793,7 +2817,9 @@ impl DotDir {
                 self.error("Shell commands require a local folder", cx);
                 return;
             }
-            self.ensure_terminal(cx);
+            if !self.ensure_terminal(cx) {
+                return;
+            }
             self.terminal_visible = true;
             self.persist(cx);
             if let Some(t) = self.terminals.get_mut(self.terminal_active) {
@@ -3336,8 +3362,8 @@ impl DotDir {
             self.session_changed_at = None;
             self.persist(cx);
         }
-        if self.panel_split_unsaved && !cx.has_active_drag() {
-            self.panel_split_unsaved = false;
+        if self.split_unsaved && !cx.has_active_drag() {
+            self.split_unsaved = false;
             self.persist(cx);
         }
         for _ in 0..200 {
@@ -5443,7 +5469,7 @@ pub(crate) struct DotDir {
     pub(crate) file_tab_hover: Option<crate::panels::TabHover>,
     pub panel_scrolls: HashMap<u64, ColumnScroll>,
     redraw_deadline: Option<Instant>,
-    pub(crate) panel_split_unsaved: bool,
+    pub(crate) split_unsaved: bool,
     pub(crate) workspace: Workspace,
     window_id: u64,
     window_handle: AnyWindowHandle,
@@ -5490,6 +5516,7 @@ pub(crate) struct DotDir {
     pub extension_progress: crate::extension_progress::WindowProgress,
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
+    pub(crate) command_scroll: UniformListScrollHandle,
     theme_preview_task: Option<Task<()>>,
     pub mounted_roots: Vec<crate::mounts::Drive>,
     pub panel_menu_scroll: ScrollHandle,
@@ -5514,6 +5541,7 @@ pub(crate) struct DotDir {
     pub terminals: Vec<Terminal>,
     terminal_bridge: extension_terminals::Bridge,
     pub terminal_active: usize,
+    pub terminal_scroll: TabStripScroll,
     pub terminal_visible: bool,
     pub panels_visible: bool,
     pub extensions: Vec<LoadedExtension>,
@@ -5636,6 +5664,9 @@ impl DotDir {
                             this.refresh_path_suggestions(false, false, window, cx);
                         }
                         this.palette_cursor = 0;
+                        if matches!(this.modal, Some(Modal::Palette)) {
+                            this.command_scroll = UniformListScrollHandle::new();
+                        }
                         this.preview_highlighted_theme(cx);
                         this.update_symbol_search(window, cx);
                         if matches!(this.modal, Some(Modal::OpenVsx)) {
@@ -5664,10 +5695,9 @@ impl DotDir {
                 if !window.is_window_active() {
                     if matches!(&this.modal,Some(Modal::ExtensionPrompt(form)) if !form.state.ignore_focus_out) {this.close_modal(window,cx);}
                     this.end_shift_selection();
-                    if this.keystrokes.clear() {
-                        cx.notify();
-                    }
+                    this.keystrokes.clear();
                 }
+                cx.notify();
             }),
             cx.observe_window_bounds(window, |this, window, _| {
                 this.placement = WindowPlacement::capture(window);
@@ -5732,7 +5762,7 @@ impl DotDir {
             file_tab_hover: None,
             panel_scrolls: HashMap::new(),
             redraw_deadline: None,
-            panel_split_unsaved: false,
+            split_unsaved: false,
             window_id: session.id,
             window_handle: window.window_handle(),
             workspace,
@@ -5772,6 +5802,7 @@ impl DotDir {
             notifications: cx
                 .new(|cx| gpui_kit::component::notification::NotificationList::new(window, cx)),
             palette_cursor: 0,
+            command_scroll: UniformListScrollHandle::new(),
             theme_preview_task: None,
             mounted_roots: vec![],
             panel_menu_scroll: ScrollHandle::new(),
@@ -5796,6 +5827,7 @@ impl DotDir {
             terminals: vec![],
             terminal_bridge: Default::default(),
             terminal_active: 0,
+            terminal_scroll: Default::default(),
             terminal_visible: session.terminal_visible,
             panels_visible: session.panels_visible,
             extensions: vec![],
@@ -5908,8 +5940,9 @@ impl DotDir {
             let id = this.id();
             this.panes[this.active].insert_after_active(Tab::with_id(id, content));
         }
-        if this.terminal_visible {
-            this.ensure_terminal(cx);
+        if this.terminal_visible && !this.ensure_terminal(cx) {
+            this.terminal_visible = false;
+            this.panels_visible = true;
         }
         this.focus_pane(this.active, window, cx);
         this
@@ -7123,20 +7156,30 @@ impl DotDir {
             self.settings.panel_split,
         )
     }
+    fn panel_content_height(&self, window: &Window) -> f32 {
+        f32::from(workspace::content_bounds(window).size.height)
+            - 164.
+            - self.toolbar_extra_height(window)
+            - if self.operation.is_some() { 30. } else { 0. }
+            - if self.output_view.is_some() { OUTPUT_HEIGHT } else { 0. }
+    }
+
+    pub(crate) fn terminal_height_for(&self, window: &Window, requested: f32) -> f32 {
+        // Keep some file rows visible even at the top of the drag range.
+        let available = self.panel_content_height(window) - 60. - PANEL_SPLITTER_WIDTH;
+        snapped_terminal_height(requested, available)
+    }
+
     pub fn layout_for(&self, pane: usize, window: &Window) -> PanelLayout {
-        let height: f32 = workspace::content_bounds(window).size.height.into();
+        let terminal = if self.terminal_visible {
+            self.terminal_height_for(window, self.settings.terminal_height) + PANEL_SPLITTER_WIDTH
+        } else {
+            0.
+        };
         PanelLayout::new(
             self.settings.presentation(pane),
             self.pane_widths(window)[pane] - 8.,
-            height
-                - 164.
-                - self.toolbar_extra_height(window)
-                - if self.operation.is_some() { 30. } else { 0. }
-                - if self.terminal_visible {
-                    self.settings.terminal_height
-                } else {
-                    0.
-                },
+            self.panel_content_height(window) - terminal,
         )
     }
     pub fn layout(&self, window: &Window) -> (usize, usize) {
@@ -7796,6 +7839,7 @@ impl DotDir {
                 | Modal::CreateArchive(_)
         );
         if matches!(modal, Modal::Palette) {
+            self.command_scroll = UniformListScrollHandle::new();
             self.palette_bindings = crate::commands::palette_bindings(
                 &cx.key_bindings().borrow(),
                 &window.context_stack(),
@@ -8764,20 +8808,23 @@ Selected entries will be permanently removed from the archive."
             }
             "find" => self.show_modal(Modal::Search, window, cx),
             "terminal" => {
-                self.terminal_visible = !self.terminal_visible;
-                self.persist(cx);
                 if self.terminal_visible {
-                    self.ensure_terminal(cx);
-                    self.terminal_focus.focus(window, cx);
-                } else {
+                    self.terminal_visible = false;
+                    self.panels_visible = true;
                     self.focus_pane(self.active, window, cx);
+                } else if self.ensure_terminal(cx) {
+                    self.terminal_visible = true;
+                    self.terminal_focus.focus(window, cx);
                 }
+                self.persist(cx);
             }
             "panels" => {
+                if self.panels_visible && !self.ensure_terminal(cx) {
+                    return;
+                }
                 self.panels_visible = !self.panels_visible;
                 if !self.panels_visible {
                     self.terminal_visible = true;
-                    self.ensure_terminal(cx);
                     self.terminal_focus.focus(window, cx);
                 } else {
                     self.focus_pane(self.active, window, cx);

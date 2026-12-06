@@ -11,6 +11,20 @@ use std::{
 
 pub(crate) const PANEL_MARGIN: f32 = 4.;
 pub(crate) const PANEL_SPLITTER_WIDTH: f32 = 9.;
+pub(crate) const OUTPUT_HEIGHT: f32 = 160.;
+pub(crate) const TAB_HEIGHT: f32 = 28.;
+pub(crate) const TERMINAL_ROW_HEIGHT: f32 = 18.;
+pub(crate) const TERMINAL_PADDING: f32 = 4.;
+pub(crate) const TERMINAL_CHROME: f32 = TAB_HEIGHT + 2. * TERMINAL_PADDING;
+pub(crate) const DEFAULT_TERMINAL_HEIGHT: f32 = TERMINAL_CHROME + 11. * TERMINAL_ROW_HEIGHT;
+
+/// Only the text area snaps. Round the upper limit down so the last row fits.
+pub(crate) fn snapped_terminal_height(requested: f32, available: f32) -> f32 {
+    let rows = ((requested - TERMINAL_CHROME) / TERMINAL_ROW_HEIGHT).round();
+    let limit = ((available - TERMINAL_CHROME) / TERMINAL_ROW_HEIGHT).floor();
+    TERMINAL_CHROME + rows.clamp(4., limit.max(4.)) * TERMINAL_ROW_HEIGHT
+}
+
 const MIN_PANEL_WIDTH: f32 = 260.;
 
 fn panel_space(viewport_width: f32) -> f32 {
@@ -916,7 +930,7 @@ impl Default for Settings {
             right_active: 0,
             active_pane: 0,
             panel_split: 0.5,
-            terminal_height: 240.,
+            terminal_height: DEFAULT_TERMINAL_HEIGHT,
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
             confirm_run_programs: true,
             trusted_folders: Vec::new(),
@@ -1074,7 +1088,6 @@ impl Settings {
             .unwrap_or_default();
         s.font_size = s.font_size.clamp(10., 24.);
         s.panel_split = s.panel_split.clamp(0., 1.);
-        s.terminal_height = s.terminal_height.clamp(100., 700.);
         s.active_pane = s.active_pane.min(1);
         // Migrate the previous global brief/list toggle without losing its preference.
         s.presentations.get_or_insert(
@@ -1258,6 +1271,19 @@ mod tests {
             .collect();
         assert!(paths.contains(&invalid), "{paths:?}");
         assert!(paths.contains(&lookalike), "{paths:?}");
+    }
+
+    #[test]
+    fn terminal_split_snaps_to_whole_rows_and_respects_available_space() {
+        let h = DEFAULT_TERMINAL_HEIGHT;
+        let row = TERMINAL_ROW_HEIGHT;
+        assert_eq!(snapped_terminal_height(h + 8., 1000.), h);
+        assert_eq!(snapped_terminal_height(h + 9., 1000.), h + row);
+        assert_eq!(snapped_terminal_height(h - 10., 1000.), h - row);
+        assert_eq!(snapped_terminal_height(999., h + row - 1.), h);
+        assert_eq!(snapped_terminal_height(-1., 0.), TERMINAL_CHROME + 4. * row);
+        assert_eq!(snapped_terminal_height(240., 1000.), h);
+        assert!(snapped_terminal_height(900., 1000.) > 700.);
     }
 
     #[test]

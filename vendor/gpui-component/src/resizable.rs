@@ -52,6 +52,11 @@ pub fn resize_handle_appearance() -> ResizeHandleRenderer {
     Rc::new(|handle, window, cx| Some(render_resize_handle(handle, window, cx)))
 }
 
+/// Keep the interactive indicator without painting a resting divider.
+pub fn indicator_only_appearance() -> ResizeHandleRenderer {
+    Rc::new(|handle, window, cx| Some(render_resize_handle_with(handle, false, window, cx)))
+}
+
 /// How long the indicator is at each level of engagement, and how solid.
 ///
 /// Idle draws nothing. The hairline is the resting appearance of a divider, and

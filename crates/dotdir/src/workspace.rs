@@ -288,7 +288,7 @@ impl WindowSession {
         settings.panel_split = self.split.clamp(0., 1.);
         settings.show_hidden = self.show_hidden;
         settings.font_size = self.font_size.clamp(10., 24.);
-        settings.terminal_height = self.terminal_height.clamp(100., 700.);
+        settings.terminal_height = self.terminal_height;
     }
 }
 

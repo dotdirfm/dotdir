@@ -177,13 +177,7 @@ impl DotDir {
                         }
                     }
                 }
-                "dispose" => {
-                    self.terminals.remove(i);
-                    self.terminal_active = self
-                        .terminal_active
-                        .saturating_sub(usize::from(i < self.terminal_active))
-                        .min(self.terminals.len().saturating_sub(1));
-                }
+                "dispose" => self.remove_terminal(i, window, cx),
                 _ => {}
             }
         }
@@ -384,8 +378,7 @@ impl DotDir {
                     json!({"kind":"terminalProvider","action":"profile","profile":id}),
                 )
             }
-        } else {
-            self.new_terminal(cx);
+        } else if self.new_terminal(cx) {
             self.terminal_visible = true;
             self.terminal_focus.focus(w, cx);
         }
