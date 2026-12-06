@@ -462,7 +462,16 @@ impl Terminal {
                     self.dialect != "powershell" || !path.contains(['‘', '’', '‚', '‛']),
                     "Unsupported PowerShell quote in directory"
                 );
-                line = self.in_directory(path, &line);
+                if self.dialect == "powershell"
+                    && let Some(dir) = self.hooks.as_ref().map(|h| h.path())
+                    && dir.join("commands.cwd-supported").is_file()
+                {
+                    // Keep the directory out of PSReadLine history and ConPTY repaints.
+                    let request = serde_json::json!({"cwd":path,"command":line});
+                    std::fs::write(dir.join("commands.cwd"), serde_json::to_vec(&request)?)?;
+                } else {
+                    line = self.in_directory(path, &line);
+                }
             }
         }
         let remember = {
@@ -1417,8 +1426,10 @@ fn powershell_vertical_resize() {
         Path::new(&title).canonicalize().unwrap(),
         dir.path().canonicalize().unwrap()
     );
+    let sub = dir.path().join("Far folder's [test]");
+    std::fs::create_dir(&sub).unwrap();
     let cmd = "1..10; Start-Sleep 3";
-    t.submit(dir.path(), cmd).unwrap();
+    t.submit(&sub, cmd).unwrap();
     let screen = |t: &Terminal| {
         t.snapshot()
             .into_iter()
@@ -1441,7 +1452,28 @@ fn powershell_vertical_resize() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(screen(&t), before);
     wait(&|| t.prompt_directory().is_some());
-    assert_eq!(t.tab_title(), title);
+    assert_eq!(
+        Path::new(&t.tab_title()).canonicalize().unwrap(),
+        sub.canonicalize().unwrap()
+    );
+    // A native executable must inherit the requested working directory.
+    t.submit(
+        dir.path(),
+        r#"& "$env:SystemRoot\System32\cmd.exe" /d /c "echo ok>launched.txt""#,
+    )
+    .unwrap();
+    wait(&|| t.prompt_directory().is_some());
+    assert!(dir.path().join("launched.txt").is_file());
+    t.submit(&dir.path().join("missing"), "New-Item wrong-directory.txt")
+        .unwrap();
+    wait(&|| t.prompt_directory().is_some());
+    assert!(!dir.path().join("wrong-directory.txt").exists());
+    assert!(!screen(&t).contains("Set-Location"));
+    assert!(!t.shell_events().1.iter().any(|event| {
+        event["line"]
+            .as_str()
+            .is_some_and(|line| line.contains("Set-Location"))
+    }));
 }
 
 #[test]

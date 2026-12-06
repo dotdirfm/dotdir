@@ -8,10 +8,31 @@ if (!(Get-Command PSConsoleHostReadLine -ErrorAction SilentlyContinue)) {
 if (!(Test-Path Function:PSConsoleHostReadLine)) { return }
 $global:DotDirRead = $function:PSConsoleHostReadLine
 $global:DotDirPrompt = $function:prompt
+# Advertise support only to this session. Older or third-party hooks still
+# receive the inline directory change from DotDir.
+if ('@MODE@' -eq 'integrated') {
+    [IO.File]::WriteAllText("$global:DotDirCommands.cwd-supported", '1')
+}
 function global:PSConsoleHostReadLine {
     $line = & $global:DotDirRead
     if ($null -ne $line) {
         [Console]::Write("$([char]27)]633;DotDir;@KEY@;start;$($line.Replace([string][char]7,' '))$([char]7)")
+    }
+    # Change location after PSReadLine has echoed and recorded the user command.
+    # Never run it in the old directory if the requested switch fails.
+    $request = "$global:DotDirCommands.cwd"
+    if ('@MODE@' -eq 'integrated' -and [IO.File]::Exists($request)) {
+        try {
+            $pending = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($request)) -ErrorAction Stop
+            [IO.File]::Delete($request)
+            if ($pending.command -cne $line) {
+                throw 'DotDir command changed before submission. Please retry.'
+            }
+            Microsoft.PowerShell.Management\Set-Location -LiteralPath $pending.cwd -ErrorAction Stop
+        } catch {
+            Write-Error $_
+            return ''
+        }
     }
     return $line
 }
