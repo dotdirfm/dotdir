@@ -68,7 +68,9 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS git_fetch_prompt (id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS text_drafts (window INTEGER NOT NULL, document INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(window,document));
+            CREATE TABLE IF NOT EXISTS terminal_sessions (window INTEGER PRIMARY KEY, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
+            DELETE FROM terminal_sessions WHERE window NOT IN (SELECT id FROM windows);
             CREATE TABLE IF NOT EXISTS file_languages (location TEXT PRIMARY KEY, language TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
@@ -240,9 +242,38 @@ impl StateDb {
         Ok(())
     }
 
+    pub fn save_terminals(&self, id: u64, tabs: &crate::terminal::session::Sessions) -> Result<()> {
+        if tabs.tabs.is_empty() {
+            self.0
+                .execute("DELETE FROM terminal_sessions WHERE window=?", [id])?;
+        } else {
+            self.0.execute(
+                "INSERT OR REPLACE INTO terminal_sessions VALUES (?,?)",
+                params![id, serde_json::to_vec(tabs)?],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn load_terminals(&self, id: u64) -> Result<crate::terminal::session::Sessions> {
+        let data: Option<Vec<u8>> = self
+            .0
+            .query_row(
+                "SELECT data FROM terminal_sessions WHERE window=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
     pub fn remove_window(&self, id: u64) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
         tx.execute("DELETE FROM text_drafts WHERE window=?1", [id])?;
+        tx.execute("DELETE FROM terminal_sessions WHERE window=?", [id])?;
         tx.execute("DELETE FROM windows WHERE id=?1", [id])?;
         tx.commit()?;
         Ok(())
@@ -380,5 +411,38 @@ fn language_is_per_location_and_resettable() -> Result<()> {
     assert_eq!(db.file_language(&b)?, None);
     db.set_file_language(&a, None)?;
     assert_eq!(db.file_language(&a)?, None);
+    Ok(())
+}
+
+#[test]
+fn last_terminal_and_orphaned_windows_leave_no_history_rows() -> Result<()> {
+    use crate::terminal::{Terminal, session::Sessions};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(FILENAME);
+    let db = StateDb::open(&path)?;
+    let t = Terminal::virtual_tab(1, dir.path(), "test");
+    let mut saved = Sessions {
+        active: 1,
+        tabs: vec![t.save_shell(), t.save_shell()],
+    };
+    saved.tabs[0].draft = "removed".into();
+    saved.tabs[1].draft = "retained".into();
+    db.save_terminals(12, &saved)?;
+    saved.tabs.remove(0);
+    saved.active = 0;
+    db.save_terminals(12, &saved)?;
+    let tabs = db.load_terminals(12)?.tabs;
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].draft, "retained");
+    db.save_terminals(12, &Sessions::default())?;
+    let count = |db: &StateDb| {
+        db.0.query_row("SELECT COUNT(*) FROM terminal_sessions", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    };
+    assert_eq!(count(&db)?, 0);
+    db.save_terminals(99, &saved)?;
+    drop(db);
+    assert_eq!(count(&StateDb::open(&path)?)?, 0);
     Ok(())
 }

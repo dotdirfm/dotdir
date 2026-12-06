@@ -787,6 +787,18 @@ impl Workspace {
             .collect()
     }
 
+    pub fn save_terminals(
+        &self,
+        id: u64,
+        tabs: &crate::terminal::session::Sessions,
+    ) -> anyhow::Result<()> {
+        self.0.borrow().db.save_terminals(id, tabs)
+    }
+
+    pub fn load_terminals(&self, id: u64) -> anyhow::Result<crate::terminal::session::Sessions> {
+        self.0.borrow().db.load_terminals(id)
+    }
+
     pub fn save_window(
         &self,
         session: WindowSession,

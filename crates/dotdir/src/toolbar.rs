@@ -493,11 +493,7 @@ impl DotDir {
                 self.focus_active_content(w, cx);
                 w.dispatch_action(Box::new(component::input::ToggleCodeActions), cx)
             }
-            "terminal-clear" => {
-                if let Some(t) = self.terminals.get_mut(self.terminal_active) {
-                    t.clear_screen();
-                }
-            }
+            "terminal-clear" => self.clear_terminal(cx),
             "undo" | "redo" => {
                 self.focus_active_content(w, cx);
                 if id == "undo" {

@@ -1,3 +1,7 @@
+mod file;
+mod progress;
+pub(crate) use progress::Progress;
+pub(crate) mod session;
 use alacritty_terminal::{
     event::{Event, EventListener},
     grid::{Dimensions, Scroll},
@@ -94,6 +98,11 @@ pub struct Terminal {
     pub(crate) dialect: String,
     hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
+    pub(crate) exit_observed: bool,
+    exit_reported: bool,
+    pub(crate) unread_exit: Option<i64>,
+    background_error: bool,
+    pending_file: Option<(std::time::Instant, std::path::PathBuf, String)>,
     wheel_remainder: f32,
     viewport: Option<usize>,
     scroll_back: usize,
@@ -141,6 +150,7 @@ impl Terminal {
     ) -> Result<Self> {
         Self::launch(id, cwd, options, environment, None, true, false)
     }
+    #[cfg(test)]
     pub fn launch(
         id: u64,
         cwd: &Path,
@@ -149,6 +159,27 @@ impl Terminal {
         profile: Option<&Path>,
         enabled: bool,
         integrated: bool,
+    ) -> Result<Self> {
+        Self::launch_restored(
+            id,
+            cwd,
+            options,
+            environment,
+            profile,
+            enabled,
+            integrated,
+            None,
+        )
+    }
+    pub fn launch_restored(
+        id: u64,
+        cwd: &Path,
+        options: &serde_json::Value,
+        environment: &[(String, u64, String)],
+        profile: Option<&Path>,
+        enabled: bool,
+        integrated: bool,
+        saved: Option<&session::Saved>,
     ) -> Result<Self> {
         let shell = options["shell"]
             .as_str()
@@ -177,6 +208,9 @@ impl Terminal {
             cmd.env_clear();
         } else {
             cmd.env("TERM", "xterm-256color");
+            // Advertise our own OSC 9;4 support to Cargo and other tools.
+            // A parent terminal's feature list describes a different emulator.
+            cmd.env("TERM_FEATURES", "P");
         }
         if let Some(env) = options["env"].as_object() {
             for (key, value) in env {
@@ -251,6 +285,9 @@ impl Terminal {
                 title: title.clone(),
             },
         )));
+        let prompt = saved
+            .map(|s| s.restore(&mut term.lock().unwrap()))
+            .unwrap_or_default();
         let dirty = Arc::new(AtomicBool::new(true));
         let closed = Arc::new(AtomicBool::new(false));
         let mut reader = pair.master.try_clone_reader()?;
@@ -289,9 +326,14 @@ impl Terminal {
             stream,
             submitted_from: None,
             dialect,
-            prompt: Default::default(),
+            prompt,
             hooks,
             interacted: false,
+            exit_observed: false,
+            exit_reported: false,
+            unread_exit: None,
+            background_error: false,
+            pending_file: None,
             wheel_remainder: 0.,
             viewport: None,
             scroll_back: 0,
@@ -315,7 +357,8 @@ impl Terminal {
             return false;
         }
         // Alternate-screen programs also work without shell hooks.
-        self.stream.lock().unwrap().running
+        self.pending_file.is_some()
+            || self.stream.lock().unwrap().running
             || self
                 .term
                 .lock()
@@ -459,7 +502,10 @@ impl Terminal {
     pub fn clear_screen(&mut self) {
         // Clear the local display without sending keystrokes to the running process.
         let mut parser: Processor = Processor::new();
-        parser.advance(&mut *self.term.lock().unwrap(), b"\x1b[2J");
+        self.scroll_back = 0;
+        let mut term = self.term.lock().unwrap();
+        term.scroll_display(Scroll::Bottom);
+        parser.advance(&mut *term, b"\x1b[2J\x1b[3J\x1b[H");
         self.dirty.store(true, Ordering::Release);
     }
     pub fn scroll(&mut self, lines: i32) {
@@ -488,6 +534,48 @@ impl Terminal {
             self.write(b"\x1b[201~")?;
         }
         Ok(())
+    }
+    pub(crate) fn update_result(&mut self, foreground: bool, selected: bool) -> bool {
+        let old = self.unread_exit;
+        let (mut result, reported_error) = {
+            let mut stream = self.stream.lock().unwrap();
+            (
+                stream.completion.take(),
+                std::mem::take(&mut stream.progress.saw_error),
+            )
+        };
+        if self.closed.load(Ordering::Relaxed)
+            && !self.exit_reported
+            && let Some(code) = self.exit_code()
+        {
+            self.exit_reported = true;
+            result = Some(i64::from(code));
+        }
+        self.background_error = !foreground
+            && (self.background_error || result.is_some_and(|code| code != 0) || reported_error);
+        if foreground && selected {
+            self.unread_exit = None;
+        } else if result.is_some() {
+            self.unread_exit = result;
+        }
+        old != self.unread_exit
+    }
+
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub(crate) fn background_error(&self) -> bool {
+        self.background_error
+    }
+
+    pub(crate) fn reported_progress(&self) -> Option<Progress> {
+        if self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.stream.lock().unwrap().progress.current
+    }
+
+    pub(crate) fn tab_progress(&self) -> Option<Progress> {
+        self.reported_progress()
+            .or_else(|| self.pending_on_exit().then_some(Progress::Running(None)))
     }
     pub fn tab_title(&self) -> String {
         let s = self.stream.lock().unwrap();
@@ -527,12 +615,20 @@ impl Terminal {
             s.update(point, side);
         }
     }
-    pub fn selection_text(&self) -> Option<String> {
+    pub fn has_selection(&self) -> bool {
         self.term
             .lock()
             .unwrap()
-            .selection_to_string()
-            .filter(|s| !s.is_empty())
+            .selection
+            .as_ref()
+            .is_some_and(|s| !s.is_empty())
+    }
+    pub fn take_selection_text(&self) -> Option<String> {
+        let mut term = self.term.lock().unwrap();
+        let text = term.selection_to_string().filter(|s| !s.is_empty())?;
+        // A second Ctrl+C should reach the foreground program.
+        term.selection = None;
+        Some(text)
     }
     pub fn snapshot(&self) -> Vec<Vec<CellRun>> {
         let idle = self.prompt_directory().is_some();
@@ -695,6 +791,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         assert!(t.prompt_directory().is_none());
         assert!(t.command_running(), "{shell}");
+        assert!(
+            !t.accepts_file(),
+            "never inject file commands into a busy shell"
+        );
         t.write(b"interactive\r").unwrap();
         if !ps {
             t.write(b"\x04").unwrap();
@@ -755,6 +855,39 @@ mod tests {
             assert_eq!(
                 color(Color::Indexed(196), &p, p.bg),
                 gpui_kit::Hsla::from(gpui_kit::rgb(0xff0000))
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_advertises_progress_unless_the_caller_overrides_the_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, (strict, env, expected)) in [
+            (false, serde_json::json!({}), "P"),
+            (
+                false,
+                serde_json::json!({"TERM_FEATURES":"custom"}),
+                "custom",
+            ),
+            (true, serde_json::json!({}), "unset"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let options = serde_json::json!({
+                "shell":"/bin/sh", "strict":strict, "env":env,
+                "args":["-c",r#"printf '%s' "${TERM_FEATURES-unset}" > features"#]
+            });
+            let mut t = Terminal::configured(i as u64, dir.path(), &options, &[]).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while t.exit_code().is_none() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(t.exit_code(), Some(0));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("features")).unwrap(),
+                expected
             );
         }
     }
@@ -889,6 +1022,11 @@ impl Terminal {
             closed: Arc::new(AtomicBool::new(false)),
             exit_code: None,
             interacted: false,
+            exit_observed: false,
+            exit_reported: false,
+            unread_exit: None,
+            background_error: false,
+            pending_file: None,
             wheel_remainder: 0.,
             viewport: None,
             scroll_back: 0,
@@ -902,6 +1040,7 @@ impl Terminal {
     }
     pub fn virtual_output(&mut self, text: &str) {
         if let Some(io) = &mut self.virtual_io {
+            self.stream.lock().unwrap().progress.feed(text.as_bytes());
             io.parser
                 .advance(&mut *self.term.lock().unwrap(), text.as_bytes());
             self.dirty.store(true, Ordering::Relaxed);
@@ -964,6 +1103,38 @@ fn full_screen_apps_keep_normal_backgrounds_and_bright_foregrounds() {
 }
 
 #[test]
+fn clear_removes_scrollback_without_sending_input_or_forgetting_commands() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.resize(10, 3);
+    t.prompt.remember("echo first");
+    t.virtual_output("first\r\nsecond\r\nthird\r\nlast");
+    t.scroll(1);
+    t.select((0, 0), true);
+    t.select((4, 0), false);
+    assert!(t.has_selection());
+    t.clear_screen();
+    assert!(!t.has_selection());
+    assert_eq!(t.term.lock().unwrap().history_size(), 0);
+    assert!(t.virtual_info().unwrap().1.is_empty());
+    assert_eq!(t.prompt.history("", true).as_deref(), Some("echo first"));
+    t.virtual_output("new");
+    assert!(t.snapshot()[0][0].text.starts_with("new"));
+}
+
+#[test]
+fn copy_joins_wrapped_lines_and_preserves_real_line_breaks() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.resize(5, 5);
+    t.virtual_output("abcdef\r\nghi");
+    t.select((0, 0), true);
+    assert!(!t.has_selection());
+    assert_eq!(t.take_selection_text(), None);
+    t.select((3, 2), false);
+    assert_eq!(t.take_selection_text().as_deref(), Some("abcdef\nghi"));
+    assert!(t.virtual_info().unwrap().1.is_empty());
+}
+
+#[test]
 fn selection_tracks_visible_rows() {
     let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
     t.virtual_output("first\r\nsecond\r\nthird");
@@ -971,13 +1142,16 @@ fn selection_tracks_visible_rows() {
     for (a, b) in [(0, 6), (6, 0)] {
         t.select((a, 0), true);
         t.select((b, 0), false);
-        assert_eq!(t.selection_text().as_deref(), Some("second"));
         assert!(t.snapshot()[0][0].selected);
+        assert!(t.has_selection());
+        assert_eq!(t.take_selection_text().as_deref(), Some("second"));
+        assert!(!t.has_selection());
+        assert_eq!(t.take_selection_text(), None);
     }
     t.scroll(1);
     t.select((0, 0), true);
     t.select((5, 0), false);
-    assert_eq!(t.selection_text().as_deref(), Some("first"));
+    assert_eq!(t.take_selection_text().as_deref(), Some("first"));
 }
 #[cfg(windows)]
 #[test]
@@ -1033,4 +1207,38 @@ fn powershell_vertical_resize() {
     assert_eq!(screen(&t), before);
     wait(&|| t.prompt_directory().is_some());
     assert_eq!(t.tab_title(), title);
+}
+
+#[test]
+fn queued_file_keeps_focus_until_ready_and_cancels_on_input() {
+    for interrupt in [false, true] {
+        let mut t = Terminal::virtual_tab(1, Path::new("."), "shell");
+        t.stream.lock().unwrap().integrated = true;
+        t.start_file(".".into(), "echo ready".into()).unwrap();
+        assert!(t.command_running());
+        assert!(!t.poll_file().unwrap());
+        if interrupt {
+            t.write(b"x").unwrap();
+        }
+        {
+            let mut stream = t.stream.lock().unwrap();
+            stream.cwd = Some(".".into());
+            stream.ready = true;
+        }
+        assert!(!t.accepts_file());
+        if interrupt {
+            assert!(t.poll_file().is_err());
+            assert_eq!(t.virtual_info().unwrap().1, ["x"]);
+        } else {
+            assert!(t.poll_file().unwrap());
+            assert!(
+                t.virtual_info()
+                    .unwrap()
+                    .1
+                    .join("")
+                    .starts_with("echo ready")
+            );
+        }
+        assert!(!t.poll_file().unwrap());
+    }
 }

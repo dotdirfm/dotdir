@@ -60,6 +60,9 @@ use std::{
 mod appearance;
 #[path = "command_line.rs"]
 mod command_line;
+#[path = "file_launch.rs"]
+mod file_launch;
+use file_launch::LaunchTarget;
 #[path = "comments.rs"]
 pub(crate) mod comments;
 #[path = "custom_editors.rs"]
@@ -288,6 +291,21 @@ fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
             .context("Separate paths with commas or semicolons")?
             .trim_start();
     }
+}
+
+fn append_terminal_warning(message: &mut String, count: usize) {
+    if count == 0 {
+        return;
+    }
+    if !message.is_empty() {
+        message.push_str("\n\n")
+    }
+    let subject = if count == 1 {
+        "1 terminal has".to_owned()
+    } else {
+        format!("{count} terminals have")
+    };
+    message.push_str(&format!("{subject} running or pending work. Closing may interrupt it. Commands will not resume after restart. Continue?"));
 }
 
 impl DotDir {
@@ -683,6 +701,11 @@ impl DotDir {
                         self.filesystems.clone(),
                     ));
                 }
+                PromptKind::CloseTerminal(id) => {
+                    if let Some(i) = self.terminals.iter().position(|t| t.id == id) {
+                        self.remove_terminal(i, window, cx)
+                    }
+                }
                 PromptKind::Terminate { identity, force } => {
                     identity.terminate(force)?;
                     self.processes.last = None;
@@ -707,7 +730,7 @@ impl DotDir {
                 }
                 PromptKind::OpenExternal {
                     path,
-                    folder,
+                    target,
                     can_skip,
                 } => {
                     if can_skip && self.skip_run_confirmation {
@@ -716,9 +739,11 @@ impl DotDir {
                             cx,
                         )?;
                     }
-                    self.launch_system(path, folder, cx);
+                    self.launch_target(path, target, window, cx)?;
                 }
-                PromptKind::QuitApplication => self.request_quit_application(true, window, cx),
+                PromptKind::QuitApplication { install } => {
+                    self.quit_with_update(true, install, window, cx)
+                }
                 PromptKind::Quit => {
                     if let Some(op) = &self.operation {
                         op.token.cancel();
@@ -741,7 +766,15 @@ impl DotDir {
             self.focus_modal(window, cx);
         } else if !self.shutting_down && self.modal.is_none() {
             self.path_input = None;
-            self.focus_pane(self.active, window, cx);
+            if !matches!(
+                kind,
+                PromptKind::OpenExternal {
+                    target: LaunchTarget::Shell { .. },
+                    ..
+                }
+            ) {
+                self.focus_pane(self.active, window, cx);
+            }
         }
         cx.notify();
     }
@@ -922,6 +955,7 @@ impl DotDir {
                     .browser(self.active)
                     .is_some_and(|browser| browser.active > 0),
             real_entry: entry.is_some_and(|entry| !entry.parent),
+            shell_file: self.selected_shell_file().is_some(),
             folder_entry: self.focused_folder(self.active).is_some(),
             file: entry.is_some_and(|entry| !entry.directory && !entry.parent),
             byte_viewer: self.panels_visible
@@ -2793,6 +2827,16 @@ impl DotDir {
             self.invoke_listing(id, None, true);
         }
     }
+    pub(crate) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+            t.clear_screen();
+            if let Err(e) = self.save_shells(cx) {
+                self.report_error("Could not clear saved terminal output", &e, cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(crate) fn remove_terminal(
         &mut self,
         index: usize,
@@ -2811,6 +2855,10 @@ impl DotDir {
                 self.focus_pane(self.active, window, cx);
             }
             self.persist(cx);
+        }
+        self.sync_command_owner(window, cx);
+        if let Err(e) = self.save_shells(cx) {
+            self.report_error("Could not update saved terminals", &e, cx);
         }
         cx.notify();
     }
@@ -3375,7 +3423,37 @@ impl DotDir {
         self.publish_editors(window.is_window_active(), cx);
         self.sync_custom(window, cx);
         self.poll_webview_tabs(window, cx);
+        // Dispatch queued launches before an idle prompt returns focus to the command line.
+        for i in 0..self.terminals.len() {
+            match self.terminals[i].poll_file() {
+                Ok(submitted) => changed |= submitted,
+                Err(e) => self.error(e, cx),
+            }
+        }
         self.sync_shell_prompt(window, cx);
+        // A shell can exit without its tab being closed. Keep its final output
+        // visible until dismissal, but remove it from the restart snapshot.
+        let mut exited = false;
+        #[cfg(target_os = "macos")]
+        let foreground = crate::taskbar::dock::active();
+        #[cfg(not(target_os = "macos"))]
+        let foreground = window.is_window_active();
+        for (i, t) in self.terminals.iter_mut().enumerate() {
+            changed |= t.update_result(
+                foreground,
+                window.is_window_active() && self.terminal_visible && i == self.terminal_active,
+            );
+            if !t.exit_observed && t.closed.load(Ordering::Relaxed) {
+                t.exit_observed = true;
+                exited = true;
+            }
+        }
+        if exited {
+            changed = true;
+            if let Err(e) = self.save_shells(cx) {
+                self.report_error("Could not update saved terminals", &e, cx);
+            }
+        }
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
@@ -4574,6 +4652,8 @@ impl DotDir {
                     self.status = OPERATION_CANCELLED.into();
                 }
                 Err(error) => {
+                    #[cfg(any(windows, target_os = "macos"))]
+                    self.taskbar.failed();
                     self.report_error(format!("{} Failed", operation.kind.title()), &error, cx)
                 }
             }
@@ -4585,6 +4665,28 @@ impl DotDir {
             }
             self.quit_pending = false;
             self.focus_pane(self.active, window, cx);
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let waiting = matches!(
+                self.modal,
+                Some(Modal::Conflict { .. } | Modal::ArchivePassword { .. })
+            );
+            #[cfg(windows)]
+            let waiting = waiting || matches!(self.modal, Some(Modal::DeleteLocked { .. }));
+            let file = self
+                .operation
+                .as_ref()
+                .filter(|op| !op.token.is_cancelled())
+                .map(|op| crate::taskbar::FileProgress {
+                    fraction: op.fraction,
+                    waiting,
+                });
+            let jobs = self.taskbar.jobs(foreground, &self.terminals, file);
+            #[cfg(windows)]
+            self.taskbar.sync(window, jobs);
+            #[cfg(target_os = "macos")]
+            crate::taskbar::dock::update(self.window_id, Some(jobs));
         }
         self.poll_updates(window, cx);
         self.poll_linked_editing(cx);
@@ -5319,6 +5421,7 @@ pub(crate) enum PromptKind {
     SaveAlias(Location),
     SaveCollection,
     ForgetCollection(i64, String),
+    CloseTerminal(u64),
     Terminate {
         identity: dotdir_processes::Identity,
         force: bool,
@@ -5356,11 +5459,13 @@ pub(crate) enum PromptKind {
         keep: u64,
         ids: Vec<u64>,
     },
-    QuitApplication,
+    QuitApplication {
+        install: bool,
+    },
     Quit,
     OpenExternal {
         path: PathBuf,
-        folder: bool,
+        target: LaunchTarget,
         /// The file is a program with an ordinary name, so the user may turn
         /// these confirmations off.
         can_skip: bool,
@@ -5648,6 +5753,8 @@ pub(crate) struct DotDir {
     pub(crate) path_input: Option<PathInput>,
     pub terminals: Vec<Terminal>,
     terminal_bridge: extension_terminals::Bridge,
+    #[cfg(any(windows, target_os = "macos"))]
+    taskbar: crate::taskbar::Taskbar,
     pub terminal_active: usize,
     pub terminal_scroll: TabStripScroll,
     pub terminal_visible: bool,
@@ -5704,6 +5811,7 @@ pub(crate) struct DotDir {
     pub _subscriptions: Vec<Subscription>,
     pub shutting_down: bool,
     pub quit_pending: bool,
+    exit_focus: Option<FocusHandle>,
 }
 impl DotDir {
     pub fn new(
@@ -5819,6 +5927,8 @@ impl DotDir {
                 this.session_changed_at = Some(Instant::now());
             }),
             cx.on_release(|this, cx| {
+                #[cfg(target_os = "macos")]
+                crate::taskbar::dock::update(this.window_id, None);
                 this.workspace.end_theme_preview(this.window_id, cx);
                 if let Some(s) = &this.search {
                     s.token.cancel();
@@ -5942,6 +6052,8 @@ impl DotDir {
             path_input: None,
             terminals: vec![],
             terminal_bridge: Default::default(),
+            #[cfg(any(windows, target_os = "macos"))]
+            taskbar: Default::default(),
             terminal_active: 0,
             terminal_scroll: Default::default(),
             terminal_visible: session.terminal_visible,
@@ -6005,6 +6117,7 @@ impl DotDir {
             _subscriptions: subscriptions,
             shutting_down: false,
             quit_pending: false,
+            exit_focus: None,
         };
         this.restore_drafts(window, cx);
         this.load_extensions(cx);
@@ -6058,6 +6171,7 @@ impl DotDir {
             let id = this.id();
             this.panes[this.active].insert_after_active(Tab::with_id(id, content));
         }
+        this.restore_shells(window, cx);
         if this.terminal_visible && !this.ensure_terminal(cx) {
             this.terminal_visible = false;
             this.panels_visible = true;
@@ -6886,13 +7000,14 @@ impl DotDir {
                     ) => true,
                     Some(Modal::Prompt { kind, .. }) => !matches!(
                         kind,
-                        PromptKind::Terminate { .. }
+                        PromptKind::CloseTerminal(_)
+                            | PromptKind::Terminate { .. }
                             | PromptKind::RemoveLocal { .. }
                             | PromptKind::DeleteArchive(_)
                             | PromptKind::DeleteRemote(_)
                             | PromptKind::CloseTab { .. }
                             | PromptKind::CloseOtherTabs { .. }
-                            | PromptKind::QuitApplication
+                            | PromptKind::QuitApplication { .. }
                             | PromptKind::Quit
                             | PromptKind::OpenExternal { .. }
                     ),
@@ -7672,6 +7787,12 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            &kind,
+            PromptKind::CloseTerminal(_) | PromptKind::Quit | PromptKind::QuitApplication { .. }
+        ) {
+            self.exit_focus = window.focused(cx);
+        }
         if matches!(&kind, PromptKind::Mkdir(_)) {
             self.mkdir_multiple = false;
         }
@@ -7704,13 +7825,14 @@ impl DotDir {
         }
         let has_input = !matches!(
             &kind,
-            PromptKind::Terminate { .. }
+            PromptKind::CloseTerminal(_)
+                | PromptKind::Terminate { .. }
                 | PromptKind::RemoveLocal { .. }
                 | PromptKind::DeleteArchive(_)
                 | PromptKind::DeleteRemote(_)
                 | PromptKind::CloseTab { .. }
                 | PromptKind::CloseOtherTabs { .. }
-                | PromptKind::QuitApplication
+                | PromptKind::QuitApplication { .. }
                 | PromptKind::Quit
                 | PromptKind::OpenExternal { .. }
         );
@@ -8112,6 +8234,18 @@ impl DotDir {
         self.end_picker_preview(cx);
         self.path_input = None;
         match self.modal.take() {
+            Some(Modal::Prompt {
+                kind:
+                    PromptKind::CloseTerminal(_) | PromptKind::Quit | PromptKind::QuitApplication { .. },
+                ..
+            }) => {
+                if let Some(focus) = self.exit_focus.take().filter(|f| f.is_rendered(window)) {
+                    focus.focus(window, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+
             #[cfg(windows)]
             Some(Modal::DeleteLocked { .. }) => {
                 if let Some(op) = &self.operation {
@@ -8318,6 +8452,11 @@ impl DotDir {
                         self.active
                     };
                     self.open_directory_tab(pane, path, window, cx);
+                }
+            }
+            "run-in-terminal" | "source-in-current-shell" => {
+                if let Some(path) = self.selected_shell_file().map(Path::to_owned) {
+                    self.request_shell_file(path, id == "source-in-current-shell", window, cx);
                 }
             }
             "open-system" => {
@@ -9766,7 +9905,16 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if entry.directory {
+        if external
+            && entry.directory
+            && !entry.parent
+            && entry
+                .path
+                .local()
+                .is_some_and(crate::system_open::is_application)
+        {
+            self.open_system_location(&entry.path, false, window, cx);
+        } else if entry.directory {
             self.navigate(pane, entry.path, window, cx);
         } else if let Some(path) = entry
             .path
@@ -9804,11 +9952,15 @@ Selected entries will be permanently removed from the archive."
         let listing = directory.id;
         self.open_request[pane] += 1;
         let request = self.open_request[pane];
-        let probe = cx
-            .background_executor()
-            .spawn(async move { crate::detection::local_archive(&path) });
+        let probe = cx.background_executor().spawn(async move {
+            let format = crate::detection::local_archive(&path);
+            let run = format.is_none()
+                && fallback == Some(true)
+                && crate::system_open::runs_in_terminal(&path);
+            (format, run)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let format = probe.await;
+            let (format, run) = probe.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.active != pane
                     || this.open_request[pane] != request
@@ -9821,6 +9973,8 @@ Selected entries will be permanently removed from the archive."
                 }
                 if let Some(format) = format {
                     this.enter_archive(pane, entry.path, format, window, cx);
+                } else if run && let Some(path) = entry.path.local() {
+                    this.request_shell_file(path.to_owned(), false, window, cx);
                 } else if let Some(external) = fallback {
                     this.open_regular_entry(pane, entry, external, window, cx);
                 }
@@ -9913,7 +10067,7 @@ Selected entries will be permanently removed from the archive."
             self.prompt(
                 PromptKind::OpenExternal {
                     path,
-                    folder,
+                    target: LaunchTarget::System { folder },
                     // Disguised names always ask; only plain programs can opt out.
                     can_skip: warning.is_none(),
                 },
@@ -11389,15 +11543,22 @@ Selected entries will be permanently removed from the archive."
             return;
         }
         let keep = self.keep_on_window_close();
-        if self.has_unprotected_changes(keep, cx) || self.operation.is_some() {
+        let dirty = self.has_unprotected_changes(keep, cx) || self.operation.is_some();
+        let running = self.busy_shell_count();
+        if dirty || running > 0 {
+            let mut message = String::new();
+            if dirty {
+                message.push_str(if keep {
+                    "Local text drafts will be restored. Discard other unsaved changes and cancel active operations?"
+                } else {
+                    "Discard unsaved buffers and cancel any active operation in this window?"
+                });
+            }
+            append_terminal_warning(&mut message, running);
             self.prompt(
                 PromptKind::Quit,
                 "Close Window",
-                if keep {
-                    "Local text drafts will be restored. Discard other unsaved changes and cancel active operations?".into()
-                } else {
-                    "Discard unsaved buffers and cancel any active operation in this window?".into()
-                },
+                message,
                 String::new(),
                 window,
                 cx,
@@ -11408,7 +11569,7 @@ Selected entries will be permanently removed from the archive."
     }
 
     fn finish_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.persist_checked(cx).and_then(|_| {
+        if let Err(error) = self.persist_exit(cx).and_then(|_| {
             self.workspace
                 .close_window(self.window_id, self.keep_on_window_close())
         }) {
@@ -11417,6 +11578,21 @@ Selected entries will be permanently removed from the archive."
         }
         self.shutting_down = true;
         window.remove_window();
+    }
+
+    fn busy_shell_count(&self) -> usize {
+        if self.terminals.is_empty() {
+            return 0;
+        }
+        let parents = dotdir_processes::process_parents();
+        self.terminals
+            .iter()
+            .filter(|t| t.pending_on_exit() || t.pid().is_some_and(|pid| parents.contains(&pid)))
+            .count()
+    }
+    fn persist_exit(&self, cx: &App) -> anyhow::Result<()> {
+        self.persist_checked(cx)?;
+        self.save_shells(cx)
     }
 
     fn request_quit_application(
@@ -11437,7 +11613,9 @@ Selected entries will be permanently removed from the archive."
         let windows = self.workspace.other_windows(self.window_id);
         let mut busy = false;
         let mut dirty = false;
+        let mut running = 0;
         let mut check = |this: &Self, cx: &App| {
+            running += this.busy_shell_count();
             busy |= this.operation.is_some()
                 || this.saving_file.is_some()
                 || this.market.installing.is_some()
@@ -11465,21 +11643,31 @@ Selected entries will be permanently removed from the archive."
                 "Save or close changes that cannot be restored before updating.",
                 cx,
             );
-        } else if dirty && !confirmed {
+        } else if (dirty || running > 0) && !confirmed {
+            let mut message = if dirty {
+                "Discard unsaved changes that cannot be restored across all windows?".to_owned()
+            } else {
+                String::new()
+            };
+            append_terminal_warning(&mut message, running);
             self.prompt(
-                PromptKind::QuitApplication,
-                "Quit DotDir",
-                "Discard unsaved changes that cannot be restored across all windows?".into(),
+                PromptKind::QuitApplication { install },
+                if install {
+                    "Restart to Update"
+                } else {
+                    "Quit DotDir"
+                },
+                message,
                 String::new(),
                 window,
                 cx,
             );
         } else {
             let result = (|| -> anyhow::Result<()> {
-                self.persist_checked(cx)?;
+                self.persist_exit(cx)?;
                 for window in windows {
                     if let Some(entity) = window.upgrade() {
-                        entity.read(cx).persist_checked(cx)?;
+                        entity.read(cx).persist_exit(cx)?;
                     }
                 }
                 Ok(())

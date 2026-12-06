@@ -63,6 +63,16 @@ pub struct Info {
     pub parent: Option<u32>,
     pub uptime: u64,
 }
+/// A lightweight exit check, including background jobs and shells without hooks.
+pub fn process_parents() -> std::collections::HashSet<u32> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    sys.processes()
+        .values()
+        .filter_map(|p| p.parent().map(|id| id.as_u32()))
+        .collect()
+}
+
 pub struct Monitor {
     sys: System,
     users: Users,

@@ -114,6 +114,8 @@ pub(super) struct Stream {
     prefix: Vec<u8>,
     pending: Vec<u8>,
     pub(super) running: bool,
+    pub(super) progress: super::progress::Tracker,
+    pub(super) completion: Option<i64>,
     pub command: Option<String>,
     pub echo: Option<super::CommandEcho>,
     pub ready: bool,
@@ -218,6 +220,7 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
         self.pending.drain(..n);
     }
     pub fn feed(&mut self, input: &[u8]) -> Option<super::CommandEcho> {
+        self.progress.feed(input);
         let mut echo = None;
         if self.prefix.is_empty() {
             return None;
@@ -259,6 +262,8 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                         .to_owned(),
                 );
                 self.awaiting_start = false;
+                self.progress.current = None;
+                self.completion = None;
                 self.running = true;
                 self.events.push_back(json!({"line":line,"cwd":self.cwd}));
             } else if marker == "ready" {
@@ -268,10 +273,12 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 }
             } else if let Some((code, cwd)) = marker.split_once(';') {
                 if self.running {
-                    self.events
-                        .push_back(json!({"code":code.parse::<i32>().ok()}));
+                    let code = code.parse::<i32>().ok();
+                    self.completion = code.map(i64::from);
+                    self.events.push_back(json!({"code":code}));
                 }
                 self.command = None;
+                self.progress.current = None;
                 self.running = false;
                 self.cwd = Some(cwd.into());
             }
@@ -298,6 +305,11 @@ fn fragmented_shell_markers_isolate_output() {
         ]
     );
     assert!(s.drain().is_empty());
+    assert_eq!(s.completion, Some(1));
+    s.feed(b"\x1b]test;start;true\x07");
+    assert_eq!(s.completion, None);
+    s.feed(b"\x1b]test;0;/tmp\x07");
+    assert_eq!(s.completion, Some(0));
 }
 
 #[test]
@@ -322,4 +334,17 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     for shell in ["bash", "zsh", "fish", "powershell", "pwsh"] {
         assert!(provider(shell, None).unwrap().script.contains("@KEY@"));
     }
+}
+
+#[test]
+fn progress_clears_at_the_shell_boundary_even_without_an_explicit_reset() {
+    let mut s = Stream {
+        prefix: b"\x1b]test;".to_vec(),
+        ..Default::default()
+    };
+    s.feed(b"\x1b]test;start;build\x07");
+    s.feed(b"\x1b]9;4;1;60\x07");
+    assert_eq!(s.progress.current, Some(super::Progress::Running(Some(60))));
+    s.feed(b"\x1b]test;0;/tmp\x07");
+    assert_eq!(s.progress.current, None);
 }

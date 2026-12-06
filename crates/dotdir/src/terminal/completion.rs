@@ -7,7 +7,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Prompt {
     pub draft: String,
-    history: VecDeque<String>,
+    pub(super) history: VecDeque<String>,
     browsing: Option<(usize, String)>,
     pub menu: Option<Menu>,
     pub revision: u64,

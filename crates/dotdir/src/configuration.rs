@@ -119,6 +119,7 @@ impl Catalog {
             "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}
         }}));
         catalog.declare("dotdir.environment","Environment",&json!({"properties":{
+          "dotdir.restoreTerminals":{"title":"Restore Terminals","type":"boolean","scope":"application","default":true,"description":"Reopen shell tabs after a normal exit. Scrollback, command history and drafts are saved locally and may contain sensitive text. Running processes cannot be resumed."},
           "dotdir.integratedPrompt":{"title":"Integrated Shell Prompt","type":"boolean","scope":"application","default":true,"description":"Use the command line as the prompt in new supported interactive shells."},
           "dotdir.shellIntegration":{"title":"Shell Integration","type":"boolean","scope":"application","default":true,"description":"Load shell integration hooks in new terminals."},
           "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Leave empty for the system default."},

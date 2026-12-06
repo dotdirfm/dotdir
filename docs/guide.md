@@ -368,6 +368,53 @@ With the terminal and file panels visible, drag the divider above the terminal
 to resize it one text row at a time. DotDir remembers the height. Double-click
 the divider to restore the default height.
 
+On a normal exit, DotDir remembers each window’s regular shell tabs, active
+tab, last reported folder, scrollback (up to 10,000 history rows), integrated
+command history (up to 500 entries), and unfinished command line. Each tab
+starts a fresh shell using your current shell setting. Previous output stays
+above a session divider. Commands are never replayed. Shell variables, jobs,
+and extension-owned terminals do not carry over.
+
+Drag to select terminal output, then press **⌘C** on macOS or **Ctrl+Shift+C**
+on Windows and Linux. **Ctrl+C** also copies a selection and clears it. With
+nothing selected, Ctrl+C can interrupt a running command. You can also
+right-click a selection and choose **Copy**. In programs that handle mouse
+events, hold **Shift** while dragging and use the keyboard shortcut.
+**Clear** in the terminal menu and **Clear Screen** on the toolbar erase
+visible output and scrollback, including saved output. The shell keeps
+running and Up-arrow command history remains available.
+
+Each terminal tab shows its shell icon. When shell integration reports a
+command finishing in an inactive tab or window, a green check indicates
+success and a red error icon indicates failure. Hover for the exit code.
+Viewing the tab clears the indicator.
+
+Windows shows combined progress on the taskbar for each window. On macOS,
+the Dock icon combines progress across all DotDir windows and adds an
+exclamation badge for errors. Both include terminal jobs and file operations
+such as Copy, Move, and Delete. Each job with a known percentage counts
+equally. The bar animates when no total is available and turns yellow when
+a file operation needs input. A background failure turns the bar red until
+you return to the window. Cancelling a file operation clears its progress.
+
+A running command shows a spinner in its tab. Programs that report
+[OSC 9;4 progress](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences)
+get a progress ring and a percentage in the tab tooltip. DotDir advertises
+this capability with `TERM_FEATURES=P`. For older Cargo versions that do
+not detect it, set [`term.progress.term-integration`](https://doc.rust-lang.org/cargo/reference/config.html#termprogressterm-integration)
+to `true` in your Cargo configuration. Hover over the ring
+to reveal the close button. Closing a terminal or exiting its shell removes
+its saved history from DotDir. An exited tab keeps its output visible until
+you close it.
+
+DotDir asks before closing a terminal or window, quitting, or restarting for an update
+when it detects running or pending terminal work. Detached processes and
+shells without integration can be harder to detect.
+
+Terminal text can contain secrets. To avoid saving it in the local profile
+database, turn off **F9 → Restore Terminals** (`dotdir.restoreTerminals`).
+Your shell may also maintain its own history.
+
 DotDir stores settings and keybindings in its profile folder.
 
 | Platform | Default profile |
@@ -700,12 +747,29 @@ password only for the operation in progress. Passwords are never stored on disk.
 
 ## Opening files safely
 
-**Enter** opens a file with the system's default application. When the file is
-a program, script, installer or link file (for example `.exe`, `.bat`, `.msi`,
-`.lnk`, `.command`, `.pkg`, `.sh`, `.desktop`, or any file with an execute
-bit), DotDir asks first and shows the real file type. Tick **Don't ask again**
-in that dialog, or switch **F9 → Ask before running programs and scripts** off,
-to skip the question. The setting is `confirm_run_programs` in `settings.json`.
+**Enter** runs local Unix executables in the active terminal. On Windows,
+DotDir reads the executable's PE subsystem and sends console programs,
+`.bat`, `.cmd` and `.ps1` scripts to the terminal. GUI applications and
+unrecognized executables use the system launcher. On macOS, Enter launches
+valid `.app` bundles. Archives still open as folders.
+
+**Shift+Enter** on a file always requests its system application. To choose
+the terminal explicitly, use **Run in Terminal** in F1 or the file menu.
+The working folder is the file's parent. DotDir reuses a shell with a confirmed
+idle prompt. If the terminal is busy or shell integration cannot confirm that
+it is ready, DotDir offers a new tab. With no terminal open, it starts one.
+
+**Source in Current Shell** executes a compatible script inside the shell.
+Use this to load variables or functions from a trusted script, even without
+an executable bit. Bash and Zsh use `.`, Fish uses `source`, and PowerShell
+uses dot sourcing. This always requires confirmation. If you accept a new
+tab, changes apply only to that new shell. The command IDs for custom
+bindings are `run-in-terminal` and `source-in-current-shell`.
+
+DotDir normally asks before launching programs, scripts, installers and
+links. Tick **Don't ask again** or turn off **F9 → Ask before running programs
+and scripts** to skip ordinary launch confirmations. The setting is
+`confirm_run_programs` in `settings.json`.
 
 Ordinary Unicode names, including `Солнце.txt` and names that mix writing
 systems, keep their original spelling. DotDir makes directional overrides,

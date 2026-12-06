@@ -24,6 +24,15 @@ impl DotDir {
         cwd: &Path,
         options: &Value,
     ) -> anyhow::Result<Terminal> {
+        self.spawn_restored_shell(id, cwd, options, None)
+    }
+    fn spawn_restored_shell(
+        &self,
+        id: u64,
+        cwd: &Path,
+        options: &Value,
+        saved: Option<&crate::terminal::session::Saved>,
+    ) -> anyhow::Result<Terminal> {
         let mut env = vec![];
         if !options["strict"].as_bool().unwrap_or(false) {
             for (peer, _, values) in &self.terminal_bridge.environments {
@@ -58,7 +67,7 @@ impl DotDir {
             .get("dotdir.shellIntegration")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        Terminal::launch(
+        Terminal::launch_restored(
             id,
             cwd,
             &options,
@@ -73,8 +82,80 @@ impl DotDir {
                     .get("dotdir.integratedPrompt")
                     .and_then(Value::as_bool)
                     .unwrap_or(true),
+            saved,
         )
     }
+    fn restore_terminals_enabled(&self) -> bool {
+        self.settings
+            .vscode
+            .configuration
+            .get("dotdir.restoreTerminals")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    pub(super) fn save_shells(&self, cx: &App) -> anyhow::Result<()> {
+        let mut saved = crate::terminal::session::Sessions::default();
+        if self.restore_terminals_enabled() {
+            for (index, t) in self.terminals.iter().enumerate() {
+                if self.terminal_bridge.owners.contains_key(&t.id)
+                    || t.closed.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    continue;
+                }
+                let mut tab = t.save_shell();
+                if index == self.terminal_active {
+                    saved.active = saved.tabs.len();
+                    tab.draft = self.command_line.read(cx).value().to_string();
+                }
+                saved.tabs.push(tab);
+            }
+        }
+        self.workspace.save_terminals(self.window_id, &saved)
+    }
+
+    pub(super) fn restore_shells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.restore_terminals_enabled() {
+            if let Err(e) = self
+                .workspace
+                .save_terminals(self.window_id, &Default::default())
+            {
+                self.error(e, cx)
+            }
+            return;
+        }
+        let saved = match self.workspace.load_terminals(self.window_id) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.error(e, cx);
+                return;
+            }
+        };
+        for (index, tab) in saved.tabs.into_iter().enumerate() {
+            let cwd = if tab.cwd.is_absolute() && tab.cwd.is_dir() {
+                tab.cwd.clone()
+            } else {
+                self.cwd(self.active)
+            };
+            let id = self.id();
+            match self.spawn_restored_shell(id, &cwd, &Value::Null, Some(&tab)) {
+                Ok(t) => {
+                    if index == saved.active {
+                        self.terminal_active = self.terminals.len()
+                    }
+                    self.terminals.push(t);
+                }
+                Err(e) => self.error(format!("Could not reopen terminal: {e}"), cx),
+            }
+        }
+        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+            self.command_owner = Some(t.id);
+            let draft = std::mem::take(&mut t.prompt.draft);
+            self.command_line
+                .update(cx, |s, cx| s.set_value(draft, w, cx));
+        }
+    }
+
     pub(crate) fn terminal_event(
         &mut self,
         peer: Peer,

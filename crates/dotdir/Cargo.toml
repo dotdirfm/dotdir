@@ -115,6 +115,7 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["compre
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 libloading = "0.8"
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.56"
@@ -128,7 +129,6 @@ tao = "0.38"
 gtk = "0.19"
 gdkx11 = { version = "0.19", optional = true }
 webkit2gtk = "3"
-raw-window-handle = "0.6"
 keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -137,7 +137,7 @@ keyring = { version = "3.6.3", features = ["apple-native"] }
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace", "NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSImageView", "NSBox", "NSColor", "NSView", "NSWorkspace", "NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGContext", "CGImage", "CGColorSpace"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKSnapshotConfiguration"] }
 objc2 = "=0.6.5"

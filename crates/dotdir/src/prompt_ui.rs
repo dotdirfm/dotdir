@@ -330,6 +330,19 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn copy_terminal_selection(&self, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self
+            .terminals
+            .get(self.terminal_active)
+            .and_then(Terminal::take_selection_text)
+        else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.notify();
+        true
+    }
+
     // The focused Input can consume Ctrl+Space as an editor binding before
     // raw key listeners run. Route picker navigation before binding resolution.
     pub(super) fn observe_prompt_keys(window: &Window, cx: &mut Context<Self>) -> Subscription {
@@ -346,21 +359,22 @@ impl DotDir {
                 && !modifiers.alt
                 && view
                     .update(cx, |this, cx| {
-                        if !this.terminal_visible
-                            || !this.terminal_focus.is_focused(window)
-                            || this.has_dialog()
-                        {
+                        if !this.terminal_visible || this.has_dialog() {
                             return false;
                         }
-                        if let Some(text) = this
-                            .terminals
-                            .get(this.terminal_active)
-                            .and_then(|t| t.selection_text())
-                        {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            return true;
+                        let terminal = this.terminal_focus.is_focused(window);
+                        // An idle integrated shell returns focus to the command line
+                        // even while the user is dragging across terminal output.
+                        if !terminal {
+                            let input = this.command_line.read(cx);
+                            if !input.focus_handle(cx).is_focused(window)
+                                || !input.selected_range().is_empty()
+                            {
+                                return false;
+                            }
                         }
-                        modifiers.control && modifiers.shift
+                        this.copy_terminal_selection(cx)
+                            || (terminal && modifiers.control && modifiers.shift)
                     })
                     .unwrap_or(false)
             {

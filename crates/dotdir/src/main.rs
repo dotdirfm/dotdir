@@ -69,6 +69,8 @@ mod semantic_theme;
 mod state_db;
 mod detection;
 mod syntax;
+#[cfg(any(windows, target_os = "macos", test))]
+mod taskbar;
 mod terminal;
 mod text_file;
 mod textmate;

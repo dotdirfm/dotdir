@@ -38,6 +38,7 @@ pub struct CommandState {
     pub previous_column: bool,
     pub real_entry: bool,
     pub folder_entry: bool,
+    pub shell_file: bool,
     pub file: bool,
     pub byte_viewer: bool,
     pub items: bool,
@@ -251,6 +252,9 @@ pub struct Command {
 }
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
+        if matches!(self.id, "run-in-terminal" | "source-in-current-shell") {
+            return state.panels_visible && state.shell_file;
+        }
         if matches!(self.id, "open-folder-tab" | "open-folder-opposite-tab") {
             return state.panels_visible && state.folder_entry;
         }
@@ -856,6 +860,20 @@ pub const COMMANDS: &[Command] = &[
             "alt-shift-enter"
         },
         context: "FilePane && isFolder && !isParentEntry",
+        availability: Availability::Entry,
+    },
+    Command {
+        id: "run-in-terminal",
+        title: "Run in Terminal",
+        key: "",
+        context: "FilePane",
+        availability: Availability::Entry,
+    },
+    Command {
+        id: "source-in-current-shell",
+        title: "Source in Current Shell",
+        key: "",
+        context: "FilePane",
         availability: Availability::Entry,
     },
     Command {
@@ -1634,6 +1652,22 @@ mod tests {
             .available(state)
     }
 
+    #[test]
+    fn terminal_file_actions_require_a_local_file_in_a_visible_panel() {
+        let mut state = CommandState {
+            panels_visible: true,
+            ..Default::default()
+        };
+        for id in ["run-in-terminal", "source-in-current-shell"] {
+            state.shell_file = false;
+            assert!(!available(id, &state));
+            state.shell_file = true;
+            assert!(available(id, &state));
+            state.panels_visible = false;
+            assert!(!available(id, &state));
+            state.panels_visible = true;
+        }
+    }
     #[test]
     fn folder_shortcuts_follow_the_focused_entry() {
         let mut map = Keymap::default();

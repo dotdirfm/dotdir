@@ -13,7 +13,7 @@ use gpui_kit::{
         input::{Editor, Input, Redo, Undo},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         popover::Popover,
-        progress::Progress,
+        progress::{Progress, ProgressCircle},
         resizable::resize_handle,
     },
     prelude::FluentBuilder,
@@ -147,6 +147,44 @@ fn trace_tab_edge(path: &mut PathBuilder, bounds: Bounds<Pixels>, flush_left: bo
     );
     path.line_to(point(right - radius, bottom - radius));
     path.curve_to(point(right, bottom), point(right - radius, bottom));
+}
+
+fn shell_icon(shell: &str, color: Hsla) -> AnyElement {
+    let name = shell
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(shell)
+        .to_ascii_lowercase();
+    let glyph = match name.strip_suffix(".exe").unwrap_or(&name) {
+        "bash" => "terminal-bash",
+        "cmd" => "terminal-cmd",
+        "powershell" | "pwsh" => "terminal-powershell",
+        "tmux" => "terminal-tmux",
+        "wsl" => "terminal-linux",
+        "zsh" => {
+            return svg()
+                .data(include_bytes!("../assets/zsh.svg"))
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(color)
+                .into_any_element();
+        }
+        "fish" => {
+            return svg()
+                .data(include_bytes!("../assets/fish.svg"))
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(color)
+                .into_any_element();
+        }
+        _ => "terminal",
+    };
+    prompt_ui::glyph(glyph)
+        .unwrap_or_else(div)
+        .text_size(px(16.))
+        .text_color(color)
+        .flex_shrink_0()
+        .into_any_element()
 }
 
 // Shell titles often look like user@host:~/project/src. Keep the shortest
@@ -321,7 +359,23 @@ impl TabStrip<'_> {
     }
 
     fn close(&self, id: u64, index: usize, dirty: bool) -> Stateful<Div> {
+        let marker = dirty.then(|| {
+            div()
+                .size(px(8.))
+                .rounded_full()
+                .bg(self.foreground(index))
+                .into_any_element()
+        });
+        self.close_with_marker(id, index, marker)
+    }
+    fn close_with_marker(
+        &self,
+        id: u64,
+        index: usize,
+        marker: Option<AnyElement>,
+    ) -> Stateful<Div> {
         let tab_fg = self.foreground(index);
+        let marked = marker.is_some();
         div()
             .id(("close-tab", id as usize))
             .relative()
@@ -336,16 +390,14 @@ impl TabStrip<'_> {
             .flex_shrink_0()
             .rounded(px(4.))
             .cursor_pointer()
-            .when(!dirty, |s| {
+            .when(!marked, |s| {
                 s.invisible().group_hover("strip-tab", |s| s.visible())
             })
             .hover(move |s| s.bg(tab_fg.opacity(0.14)))
-            .when(dirty, |s| {
+            .when_some(marker, |s, marker| {
                 s.child(
                     div()
-                        .size(px(8.))
-                        .rounded_full()
-                        .bg(tab_fg)
+                        .child(marker)
                         .group_hover("strip-tab-close", |s| s.invisible()),
                 )
             })
@@ -358,7 +410,7 @@ impl TabStrip<'_> {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(dirty, |s| {
+                    .when(marked, |s| {
                         s.invisible()
                             .group_hover("strip-tab-close", |s| s.visible())
                     })
@@ -2004,6 +2056,16 @@ impl DotDir {
     }
 
     fn close_terminal_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.terminals.get(index) else {
+            return;
+        };
+        if t.pending_on_exit()
+            || t.pid()
+                .is_some_and(|pid| dotdir_processes::process_parents().contains(&pid))
+        {
+            self.prompt(PromptKind::CloseTerminal(t.id),"Close Terminal","This terminal has running or pending work. Closing it may interrupt the command and removes its saved history.".into(),String::new(),window,cx);
+            return;
+        }
         self.terminal_focus.focus(window, cx);
         self.remove_terminal(index, window, cx);
     }
@@ -2298,11 +2360,53 @@ impl DotDir {
         {
             let title = titles[i].clone();
             let closed = t.closed.load(std::sync::atomic::Ordering::Relaxed);
+            let label = if closed {
+                format!("{label} (exited)")
+            } else {
+                label
+            };
+            let progress = t.tab_progress();
+            let title = if let Some(status) = progress {
+                format!("{title} — {}", status.label())
+            } else if let Some(code) = t.unread_exit {
+                format!("{title} — Exited with code {code}")
+            } else if closed {
+                format!("{title} (exited)")
+            } else {
+                title
+            };
+            let marker = progress
+                .map(|status| {
+                    let (color, value) = match status {
+                        terminal::Progress::Running(value) => (p.accent, value),
+                        terminal::Progress::Error(n) => (p.error, Some(n)),
+                        terminal::Progress::Warning(n) => (p.ansi[3], Some(n)),
+                    };
+                    ProgressCircle::new(("terminal-progress", t.id as usize))
+                        .color(color)
+                        .accessibility_label(status.label())
+                        .loading(value.is_none() && !cx.reduce_motion())
+                        .value(value.unwrap_or(35) as f32)
+                        .size(px(14.))
+                        .into_any_element()
+                })
+                .or_else(|| {
+                    let (name, color) = match t.unread_exit? {
+                        0 => ("check", p.git.added),
+                        _ => ("error", p.error),
+                    };
+                    Some(
+                        prompt_ui::glyph(name)?
+                            .text_color(color)
+                            .text_size(px(16.))
+                            .into_any_element(),
+                    )
+                });
             tabs = tabs.child(
                 strip
                     .header(("terminal-tab", t.id as usize), i, title.clone())
                     .aria_description(t.shell.clone())
-                    .child(if closed { "○" } else { "●" })
+                    .child(shell_icon(&t.shell, strip.foreground(i)))
                     .child(text(label).min_w_0().text_ellipsis_start())
                     .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2316,14 +2420,42 @@ impl DotDir {
                             this.close_terminal_tab(i, window, cx);
                         }
                     }))
-                    .child(strip.close(t.id, i, false).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_terminal_tab(i, window, cx);
-                        },
-                    ))),
+                    .child(
+                        strip
+                            .close_with_marker(t.id, i, marker)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_terminal_tab(i, window, cx);
+                            })),
+                    ),
             );
         }
+        // Mouse-aware terminal programs own right-click. Shift-drag and
+        // keyboard copy remain available in those programs.
+        let body = if tracking {
+            body.into_any_element()
+        } else {
+            let view = cx.weak_entity();
+            body.context_menu(move |menu, _, cx| {
+                let enabled = view.upgrade().is_some_and(|view| {
+                    let this = view.read(cx);
+                    this.terminals
+                        .get(this.terminal_active)
+                        .is_some_and(terminal::Terminal::has_selection)
+                });
+                let clear = view.clone();
+                let view = view.clone();
+                menu.item(PopupMenuItem::new("Copy").disabled(!enabled).on_click(
+                    move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| this.copy_terminal_selection(cx));
+                    },
+                ))
+                .item(PopupMenuItem::new("Clear").on_click(move |_, _, cx| {
+                    let _ = clear.update(cx, |this, cx| this.clear_terminal(cx));
+                }))
+            })
+            .into_any_element()
+        };
         let header = div()
             .flex()
             .items_center()
@@ -3442,10 +3574,13 @@ impl DotDir {
                     PromptKind::CloseTab { .. } | PromptKind::CloseOtherTabs { .. } => {
                         "Discard Changes"
                     }
-                    PromptKind::Quit | PromptKind::QuitApplication => "Close Without Saving",
+                    PromptKind::Quit => "Close Anyway",
+                    PromptKind::QuitApplication { install: true } => "Restart Anyway",
+                    PromptKind::QuitApplication { install: false } => "Quit Anyway",
+                    PromptKind::CloseTerminal(_) => "Close Anyway",
                     PromptKind::Terminate { force: true, .. } => "Force Terminate",
                     PromptKind::Terminate { .. } => "Terminate",
-                    PromptKind::OpenExternal { .. } => "Open Anyway",
+                    PromptKind::OpenExternal { target, .. } => target.button(),
                     PromptKind::Transfer { .. }
                         if self
                             .path_input
@@ -4171,10 +4306,11 @@ impl Modal {
                 PromptKind::CloseTab { .. }
                     | PromptKind::CloseOtherTabs { .. }
                     | PromptKind::Quit
-                    | PromptKind::QuitApplication
+                    | PromptKind::QuitApplication { .. }
                     | PromptKind::RemoveLocal { .. }
                     | PromptKind::DeleteArchive(_)
                     | PromptKind::DeleteRemote(_)
+                    | PromptKind::CloseTerminal(_)
                     | PromptKind::Terminate { .. }
                     | PromptKind::OpenExternal { .. }
                     | PromptKind::ForgetCollection(..)

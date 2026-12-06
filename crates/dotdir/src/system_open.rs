@@ -159,6 +159,10 @@ pub(crate) fn menu_actions(
             "Open with Default Application".to_owned()
         };
         items.push(("open-system", label));
+        if !folder && !parent {
+            items.push(("run-in-terminal", "Run in Terminal".into()));
+            items.push(("source-in-current-shell", "Source in Current Shell".into()));
+        }
     }
     // Right-click can change the focused row before the next render.
     let mut root = KeyContext::default();
@@ -180,4 +184,106 @@ pub(crate) fn menu_actions(
         }
     }
     items
+}
+
+/// Inspect only fixed-size fields. Unknown, truncated and non-application
+/// images keep their normal system association.
+#[cfg(any(windows, test))]
+fn console_image(mut file: impl std::io::Read + std::io::Seek) -> std::io::Result<bool> {
+    use std::io::SeekFrom;
+    let mut dos = [0; 64];
+    file.read_exact(&mut dos)?;
+    if &dos[..2] != b"MZ" {
+        return Ok(false);
+    }
+    let offset = u32::from_le_bytes(dos[60..64].try_into().unwrap());
+    if offset < 64 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(offset.into()))?;
+    let mut pe = [0; 24 + 70];
+    file.read_exact(&mut pe)?;
+    let word = |i| u16::from_le_bytes([pe[i], pe[i + 1]]);
+    // COFF SizeOfOptionalHeader and Characteristics, then optional header
+    // Magic and Subsystem (same offset in PE32 and PE32+).
+    Ok(&pe[..4] == b"PE\0\0"
+        && word(20) >= 70
+        && word(22) & 0x2002 == 2
+        && matches!(word(24), 0x10b | 0x20b)
+        && word(24 + 68) == 3)
+}
+
+pub(crate) fn runs_in_terminal(path: &Path) -> bool {
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(windows)]
+    {
+        match path
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "bat" | "cmd" | "ps1" => true,
+            "exe" | "com" => std::fs::File::open(path)
+                .and_then(console_image)
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+}
+
+#[test]
+fn pe_subsystem_distinguishes_console_gui_dll_and_truncated_images() {
+    use std::io::Cursor;
+    for magic in [0x10bu16, 0x20b] {
+        let mut image = vec![0; 128 + 94];
+        image[..2].copy_from_slice(b"MZ");
+        image[60] = 128;
+        image[128..132].copy_from_slice(b"PE\0\0");
+        image[148] = 70;
+        image[150] = 2;
+        image[152..154].copy_from_slice(&magic.to_le_bytes());
+        image[220] = 3;
+        assert!(console_image(Cursor::new(&image)).unwrap());
+        assert!(console_image(Cursor::new(&image[..221])).is_err());
+        image[220] = 2;
+        assert!(!console_image(Cursor::new(&image)).unwrap());
+        image[220] = 3;
+        image[151] = 32;
+        assert!(!console_image(Cursor::new(&image)).unwrap());
+        image[151] = 0;
+        image[148] = 0;
+        assert!(!console_image(Cursor::new(&image)).unwrap());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn routes_windows_system_programs_and_scripts() {
+    let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    assert!(runs_in_terminal(&system.join("cmd.exe")));
+    assert!(!runs_in_terminal(&system.join("notepad.exe")));
+    let tmp = tempfile::tempdir().unwrap();
+    for name in [
+        "script.BAT",
+        "script.cmd",
+        "script.Ps1",
+        "broken.exe",
+        "file.txt",
+    ] {
+        let path = tmp.path().join(name);
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(runs_in_terminal(&path), name.starts_with("script"));
+    }
 }
