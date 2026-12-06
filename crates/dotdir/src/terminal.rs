@@ -48,12 +48,14 @@ impl Dimensions for Size {
         self.cols
     }
 }
+pub(crate) mod completion;
 mod integration;
 pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
+    pub prompt: completion::Prompt,
     dialect: String,
-    _hooks: Option<tempfile::TempDir>,
+    hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
     pub origin: std::path::PathBuf,
     pub id: u64,
@@ -236,7 +238,8 @@ impl Terminal {
             stream,
             submitted_from: None,
             dialect,
-            _hooks: hooks,
+            prompt: Default::default(),
+            hooks,
             interacted: false,
             origin: cwd.into(),
             shell,
@@ -261,6 +264,15 @@ impl Terminal {
         stream.cwd.as_ref().map(Into::into)
     }
 
+    pub fn completion(&self, cwd: std::path::PathBuf, line: String) -> Option<completion::Request> {
+        self.prompt_directory()?;
+        Some(completion::Request {
+            dialect: self.dialect.clone(),
+            inventory: self.hooks.as_ref()?.path().join("commands"),
+            cwd,
+            line,
+        })
+    }
     pub fn submit(&mut self, cwd: &Path, command: &str) -> Result<()> {
         let mut line = command.to_owned();
         if let Some(current) = self.prompt_directory() {
@@ -272,18 +284,28 @@ impl Terminal {
                     !path.chars().chain(command.chars()).any(char::is_control),
                     "Cannot switch shell folders with control characters"
                 );
+                anyhow::ensure!(
+                    self.dialect != "powershell" || !path.contains(['‘', '’', '‚', '‛']),
+                    "Unsupported PowerShell quote in directory"
+                );
                 line = self.in_directory(path, command);
             }
         }
-        {
+        let remember = {
             let mut stream = self.stream.lock().unwrap();
-            if stream.integrated {
+            let submitting = stream.integrated && (stream.ready || stream.cwd.is_none());
+            if submitting {
                 // The initial prompt may arrive after the first command was queued.
                 stream.awaiting_start = stream.cwd.is_none();
                 self.submitted_from = Some(cwd.to_owned());
             }
+            submitting
+        };
+        self.write(format!("{line}\r").as_bytes())?;
+        if remember {
+            self.prompt.remember(command);
         }
-        self.write(format!("{line}\r").as_bytes())
+        Ok(())
     }
 
     fn in_directory(&self, path: &str, command: &str) -> String {
@@ -475,6 +497,20 @@ mod tests {
             }
         };
         wait(&t, true);
+        let alias = if shell.ends_with("pwsh") {
+            "Set-Alias ddhello Write-Output"
+        } else {
+            "alias ddhello='echo hello'"
+        };
+        t.submit(&root, alias).unwrap();
+        wait(&t, true);
+        assert!(
+            t.completion(root.clone(), "ddhell".into())
+                .unwrap()
+                .collect()
+                .contains(&"ddhello".to_string()),
+            "{shell}"
+        );
         t.submit(&sub, "echo hello").unwrap();
         wait(&t, true);
         assert_eq!(t.prompt_directory().unwrap().canonicalize().unwrap(), sub);
@@ -508,7 +544,7 @@ mod tests {
 
         let custom = serde_json::json!({"shell":shell,"args":["--version"]});
         let plain = Terminal::launch(2, &root, &custom, &[], None, true, true).unwrap();
-        assert!(plain._hooks.is_none());
+        assert!(plain.hooks.is_none());
         assert!(plain.prompt_directory().is_none());
     }
 
@@ -679,7 +715,8 @@ impl Terminal {
             stream: Default::default(),
             submitted_from: None,
             dialect: String::new(),
-            _hooks: None,
+            prompt: Default::default(),
+            hooks: None,
             _notifications: mpsc::channel().1,
         }
     }

@@ -1,3 +1,5 @@
+_dd_commands=${DOTDIR_COMMANDS-}
+unset DOTDIR_COMMANDS
 if [[ $DOTDIR_LOGIN == 1 ]]; then
     unset DOTDIR_LOGIN
     [[ ! -r /etc/profile ]] || source /etc/profile
@@ -20,6 +22,7 @@ _dd_after() {
 }
 _dd_prompt() {
     if [[ @MODE@ == integrated ]]; then
+        { printf '%s\n' "$PATH"; compgen -A alias -A builtin -A function; } >| "$_dd_commands"
         PS1=''
         printf '\033]633;DotDir;@KEY@;ready\007'
     fi

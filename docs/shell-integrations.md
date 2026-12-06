@@ -51,3 +51,23 @@ PowerShell requires PSReadLine for command tracking. DotDir respects the local
 script execution policy. If the hook cannot load, keep using the ordinary
 terminal. PowerShell reports success or failure, with the last native exit code
 when available. A failed cmdlet may leave that code from an earlier process.
+
+## Command completion and history
+
+With an integrated shell ready, focus the command line and press Tab at the end
+of a simple command or path. A single match fills the input. For several matches,
+cycle with Tab, Shift+Tab or the arrow keys. Click or press Enter to accept a
+highlighted suggestion. Press Enter with the menu closed to run the command.
+Escape restores the original input while the list is open.
+
+Up and Down recall commands submitted in this terminal. Down past the newest
+entry or Escape restores your draft. DotDir keeps up to 500 commands in memory
+per terminal and skips lines starting with whitespace. The shell's own history
+policy is independent. Input sent directly to interactive programs is excluded.
+
+Bundled hooks refresh a session file named by `DOTDIR_COMMANDS` at each prompt.
+Its first line is PATH, followed by one command name per line. This lets DotDir
+include live aliases, functions and built-ins alongside executables and local
+paths. Lookup runs in the background. DotDir does not evaluate the draft or
+invoke programmable completion scripts. Complex shell expressions, existing
+quoted arguments and command-specific options are outside this first version.

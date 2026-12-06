@@ -131,6 +131,11 @@ impl Stream {
             return Ok(None);
         }
         let dir = tempfile::tempdir()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        }
         let key = crate::callback::token();
         self.prefix = format!("\x1b]633;DotDir;{key};").into_bytes();
         let write = |name: &str, text: &str| {
@@ -192,6 +197,9 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
             write("bashrc", &provider.script)?;
             cmd.arg("--rcfile");
             cmd.arg(dir.path().join("bashrc"));
+        }
+        if self.integrated {
+            cmd.env("DOTDIR_COMMANDS", dir.path().join("commands"));
         }
         Ok(Some(dir))
     }

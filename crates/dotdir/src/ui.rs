@@ -4070,6 +4070,7 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
 
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_command_owner(window, cx);
         self.file_decorations.begin();
         self.update_preview_display(window, cx);
         let mut composed = false;
@@ -4371,12 +4372,17 @@ impl Render for DotDir {
                 .text_size(px(12.))
                 .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
                 .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&self.command_line)
-                            .appearance(false)
-                            .bordered(false)
-                            .h(px(24.)),
-                    ),
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .children(self.shell_menu(window, cx))
+                        .child(
+                            Input::new(&self.command_line)
+                                .appearance(false)
+                                .bordered(false)
+                                .h(px(24.)),
+                        ),
                 ),
         );
         if let Some((owner, handle, editor)) = &self.output_view {
