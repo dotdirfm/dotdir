@@ -570,6 +570,9 @@ pub struct InputBaseState<M: InputModeKind> {
     /// is rebuilt at the top of every render, which is what keeps it current
     /// when the palette changes after the state was built.
     pub(super) editor_style: InputEditorStyle,
+    pub(super) input_spans: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+    pub(super) input_hint: String,
+    pub(super) presented_text: String,
     /// What a consumer projected, kept verbatim so that resolution never
     /// consumes its own output: resolving in place would fill the unset
     /// colours once and then never see them as unset again, which is the same
@@ -770,6 +773,26 @@ impl<M: InputModeKind> EventEmitter<InputEvent> for InputBaseState<M> {}
 impl<M: InputModeKind> EventEmitter<InputEditsEvent> for InputBaseState<M> {}
 
 impl<M: InputModeKind> InputBaseState<M> {
+    /// Paint byte ranges and a non-editable suffix in a single-line input.
+    pub fn set_input_presentation(
+        &mut self,
+        mut spans: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+        hint: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let text = self.value();
+        spans.retain(|(r, _)| text.get(r.clone()).is_some());
+        if self.input_spans != spans
+            || self.input_hint != hint
+            || self.presented_text != text.as_str()
+        {
+            self.presented_text = text.to_string();
+            self.input_spans = spans;
+            self.input_hint = hint;
+            cx.notify();
+        }
+    }
+
     #[doc(hidden)]
     pub fn cursor_layout(&self) -> Option<(Bounds<Pixels>, Pixels)> {
         let layout = self.last_layout.as_ref()?;
@@ -1082,6 +1105,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             mask_pattern: MaskPattern::default(),
             mask_pattern_set: false,
             editor_style: InputEditorStyle::default(),
+            input_spans: Vec::new(),
+            input_hint: String::new(),
+            presented_text: String::new(),
             projected_editor_style: InputEditorStyle::default(),
             fold_placeholder_renderer: None,
             fold_background: None,

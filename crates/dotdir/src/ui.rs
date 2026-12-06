@@ -2511,12 +2511,12 @@ impl DotDir {
             })
     }
 
-    fn render_path_input(&self, cx: &Context<Self>) -> Div {
+    fn render_path_input(&self, field: Input, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let mut field = div().relative().flex().flex_col().min_w_0().child(
             div()
                 .id("destination-completion-input")
-                .child(Input::new(&self.dialog_input).aria_label("Destination"))
+                .child(field)
                 .on_click(cx.listener(|this, _, window, cx| {
                     if this.path_input.as_ref().is_some_and(|input| !input.open) {
                         this.refresh_path_suggestions(true, false, window, cx);
@@ -2672,7 +2672,7 @@ impl DotDir {
         let mut form = div().flex().flex_col().gap(px(10.))
             .child(div().flex().flex_col().gap(px(4.))
                 .child(self.input_label("Destination", &self.dialog_input, cx).text_color(p.muted))
-                .child(self.render_path_input(cx))
+                .child(self.render_path_input(Input::new(&self.dialog_input).aria_label("Destination"),cx))
                 .when(self.copy_multiple, |s| s.child(text("Separate paths with commas or semicolons. Quote names containing either separator.")
                     .text_color(p.muted).text_size(px(12.))))
             )
@@ -3368,6 +3368,7 @@ impl DotDir {
                         PromptKind::SaveAs(_) | PromptKind::NewFile(_) => Some("Filename"),
                         PromptKind::IconTheme | PromptKind::ColorTheme => Some("Theme path"),
                         PromptKind::Location => Some("Location"),
+                        PromptKind::SaveAlias(_) => Some("Bookmark name"),
                         PromptKind::Mkdir(_) => Some("Folder name"),
                         PromptKind::Rename(_) | PromptKind::RenameSymbol { .. } => Some("New name"),
                         PromptKind::ArchiveCache => Some("Minutes"),
@@ -3398,7 +3399,18 @@ impl DotDir {
                         }
                         content = content
                             .child(self.input_label(label, &self.dialog_input, cx))
-                            .child(field);
+                            .child(
+                                if matches!(
+                                    kind,
+                                    PromptKind::Location
+                                        | PromptKind::Mkdir(_)
+                                        | PromptKind::NewFile(_)
+                                ) {
+                                    self.render_path_input(field, cx).into_any_element()
+                                } else {
+                                    field.into_any_element()
+                                },
+                            );
                     }
                 }
                 if matches!(kind, PromptKind::Mkdir(_)) {
@@ -4473,6 +4485,7 @@ impl Render for DotDir {
             root = root.child(self.render_terminal(window, cx));
         }
         {
+            self.sync_line(window, cx);
             let busy = self.shell_busy();
             let location = self.pane_location(self.active);
             let path = if matches!(location, Location::Provider(_)) {

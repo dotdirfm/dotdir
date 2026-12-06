@@ -404,7 +404,7 @@ impl DotDir {
             }
             if matches!(
                 key,
-                "up" | "down" | "delete" | "backspace" | "enter" | "tab" | "escape"
+                "up" | "down" | "right" | "delete" | "backspace" | "enter" | "tab" | "escape"
             ) && view
                 .update(cx, |this, cx| {
                     if !this.has_dialog() && this.shell_prompt_key(&event.keystroke, window, cx) {
@@ -413,7 +413,10 @@ impl DotDir {
                     matches!(
                         this.modal,
                         Some(Modal::Prompt {
-                            kind: PromptKind::Transfer { .. },
+                            kind: PromptKind::Transfer { .. }
+                                | PromptKind::Location
+                                | PromptKind::Mkdir(_)
+                                | PromptKind::NewFile(_),
                             ..
                         })
                     ) && !this.overlay_visible()

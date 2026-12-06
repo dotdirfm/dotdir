@@ -18,6 +18,20 @@ pub(crate) struct Menu {
     pub index: usize,
 }
 impl Prompt {
+    pub fn suggestion(&self, line: &str) -> String {
+        if line.is_empty() {
+            return String::new();
+        }
+        self.history
+            .iter()
+            .rev()
+            .find_map(|s| {
+                s.strip_prefix(line)
+                    .filter(|v| !v.is_empty() && !v.contains(['\n', '\r']))
+            })
+            .unwrap_or_default()
+            .to_owned()
+    }
     pub fn edited(&mut self) {
         self.browsing = None;
         self.menu = None;
@@ -70,7 +84,7 @@ pub(crate) struct Request {
 fn bare(c: char) -> bool {
     c.is_alphanumeric() || "_-./+".contains(c)
 }
-fn quote(s: &str, dialect: &str) -> String {
+pub(crate) fn quote(s: &str, dialect: &str) -> String {
     if s.chars().all(bare) {
         return s.into();
     }
@@ -201,6 +215,16 @@ impl Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_suffix_is_recent_private_and_single_line() {
+        let mut p = Prompt::default();
+        for s in ["echo old", "echo new", "echo more\nexit", " secret"] {
+            p.remember(s)
+        }
+        assert_eq!(p.suggestion("echo "), "new");
+        assert_eq!(p.suggestion(" "), "");
+        assert_eq!(p.suggestion(""), "");
+    }
     #[test]
     fn history_is_private_and_restores_the_draft() {
         let mut a = Prompt::default();

@@ -58,6 +58,8 @@ use std::{
 
 #[path = "appearance.rs"]
 mod appearance;
+#[path = "command_line.rs"]
+mod command_line;
 #[path = "comments.rs"]
 pub(crate) mod comments;
 #[path = "custom_editors.rs"]
@@ -80,6 +82,8 @@ mod inlay_hints;
 mod language_editing;
 #[path = "language_interactions.rs"]
 mod language_interactions;
+#[path = "named_folders.rs"]
+mod named_folders;
 #[path = "native_git.rs"]
 pub(crate) mod native_git;
 #[path = "navigation.rs"]
@@ -164,6 +168,7 @@ impl FileTab {
 }
 
 struct PendingExtension {
+    origin: Option<(u64, Location)>,
     extension: String,
     command: String,
     title: String,
@@ -221,6 +226,7 @@ pub(crate) enum Message {
     Extension(anyhow::Result<LoadedExtension>),
     VsCode(vscode::Event),
     ExtensionReply {
+        origin: Option<(u64, Location)>,
         notify: bool,
         opening: bool,
         files: crate::virtual_panel::FileRefs,
@@ -463,6 +469,7 @@ impl DotDir {
                         cx,
                     )?;
                 }
+                PromptKind::SaveAlias(path) => self.save_alias(value.trim(), path, cx)?,
                 PromptKind::Location => {
                     let location = self.resolve_directory(&value, true)?;
                     self.navigate(self.active, location, window, cx);
@@ -481,23 +488,28 @@ impl DotDir {
                         let expanded = crate::path_input::expand_variables(name);
                         let name = expanded.as_ref();
                         anyhow::ensure!(!name.is_empty(), "Enter a file or folder path");
-                        let target = match &directory {
-                            Location::Archive { archive, member } => {
-                                archive.location(member.join(crate::archive_ops::entry_path(name)?))
-                            }
-                            Location::Provider(base) => {
-                                let mut path = base.clone();
-                                for part in std::path::Path::new(name).components() {
-                                    let std::path::Component::Normal(part) = part else {
-                                        anyhow::bail!("Enter a relative path inside this folder")
-                                    };
-                                    path = path.checked_child(
-                                        part.to_str().context("Invalid path component")?,
-                                    )?;
+                        let target = if let Some(target) = self.alias_target(name, false)? {
+                            target
+                        } else {
+                            match &directory {
+                                Location::Archive { archive, member } => archive
+                                    .location(member.join(crate::archive_ops::entry_path(name)?)),
+                                Location::Provider(base) => {
+                                    let mut path = base.clone();
+                                    for part in std::path::Path::new(name).components() {
+                                        let std::path::Component::Normal(part) = part else {
+                                            anyhow::bail!(
+                                                "Enter a relative path inside this folder"
+                                            )
+                                        };
+                                        path = path.checked_child(
+                                            part.to_str().context("Invalid path component")?,
+                                        )?;
+                                    }
+                                    Location::Provider(path)
                                 }
-                                Location::Provider(path)
+                                Location::Local(_) => self.resolve_path(name).into(),
                             }
-                            Location::Local(_) => self.resolve_path(name).into(),
                         };
                         if !targets.contains(&target) {
                             targets.push(target);
@@ -558,7 +570,10 @@ impl DotDir {
                         && !values[0].ends_with(std::path::is_separator);
                     let destinations = values
                         .iter()
-                        .map(|v| input.resolve(v))
+                        .map(|v| match self.alias_target(v, false)? {
+                            Some(path) => Ok(path),
+                            None => input.resolve(v),
+                        })
                         .collect::<anyhow::Result<Vec<_>>>()?;
                     let virtual_destination = destinations
                         .first()
@@ -725,6 +740,7 @@ impl DotDir {
             self.report_error("Error", &e, cx);
             self.focus_modal(window, cx);
         } else if !self.shutting_down && self.modal.is_none() {
+            self.path_input = None;
             self.focus_pane(self.active, window, cx);
         }
         cx.notify();
@@ -749,6 +765,9 @@ impl DotDir {
         value: &str,
         allow_archive: bool,
     ) -> anyhow::Result<Location> {
+        if let Some(path) = self.alias_target(value, false)? {
+            return Ok(path);
+        }
         if let Some(path) = ProviderPath::parse(value)? {
             self.filesystems.check(&path)?;
             return Ok(Location::Provider(path));
@@ -1085,6 +1104,8 @@ impl DotDir {
         }
     }
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
+        self.line_state.invalidate();
+        self.declared_aliases.clear();
         let mut filesystems = self
             .filesystems
             .rebuild_providers(self.extension_logs.clone());
@@ -1123,12 +1144,19 @@ impl DotDir {
             {
                 let result = match manifest["runtime"].as_str() {
                     Some("declarative") => Some((|| {
+                        if !manifest["locationAliases"].is_null() {
+                            let hooks: dotdir_extension_host::CommandLineContributions =
+                                serde_json::from_value(manifest.clone())?;
+                            hooks.validate()?;
+                            self.declared_aliases.extend(hooks.location_aliases);
+                        }
                         if !manifest["keymaps"].is_null() {
                             self.keymaps.register(manifest.clone())?;
                         }
                         if !manifest["workspaceRootMarkers"].is_null()
                             || (manifest["keymaps"].is_null()
-                                && manifest["shellIntegrations"].is_null())
+                                && manifest["shellIntegrations"].is_null()
+                                && manifest["locationAliases"].is_null())
                         {
                             self.language_servers.workspace_markers.register(manifest)?;
                         }
@@ -2633,8 +2661,13 @@ impl DotDir {
             target
         };
         let (context, files) = self.extension_context(target);
+        let origin = (event["type"] == "commandLine").then(|| {
+            let pane = &self.panes[self.active];
+            (pane.tabs[pane.active].id(), self.pane_location(self.active))
+        });
         let rx = host.invoke(extension.clone(), command.clone(), context, event);
         self.pending_extensions.push_back(PendingExtension {
+            origin,
             extension,
             command,
             title,
@@ -2706,6 +2739,7 @@ impl DotDir {
                 Err(e) => Err(e.into()),
             };
             let PendingExtension {
+                origin,
                 extension,
                 command,
                 title,
@@ -2716,6 +2750,7 @@ impl DotDir {
                 ..
             } = pending;
             let _ = self.tx.send(Message::ExtensionReply {
+                origin,
                 extension,
                 command,
                 title,
@@ -2846,6 +2881,14 @@ impl DotDir {
         let command = self.command_line.read(cx).value().to_string();
         if command.trim().is_empty() {
             return;
+        }
+        match self.dispatch_line(command.trim_start(), window, cx) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => {
+                self.error(e, cx);
+                return;
+            }
         }
         let integrated = self
             .terminals
@@ -4188,6 +4231,7 @@ impl DotDir {
                     }
                     match result {
                         Ok(e) => {
+                            self.line_state.invalidate();
                             self.extension_logs.register(&e.manifest.id);
                             if let Some(i) = self
                                 .extensions
@@ -4271,6 +4315,7 @@ impl DotDir {
                     target: Some(id), ..
                 } if self.tab_position(id).is_none() => continue,
                 Message::ExtensionReply {
+                    origin,
                     notify,
                     opening,
                     files,
@@ -4285,6 +4330,23 @@ impl DotDir {
                         self.error(format!("Extension: {e}"), cx);
                     }
                     Ok(reply) => {
+                        if let (Some((id, location)), Some(path)) = (origin, reply.navigate) {
+                            let pane = &self.panes[self.active];
+                            if pane.tabs[pane.active].id() == id
+                                && self.pane_location(self.active) == location
+                            {
+                                match self.resolve_directory(&path, true) {
+                                    Ok(path) => self.open_panel_location(
+                                        self.active,
+                                        path,
+                                        false,
+                                        window,
+                                        cx,
+                                    ),
+                                    Err(error) => self.error(error, cx),
+                                }
+                            }
+                        }
                         if let Some(message) = reply.message {
                             self.extension_logs.append(&extension, &message);
                             self.status = message;
@@ -5254,6 +5316,7 @@ impl Pane {
 }
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    SaveAlias(Location),
     SaveCollection,
     ForgetCollection(i64, String),
     Terminate {
@@ -5590,6 +5653,8 @@ pub(crate) struct DotDir {
     pub terminal_visible: bool,
     pub panels_visible: bool,
     pub extensions: Vec<LoadedExtension>,
+    declared_aliases: named_folders::Aliases,
+    pub(crate) line_state: command_line::State,
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
@@ -5710,7 +5775,7 @@ impl DotDir {
                         if let Some(input) = &mut this.path_input { input.close(); cx.notify(); }
                     }
                     InputEvent::Change => {
-                        if matches!(this.modal, Some(Modal::Prompt { kind: PromptKind::Transfer { .. }, .. })) {
+                        if this.path_input.is_some() && matches!(this.modal, Some(Modal::Prompt { kind: PromptKind::Transfer { .. }|PromptKind::Location|PromptKind::Mkdir(_)|PromptKind::NewFile(_), .. })) {
                             this.refresh_path_suggestions(false, false, window, cx);
                         }
                         this.palette_cursor = 0;
@@ -5882,6 +5947,8 @@ impl DotDir {
             terminal_visible: session.terminal_visible,
             panels_visible: session.panels_visible,
             extensions: vec![],
+            declared_aliases: Default::default(),
+            line_state: Default::default(),
             extension_host: None,
             grammars: Default::default(),
             viewer_hints: Default::default(),
@@ -6168,6 +6235,9 @@ impl DotDir {
         self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.trust_usage = shared.settings.trust_usage;
+        if self.settings.path_aliases != shared.settings.path_aliases {
+            self.line_state.invalidate();
+        }
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale
@@ -7614,6 +7684,23 @@ impl DotDir {
             self.move_options.conflict_policy = ConflictPolicy::Ask;
             self.copy_filter
                 .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if matches!(
+            kind,
+            PromptKind::Location | PromptKind::Mkdir(_) | PromptKind::NewFile(_)
+        ) {
+            let mode = if matches!(kind, PromptKind::NewFile(_)) {
+                PathMode::File
+            } else {
+                PathMode::Directory
+            };
+            self.path_input = Some(PathInput::new(
+                mode,
+                "location",
+                self.pane_location(self.active),
+                None,
+                &[],
+            ));
         }
         let has_input = !matches!(
             &kind,

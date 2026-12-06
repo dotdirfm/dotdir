@@ -223,6 +223,9 @@ impl VirtualPanel {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ExtensionReply {
+    pub completions: Option<Vec<CommandCompletion>>,
+    pub highlights: Option<Vec<CommandHighlight>>,
+    pub navigate: Option<String>,
     pub message: Option<String>,
     pub panel: Option<PanelNode>,
     pub listing: Option<VirtualPanel>,
@@ -230,8 +233,74 @@ pub struct ExtensionReply {
     pub refresh: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CommandLineContributions {
+    pub location_aliases: std::collections::BTreeMap<String, String>,
+    pub command_line_commands: Vec<CommandTrigger>,
+    pub command_line_completions: Vec<CommandTrigger>,
+    pub command_line_highlights: Vec<CommandTrigger>,
+}
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommandTrigger {
+    pub prefix: String,
+    pub command: String,
+}
+impl CommandTrigger {
+    pub fn matches(&self, line: &str) -> bool {
+        line.strip_prefix(&self.prefix).is_some_and(|rest| {
+            self.prefix.ends_with(':') || rest.is_empty() || rest.starts_with(char::is_whitespace)
+        })
+    }
+}
+impl CommandLineContributions {
+    pub fn validate(&self) -> Result<()> {
+        for trigger in self
+            .command_line_commands
+            .iter()
+            .chain(&self.command_line_completions)
+            .chain(&self.command_line_highlights)
+        {
+            let prefix = trigger.prefix.trim_end_matches(':');
+            if prefix.is_empty()
+                || !prefix
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "-_.".contains(c))
+                || trigger.command.is_empty()
+            {
+                bail!("Invalid command line trigger")
+            }
+        }
+        for t in &self.command_line_commands {
+            if !t.prefix.ends_with(':') || t.prefix.trim_end_matches(':').chars().count() < 2 {
+                bail!("Custom commands require a distinct prefix such as issue:")
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandCompletion {
+    pub start: usize,
+    pub end: usize,
+    pub insert_text: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandHighlight {
+    pub start: usize,
+    pub end: usize,
+    pub kind: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct LoadedExtension {
+    pub command_line: CommandLineContributions,
     pub manifest: Manifest,
     pub contributions: Vec<Contribution>,
     pub cache_hit: bool,
@@ -265,6 +334,11 @@ globalThis.dotdir = Object.freeze({
       throw new Error('Invalid or duplicate command: ' + id);
     __commands.set(id, callback);
     __contributions.push({id, title: String(title), panel: false});
+  },
+  registerCommandLineHandler(id, callback) {
+    if (typeof id !== 'string' || !id || typeof callback !== 'function' || __commands.has(id))
+      throw new Error('Invalid or duplicate command line handler: ' + id);
+    __commands.set(id, callback);
   },
   registerPanel(id, title, callback) {
     this.registerCommand(id, title, callback);
@@ -320,8 +394,10 @@ fn private_directory(path: &Path) -> Result<()> {
 
 impl Guest {
     fn load(directory: &Path, cache: &Path) -> Result<(Self, LoadedExtension)> {
-        let manifest: Manifest =
-            serde_json::from_slice(&fs::read(directory.join("extension.json"))?)?;
+        let bytes = fs::read(directory.join("extension.json"))?;
+        let manifest: Manifest = serde_json::from_slice(&bytes)?;
+        let command_line: CommandLineContributions = serde_json::from_slice(&bytes)?;
+        command_line.validate()?;
         if manifest.api_version != API_VERSION {
             bail!("Unsupported extension API {}", manifest.api_version);
         }
@@ -392,6 +468,7 @@ impl Guest {
                 deadline,
             },
             LoadedExtension {
+                command_line,
                 manifest,
                 contributions,
                 cache_hit,
@@ -588,6 +665,54 @@ mod tests {
         fs::write(dir.join("main.js"), source).unwrap();
         let cache = temp.path().join("cache");
         (temp, dir, cache)
+    }
+    #[test]
+    fn scoped_command_line_providers_run_without_palette_entries() {
+        let (_tmp, dir, cache) = fixture(
+            r#"
+          dotdir.registerCommandLineHandler('suggest',async c=>({completions:[{start:4,end:c.cursor,label:'Main',insertText:'main'}]}));
+          dotdir.registerCommandLineHandler('style',c=>({highlights:[{start:4,end:c.cursor,kind:'string'}]}));
+          dotdir.registerCommandLineHandler('jump',(_,e)=>({navigate:e.argument}));
+        "#,
+        );
+        fs::write(
+            dir.join("extension.json"),
+            r#"{"id":"test","name":"Test","version":"1","api_version":1,"main":"main.js",
+          "locationAliases":{"src":"/tmp"},
+          "commandLineCommands":[{"prefix":"go:","command":"jump"}],
+          "commandLineCompletions":[{"prefix":"git","command":"suggest"}],
+          "commandLineHighlights":[{"prefix":"git","command":"style"}]}"#,
+        )
+        .unwrap();
+        let host = ExtensionHost::new(cache);
+        let ext = host.load(dir).recv().unwrap().unwrap();
+        assert!(ext.contributions.is_empty());
+        assert_eq!(ext.command_line.location_aliases["src"], "/tmp");
+        let t = &ext.command_line.command_line_completions[0];
+        assert!(t.matches("git m"));
+        assert!(!t.matches("github"));
+        assert!(!t.matches(" git m"));
+        let call = |id: &str| {
+            host.invoke(
+                "test".into(),
+                id.into(),
+                serde_json::json!({"line":"git m","cursor":5}),
+                serde_json::json!({"argument":"/tmp"}),
+            )
+            .recv()
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(call("suggest").completions.unwrap()[0].insert_text, "main");
+        assert_eq!(call("style").highlights.unwrap()[0].end, 5);
+        assert_eq!(call("jump").navigate.as_deref(), Some("/tmp"));
+        for prefix in ["", "*", "a:", "git", "git .*"] {
+            let hooks: CommandLineContributions = serde_json::from_value(
+                serde_json::json!({"commandLineCommands":[{"prefix":prefix,"command":"jump"}]}),
+            )
+            .unwrap();
+            assert!(hooks.validate().is_err());
+        }
     }
     #[test]
     fn viewer_registration_survives_bytecode_cache_and_rejects_invalid_descriptors() {

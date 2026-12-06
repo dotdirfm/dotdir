@@ -1,0 +1,12 @@
+{
+  "id": "dotdir.named-folders",
+  "name": "Named Folders",
+  "api_version": 1,
+  "runtime": "declarative",
+  "commandLineCommands": [
+    { "prefix": "cd:", "command": "open" },
+    { "prefix": "cd::", "command": "save" }
+  ],
+  "commandLineCompletions": [{ "prefix": "cd:", "command": "folders" }],
+  "commandLineHighlights": [{ "prefix": "cd:", "command": "folders" }]
+}

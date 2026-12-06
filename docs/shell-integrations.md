@@ -78,3 +78,66 @@ include live aliases, functions and built-ins alongside executables and local
 paths. Lookup runs in the background. DotDir does not evaluate the draft or
 invoke programmable completion scripts. Complex shell expressions, existing
 quoted arguments and command-specific options are outside this first version.
+
+## Command-line extensions
+
+DotDir colors commands, quoted text, options, variables and operators while
+you type. It uses the active editor theme and tolerates incomplete input.
+Color is a reading aid. It does not validate a command or run the shell.
+
+A QuickJS extension can add named locations, handle a command, or supply
+suggestions and semantic colors. For example, put these two files in a
+subdirectory of the profile's `extensions` directory and restart DotDir.
+
+**extension.json**
+
+```json
+{
+  "id": "example.projects",
+  "name": "Projects",
+  "version": "1.0.0",
+  "api_version": 1,
+  "main": "main.js",
+  "locationAliases": { "projects": "~/projects" },
+  "commandLineCommands": [{ "prefix": "project:", "command": "open" }],
+  "commandLineCompletions": [{ "prefix": "project:", "command": "suggest" }],
+  "commandLineHighlights": [{ "prefix": "project:", "command": "color" }]
+}
+```
+
+**main.js**
+
+```js
+dotdir.registerCommandLineHandler("open", (_, event) => ({
+  navigate: "@projects/" + event.argument
+}))
+dotdir.registerCommandLineHandler("suggest", async ({ line, cursor }) => ({
+  completions: "website".startsWith(line.slice(8)) && cursor === line.length
+    ? [{ start: 8, end: cursor, insertText: "website", label: "Website",
+         description: "Open the website project", icon: "folder" }]
+    : []
+}))
+dotdir.registerCommandLineHandler("color", ({ cursor }) => ({
+  highlights: [{ start: 8, end: cursor, kind: "type" }]
+}))
+```
+
+Try `project:w`, Tab, Enter. Adjust the example paths first. A declarative
+extension can also supply just `locationAliases`. User bookmarks take precedence.
+
+Command prefixes are literal, case-sensitive and end in a colon. Use at least
+two characters before the colon. The longest prefix wins. A tie stops execution.
+The execution handler receives the usual panel context and an event with
+`line`, `argument`, `prefix` and `cwd`. It can return a message, panel, listing
+or a folder to navigate to.
+
+Passive handlers can also match a command word such as `git`. They receive
+`{ line, cursor, cwd }` and an event whose type is `complete` or `highlight`.
+**Matching drafts may contain secrets.** Install only providers you trust.
+Leading whitespace suppresses passive extension requests. DotDir skips drafts
+containing common command separators or substitutions. Passive replies only
+supply suggestions or colors. Late replies to older drafts are ignored.
+
+Offsets are UTF-8 bytes, with an exclusive end. JavaScript string indices
+count UTF-16 units. For non-ASCII text, convert offsets before slicing or
+returning ranges. The example only completes an ASCII name.

@@ -91,7 +91,7 @@ pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
     pub prompt: completion::Prompt,
-    dialect: String,
+    pub(crate) dialect: String,
     hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
     wheel_remainder: f32,

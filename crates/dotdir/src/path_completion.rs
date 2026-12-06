@@ -2,6 +2,20 @@ use super::*;
 use crate::path_input::{expand_variables, last_destination, list_paths};
 
 impl DotDir {
+    fn multiple_paths(&self) -> bool {
+        match self.modal {
+            Some(Modal::Prompt {
+                kind: PromptKind::Mkdir(_),
+                ..
+            }) => self.mkdir_multiple,
+            Some(Modal::Prompt {
+                kind: PromptKind::Transfer { .. },
+                ..
+            }) => self.copy_multiple,
+            _ => false,
+        }
+    }
+
     pub(crate) fn close_path_suggestions(&mut self, cx: &mut Context<Self>) -> bool {
         if self.overlay_visible() {
             return false;
@@ -23,11 +37,19 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let value = self.dialog_input.read(cx).value();
+        let (_, fragment) = last_destination(&value, self.multiple_paths());
+        let named = self.named_path_options(&fragment).ok().flatten();
+        let split = fragment.rfind(['/', '\\']).map_or(0, |i| i + 1);
+        let alias_parent = self.alias_target(&fragment[..split], false).ok().flatten();
         let Some(input) = &mut self.path_input else {
             return;
         };
-        let value = self.dialog_input.read(cx).value();
-        let (_, fragment) = last_destination(&value, self.copy_multiple);
+        if input.history_key == "location" && !fragment.starts_with('@') && !browse && !select_first
+        {
+            input.close();
+            return;
+        }
         let filter = fragment.to_lowercase();
         input.lookup = None;
         input.cursor = None;
@@ -44,8 +66,14 @@ impl DotDir {
             input.cursor = Some(0);
         }
         input.scroll.set_offset(point(px(0.), px(0.)));
-        let query = input.query(&expand_variables(&fragment), browse);
-        if let Ok((directory, prefix)) = query {
+        let query = if let Some(parent) = alias_parent {
+            Ok((parent, fragment[split..].to_string()))
+        } else {
+            input.query(&expand_variables(&fragment), browse)
+        };
+        if let Some(paths) = named {
+            input.paths = paths;
+        } else if let Ok((directory, prefix)) = query {
             let hidden = self.settings.show_hidden || prefix.starts_with('.');
             if input
                 .listing
@@ -104,8 +132,21 @@ impl DotDir {
         let Some(path) = input.cursor.and_then(|i| input.value(i)) else {
             return;
         };
-        let (prefix, _) = last_destination(&input.query_value, self.copy_multiple);
-        let value = if self.copy_multiple && path.contains([',', ';', '"']) {
+        let (prefix, fragment) = last_destination(&input.query_value, self.multiple_paths());
+        let shorthand;
+        let path = if fragment.starts_with('@')
+            && let Some(split) = fragment.rfind(['/', '\\'])
+            && let Some(entry) = input
+                .cursor
+                .and_then(|i| i.checked_sub(input.history.len()))
+                .and_then(|i| input.paths.get(i))
+        {
+            shorthand = format!("{}{}", &fragment[..=split], entry.label);
+            &shorthand
+        } else {
+            path
+        };
+        let value = if self.multiple_paths() && path.contains([',', ';', '"']) {
             format!("{prefix}{}", quote_copy_destination(path))
         } else {
             format!("{prefix}{path}")

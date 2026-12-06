@@ -223,7 +223,7 @@ impl PathInput {
     }
 }
 
-fn resolve_relative(base: &Location, input: &str) -> Result<Location> {
+pub(crate) fn resolve_relative(base: &Location, input: &str) -> Result<Location> {
     if input.is_empty() {
         return Ok(base.clone());
     }

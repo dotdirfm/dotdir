@@ -499,9 +499,23 @@ For a removable volume or network share, select its mounted drive entry and pres
 
 Choose the opposite pane’s location, your home folder, a bookmark, a mounted
 drive, a temporary panel, Processes, or a path you enter. Middle-click a saved location or use **Shift+Enter** to
-open it in a new tab. Define bookmarks in the `pathAliases` object in
+open it in a new tab. Choose **Save Current Folder As…** or type
+`cd::work` in the command line to bookmark the active folder. Edit saved
+bookmarks in the `pathAliases` object in
 `settings.json` with the bookmark name as the key and a path or filesystem URI
 as the value.
+
+Type `cd:` to see names and destinations. Use ↑ and ↓ to select a suggestion,
+Tab to insert it, and Enter to run the completed command. An exact name wins.
+A unique prefix also works. Try `cd:work/src` to browse below a bookmark.
+
+In Copy, Move, New File, Make Folder and Enter Path, use the full name, such
+as `@work/src`. Prefix a literal local name with `./` to avoid expansion.
+In a shell command, accept an `@work` suggestion with Tab to insert a quoted
+local path. Pressing Enter without selecting a suggestion leaves shell syntax
+alone. Right Arrow at the end accepts a faint suggestion from shell history.
+
+See [shell integrations](shell-integrations.md) for command-line extension hooks.
 
 In **F1**, **Duplicate Tab** copies the current tab and **Jump To…** moves
 the cursor to matching names in the current folder. Use

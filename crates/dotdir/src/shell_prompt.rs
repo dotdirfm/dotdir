@@ -45,6 +45,52 @@ impl DotDir {
         }
         let line = input.value().to_string();
         let at_end = input.cursor() == line.len();
+        let unselected = input.selected_range().is_empty();
+        self.sync_line(w, cx);
+        let n = self.line_state.items.len();
+        match key {
+            "right" if at_end && unselected && !self.line_state.hint.is_empty() => {
+                let value = line + &self.line_state.hint;
+                self.command_line
+                    .update(cx, |s, cx| s.set_value(value, w, cx));
+            }
+            "escape" if n > 0 || !self.line_state.hint.is_empty() => {
+                self.line_state.dismiss();
+                self.line_state.hint.clear();
+                self.paint_line(cx);
+            }
+            "down" | "up" if n > 0 => {
+                let reverse = key == "up";
+                self.line_state.index = Some(match self.line_state.index {
+                    Some(i) => (i + if reverse { n - 1 } else { 1 }) % n,
+                    None if reverse => n - 1,
+                    None => 0,
+                });
+            }
+            "tab" if n > 0 => self.accept_line_item(
+                self.line_state
+                    .index
+                    .unwrap_or(if m.shift { n - 1 } else { 0 }),
+                w,
+                cx,
+            ),
+            "enter" if self.line_state.index.is_some() => {
+                self.accept_line_item(self.line_state.index.unwrap(), w, cx)
+            }
+            _ => return self.shell_history_key(key, m.shift, line, at_end, w, cx),
+        }
+        cx.notify();
+        true
+    }
+    fn shell_history_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        line: String,
+        at_end: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let cwd = self.cwd(self.active);
         let Some(t) = self.terminals.get_mut(self.terminal_active) else {
             return false;
@@ -63,7 +109,7 @@ impl DotDir {
             "up" | "down" | "tab" if p.menu.is_some() => {
                 let menu = p.menu.as_mut().unwrap();
                 let n = menu.items.len();
-                menu.index = (menu.index + if key == "up" || m.shift { n - 1 } else { 1 }) % n;
+                menu.index = (menu.index + if key == "up" || shift { n - 1 } else { 1 }) % n;
                 Some(menu.items[menu.index].clone())
             }
             "up" | "down" => p.history(&line, key == "up"),
@@ -77,7 +123,7 @@ impl DotDir {
                 let task = cx
                     .background_executor()
                     .spawn(async move { request.collect() });
-                let reverse = m.shift;
+                let reverse = shift;
                 cx.spawn_in(w, async move |this, cx| {
                     let items = task.await;
                     let _ = this.update_in(cx, |this, w, cx| {
@@ -130,10 +176,16 @@ impl DotDir {
         }
         let menu = self
             .terminals
-            .get(self.terminal_active)?
-            .prompt
-            .menu
-            .as_ref()?;
+            .get(self.terminal_active)
+            .and_then(|t| t.prompt.menu.as_ref());
+        let live = menu.is_none();
+        let (count, index) = menu
+            .map_or((self.line_state.items.len(), self.line_state.index), |m| {
+                (m.items.len(), Some(m.index))
+            });
+        if count == 0 {
+            return None;
+        }
         let p = self.palette;
         let mut list = div()
             .absolute()
@@ -148,19 +200,39 @@ impl DotDir {
             .text_color(p.dropdown_fg)
             .shadow_md()
             .overflow_hidden();
-        let start = menu
-            .index
+        let start = index
+            .unwrap_or_default()
             .saturating_sub(3)
-            .min(menu.items.len().saturating_sub(7));
-        for (i, value) in menu.items.iter().enumerate().skip(start).take(7) {
-            let label = value.clone();
+            .min(count.saturating_sub(7));
+        for i in start..count.min(start + 7) {
+            let label = if let Some(menu) = menu {
+                div().child(menu.items[i].clone())
+            } else {
+                let item = &self.line_state.items[i];
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .children(item.icon.as_deref().and_then(prompt_ui::glyph))
+                    .child(if item.label.is_empty() {
+                        item.insert_text.clone()
+                    } else {
+                        item.label.clone()
+                    })
+                    .child(
+                        div()
+                            .text_ellipsis()
+                            .opacity(0.7)
+                            .child(item.description.clone()),
+                    )
+            };
             list = list.child(
                 div()
                     .id(("shell-choice", i))
                     .px(px(8.))
                     .py(px(3.))
                     .text_ellipsis()
-                    .when(i == menu.index, |s| {
+                    .when(Some(i) == index, |s| {
                         s.bg(p.selected)
                             .text_color(p.selected_fg.unwrap_or(p.accent))
                     })
@@ -168,6 +240,10 @@ impl DotDir {
                     .child(label)
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                     .on_click(cx.listener(move |this, _, w, cx| {
+                        if live {
+                            this.accept_line_item(i, w, cx);
+                            return;
+                        }
                         let Some(t) = this.terminals.get_mut(this.terminal_active) else {
                             return;
                         };

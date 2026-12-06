@@ -31,6 +31,7 @@ enum Action {
     Location(Location),
     Bookmark(String),
     EnterPath,
+    SaveAlias,
 }
 
 struct Item {
@@ -119,12 +120,12 @@ impl DotDir {
                 dirs::home_dir().map(|path| Action::Location(path.into())),
             ),
             Item::new("Enter Path…", Some(Action::EnterPath)),
+            Item::new("Save Current Folder As…", Some(Action::SaveAlias)),
             Item::new("Processes", Some(Action::Processes)),
             Item::new("New Temporary Panel", Some(Action::Temporary)),
         ];
         for (index, (alias, path)) in self
-            .settings
-            .path_aliases
+            .aliases()
             .iter()
             .filter(|(_, path)| !path.trim().is_empty())
             .enumerate()
@@ -211,6 +212,17 @@ impl DotDir {
                 self.modal = None;
                 self.open_temp(pane, window, cx);
             }
+            Action::SaveAlias => {
+                let path = self.pane_location(pane);
+                self.prompt(
+                    crate::app::PromptKind::SaveAlias(path.clone()),
+                    "Save Current Folder As",
+                    path.display(),
+                    String::new(),
+                    window,
+                    cx,
+                );
+            }
             Action::EnterPath => {
                 self.modal = None;
                 self.run("location", window, cx);
@@ -221,7 +233,7 @@ impl DotDir {
             }
             Action::Bookmark(value) => {
                 self.modal = None;
-                match self.resolve_directory(&value, true) {
+                match self.bookmark_location(&value) {
                     Ok(path) => self.open_panel_location(pane, path, alternate, window, cx),
                     Err(error) => {
                         self.focus_pane(pane, window, cx);

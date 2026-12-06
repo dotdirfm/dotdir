@@ -1790,7 +1790,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             return (None, vec![]);
         }
 
-        let Some(completion_item) = state.extras.inline_completion_item() else {
+        let completion_text = if let Some(item) = state.extras.inline_completion_item() {
+            item.insert_text.as_str()
+        } else if !state.masked
+            && !state.input_hint.is_empty()
+            && state.cursor() == state.presented_text.len()
+            && state.value().as_str() == state.presented_text
+        {
+            state.input_hint.as_str()
+        } else {
             return (None, vec![]);
         };
 
@@ -1802,7 +1810,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             return (None, vec![]);
         }
 
-        let completion_text = &completion_item.insert_text;
         let completion_color = state.editor_style.muted_foreground.opacity(0.5);
 
         let text_style = window.text_style();
@@ -3097,7 +3104,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 return (!state.masked)
                     .then(|| {
                         compose_decoration_collections(
-                            Vec::new(),
+                            if !state.input_spans.is_empty()
+                                && state.value().as_str() == state.presented_text
+                            {
+                                compose_decorations(
+                                    Vec::new(),
+                                    state.input_spans.iter().cloned(),
+                                    visible_byte_range.clone(),
+                                )
+                                .unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            },
                             state.extras.decoration_layers().into_iter(),
                             visible_byte_range,
                         )
