@@ -247,6 +247,11 @@ impl ImportedTheme {
             palette.git.modified,
         );
         palette.git.deleted = imported(&["gitDecoration.deletedResourceForeground"], palette.error);
+        palette.gutter = [
+            imported(&["editorGutter.addedBackground"], palette.git.added),
+            imported(&["editorGutter.modifiedBackground"], palette.gutter[1]),
+            imported(&["editorGutter.deletedBackground"], palette.git.deleted),
+        ];
         palette.git.conflict = imported(
             &["gitDecoration.conflictingResourceForeground"],
             palette.error,

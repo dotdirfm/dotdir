@@ -95,7 +95,7 @@ impl DiagnosticStyles {
             .map(|(entry, target)| {
                 let offset = target.line_start;
                 OverviewRulerDecoration::new(offset..offset)
-                    .with_lane(OverviewRulerLane::Full)
+                    .with_lane(OverviewRulerLane::Right)
                     .with_color(color(entry.severity, cx))
             })
             .collect();

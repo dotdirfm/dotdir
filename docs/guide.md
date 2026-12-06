@@ -78,6 +78,18 @@ an installed font. Use the arrow keys to preview, Enter to keep the choice
 across windows, or Escape to cancel. Choose **System Default** to reset.
 Code and terminal text keep their own fonts.
 
+## File and folder menus
+
+Right-click a file or folder to open it, copy its path, copy or move it,
+rename it, create a folder, or move items to Trash. Files also offer **View**
+and **Edit**. Right-clicking a marked item keeps the marked group for bulk
+operations. Right-clicking an unmarked item targets just that item.
+
+Extensions can add commands for local files and folders through
+`contributes.menus["explorer/context"]`. Use `when` conditions such as
+`explorerResourceIsFolder` or `resourceExtname == .ts`, and `group` for
+ordering. Commands receive the clicked URI followed by the selected URIs.
+
 ## Virtual panels
 
 Use **Columns** to choose visible fields, drag a header divider to resize,
@@ -214,6 +226,17 @@ GitHub Releases with generated release notes. The release uses the same
 package and signing settings as the test builds. You can also choose a new
 version tag when publishing a release in GitHub's web UI. The workflow then
 attaches the packages to that release and preserves its title and notes.
+
+## Source control gutter
+
+The text editor and viewer mark added and modified lines with thin bars and
+deleted lines with a short tick. Matching marks on the scrollbar show changes
+throughout the file, alongside diagnostics. Themes can override the default green, blue
+and red colors. Markers include unsaved edits and skip files larger than 4 MiB.
+
+Git compares against HEAD, including staged changes. In trusted working copies,
+enabled DotDir Source Control providers such as Subversion can supply unified
+diffs. DotDir checks these providers periodically and compares edits locally.
 
 ## Git source control
 
@@ -489,6 +512,46 @@ and file-list bounds limit movement without changing marked entries.
 Press **F3** and click the presentation name at the bottom right. DotDir
 remembers the choice by file extension. Choose **Automatic** to restore
 automatic detection, or **Hex** to inspect the original bytes.
+
+Automatic detection inspects the file when you open it. For example, F3 can
+recognize a PDF named `report.dat`, an extensionless SQLite database, or a ZIP
+named `backup.bin`. A saved presentation still takes precedence.
+
+For text, DotDir checks explicit `files.associations` patterns and known names
+before trying first-line rules, interpreter lines and structured content.
+For example, a JSON object in `config.data` can use JSON highlighting and
+language services. To assign a language even when the file is incomplete, set
+`"files.associations": {"*.data": "json"}` in user or workspace settings.
+
+Click the language name at the bottom right of the editor or text viewer to
+search available languages. This choice overrides file associations for that
+path and survives restarts. Choose **Automatic** to forget it, or **Plain Text**
+to turn off syntax highlighting. Presentation remains a separate choice.
+
+DotDir includes [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
+languages. Installed grammars take precedence. You can also select a bundled
+grammar by language ID in `files.associations`.
+
+Both VS Code and .dir packages can declare `firstLine` and `mimetypes` in
+`contributes.languages`. Signed .dir viewers can also use them directly in
+`contributes.dotdirViewer`. For example,
+
+```json
+{
+  "contributes": {
+    "languages": [{
+      "id": "example",
+      "firstLine": "^#!.*example",
+      "mimetypes": ["text/x-example"]
+    }]
+  }
+}
+```
+
+First-line expressions use Rust regex syntax and inspect up to 4 KiB.
+MIME declarations match recognized types. A custom MIME name alone cannot
+identify an unfamiliar format. Detection never installs extensions or bypasses
+Workspace Trust.
 
 Three optional signed .dir extensions add presentations.
 

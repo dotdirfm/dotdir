@@ -29,7 +29,6 @@ impl Grammars {
         // Extension grammars can include other languages by scope or repository
         // rule (e.g. source.ts#type). Installed contributions override these defaults.
         let mut registry = RegistryBuilder::embedded()
-            .without_default_tables()
             .build()
             .expect("bundled TextMate grammar index")
             .with_grammar(
@@ -91,25 +90,79 @@ impl Grammars {
         result
     }
 
+    // Resolve scope metadata only. The registry parses a grammar lazily when
+    // a document actually uses it, including any installed scope overrides.
+    fn scope(&self, id: &str) -> Option<&str> {
+        if let Some(scope) = self.languages.get(id) {
+            return Some(scope);
+        }
+        let registry = self.registry.as_ref()?;
+        let name = match id {
+            "ignore" => return Some("source.ignore"),
+            "ini" => return Some("source.ini"),
+            "javascriptreact" => "jsx",
+            "typescriptreact" => "tsx",
+            "makefile" => "make",
+            _ => id,
+        };
+        let canonical = registry.resolve_language(name)?;
+        self.languages
+            .get(canonical)
+            .map(String::as_str)
+            .or_else(|| Some(registry.grammar_meta(canonical)?.scope_name.as_str()))
+    }
+
+    pub(crate) fn selectable_languages(&self) -> impl Iterator<Item = &str> {
+        self.registry
+            .iter()
+            .flat_map(|r| r.languages())
+            .filter(|id| !id.contains('.'))
+            .map(|id| match id {
+                "docker" => "dockerfile",
+                "make" => "makefile",
+                "jsx" => "javascriptreact",
+                "tsx" => "typescriptreact",
+                _ => id,
+            })
+            .chain(self.languages.keys().map(String::as_str))
+            .chain(["ignore"])
+    }
+
+    pub(crate) fn has_language(&self, id: &str) -> bool {
+        self.scope(id).is_some()
+    }
+
+    pub(crate) fn fallback_language(&self, path: &Path) -> Option<&str> {
+        let registry = self.registry.as_ref()?;
+        let file = path.file_name()?.to_str()?;
+        let id = registry.detect_by_filename(file).or_else(|| {
+            registry.resolve_language(&path.extension()?.to_str()?.to_ascii_lowercase())
+        })?;
+        Some(match id {
+            "docker" => "dockerfile",
+            "make" => "makefile",
+            _ => id,
+        })
+    }
+
     fn lookup(&self, path: &Path) -> Option<(&str, &str)> {
         let name = path.file_name()?.to_str()?.to_lowercase();
-        if let Some(language) = self
-            .filenames
-            .get(&name)
-            .into_iter()
-            .chain(
-                name.match_indices('.')
-                    .filter_map(|(pos, _)| self.extensions.get(&name[pos..])),
-            )
-            .find(|language| self.languages.contains_key(*language))
-        {
-            return Some((language, &self.languages[language]));
+        for language in self.filenames.get(&name).into_iter().chain(
+            name.match_indices('.')
+                .filter_map(|(pos, _)| self.extensions.get(&name[pos..])),
+        ) {
+            if let Some(scope) = self.scope(language) {
+                return Some((language, scope));
+            }
         }
-        let (language, scope) = crate::syntax::bundled_textmate(path)?;
-        Some((
-            language,
-            self.languages.get(language).map_or(scope, String::as_str),
-        ))
+        if let Some((language, scope)) = crate::syntax::bundled_textmate(path) {
+            return Some((
+                language,
+                self.languages.get(language).map_or(scope, String::as_str),
+            ));
+        }
+        let language = self.fallback_language(path)?;
+        Some((language, self.scope(language)?))
     }
 
     pub fn configure(&self, path: &Path, editor: &mut EditorState, cx: &mut Context<EditorState>) {
@@ -136,11 +189,7 @@ impl Grammars {
         };
         let grammar = self.registry.as_ref().and_then(|registry| {
             match requested {
-                Some(id) => self
-                    .languages
-                    .get(id)
-                    .map(|scope| (id, scope.as_str()))
-                    .or_else(|| (id == "ini").then_some(("ini", "source.ini"))),
+                Some(id) => self.scope(id).map(|scope| (id, scope)),
                 None => self.lookup(path),
             }
             .map(|(language, scope)| (registry, language, scope))
@@ -172,8 +221,9 @@ impl Grammars {
         }
         // TextMate supplies colors while the native parser keeps its structural features.
         let colors = grammar
-            .filter(|_| {
-                requested.is_some()
+            .filter(|(_, language, _)| {
+                self.languages.contains_key(*language)
+                    || matches!(requested, Some("javascriptreact" | "typescriptreact"))
                     || crate::syntax::bundled_textmate(path).is_some()
                     || crate::syntax::configuration_language(path).is_some()
             })
@@ -452,6 +502,69 @@ mod tests {
                 .all(|(_, style)| Some(*style) == Resolver.style(capture)),
             "{word}: {styles:?}"
         );
+    }
+
+    #[test]
+    fn embedded_xml_and_filename_fallbacks_need_no_extensions() {
+        let root = tempfile::tempdir().unwrap();
+        let g = Grammars::discover(root.path(), |e| panic!("{e}"));
+        assert_eq!(g.scope("xml"), Some("text.xml"));
+        for path in ["file.XML", "icon.svg", "sheet.xsl"] {
+            assert_eq!(g.lookup(Path::new(path)), Some(("xml", "text.xml")));
+        }
+        for path in [
+            "Dockerfile",
+            "Makefile",
+            "query.sql",
+            "demo.rb",
+            "demo.vue",
+            "demo.zig",
+        ] {
+            let (id, scope) = g
+                .lookup(Path::new(path))
+                .unwrap_or_else(|| panic!("{path}"));
+            assert!(
+                TextMate::new(id, scope, g.registry.clone().unwrap(), None).is_some(),
+                "{path}"
+            );
+        }
+        assert!(g.lookup(Path::new("unknown.unknown")).is_none());
+        let mut grammar = TextMate::new(
+            "xml",
+            g.scope("xml").unwrap(),
+            g.registry.clone().unwrap(),
+            None,
+        )
+        .unwrap();
+        let source = r#"<catalog title="books"><!-- note --></catalog>"#;
+        grammar.replace(&Rope::from(source), 0);
+        for (word, capture) in [
+            ("catalog", "tag"),
+            ("title", "attribute"),
+            ("books", "string"),
+            ("note", "comment"),
+        ] {
+            assert_paint(&grammar, source, word, capture);
+        }
+    }
+
+    #[test]
+    fn installed_language_scope_overrides_embedded_even_without_filename_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let ext = root.path().join("example");
+        fs::create_dir(&ext).unwrap();
+        fs::write(ext.join("package.json"),json!({"name":"fixture","publisher":"test","version":"1","contributes":{"grammars":[{"language":"xml","scopeName":"text.custom","path":"custom.json"}]}}).to_string()).unwrap();
+        fs::write(
+            ext.join("custom.json"),
+            r#"{"scopeName":"text.custom","patterns":[]}"#,
+        )
+        .unwrap();
+        let g = Grammars::discover(root.path(), |e| panic!("{e}"));
+        assert_eq!(
+            g.lookup(Path::new("file.xml")),
+            Some(("xml", "text.custom"))
+        );
+        assert_eq!(g.scope("xml"), Some("text.custom"));
     }
 
     #[test]

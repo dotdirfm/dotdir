@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "font",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Font Viewer",
   "description": "Open ttf, otf, ttc, otc, woff, woff2 files in the Font Viewer with F3.",
   "engines": {
@@ -16,6 +16,7 @@
   "contributes": {
     "dotdirViewer": {
       "label": "Font",
+      "mimetypes": ["font/ttf", "font/otf", "font/collection", "font/woff", "font/woff2"],
       "extensions": [
         "ttf",
         "otf",

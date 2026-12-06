@@ -2273,6 +2273,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "diffy"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e3dc2f773b6aaa63b1a7684b8589f670a8a0146a510b74d23a401c882364b49"
+dependencies = [
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2452,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2464,6 +2473,7 @@ dependencies = [
  "color",
  "core-foundation 0.10.1",
  "core-foundation-sys",
+ "diffy",
  "dirs 6.0.0",
  "dispatch2",
  "dotdir-archive-api",
@@ -2495,6 +2505,7 @@ dependencies = [
  "html5ever 0.27.0",
  "ignore",
  "image",
+ "infer",
  "irongall",
  "irosashi",
  "jsonc-parser",
@@ -2555,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-archive-api"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "zeroize",
@@ -2595,7 +2606,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-host"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "globset",
@@ -2608,7 +2619,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-font"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2620,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-git"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "git2",
@@ -2631,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-iso"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -2647,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-pdf"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2657,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-processes"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "sysinfo",
@@ -2665,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "dotdir-core",
@@ -2690,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sevenz"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -2700,7 +2711,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sqlite"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -2722,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tar"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2748,7 +2759,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vcs-api"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2757,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-zip"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5720,6 +5731,12 @@ dependencies = [
  "serde",
  "serde_core",
 ]
+
+[[package]]
+name = "infer"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7"
 
 [[package]]
 name = "inotify"
@@ -14307,7 +14324,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "serde_json",

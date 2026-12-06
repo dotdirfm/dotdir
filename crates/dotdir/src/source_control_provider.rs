@@ -4,8 +4,8 @@ use dotdir_vcs_api::{
 };
 use gpui_kit::component::input::Textarea;
 
-#[derive(Clone)]
-pub(super) struct Provider {
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::app) struct Provider {
     pub id: String,
     label: String,
     package: PathBuf,
@@ -48,7 +48,11 @@ impl State {
     }
 }
 
-fn invoke(provider: &Provider, root: &Path, request: &Request) -> anyhow::Result<Response> {
+pub(in crate::app) fn invoke(
+    provider: &Provider,
+    root: &Path,
+    request: &Request,
+) -> anyhow::Result<Response> {
     let exe = crate::native_package::provider_binary(&provider.package, &provider.id)?;
     let bytes = serde_json::to_vec(request)?;
     let output = dotdir_vcs_api::run(
@@ -77,34 +81,11 @@ fn invoke(provider: &Provider, root: &Path, request: &Request) -> anyhow::Result
 
 impl DotDir {
     pub(super) fn source_control_provider(&self, folder: &Path) -> Option<(PathBuf, Provider)> {
-        let folder = folder.canonicalize().ok()?;
-        crate::open_vsx::installed(&self.extensions_directory())
-            .into_iter()
-            .filter(|(id, _)| id.starts_with("dotdirfm.") && self.settings.vscode.enabled(id))
-            .filter_map(|(id, package)| {
-                let manifest: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(package.root.join("package.json")).ok()?)
-                        .ok()?;
-                let contribution = &manifest["contributes"]["dotdirSourceControl"];
-                let marker = contribution["marker"]
-                    .as_str()
-                    .filter(|s| crate::native_package::valid_source_control_marker(s))?;
-                let label = contribution["label"].as_str()?;
-                let root = folder.ancestors().find(|dir| {
-                    dir.join(marker)
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_dir())
-                })?;
-                Some((
-                    root.to_owned(),
-                    Provider {
-                        id,
-                        label: label.to_owned(),
-                        package: package.root,
-                    },
-                ))
-            })
-            .max_by_key(|(root, _)| root.components().count())
+        discover_provider(
+            folder,
+            &self.extensions_directory(),
+            &self.settings.vscode.enabled,
+        )
     }
 
     pub(super) fn run_external_source_control(
@@ -815,4 +796,41 @@ fn can_commit(state: &State) -> bool {
                 .iter()
                 .any(|file| matches!(file.change, Change::Conflict | Change::Missing))
         })
+}
+
+pub(in crate::app) fn discover_provider(
+    folder: &Path,
+    directory: &Path,
+    enabled: &[String],
+) -> Option<(PathBuf, Provider)> {
+    let folder = folder.canonicalize().ok()?;
+    crate::open_vsx::installed(directory)
+        .into_iter()
+        .filter(|(id, _)| {
+            id.starts_with("dotdirfm.") && enabled.iter().any(|e| e.eq_ignore_ascii_case(id))
+        })
+        .filter_map(|(id, package)| {
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(package.root.join("package.json")).ok()?)
+                    .ok()?;
+            let contribution = &manifest["contributes"]["dotdirSourceControl"];
+            let marker = contribution["marker"]
+                .as_str()
+                .filter(|s| crate::native_package::valid_source_control_marker(s))?;
+            let label = contribution["label"].as_str()?;
+            let root = folder.ancestors().find(|dir| {
+                dir.join(marker)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir())
+            })?;
+            Some((
+                root.to_owned(),
+                Provider {
+                    id,
+                    label: label.to_owned(),
+                    package: package.root,
+                },
+            ))
+        })
+        .max_by_key(|(root, _)| root.components().count())
 }

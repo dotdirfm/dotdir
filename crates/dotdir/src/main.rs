@@ -65,6 +65,7 @@ mod remote_connections;
 mod remote_transfer;
 mod semantic_theme;
 mod state_db;
+mod detection;
 mod syntax;
 mod terminal;
 mod text_file;

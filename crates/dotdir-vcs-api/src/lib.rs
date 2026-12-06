@@ -133,13 +133,15 @@ pub fn relative_path(path: &str) -> Result<&Path> {
 }
 
 pub fn native_command(exe: &Path) -> Command {
-    let mut command = Command::new(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let mut command = Command::new(exe);
         command.creation_flags(0x08000000);
+        command
     }
-    command
+    #[cfg(not(windows))]
+    Command::new(exe)
 }
 
 /// Bound subprocess output and keep stdin noninteractive. A file avoids pipe deadlocks.

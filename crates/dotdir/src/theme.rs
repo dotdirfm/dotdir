@@ -14,6 +14,7 @@ pub struct GitColors {
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
     pub git: GitColors,
+    pub gutter: [Hsla; 3],
     pub mode: ThemeMode,
     pub builtin_name: &'static str,
     pub high_contrast: bool,
@@ -151,6 +152,11 @@ impl Palette {
         let light = builtin_name == "light" || builtin_name.ends_with("-light");
         let added = rgb(if light { 0x28763c } else { 0xa6da95 }).into();
         Self {
+            gutter: [
+                added,
+                rgb(if light { 0x2467ac } else { 0x65a9ef }).into(),
+                error,
+            ],
             git: GitColors {
                 added,
                 untracked: added,

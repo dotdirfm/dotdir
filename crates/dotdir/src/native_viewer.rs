@@ -6,9 +6,15 @@ use gpui_kit::component::{
 };
 use serde_json::{Value, json};
 use std::io::Write;
-type Provider = (String, PathBuf, String);
+type Provider = crate::detection::Viewer;
 impl DotDir {
     pub(crate) fn provider(&self, path: &Location) -> Option<Provider> {
+        if let Some(h) = self.viewer_hints.get(path) {
+            return h.viewer.clone().filter(|v| {
+                self.settings.vscode.enabled(&v.0)
+                    && self.config_catalog.associations.contains_viewer(v)
+            });
+        }
         self.config_catalog
             .viewers
             .get(&path.name_path().extension()?.to_str()?.to_ascii_lowercase())

@@ -102,6 +102,8 @@ tar = { version = "0.4.46", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 oxc_resolver = "11.25.0"
 jsonschema = { version = "0.64.1", default-features = false }
+diffy = { version = "0.5.2", default-features = false }
+infer = { version = "0.19", default-features = false }
 
 [build-dependencies]
 cc = "1"

@@ -462,6 +462,20 @@ impl Workspace {
         }
     }
 
+    pub fn file_language(&self, path: &SavedLocation) -> Option<String> {
+        let state = self.0.borrow();
+        state.db.file_language(path).unwrap_or_else(|e| {
+            state
+                .logs
+                .source("dotdir", "DotDir")
+                .error(&format!("Reading file language: {e:#}"));
+            None
+        })
+    }
+    pub fn set_file_language(&self, path: &SavedLocation, id: Option<&str>) -> anyhow::Result<()> {
+        self.0.borrow().db.set_file_language(path, id)
+    }
+
     pub fn restore_cursor(&self, path: &SavedLocation) -> Option<CursorPosition> {
         let state = self.0.borrow();
         state.db.restore_cursor(path).unwrap_or_else(|error| {

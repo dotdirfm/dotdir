@@ -69,6 +69,7 @@ impl StateDb {
             CREATE TABLE IF NOT EXISTS extension_updates (id INTEGER PRIMARY KEY CHECK(id=1), cache TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS text_drafts (window INTEGER NOT NULL, document INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(window,document));
             CREATE TABLE IF NOT EXISTS windows (id INTEGER PRIMARY KEY, session TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS file_languages (location TEXT PRIMARY KEY, language TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cursors (
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
             );
@@ -283,6 +284,30 @@ impl StateDb {
         Ok(())
     }
 
+    pub fn file_language(&self, path: &SavedLocation) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT language FROM file_languages WHERE location=?1",
+                [serde_json::to_string(path)?],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+    pub fn set_file_language(&self, path: &SavedLocation, language: Option<&str>) -> Result<()> {
+        let key = serde_json::to_string(path)?;
+        if let Some(id) = language {
+            self.0.execute(
+                "INSERT OR REPLACE INTO file_languages VALUES(?1,?2)",
+                params![key, id],
+            )?;
+        } else {
+            self.0
+                .execute("DELETE FROM file_languages WHERE location=?1", [key])?;
+        }
+        Ok(())
+    }
+
     pub fn restore_cursor(&self, location: &SavedLocation) -> Result<Option<CursorPosition>> {
         let position: Option<String> = self.0.query_row(
             "UPDATE cursors SET recent=(SELECT MAX(recent)+1 FROM cursors) WHERE location=?1 RETURNING position",
@@ -341,4 +366,19 @@ fn profile_identity_survives_restart_but_session_changes() {
     assert_ne!(first["sessionId"], next["sessionId"]);
     assert_eq!(first["isNewAppInstall"], true);
     assert_eq!(next["isNewAppInstall"], false);
+}
+
+#[test]
+fn language_is_per_location_and_resettable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("state.sqlite3");
+    let a = SavedLocation::Local("a/data".into());
+    let b = SavedLocation::Local("b/data".into());
+    StateDb::open(&path)?.set_file_language(&a, Some("xml"))?;
+    let db = StateDb::open(&path)?;
+    assert_eq!(db.file_language(&a)?.as_deref(), Some("xml"));
+    assert_eq!(db.file_language(&b)?, None);
+    db.set_file_language(&a, None)?;
+    assert_eq!(db.file_language(&a)?, None);
+    Ok(())
 }

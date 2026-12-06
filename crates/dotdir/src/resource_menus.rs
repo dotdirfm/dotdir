@@ -60,6 +60,15 @@ enum Target {
     Explorer(u64, u64, usize),
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace=dotdir)]
+pub(crate) struct FileCommand {
+    pane: usize,
+    listing: (u64, u64),
+    index: usize,
+    command: String,
+}
+
 struct Resource {
     path: PathBuf,
     selected: Vec<PathBuf>,
@@ -185,6 +194,12 @@ fn append(mut menu: NativeMenu, items: Vec<Row>, pane: usize, target: Target) ->
     menu
 }
 
+fn select_context_target(dir: &mut Directory, index: usize) {
+    if !dir.marked.contains(&dir.entries[index].path) {
+        dir.marked.clear();
+    }
+    dir.cursor = index;
+}
 impl DotDir {
     pub(super) fn comment_actions(
         &self,
@@ -283,6 +298,35 @@ impl DotDir {
     ) -> NativeMenu {
         self.resource_menu(menu, pane, Target::Editor(id), window, cx)
     }
+    pub(crate) fn focus_context_entry(
+        &mut self,
+        pane: usize,
+        column: usize,
+        listing: (u64, u64),
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(browser) = self.browser_mut(pane) else {
+            return false;
+        };
+        let Some(dir) = browser.columns.get(column) else {
+            return false;
+        };
+        if (dir.id, dir.generation) != listing || dir.entries.get(index).is_none_or(|e| e.parent) {
+            return false;
+        }
+        browser.select_column(column);
+        let dir = browser.current_mut();
+        select_context_target(dir, index);
+        self.file_press = None;
+        self.update_column_preview(pane);
+        self.reveal_column(pane, true);
+        self.focus_pane(pane, window, cx);
+        self.persist(cx);
+        cx.notify();
+        true
+    }
     pub(crate) fn explorer_resources(
         &self,
         pane: usize,
@@ -291,13 +335,41 @@ impl DotDir {
         window: &Window,
         cx: &App,
     ) -> NativeMenu {
-        self.resource_menu(
-            NativeMenu::new(),
-            pane,
-            Target::Explorer(listing.0, listing.1, index),
-            window,
-            cx,
-        )
+        let target = Target::Explorer(listing.0, listing.1, index);
+        let Some(entry) = self.directory(pane).and_then(Directory::focused) else {
+            return NativeMenu::new();
+        };
+        let mut menu = NativeMenu::new();
+        for group in [
+            &[("open", "Open"), ("view", "View"), ("edit", "Edit")][..],
+            &[
+                ("copy-path", "Copy Path"),
+                ("copy", "Copy…"),
+                ("move", "Move…"),
+                ("rename", "Rename…"),
+            ],
+            &[("mkdir", "New Folder…"), ("trash", "Move to Trash…")],
+        ] {
+            if !menu.is_empty() {
+                menu = menu.separator();
+            }
+            for &(id, label) in group {
+                if entry.directory && matches!(id, "view" | "edit") {
+                    continue;
+                }
+                menu = menu.menu_with_disabled(
+                    label.to_owned(),
+                    !self.command_available(id, window, cx),
+                    Box::new(FileCommand {
+                        pane,
+                        listing,
+                        index,
+                        command: id.into(),
+                    }),
+                );
+            }
+        }
+        self.resource_menu(menu, pane, target, window, cx)
     }
     fn resource_context(&self, r: &Resource, window: &Window, cx: &App) -> Map<String, Value> {
         let doc = r.editor.and_then(|id| self.documents.get(&id));
@@ -371,6 +443,26 @@ impl DotDir {
             pane,
             target,
         )
+    }
+    pub(crate) fn run_file_menu(
+        &mut self,
+        a: &FileCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_dialog()
+            || self.active != a.pane
+            || !self.directory(a.pane).is_some_and(|d| {
+                (d.id, d.generation) == a.listing
+                    && d.cursor == a.index
+                    && d.focused().is_some_and(|e| !e.parent)
+            })
+        {
+            return;
+        }
+        if self.command_available(&a.command, window, cx) {
+            self.run(&a.command, window, cx)
+        }
     }
     pub(crate) fn run_resource_menu(
         &mut self,
@@ -485,6 +577,16 @@ mod tests {
             assert_eq!(clicked.selected, [root.join("a.rs"), root.join("b.ts")]);
             assert_eq!(get(0, 2).unwrap().selected, [root.join("c.ts")]);
             assert!(get(1, 1).is_none());
+            let TabContent::Directory(browser) = &mut panes[pane].tabs[0].content else {
+                unreachable!()
+            };
+            let dir = browser.current_mut();
+            super::select_context_target(dir, 1);
+            assert_eq!(dir.cursor, 1);
+            assert_eq!(dir.selected().len(), 2);
+            super::select_context_target(dir, 2);
+            assert_eq!(dir.selected().len(), 1);
+            assert_eq!(dir.selected()[0].path, dir.entries[2].path);
             panes[pane].active = 1;
             let editor = DotDir::resource_in(&panes, pane, Target::Editor(id), |doc| {
                 Some(temp.path().join(doc.to_string()).join("a.rs"))

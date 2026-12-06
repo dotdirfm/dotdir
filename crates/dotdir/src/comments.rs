@@ -205,8 +205,7 @@ impl DotDir {
         let registry = &self.config_catalog.languages;
         let path = doc.path.name_path();
         let id = doc
-            .language_override
-            .as_deref()
+            .requested_language()
             .or_else(|| doc.services.primary().map(|b| b.language.as_str()))
             .or_else(|| registry.language(path))
             .unwrap_or_else(|| vscode::language_id(path));

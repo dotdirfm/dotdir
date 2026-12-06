@@ -213,17 +213,9 @@ pub(crate) fn windows_display_path(value: &str) -> String {
 }
 
 impl Location {
-    pub fn iso_source(&self) -> Option<&Location> {
+    pub fn archive_source(&self) -> Option<&Location> {
         match self {
-            Self::Archive { archive, .. }
-                if archive
-                    .source
-                    .name_path()
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("iso")) =>
-            {
-                Some(&archive.source)
-            }
+            Self::Archive { archive, .. } => Some(&archive.source),
             _ => None,
         }
     }

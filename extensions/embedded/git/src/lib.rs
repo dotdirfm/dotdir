@@ -210,3 +210,44 @@ pub fn recent_commits(root: &Path, tip: &str, limit: usize) -> Result<Vec<Recent
 
 mod api;
 pub use api::extension_request;
+
+/// Read raw committed text without invoking worktree filters or external tools.
+pub fn committed_text(
+    root: &Path,
+    path: &Path,
+    head: Option<&str>,
+    new_file: bool,
+    limit: usize,
+) -> Option<String> {
+    let Some(head) = head else {
+        return new_file.then(String::new);
+    };
+    let repo = Repository::open(root).ok()?;
+    let tree = repo
+        .find_commit(git2::Oid::from_str(head).ok()?)
+        .ok()?
+        .tree()
+        .ok()?;
+    let entry = match tree.get_path(path) {
+        Ok(entry) => entry,
+        Err(e) if new_file && e.code() == ErrorCode::NotFound => return Some(String::new()),
+        Err(_) => return None,
+    };
+    if entry.filemode() == 0o120000 {
+        return None;
+    }
+    let odb = repo.odb().ok()?;
+    if odb.read_header(entry.id()).ok()?.0 > limit {
+        return None;
+    }
+    let blob = repo.find_blob(entry.id()).ok()?;
+    if blob.is_binary() {
+        return None;
+    }
+    Some(
+        std::str::from_utf8(blob.content())
+            .ok()?
+            .trim_start_matches('\u{feff}')
+            .to_owned(),
+    )
+}

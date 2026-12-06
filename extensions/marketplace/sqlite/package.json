@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "sqlite",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "SQLite Browser",
   "description": "Open db, db3, sqlite, sqlite3 files in the SQLite Browser with F3.",
   "engines": {
@@ -16,6 +16,7 @@
   "contributes": {
     "dotdirViewer": {
       "label": "SQLite",
+      "mimetypes": ["application/vnd.sqlite3", "application/x-sqlite3"],
       "extensions": [
         "db",
         "db3",

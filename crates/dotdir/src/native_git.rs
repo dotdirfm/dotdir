@@ -35,6 +35,9 @@ impl Request {
 pub(crate) struct NativeGit {
     request: Request,
     results: Results,
+    // Keep the last completed scan available while navigation changes the set
+    // of visible folders. Only reuse it after resolving the nearest work tree.
+    previous: Results,
     pending: Option<mpsc::Receiver<(Request, Results, bool, Duration)>>,
     pub(super) busy: bool,
     next: Option<Instant>,
@@ -43,6 +46,29 @@ pub(crate) struct NativeGit {
 }
 
 impl NativeGit {
+    pub(super) fn reuse(&mut self, folder: &Path, dir: PathBuf, root: Option<&Path>) {
+        let cached = self
+            .results
+            .values()
+            .chain(self.previous.values())
+            .filter_map(|(_, v)| v.as_ref().ok())
+            .find(|s| Some(s.root.as_path()) == root)
+            .cloned();
+        if let Some(repo) = cached {
+            self.results.insert(folder.to_owned(), (dir, Ok(repo)));
+        } else if self.repository(folder).is_some() {
+            self.results.remove(folder);
+        }
+    }
+    pub(crate) fn displayed_repository(&self, folder: &Path) -> Option<&Snapshot> {
+        self.results
+            .get(folder)
+            .or_else(|| self.previous.get(folder))?
+            .1
+            .as_ref()
+            .ok()
+            .map(Arc::as_ref)
+    }
     pub(super) fn remote_roots(&self) -> impl Iterator<Item = &PathBuf> {
         self.results
             .values()
@@ -70,11 +96,15 @@ impl NativeGit {
         self.results.get(folder)?.1.as_ref().ok().map(Arc::as_ref)
     }
 
-    pub fn change(&self, directory: &Directory, entry: &Entry) -> Option<Change> {
+    pub fn change(&self, directory: &Directory, entry: &Entry, retained: bool) -> Option<Change> {
         if entry.parent {
             return None;
         }
-        let (dir, repo) = self.results.get(directory.path.local()?)?;
+        let path = directory.path.local()?;
+        let (dir, repo) = self
+            .results
+            .get(path)
+            .or_else(|| retained.then(|| self.previous.get(path)).flatten())?;
         repo.as_ref()
             .ok()?
             .change(&dir.join(entry.path.local()?.file_name()?))
@@ -114,8 +144,11 @@ impl DotDir {
         }
         let state = &mut self.native_git;
         let mut changed = false;
+        state.results.retain(|p, _| request.folders.contains(p));
         if state.request != request {
-            state.results.retain(|p, _| request.folders.contains(p));
+            if request.folders.is_empty() {
+                state.previous.clear();
+            }
             state.request = request;
             state.next = None;
             changed = true;
@@ -124,8 +157,9 @@ impl DotDir {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return changed,
                 Ok((request, results, updated, elapsed)) if request == state.request => {
-                    state.results = results;
                     changed |= updated;
+                    state.previous = results.clone();
+                    state.results = results;
                     // Pick up external edits and ref changes without continuously scanning large trees.
                     state.next = Some(
                         Instant::now()
@@ -423,6 +457,50 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn navigation_reuses_only_the_confirmed_work_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let child = root.join("src");
+        std::fs::create_dir(&child).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let file = child.join("new.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+        let mut state = super::NativeGit::default();
+        state.previous = super::Request {
+            folders: vec![root.clone()],
+        }
+        .scan();
+        let original = state.previous[&root].1.as_ref().unwrap().clone();
+        state.reuse(
+            &child,
+            child.clone(),
+            dotdir_git::discover(&child).as_deref(),
+        );
+        assert!(std::sync::Arc::ptr_eq(
+            &original,
+            &state.snapshot(&child).unwrap()
+        ));
+        assert_eq!(
+            state.repository(&child).unwrap().change(&file),
+            Some(dotdir_git::Change::Untracked)
+        );
+        std::fs::create_dir(child.join(".git")).unwrap();
+        state.reuse(
+            &child,
+            child.clone(),
+            dotdir_git::discover(&child).as_deref(),
+        );
+        assert!(state.repository(&child).is_none());
+    }
+
+    #[test]
     fn trust_is_required_even_with_global_or_workspace_opt_in() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -518,5 +596,25 @@ mod tests {
         first.defer_fetch_prompt().unwrap();
         assert!(second.claim_fetch_prompt().unwrap());
         assert!(!StateDb::open(&file).unwrap().claim_fetch_prompt().unwrap());
+    }
+}
+
+impl NativeGit {
+    pub(super) fn gutter_base(
+        &self,
+        path: &Path,
+    ) -> Option<(PathBuf, PathBuf, Option<String>, bool)> {
+        let (dir, result) = self.results.get(path.parent()?)?;
+        let repo = result.as_ref().ok()?;
+        let file = dir.join(path.file_name()?);
+        Some((
+            repo.root.clone(),
+            file.strip_prefix(&repo.root).ok()?.to_owned(),
+            repo.head.clone(),
+            matches!(
+                repo.change(&file),
+                Some(Change::Added | Change::Untracked | Change::Renamed)
+            ),
+        ))
     }
 }

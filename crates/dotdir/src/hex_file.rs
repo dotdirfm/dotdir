@@ -20,6 +20,7 @@ use crate::viewer_presentation::Presentation;
 pub const PAGE_BYTES: u64 = 64 * 1024;
 
 pub enum OpenedFile {
+    Presentation(Presentation),
     Text {
         codec: crate::encoding::Codec,
         forced_text: bool,
@@ -91,9 +92,20 @@ pub fn open_encoded(
     filesystems: &Filesystems,
     encoding: Option<&str>,
 ) -> Result<OpenedFile> {
+    open_with(path, readonly, mode, filesystems, encoding, None)
+}
+pub fn open_with(
+    path: &Location,
+    readonly: bool,
+    mode: Presentation,
+    filesystems: &Filesystems,
+    encoding: Option<&str>,
+    probe: Option<&mut dyn FnMut(&HexFile, &[u8]) -> Result<Option<OpenedFile>>>,
+) -> Result<OpenedFile> {
     let force_bytes = mode.bytes().is_some();
     let force_text = readonly && mode == Presentation::Text;
-    if !force_bytes
+    if probe.is_none()
+        && !force_bytes
         && !force_text
         && readonly
         && path.local().is_none()
@@ -135,6 +147,14 @@ pub fn open_encoded(
         }
     };
     let len = file.source.len();
+    let mut sample = None;
+    if let Some(probe) = probe {
+        let bytes = file.source.read(0, PAGE_BYTES)?;
+        if let Some(opened) = probe(&file, &bytes)? {
+            return Ok(opened);
+        }
+        sample = Some(bytes);
+    }
     if force_bytes {
         return Ok(OpenedFile::Hex(file));
     }
@@ -170,7 +190,10 @@ pub fn open_encoded(
             remote_edit,
         });
     }
-    let sample = file.source.read(0, PAGE_BYTES)?;
+    let sample = match sample {
+        Some(bytes) => bytes,
+        None => file.source.read(0, PAGE_BYTES)?,
+    };
     let known_binary = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -179,6 +202,11 @@ pub fn open_encoded(
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(ext))
         });
+    let known_binary = known_binary
+        && !(len <= PAGE_BYTES
+            && std::str::from_utf8(&sample)
+                .ok()
+                .is_some_and(crate::detection::structured_text));
     if known_binary || is_binary(&sample, len <= PAGE_BYTES) || (readonly && len > PREVIEW_LIMIT) {
         return Ok(OpenedFile::Hex(file));
     }

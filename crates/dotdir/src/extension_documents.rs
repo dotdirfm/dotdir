@@ -187,9 +187,8 @@ impl Document {
         Url::from_file_path(self.path.local()?).ok().map(Into::into)
     }
 
-    fn editor_language(&self) -> &str {
-        self.language_override
-            .as_deref()
+    pub(super) fn editor_language(&self) -> &str {
+        self.requested_language()
             .or_else(|| self.untitled.as_ref().map(|(_, id)| id.as_str()))
             .or_else(|| self.services.primary().map(|b| b.language.as_str()))
             .unwrap_or_else(|| vscode::language_id(self.path.name_path()))
@@ -233,6 +232,11 @@ impl DotDir {
     }
 
     pub(super) fn resource_encoding(&self, path: &Path) -> Option<String> {
+        self.resource_setting(path, "files.encoding")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .filter(|s| s != "utf8")
+    }
+    pub(super) fn resource_setting(&self, path: &Path, key: &str) -> Option<serde_json::Value> {
         let settings = &self.settings.vscode;
         let root = path
             .parent()
@@ -254,16 +258,13 @@ impl DotDir {
                 initial
             });
         let settings = initial.as_ref().unwrap_or(settings);
-        self.config_catalog
-            .runtime_value(
-                "files.encoding",
-                settings,
-                root,
-                Some(vscode::language_id(path)),
-                self.settings.trusts(path),
-            )
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .filter(|s| s != "utf8")
+        self.config_catalog.runtime_value(
+            key,
+            settings,
+            root,
+            Some(vscode::language_id(path)),
+            self.settings.trusts(path),
+        )
     }
     fn opened_for_extension(&mut self, id: u64, reply: Reply, cx: &App) {
         let mut value = self.documents[&id].extension_snapshot(cx);
@@ -686,11 +687,12 @@ impl DotDir {
                 reply.send(json!(true))
             }
             Request::SetLanguage { language, .. } => {
-                if !self
-                    .config_catalog
-                    .languages
-                    .languages()
-                    .contains(&language)
+                if !self.grammars.has_language(&language)
+                    && !self
+                        .config_catalog
+                        .languages
+                        .languages()
+                        .contains(&language)
                 {
                     return reply.error("Unknown language identifier");
                 }

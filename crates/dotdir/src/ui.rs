@@ -1058,7 +1058,7 @@ impl DotDir {
                 let menu = b
                     .current()
                     .path
-                    .iso_source()
+                    .archive_source()
                     .map(|p| self.viewer_menu(viewer_tab, p, ViewerPresentation::Archive, cx));
                 let body = self.render_directory(pane, window, cx);
                 if let Some(menu) = menu {
@@ -1300,6 +1300,23 @@ impl DotDir {
                                         p.accent,
                                     )),
                             )
+                            .when(!retained, |bar| {
+                                bar.child(
+                                    div()
+                                        .id(("file-language", viewer_tab))
+                                        .role(Role::Button)
+                                        .aria_label("Select file language")
+                                        .cursor_pointer()
+                                        .px_2()
+                                        .text_size(px(12.))
+                                        .text_color(p.muted)
+                                        .hover(|s| s.underline())
+                                        .child(self.language_label(id))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.pick_file_language(id, window, cx)
+                                        })),
+                                )
+                            })
                             .when(doc.readonly && !retained, |bar| {
                                 bar.child(self.viewer_menu(
                                     viewer_tab,
@@ -3866,6 +3883,7 @@ impl Render for DotDir {
             )
             .on_action(cx.listener(Self::on_command))
             .on_action(cx.listener(Self::on_extension_shortcut))
+            .on_action(cx.listener(Self::run_file_menu))
             .on_action(cx.listener(Self::run_resource_menu))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
@@ -4209,8 +4227,12 @@ impl Render for DotDir {
         let path = document.and_then(|doc| doc.path.local());
         let filter = path.map(|path| {
             let language = document
-                .and_then(|d| d.services.primary())
-                .map(|b| b.language.as_str())
+                .and_then(|d| d.requested_language())
+                .or_else(|| {
+                    document
+                        .and_then(|d| d.services.primary())
+                        .map(|b| b.language.as_str())
+                })
                 .or_else(|| {
                     crate::vscode::language_extension(
                         &self.vscode_extensions,
@@ -4298,9 +4320,17 @@ impl Render for DotDir {
                 })
                 .collect::<Vec<_>>()
         };
-        if let Some(repo) = location
-            .local()
-            .and_then(|dir| self.native_git.repository(dir))
+        let retained = self
+            .directory(self.active)
+            .and_then(|d| d.retained_path(std::time::Instant::now()));
+        if let Some(repo) = retained
+            .and_then(Location::local)
+            .and_then(|p| self.native_git.displayed_repository(p))
+            .or_else(|| {
+                location
+                    .local()
+                    .and_then(|dir| self.native_git.repository(dir))
+            })
             && !self.extension_status.has_repository(&repo.root, &sessions)
         {
             use gpui_kit::component::tooltip::Tooltip;

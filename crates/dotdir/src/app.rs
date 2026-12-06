@@ -114,6 +114,8 @@ pub(crate) mod toolbar;
 pub(crate) mod transfers;
 #[path = "update_ui.rs"]
 mod update_ui;
+#[path = "vcs_gutter.rs"]
+mod vcs_gutter;
 #[path = "vim.rs"]
 mod vim;
 #[path = "webview_tabs.rs"]
@@ -178,7 +180,14 @@ pub(crate) enum Message {
     ProjectSettings(Vec<crate::project_settings::Change>),
     IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
     MountedRoots(Vec<PathBuf>),
-    Directory(u64, u64, bool, Option<PathBuf>, anyhow::Result<Vec<Entry>>),
+    Directory(
+        u64,
+        u64,
+        bool,
+        Option<PathBuf>,
+        Option<PathBuf>,
+        anyhow::Result<Vec<Entry>>,
+    ),
     FolderSize(FolderSizeEvent),
     Watch(u64),
     Reloaded {
@@ -195,6 +204,7 @@ pub(crate) enum Message {
         readonly: bool,
         target: FileTab,
         byte_mode: ByteViewMode,
+        hint: Option<crate::detection::Hint>,
         result: anyhow::Result<OpenedFile>,
     },
     Saved {
@@ -1171,9 +1181,12 @@ impl DotDir {
         self.grammars = crate::textmate::Grammars::discover(directory, |error| {
             self.report_extension_error(error);
         });
-        self.refresh_grammar_highlighters(cx);
         (self.vscode_extensions, self.config_catalog) =
             vscode::discover_with_catalog(directory, &self.settings.vscode);
+        for id in self.documents.keys().copied().collect::<Vec<_>>() {
+            self.refresh_detected_language(id, cx);
+        }
+        self.refresh_grammar_highlighters(cx);
         for error in self
             .language_servers
             .load_projections(&self.config_catalog, &self.settings.vscode)
@@ -1190,17 +1203,21 @@ impl DotDir {
     }
 
     fn refresh_grammar_highlighters(&self, cx: &mut App) {
-        for doc in self.documents.values() {
-            for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
-                editor.update(cx, |state, cx| {
-                    self.grammars.configure_as(
-                        doc.path.name_path(),
-                        doc.language_override.as_deref(),
-                        state,
-                        cx,
-                    )
-                });
-            }
+        for id in self.documents.keys() {
+            self.configure_document(*id, cx);
+        }
+    }
+    fn configure_document(&self, id: u64, cx: &mut App) {
+        let doc = &self.documents[&id];
+        for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {
+            editor.update(cx, |state, cx| {
+                self.grammars.configure_as(
+                    doc.path.name_path(),
+                    doc.requested_language(),
+                    state,
+                    cx,
+                )
+            });
         }
     }
 
@@ -1307,7 +1324,7 @@ impl DotDir {
         }
         if let Some(path) = resource.or_else(|| doc.and_then(|d| d.path.local())) {
             let language = doc
-                .and_then(|d| d.language_override.as_deref())
+                .and_then(|d| d.requested_language())
                 .or_else(|| {
                     doc.and_then(|doc| doc.services.primary())
                         .map(|b| b.language.as_str())
@@ -2972,10 +2989,26 @@ impl DotDir {
         if prefs.project_layers.get(root) == Some(project) {
             return;
         }
+        let associations_changed = prefs
+            .project_layers
+            .get(root)
+            .and_then(|v| v.get("files.associations"))
+            != project.get("files.associations");
         prefs
             .project_layers
             .insert(root.to_owned(), project.clone());
         let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
+        if associations_changed {
+            for id in self.documents.keys().copied().collect::<Vec<_>>() {
+                if self.refresh_detected_language(id, cx) {
+                    self.documents
+                        .get_mut(&id)
+                        .unwrap()
+                        .clear_language_server(None, cx);
+                    self.enable_language_server(id, cx);
+                }
+            }
+        }
         self.language_servers.configuration_changed(root, &values);
         self.invalidate_semantic_highlights(cx);
         self.language_servers
@@ -3156,6 +3189,7 @@ impl DotDir {
         changed |= self.file_decorations.sync();
         changed |= self.extension_status.refresh();
         changed |= self.poll_native_git(cx);
+        self.poll_gutters(cx);
         self.poll_auto_fetch(window, cx);
         changed |= self.poll_git_diffs(cx);
         changed |= self.extension_progress.refresh(window, cx);
@@ -3572,7 +3606,14 @@ impl DotDir {
                         }));
                     }
                 },
-                Message::Directory(id, generation, interactive, canonical_folder, result) => {
+                Message::Directory(
+                    id,
+                    generation,
+                    interactive,
+                    canonical_folder,
+                    git_root,
+                    result,
+                ) => {
                     let active = self.directory(self.active).is_some_and(|d| d.id == id);
                     let Some(directory) = self
                         .directory_by_id(id)
@@ -3587,9 +3628,13 @@ impl DotDir {
                         .map(|error| ErrorMessage::from_error("Could Not List Folder", error));
                     let reveal =
                         directory.restore_name.is_some() && directory.restore_top.is_none();
+                    let canonical = canonical_folder.clone();
                     directory.canonical_folder = canonical_folder;
                     directory.apply(generation, result);
                     let local = directory.path.local().map(PathBuf::from);
+                    if let (Some(folder), Some(dir)) = (&local, canonical) {
+                        self.native_git.reuse(folder, dir, git_root.as_deref());
+                    }
                     if reveal && let Some(pane) = self.panes.iter().position(|pane| pane.tabs.iter().any(|tab|
                         matches!(&tab.content,TabContent::Directory(browser) if browser.columns.iter().any(|d| d.id == id))
                     )) {
@@ -3685,6 +3730,7 @@ impl DotDir {
                     readonly,
                     target,
                     byte_mode,
+                    hint,
                     result,
                 } => {
                     let tab = target.existing();
@@ -3708,6 +3754,28 @@ impl DotDir {
                     } else {
                         None
                     };
+                    if let Some(hint) = hint {
+                        if self.viewer_hints.len() >= 256 {
+                            self.viewer_hints.retain(|path, _| {
+                                self.panes
+                                    .iter()
+                                    .flat_map(|p| &p.tabs)
+                                    .any(|t| match &t.content {
+                                        TabContent::Image { path: p, .. }
+                                        | TabContent::Hex { path: p, .. }
+                                        | TabContent::Media { path: p, .. } => p == path,
+                                        TabContent::Document(id) => {
+                                            self.documents.get(id).is_some_and(|d| &d.path == path)
+                                        }
+                                        TabContent::Directory(d) => {
+                                            d.current().path.archive_source() == Some(path)
+                                        }
+                                        _ => false,
+                                    })
+                            });
+                        }
+                        self.viewer_hints.insert(path.clone(), hint);
+                    }
                     if tab.is_none() && !matches!(&result, Ok(OpenedFile::Text { .. })) {
                         self.pending_navigation[pane] = None;
                     }
@@ -3729,6 +3797,10 @@ impl DotDir {
                             } else {
                                 self.report_error("Could Not Open File", &e, cx);
                             }
+                        }
+                        Ok(OpenedFile::Presentation(mode)) => {
+                            self.status.clear();
+                            self.install_presentation(pane, path, target, mode, window, cx);
                         }
                         Ok(OpenedFile::Image(format, bytes)) => {
                             let id = self.id();
@@ -3856,13 +3928,6 @@ impl DotDir {
                                     d.clear_language_server(None, cx);
                                     d.path = target.clone();
                                     d.untitled = None;
-                                    for editor in
-                                        std::iter::once(&d.input).chain(d.inactive_editor())
-                                    {
-                                        editor.update(cx, |state, cx| {
-                                            self.grammars.configure(target.name_path(), state, cx)
-                                        });
-                                    }
                                 }
                                 for buffer in &d.services.buffers {
                                     buffer.save();
@@ -3919,6 +3984,9 @@ impl DotDir {
                         }
                     }
                     if retargeted {
+                        if !self.refresh_detected_language(id, cx) {
+                            self.configure_document(id, cx);
+                        }
                         self.enable_language_server(id, cx);
                     }
                     if saved {
@@ -4375,6 +4443,8 @@ struct InactiveEditor {
 }
 
 pub(crate) struct Document {
+    gutter: vcs_gutter::Gutter,
+    gutter_provider: vcs_gutter::Discovery,
     draft_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<str>)>>,
     pub id: u64,
     pub path: Location,
@@ -4386,6 +4456,7 @@ pub(crate) struct Document {
     saved: ContentHash,
     settings_draft_root: Option<PathBuf>,
     language_override: Option<String>,
+    detected_language: Option<String>,
     untitled: Option<(String, String)>,
     remote_edit: Option<RemoteDocument>,
     version: u64,
@@ -4408,6 +4479,11 @@ pub(crate) struct Document {
 }
 
 impl Document {
+    pub(crate) fn requested_language(&self) -> Option<&str> {
+        self.language_override
+            .as_deref()
+            .or(self.detected_language.as_deref())
+    }
     pub(crate) fn vim_label(&self) -> &'static str {
         self.vim.label()
     }
@@ -4583,6 +4659,20 @@ pub(crate) enum TabContent {
     },
 }
 impl TabContent {
+    fn closes_on_escape(&self) -> bool {
+        matches!(
+            self,
+            Self::Document(_)
+                | Self::Hex { .. }
+                | Self::Image { .. }
+                | Self::Media { .. }
+                | Self::Virtual {
+                    subscription: None,
+                    ..
+                }
+        )
+    }
+
     pub fn id(&self) -> u64 {
         match self {
             Self::Webview(v) => v.id,
@@ -5193,6 +5283,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    FileLanguage(u64, Vec<String>),
     TerminalProfile(Vec<(crate::extension_window::Peer, String)>),
     Transfer,
     Collections(Vec<i64>),
@@ -5345,6 +5436,7 @@ pub(crate) struct DotDir {
     pub extensions: Vec<LoadedExtension>,
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
+    viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,
     pub node_ui: node_ui::State,
     pub vscode_extensions: Vec<vscode::Extension>,
@@ -5626,6 +5718,7 @@ impl DotDir {
             extensions: vec![],
             extension_host: None,
             grammars: Default::default(),
+            viewer_hints: Default::default(),
             config_catalog: Default::default(),
             node_ui: Default::default(),
             vscode_extensions: vec![],
@@ -5963,6 +6056,11 @@ impl DotDir {
                         cx,
                     );
                 }
+                if !rediscover && user_settings_changed {
+                    for id in self.documents.keys().copied().collect::<Vec<_>>() {
+                        self.refresh_detected_language(id, cx);
+                    }
+                }
                 if command_runtime_changed || trust_changed {
                     self.reset_vscode_host();
                 } else if let Some(root) = self.vscode_host.workspace() {
@@ -6146,6 +6244,13 @@ impl DotDir {
     }
 
     fn reload_directory(&mut self, id: u64, interactive: bool) {
+        let git_enabled = self
+            .settings
+            .vscode
+            .configuration
+            .get("dotdir.git.enabled")
+            .and_then(|v| v.as_bool())
+            != Some(false);
         let hidden = self.settings.show_hidden;
         let filesystems = if interactive {
             self.filesystems.archive_operation()
@@ -6165,11 +6270,17 @@ impl DotDir {
             });
             let tx = self.tx.clone();
             std::thread::spawn(move || {
+                let canonical = path.local().and_then(|folder| folder.canonicalize().ok());
+                let root = canonical
+                    .as_deref()
+                    .filter(|_| git_enabled)
+                    .and_then(dotdir_git::discover);
                 let _ = tx.send(Message::Directory(
                     id,
                     generation,
                     interactive,
-                    path.local().and_then(|folder| folder.canonicalize().ok()),
+                    canonical,
+                    root,
                     read_location(&path, &filesystems, hidden, sort),
                 ));
             });
@@ -6892,7 +7003,7 @@ impl DotDir {
             input.update(cx, |state, cx| {
                 self.grammars.configure_as(
                     doc.path.name_path(),
-                    doc.language_override.as_deref(),
+                    doc.requested_language(),
                     state,
                     cx,
                 )
@@ -7585,6 +7696,29 @@ impl DotDir {
         match action {
             QuickPickAction::TerminalProfile(items) => {
                 self.select_terminal(index.checked_sub(1).and_then(|i| items.get(i)), window, cx)
+            }
+            QuickPickAction::FileLanguage(id, ids) => {
+                let Some(doc) = self.documents.get(&id) else {
+                    return;
+                };
+                let choice = index.checked_sub(1).and_then(|i| ids.get(i)).cloned();
+                if doc.untitled.is_none() {
+                    if let Err(e) = self
+                        .workspace
+                        .set_file_language(&SavedLocation::from(&doc.path), choice.as_deref())
+                    {
+                        self.error(e, cx);
+                        return;
+                    }
+                }
+                let doc = self.documents.get_mut(&id).unwrap();
+                doc.clear_language_server(None, cx);
+                doc.language_override = doc.untitled.is_some().then_some(choice).flatten();
+                if !self.refresh_detected_language(id, cx) {
+                    self.configure_document(id, cx);
+                }
+                self.enable_language_server(id, cx);
+                cx.notify();
             }
             QuickPickAction::Transfer => self.transfer_choose(index, window, cx),
             QuickPickAction::Collections(ids) => {
@@ -8517,21 +8651,12 @@ Selected entries will be permanently removed from the archive."
                     Pane::visible_opposite_file(&self.panes, self.active)
                 {
                     self.request_close_tab(pane, id, window, cx);
-                } else if self.active_document().is_some()
-                    || self.active_hex().is_some()
-                    || matches!(
-                        self.panes[self.active]
-                            .tabs
-                            .get(self.panes[self.active].active)
-                            .map(|t| &t.content),
-                        Some(TabContent::Virtual {
-                            subscription: None,
-                            ..
-                        })
-                    )
+                } else if let Some(tab) = self.panes[self.active]
+                    .tabs
+                    .get(self.panes[self.active].active)
+                    .filter(|tab| tab.content.closes_on_escape())
                 {
-                    let p = &self.panes[self.active];
-                    self.request_close_tab(self.active, p.tabs[p.active].id(), window, cx);
+                    self.request_close_tab(self.active, tab.id(), window, cx);
                 } else {
                     self.typeahead.clear();
                     if let Some(list) = self.listing_mut(self.active) {
@@ -8801,6 +8926,133 @@ Selected entries will be permanently removed from the archive."
         .detach();
     }
 
+    pub(crate) fn language_label(&self, id: u64) -> String {
+        let doc = &self.documents[&id];
+        let language = doc
+            .requested_language()
+            .or_else(|| self.config_catalog.languages.language(doc.path.name_path()))
+            .unwrap_or_else(|| doc.editor_language());
+        Self::language_title(language)
+    }
+
+    fn language_title(id: &str) -> String {
+        match id {
+            "plaintext" => "Plain Text",
+            "xml" => "XML",
+            "html" => "HTML",
+            "css" => "CSS",
+            "json" => "JSON",
+            "jsonc" => "JSON with Comments",
+            "yaml" => "YAML",
+            "toml" => "TOML",
+            "sql" => "SQL",
+            "javascript" => "JavaScript",
+            "typescript" => "TypeScript",
+            "javascriptreact" => "JavaScript React (JSX)",
+            "typescriptreact" => "TypeScript React (TSX)",
+            "cpp" => "C++",
+            "csharp" => "C#",
+            "php" => "PHP",
+            "ini" => "INI",
+            _ => {
+                return id
+                    .chars()
+                    .take(1)
+                    .flat_map(char::to_uppercase)
+                    .chain(id.chars().skip(1))
+                    .collect();
+            }
+        }
+        .into()
+    }
+
+    pub(crate) fn pick_file_language(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let mut languages = self.config_catalog.languages.languages();
+        languages.extend(self.grammars.selectable_languages().map(str::to_owned));
+        let mut ids: Vec<_> = languages.into_iter().collect();
+        ids.sort_by_cached_key(|s| Self::language_title(s).to_lowercase());
+        let items = std::iter::once(vscode::QuickPickItem {
+            label: "Automatic".into(),
+            description: Some("Use language detection".into()),
+            detail: None,
+            separator: false,
+        })
+        .chain(ids.iter().map(|s| vscode::QuickPickItem {
+            label: Self::language_title(s),
+            description: Some(s.clone()),
+            detail: None,
+            separator: false,
+        }))
+        .collect();
+        let title = if doc.untitled.is_some() {
+            "Select Language"
+        } else {
+            "Select Language for This File"
+        };
+        self.show_modal(
+            Modal::QuickPick {
+                request: vscode::QuickPick {
+                    title: Some(title.into()),
+                    place_holder: Some("Search languages".into()),
+                    items,
+                    match_on_description: true,
+                    match_on_detail: false,
+                },
+                action: QuickPickAction::FileLanguage(id, ids),
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn detect_language(&self, path: &Location, text: &str) -> Option<String> {
+        if let Some(language) = self.workspace.file_language(&SavedLocation::from(path)) {
+            return Some(language);
+        }
+        let name = path.name_path();
+        path.local()
+            .and_then(|p| {
+                crate::detection::user_language(p, &self.resource_setting(p, "files.associations")?)
+            })
+            .or_else(|| {
+                if self.config_catalog.languages.language(name).is_some()
+                    || vscode::language_id(name) != "plaintext"
+                    || self.config_catalog.json.language(name).is_some()
+                {
+                    return None;
+                }
+                self.grammars
+                    .fallback_language(name)
+                    .map(str::to_owned)
+                    .or_else(|| self.config_catalog.associations.language(name, text))
+            })
+    }
+
+    fn refresh_detected_language(&mut self, id: u64, cx: &mut App) -> bool {
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        if doc.language_override.is_some() || doc.untitled.is_some() {
+            return false;
+        }
+        let detected = self.detect_language(&doc.path, &doc.input.read(cx).value());
+        let doc = self.documents.get_mut(&id).unwrap();
+        let changed = detected != doc.detected_language;
+        doc.detected_language = detected;
+        if changed {
+            self.configure_document(id, cx);
+        }
+        changed
+    }
+
     fn create_text_document(
         &mut self,
         codec: crate::encoding::Codec,
@@ -8816,6 +9068,7 @@ Selected entries will be permanently removed from the archive."
         cx: &mut Context<Self>,
     ) -> u64 {
         let id = self.id();
+        let detected_language = self.detect_language(&path, &text);
         let language = language_for(path.name_path());
         let cursor = self.workspace.restore_cursor(&SavedLocation::from(&path));
         let input = cx.new(|cx| {
@@ -8826,7 +9079,8 @@ Selected entries will be permanently removed from the archive."
                 .default_value(text)
         });
         input.update(cx, |state, cx| {
-            self.grammars.configure(path.name_path(), state, cx)
+            self.grammars
+                .configure_as(path.name_path(), detected_language.as_deref(), state, cx)
         });
         if let Some(cursor) = cursor {
             input.update(cx, |editor, cx| cursor.restore(editor, cx));
@@ -8889,6 +9143,8 @@ Selected entries will be permanently removed from the archive."
         self.documents.insert(
             id,
             Document {
+                gutter_provider: Default::default(),
+                gutter: Default::default(),
                 draft_cache: Default::default(),
                 id,
                 path,
@@ -8898,6 +9154,7 @@ Selected entries will be permanently removed from the archive."
                 vim: Default::default(),
                 settings_draft_root,
                 language_override: None,
+                detected_language,
                 untitled: None,
                 forced_text,
                 codec,
@@ -9240,7 +9497,11 @@ Selected entries will be permanently removed from the archive."
     }
 
     pub(crate) fn has_media_viewer(&self, path: &Location) -> bool {
-        image_format(path).is_some() || self.viewer_filter(path).is_some()
+        self.viewer_hints
+            .get(path)
+            .is_some_and(|h| h.image().is_some())
+            || image_format(path).is_some()
+            || self.viewer_filter(path).is_some()
     }
 
     fn preferred_viewer(&self, path: &Location) -> ViewerPresentation {
@@ -9263,6 +9524,7 @@ Selected entries will be permanently removed from the archive."
             tab,
             path: path.clone(),
             current,
+            archive: self.viewer_archive(path).is_some(),
             extension: self.provider(path).map(|v| v.2),
             preference: self.preferred_viewer(path),
             palette: self.palette,
@@ -9289,7 +9551,7 @@ Selected entries will be permanently removed from the archive."
                 .get(id)
                 .filter(|d| d.readonly)
                 .map(|d| &d.path),
-            TabContent::Directory(b) => b.current().path.iso_source(),
+            TabContent::Directory(b) => b.current().path.archive_source(),
             TabContent::Hex { path, view, .. } if view.read(cx).readonly => Some(path),
             TabContent::Image { path, .. } | TabContent::Media { path, .. } => Some(path),
             _ => None,
@@ -9323,64 +9585,49 @@ Selected entries will be permanently removed from the archive."
         );
     }
 
-    fn open_file_into(
+    pub(crate) fn viewer_archive(
+        &self,
+        path: &Location,
+    ) -> Option<&'static dyn dotdir_archive_api::ArchiveFormat> {
+        let name = self
+            .viewer_hints
+            .get(path)
+            .and_then(|h| h.archive())
+            .map(Path::new)
+            .unwrap_or_else(|| path.name_path());
+        ARCHIVE_FORMATS.for_path(name)
+    }
+
+    fn install_presentation(
         &mut self,
         pane: usize,
         path: Location,
-        readonly: bool,
         target: FileTab,
-        byte_mode: Option<ByteViewMode>,
+        mode: ViewerPresentation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let tab = target.existing();
-        let path = match path {
-            Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
-            archive => archive,
-        };
-        let mode = byte_mode.map(ViewerPresentation::from).unwrap_or_else(|| {
-            if readonly {
-                self.preferred_viewer(&path)
-            } else {
-                ViewerPresentation::Auto
-            }
-        });
-        let force_text = mode == ViewerPresentation::Text;
-        let byte_mode = mode.bytes();
-        // A synchronous media or byte-mode switch must supersede outstanding reads too.
-        let existing_request = tab.map(|id| {
-            let generation = self.id();
-            if let Some(t) = self.panes[pane].tabs.iter_mut().find(|t| t.id() == id) {
-                t.load_request = generation;
-            }
-            generation
-        });
-        if readonly
-            && matches!(
-                mode,
-                ViewerPresentation::Auto
-                    | ViewerPresentation::Extension
-                    | ViewerPresentation::Archive
-            )
+        if mode == ViewerPresentation::Archive
+            && let Some(format) = self.viewer_archive(&path)
         {
-            if ViewerPresentation::file_type(path.name_path()) == ".iso"
-                && let Ok(root) =
-                    crate::archive::Archive::mount_location(path.clone(), &dotdir_iso::ISO)
-            {
-                if tab.is_none() {
-                    self.open_request[pane] += 1;
+            match Archive::mount_location(path, format) {
+                Ok(root) => {
+                    let id = self.id();
+                    self.install_content(
+                        pane,
+                        TabContent::Directory(DirectoryBrowser::new(id, root)),
+                        target,
+                        window,
+                        cx,
+                    );
+                    self.reload(id);
                 }
-                let id = self.id();
-                self.install_content(
-                    pane,
-                    TabContent::Directory(DirectoryBrowser::new(id, root)),
-                    target,
-                    window,
-                    cx,
-                );
-                self.reload(id);
-                return;
+                Err(e) => self.error(e, cx),
             }
+            return;
+        }
+        if mode == ViewerPresentation::Extension {
             if let Some(provider) = self.provider(&path) {
                 if tab.is_none() {
                     self.open_request[pane] += 1;
@@ -9406,49 +9653,7 @@ Selected entries will be permanently removed from the archive."
                 return;
             }
         }
-        if let (Some(id), Some(mode)) = (tab, byte_mode)
-            && let Some(TabContent::Hex {
-                path: existing,
-                view,
-                ..
-            }) = self.panes[pane]
-                .tabs
-                .iter()
-                .find(|t| t.id() == id)
-                .map(|t| &t.content)
-            && *existing == path
-            && view.read(cx).readonly == readonly
-        {
-            view.update(cx, |view, cx| view.set_mode(mode, window, cx));
-            cx.notify();
-            return;
-        }
-        let readonly = readonly || (!path.editable() && !self.can_edit_remote_document(&path));
-        if let Some(mode) = byte_mode
-            && tab.is_none()
-            && let Some((index, view)) =
-                self.panes[pane]
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .find_map(|(index, tab)| match &tab.content {
-                        TabContent::Hex {
-                            path: existing,
-                            view,
-                            ..
-                        } if *existing == path
-                            && view.read(cx).readonly == (readonly || path.local().is_none()) =>
-                        {
-                            Some((index, view.clone()))
-                        }
-                        _ => None,
-                    })
-        {
-            view.update(cx, |view, cx| view.set_mode(mode, window, cx));
-            self.set_tab(pane, index, window, cx);
-            return;
-        }
-        if readonly && byte_mode.is_none() && !force_text {
+        if mode == ViewerPresentation::Media {
             if let Some(filter) = self.viewer_filter(&path) {
                 if tab.is_none() {
                     self.open_request[pane] += 1;
@@ -9565,31 +9770,83 @@ Selected entries will be permanently removed from the archive."
                 return;
             }
         }
-        if readonly
-            && byte_mode.is_none()
-            && !force_text
-            && path.local().is_some()
-            && image_format(&path).is_some()
-        {
-            if tab.is_none() {
-                self.open_request[pane] += 1;
+        self.error("The requested viewer is no longer available.", cx);
+    }
+    fn open_file_into(
+        &mut self,
+        pane: usize,
+        path: Location,
+        readonly: bool,
+        target: FileTab,
+        byte_mode: Option<ByteViewMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = target.existing();
+        let path = match path {
+            Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
+            archive => archive,
+        };
+        let mode = byte_mode.map(ViewerPresentation::from).unwrap_or_else(|| {
+            if readonly {
+                self.preferred_viewer(&path)
+            } else {
+                ViewerPresentation::Auto
             }
-            let id = self.id();
-            self.install_content(
-                pane,
-                TabContent::Image {
-                    id,
-                    path,
-                    viewer: None,
-                    image: None,
-                },
-                target,
-                window,
-                cx,
-            );
+        });
+        let force_text = mode == ViewerPresentation::Text;
+        let byte_mode = mode.bytes();
+        // A synchronous media or byte-mode switch must supersede outstanding reads too.
+        let existing_request = tab.map(|id| {
+            let generation = self.id();
+            if let Some(t) = self.panes[pane].tabs.iter_mut().find(|t| t.id() == id) {
+                t.load_request = generation;
+            }
+            generation
+        });
+        if let (Some(id), Some(mode)) = (tab, byte_mode)
+            && let Some(TabContent::Hex {
+                path: existing,
+                view,
+                ..
+            }) = self.panes[pane]
+                .tabs
+                .iter()
+                .find(|t| t.id() == id)
+                .map(|t| &t.content)
+            && *existing == path
+            && view.read(cx).readonly == readonly
+        {
+            view.update(cx, |view, cx| view.set_mode(mode, window, cx));
+            cx.notify();
             return;
         }
-        if byte_mode.is_none()
+        let readonly = readonly || (!path.editable() && !self.can_edit_remote_document(&path));
+        if let Some(mode) = byte_mode
+            && tab.is_none()
+            && let Some((index, view)) =
+                self.panes[pane]
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, tab)| match &tab.content {
+                        TabContent::Hex {
+                            path: existing,
+                            view,
+                            ..
+                        } if *existing == path
+                            && view.read(cx).readonly == (readonly || path.local().is_none()) =>
+                        {
+                            Some((index, view.clone()))
+                        }
+                        _ => None,
+                    })
+        {
+            view.update(cx, |view, cx| view.set_mode(mode, window, cx));
+            self.set_tab(pane, index, window, cx);
+            return;
+        }
+        if matches!(mode, ViewerPresentation::Auto | ViewerPresentation::Text)
             && let Some(doc) = self
                 .documents
                 .values_mut()
@@ -9617,9 +9874,30 @@ Selected entries will be permanently removed from the archive."
             self.status = format!("Opening {}…", path.display());
         }
         let encoding = path.local().and_then(|p| self.resource_encoding(p));
+        let catalog = self.config_catalog.clone();
+        let enabled = self.settings.vscode.enabled.clone();
+        let media = self.viewer_filter(&path).is_some();
         std::thread::spawn(move || {
-            let result =
-                hex_file::open_encoded(&path, readonly, mode, &filesystems, encoding.as_deref());
+            let mut hint = None;
+            let mut probe =
+                |file: &hex_file::HexFile, bytes: &[u8]| -> anyhow::Result<Option<OpenedFile>> {
+                    let len = file.source.len();
+                    let detected = hint.insert(catalog.hint(
+                        path.name_path(),
+                        bytes,
+                        len == bytes.len() as u64,
+                        &enabled,
+                    ));
+                    detected.open(&path, file, mode, media)
+                };
+            let result = hex_file::open_with(
+                &path,
+                readonly,
+                mode,
+                &filesystems,
+                encoding.as_deref(),
+                readonly.then_some(&mut probe),
+            );
             let _ = tx.send(Message::Opened {
                 request,
                 pane,
@@ -9627,6 +9905,7 @@ Selected entries will be permanently removed from the archive."
                 readonly,
                 target,
                 byte_mode: byte_mode.unwrap_or_default(),
+                hint,
                 result,
             });
         });
@@ -9661,7 +9940,7 @@ Selected entries will be permanently removed from the archive."
         let path = doc.path.clone();
         let text = doc.input.read(cx).text().clone();
         let snapshot = text.clone();
-        let requested = doc.language_override.clone();
+        let requested = doc.requested_language().map(str::to_owned);
         let buffer = if let Some((local, language)) =
             path.local().and_then(|p| match requested.as_deref() {
                 Some("json") => Some((p, "json")),
@@ -11050,6 +11329,21 @@ mod tab_tests {
         origin.tabs.push(source(5));
         origin.active = 1;
         assert_eq!(opposite.opposite_tab(&origin), 1);
+    }
+
+    #[test]
+    fn escape_closes_graphical_file_tabs() {
+        // Native extension viewers share the image tab type. The viewer entity
+        // is optional and must not affect Escape handling.
+        for name in ["sample.pdf", "sample.ttf", "sample.png"] {
+            let content = TabContent::Image {
+                id: 1,
+                path: super::Location::Local(name.into()),
+                image: None,
+                viewer: None,
+            };
+            assert!(content.closes_on_escape());
+        }
     }
 
     #[test]

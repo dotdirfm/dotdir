@@ -157,6 +157,7 @@ impl DotDir {
                 readonly: false,
                 target: FileTab::Permanent,
                 byte_mode: Default::default(),
+                hint: None,
                 result: Ok(OpenedFile::Text {
                     codec: Default::default(),
                     forced_text: false,

@@ -1,6 +1,6 @@
 use super::*;
 #[path = "source_control_provider.rs"]
-mod provider;
+pub(super) mod provider;
 #[path = "repository_menu.rs"]
 mod repository_menu;
 use crate::{app::prompt_ui::glyph, icon_theme::IconKind};

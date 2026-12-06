@@ -77,7 +77,8 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
-    pub viewers: std::collections::BTreeMap<String, (String, std::path::PathBuf, String)>,
+    pub associations: crate::detection::Associations,
+    pub viewers: BTreeMap<String, crate::detection::Viewer>,
     pub projections: BTreeMap<String, (PathBuf, Value)>,
     pub native_requirements: BTreeMap<String, Vec<(String, String)>>,
     pub policy_blocks: BTreeMap<String, String>,
@@ -112,6 +113,7 @@ impl Catalog {
                 "enumDescriptions":["Prompt before discarding edits. Do not keep recovery drafts.","Restore drafts after quitting, updating or closing the last window.","Also restore drafts from individually closed windows at the next launch."],
                 "description":"Keep unsaved local text and untitled tabs in the profile database. Drafts contain the full text and are not encrypted by DotDir."
             },
+            "files.associations":{"type":"object","scope":"resource","default":{},"additionalProperties":{"type":"string"},"description":"Map filename or path patterns to language IDs. For example, map *.configdata to json."},
             "files.encoding":{"type":"string","default":"utf8","scope":"language-overridable","description":"Default text encoding for local files. A byte order mark takes precedence."}}}));
         catalog.declare("extensions","Extensions",&json!({"properties":{
             "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}

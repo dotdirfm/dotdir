@@ -554,6 +554,12 @@ impl Directory {
         })
     }
 
+    pub(crate) fn retained_path(&self, now: Instant) -> Option<&Location> {
+        self.previous_listing
+            .as_ref()
+            .filter(|p| now < p.retained_at + PREVIOUS_LISTING_DURATION)
+            .map(|p| &p.path)
+    }
     /// Called on the rendering copy. The live entries remain empty until the read completes.
     pub(crate) fn into_display(mut self, now: Instant) -> (Self, Option<Instant>) {
         let Some(previous) = self

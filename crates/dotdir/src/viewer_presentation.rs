@@ -79,6 +79,7 @@ pub(crate) struct ViewerMenu {
     pub owner: WeakEntity<DotDir>,
     pub tab: u64,
     pub path: Location,
+    pub archive: bool,
     pub extension: Option<String>,
     pub current: Presentation,
     pub preference: Presentation,
@@ -137,8 +138,7 @@ impl RenderOnce for ViewerMenu {
                         Presentation::Media,
                     ] {
                         if mode == Presentation::Extension && self.extension.is_none()
-                            || mode == Presentation::Archive
-                                && Presentation::file_type(self.path.name_path()) != ".iso"
+                            || mode == Presentation::Archive && !self.archive
                         {
                             continue;
                         }

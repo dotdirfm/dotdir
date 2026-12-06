@@ -86,7 +86,10 @@ impl MediaFilter {
 }
 
 pub fn image_format(path: &Location) -> Option<ImageFormat> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+    image_extension(path.extension()?.to_str()?)
+}
+pub(crate) fn image_extension(ext: &str) -> Option<ImageFormat> {
+    match ext.to_ascii_lowercase().as_str() {
         "png" => Some(ImageFormat::Png),
         "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
         "gif" => Some(ImageFormat::Gif),
