@@ -1,0 +1,309 @@
+use super::*;
+
+pub(crate) enum InstallRequest {
+    Marketplace(Entry),
+    Vsix(PathBuf),
+}
+
+pub(crate) fn install_requested(
+    directory: &Path,
+    request: InstallRequest,
+) -> (Result<Installed>, Vec<String>) {
+    let mut installer = DependencyInstaller {
+        directory,
+        installed: installed(directory),
+        completed: Default::default(),
+        stack: Vec::new(),
+        enable: Vec::new(),
+    };
+    let mut before_publish = |package: &Installed| installer.install_dependencies(package);
+    let result = match request {
+        InstallRequest::Marketplace(entry) => {
+            install_with_dependencies(&entry, directory, &mut before_publish)
+        }
+        InstallRequest::Vsix(path) => install_vsix(&path, directory, &mut before_publish),
+    };
+    if let Ok(package) = &result {
+        installer.enable_if_new(package);
+    }
+    (result, installer.enable)
+}
+
+struct DependencyInstaller<'a> {
+    directory: &'a Path,
+    installed: BTreeMap<String, Installed>,
+    completed: std::collections::BTreeSet<String>,
+    stack: Vec<String>,
+    enable: Vec<String>,
+}
+
+impl DependencyInstaller<'_> {
+    fn enable_if_new(&mut self, package: &Installed) {
+        let id = package.entry.id();
+        if !self.installed.contains_key(&id)
+            && (package.requires_enablement || id == crate::native_package::ID)
+        {
+            self.enable.push(id);
+        }
+    }
+
+    fn install_dependencies(&mut self, package: &Installed) -> Result<()> {
+        let id = package.entry.id();
+        ensure!(
+            !self.stack.contains(&id),
+            "Circular extension dependency on {id}"
+        );
+        ensure!(
+            self.stack.len() < 32 && self.completed.len() < 64,
+            "Too many required extensions"
+        );
+        if self.completed.contains(&id) {
+            return Ok(());
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_reader(File::open(package.root.join("package.json"))?)?;
+        let required = dependencies(&manifest)?;
+        self.stack.push(id.clone());
+        let result = required.into_iter().try_for_each(|(dependency, range)| {
+            self.ensure_dependency(&dependency, range.as_deref())
+                .with_context(|| format!("{id} requires {dependency}"))
+        });
+        self.stack.pop();
+        result?;
+        self.completed.insert(id);
+        Ok(())
+    }
+
+    fn ensure_dependency(&mut self, id: &str, required: Option<&str>) -> Result<()> {
+        if required.is_none() && matches!(id, "vscode.git" | "vscode.git-base") {
+            return Ok(());
+        }
+        ensure!(
+            !self.stack.iter().any(|active| active == id),
+            "Circular extension dependency on {id}"
+        );
+        let requirement = required.map(node_semver::Range::parse).transpose()?;
+        let accepts = |entry: &Entry| {
+            requirement.as_ref().is_none_or(|range| {
+                node_semver::Version::parse(&entry.version)
+                    .is_ok_and(|version| version.satisfies(range))
+            })
+        };
+        let directory = self.directory;
+        if let Some(package) = self.installed.get(id).cloned() {
+            ensure!(
+                accepts(&package.entry),
+                "Installed {id} {} does not satisfy {}. Choose a compatible version in Extensions.",
+                package.entry.version,
+                required.unwrap_or("*")
+            );
+            verify_install(&package, &crate::policy::current())?;
+            if id == crate::native_package::ID {
+                crate::native_package::verify(&package.root, &package.entry.version)?;
+            }
+            // Existing packages can also have missing transitive dependencies.
+            return self.install_dependencies(&package);
+        }
+
+        let (namespace, name) = id.split_once('.').context("Invalid dependency ID")?;
+        let latest =
+            release(namespace, name)?.filter(|entry| entry.installable() && accepts(entry));
+        let entry = match latest {
+            Some(entry) => entry,
+            None if required.is_some() => crate::updates::versions(id, None)?
+                .into_iter()
+                .find(|entry| entry.installable() && accepts(entry))
+                .with_context(|| {
+                    format!("No compatible release for {}", required.unwrap_or("*"))
+                })?,
+            None => anyhow::bail!("No compatible release in the Marketplace"),
+        };
+        let package = install_with_dependencies(&entry, directory, &mut |package| {
+            self.install_dependencies(package)
+        })?;
+        self.enable_if_new(&package);
+        self.installed.insert(id.to_owned(), package);
+        Ok(())
+    }
+}
+
+pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
+    let graph = installed(directory)
+        .into_iter()
+        .filter_map(|(id, package)| {
+            let manifest =
+                serde_json::from_reader(File::open(package.root.join("package.json")).ok()?)
+                    .ok()?;
+            Some((id, dependencies(&manifest).ok()?))
+        })
+        .collect::<Vec<_>>();
+    let mut affected = std::collections::BTreeSet::from([id.to_ascii_lowercase()]);
+    loop {
+        let before = affected.len();
+        for (candidate, required) in &graph {
+            if required.keys().any(|id| affected.contains(id)) {
+                affected.insert(candidate.clone());
+            }
+        }
+        if affected.len() == before {
+            break;
+        }
+    }
+    affected.remove(&id.to_ascii_lowercase());
+    affected.into_iter().collect()
+}
+
+fn dependencies(manifest: &serde_json::Value) -> Result<BTreeMap<String, Option<String>>> {
+    let normalize = |id: &str| {
+        let (namespace, name) = id
+            .split_once('.')
+            .context("Expected a dependency extension ID")?;
+        ensure!(
+            valid_name(namespace) && valid_name(name),
+            "Invalid dependency extension ID {id}"
+        );
+        Ok(id.to_ascii_lowercase())
+    };
+    let mut dependencies = BTreeMap::new();
+    if let Some(items) = manifest.get("extensionDependencies") {
+        for item in items
+            .as_array()
+            .context("Expected an extensionDependencies array")?
+        {
+            dependencies.insert(
+                normalize(
+                    item.as_str()
+                        .context("Expected a dependency extension ID")?,
+                )?,
+                None,
+            );
+        }
+    }
+    if let Some(items) = manifest.get("dotdirDependencies") {
+        for (id, range) in items
+            .as_object()
+            .context("Expected a dotdirDependencies object")?
+        {
+            let range = range
+                .as_str()
+                .context("Expected a dependency version range")?;
+            node_semver::Range::parse(range)?;
+            dependencies.insert(normalize(id)?, Some(range.to_owned()));
+        }
+    }
+    Ok(dependencies)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Write;
+
+    fn write_vsix(path: &Path, manifest: &serde_json::Value) -> Result<()> {
+        let mut zip = zip::ZipWriter::new(File::create(path)?);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(VSIX_MANIFEST, options)?;
+        zip.write_all(br#"<PackageManifest><Metadata><Identity Publisher="Example" Id="client" Version="1.0.0"/></Metadata></PackageManifest>"#)?;
+        zip.start_file("extension/package.json", options)?;
+        serde_json::to_writer(&mut zip, manifest)?;
+        zip.finish()?;
+        Ok(())
+    }
+
+    #[test]
+    fn vsix_enablement_preserves_existing_choices_and_validates_transitive_dependencies()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().join("extensions");
+        let dependency = directory.join("example.dependency");
+        fs::create_dir_all(&dependency)?;
+        fs::write(
+            dependency.join("package.json"),
+            json!({
+                "publisher": "example", "name": "dependency", "version": "1.0.0",
+                "main": "./main.js", "extensionDependencies": ["vscode.git"]
+            })
+            .to_string(),
+        )?;
+        let vsix = temp.path().join("client.vsix");
+        let mut manifest = json!({
+            "publisher": "example", "name": "client", "version": "1.0.0", "main": "./main.js",
+            "dotdirDependencies": {"example.dependency": "^2.0.0"}
+        });
+        write_vsix(&vsix, &manifest)?;
+        let (blocked, enable) = install_requested(&directory, InstallRequest::Vsix(vsix.clone()));
+        assert!(format!("{:#}", blocked.err().unwrap()).contains("does not satisfy"));
+        assert!(enable.is_empty());
+        assert!(!installed(&directory).contains_key("example.client"));
+        manifest["dotdirDependencies"]["example.dependency"] = "^1.0.0".into();
+        write_vsix(&vsix, &manifest)?;
+        let (fresh, enable) = install_requested(&directory, InstallRequest::Vsix(vsix.clone()));
+        assert_eq!(fresh?.entry.id(), "example.client");
+        assert_eq!(enable, ["example.client"]);
+        let (existing, enable) = install_requested(&directory, InstallRequest::Vsix(vsix));
+        existing?;
+        assert!(enable.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn uninstall_detects_direct_and_transitive_dependents() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        for (name, required, native) in [
+            ("leaf", vec![], json!({})),
+            ("middle", vec![], json!({"example.leaf":"^1.0.0"})),
+            ("top", vec!["Example.Middle"], json!({})),
+            ("unrelated", vec![], json!({})),
+        ] {
+            let package = temp.path().join(name);
+            fs::create_dir(&package)?;
+            fs::write(
+                package.join("package.json"),
+                json!({
+                    "publisher":"example", "name": name, "version":"1.0.0",
+                    "extensionDependencies": required, "dotdirDependencies": native,
+                    "extensionPack":["example.leaf"]
+                })
+                .to_string(),
+            )?;
+        }
+        assert_eq!(
+            dependents(temp.path(), "example.leaf"),
+            ["example.middle", "example.top"]
+        );
+        assert!(dependents(temp.path(), "example.unrelated").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the public DotDir Marketplace"]
+    fn marketplace_installs_astro_and_its_native_dependency() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().join("extensions");
+        let astro = release("dotdirfm", "astro")?.context("No Astro Marketplace release")?;
+        let (result, enable) = install_requested(&directory, InstallRequest::Marketplace(astro));
+        assert_eq!(result?.entry.id(), "dotdirfm.astro");
+        assert_eq!(enable, ["dotdirfm.typescript", "dotdirfm.astro"]);
+        assert!(crate::native_package::resolve(&directory)?.is_file());
+        assert_eq!(
+            dependents(&directory, "dotdirfm.typescript"),
+            ["dotdirfm.astro"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolves_required_ids_and_keeps_native_ranges() {
+        let deps = dependencies(&json!({
+            "extensionDependencies": ["Example.Languages", "dotdirfm.typescript"],
+            "dotdirDependencies": {"DotDirFM.TypeScript": "^1.0.0"},
+            "extensionPack": ["example.optional"]
+        }))
+        .unwrap();
+        assert_eq!(deps.len(), 2);
+        assert!(deps["example.languages"].is_none());
+        assert_eq!(deps["dotdirfm.typescript"].as_deref(), Some("^1.0.0"));
+        assert!(dependencies(&json!({"extensionDependencies": ["example/invalid"]})).is_err());
+    }
+}

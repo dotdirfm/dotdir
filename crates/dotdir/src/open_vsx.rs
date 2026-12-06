@@ -90,11 +90,15 @@ const REGISTRY_MANIFEST: &str = ".dotdir-vsixmanifest";
 const VSIX_MANIFEST: &str = "extension.vsixmanifest";
 const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 
+#[path = "extension_install.rs"]
+mod extension_install;
+pub(super) use extension_install::{InstallRequest, dependents, install_requested};
+
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
     Features(u64, Result<ManifestDetails>),
-    Installed(InstallSource, Result<Box<Installed>>),
+    Installed(InstallSource, Result<Box<Installed>>, Vec<String>),
     Uninstalled(String, Result<Vec<PathBuf>>),
 }
 
@@ -213,12 +217,14 @@ pub(crate) struct Detail {
     pub readme: Option<Arc<Readme>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Installed {
     pub verification_failed: bool,
     pub entry: Entry,
     pub root: PathBuf,
     pub color_theme: bool,
     pub icon_theme: bool,
+    pub requires_enablement: bool,
     pub local_vsix: bool,
     pub icon: Option<PathBuf>,
 }
@@ -476,6 +482,14 @@ fn check_replacement(dir: &Path, entry: &Entry) -> Result<()> {
     Ok(())
 }
 pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
+    install_with_dependencies(entry, directory, &mut |_| Ok(()))
+}
+
+fn install_with_dependencies(
+    entry: &Entry,
+    directory: &Path,
+    before_publish: &mut dyn FnMut(&Installed) -> Result<()>,
+) -> Result<Installed> {
     let started = crate::policy::current();
     started.check(entry)?;
     check_replacement(directory, entry)?;
@@ -485,7 +499,9 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
     );
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
-        return existing_install(&destination.join("extension"), entry);
+        let package = existing_install(&destination.join("extension"), entry)?;
+        before_publish(&package)?;
+        return Ok(package);
     }
     let staging = stage_install(directory)?;
     let mut download = tempfile::tempfile_in(staging.path())?;
@@ -530,16 +546,26 @@ pub(crate) fn install(entry: &Entry, directory: &Path) -> Result<Installed> {
         started.policy.distribution == crate::policy::current().policy.distribution,
         "Marketplace policy changed during download"
     );
-    install_package(
+    install_package_with_dependencies(
         download,
         directory,
         staging.path(),
         Some(entry),
         crate::policy::current,
+        before_publish,
     )
 }
 
+#[cfg(test)]
 pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Installed> {
+    install_vsix(path, directory, &mut |_| Ok(()))
+}
+
+fn install_vsix(
+    path: &Path,
+    directory: &Path,
+    before_publish: &mut dyn FnMut(&Installed) -> Result<()>,
+) -> Result<Installed> {
     crate::policy::current().check_local()?;
     ensure!(
         path.extension()
@@ -553,12 +579,13 @@ pub(crate) fn install_from_vsix(path: &Path, directory: &Path) -> Result<Install
         "VSIX exceeds the size limit"
     );
     let staging = stage_install(directory)?;
-    install_package(
+    install_package_with_dependencies(
         file,
         directory,
         staging.path(),
         None,
         crate::policy::current,
+        before_publish,
     )
 }
 
@@ -598,12 +625,24 @@ pub(crate) fn install_destination(entry: &Entry, directory: &Path) -> Result<Pat
     Ok(directory.join(name))
 }
 
+#[cfg(test)]
 fn install_package(
     file: File,
     directory: &Path,
     staging: &Path,
     expected: Option<&Entry>,
     policy: impl Fn() -> std::sync::Arc<crate::policy::Snapshot>,
+) -> Result<Installed> {
+    install_package_with_dependencies(file, directory, staging, expected, policy, &mut |_| Ok(()))
+}
+
+fn install_package_with_dependencies(
+    file: File,
+    directory: &Path,
+    staging: &Path,
+    expected: Option<&Entry>,
+    policy: impl Fn() -> std::sync::Arc<crate::policy::Snapshot>,
+    before_publish: &mut dyn FnMut(&Installed) -> Result<()>,
 ) -> Result<Installed> {
     let initial = policy();
     if expected.is_none() {
@@ -687,6 +726,11 @@ fn install_package(
             "Extension policy changed during provider validation"
         );
     }
+    before_publish(&package)?;
+    ensure!(
+        *policy() == *approvals,
+        "Extension policy changed while installing dependencies"
+    );
     let entry = expected.unwrap_or(&package.entry);
     let destination = install_destination(entry, directory)?;
     if destination.exists() {
@@ -1035,6 +1079,15 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
+        requires_enablement: manifest["main"].is_string()
+            || contributes["dotdirViewer"].is_object()
+            || contributes["dotdirVirtualDocuments"]
+                .as_array()
+                .is_some_and(|rules| {
+                    rules
+                        .iter()
+                        .any(|rule| rule["script"].is_string() || rule["native"] == true)
+                }),
         icon: manifest["icon"].as_str().map(PathBuf::from),
         local_vsix,
     };
@@ -1155,6 +1208,9 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
+        if item.file_name() == crate::native_package::LEGACY_BUILTIN {
+            continue;
+        }
         let Some(mut package) = package_in(&item.path()) else {
             continue;
         };
@@ -1170,16 +1226,8 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
             }
             (
                 crate::vscode::version_key(&package.entry.version),
-                !package
-                    .root
-                    .ends_with(Path::new(crate::native_package::BUILTIN).join("extension")),
                 &package.root,
-            ) > (
-                crate::vscode::version_key(&old.entry.version),
-                !old.root
-                    .ends_with(Path::new(crate::native_package::BUILTIN).join("extension")),
-                &old.root,
-            )
+            ) > (crate::vscode::version_key(&old.entry.version), &old.root)
         }) {
             packages.insert(id, package);
         }

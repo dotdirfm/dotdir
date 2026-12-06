@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    fs,
     io::{BufRead, BufReader, BufWriter, Read, Write},
     ops::Range,
     path::{Component, Path, PathBuf},
@@ -536,6 +536,9 @@ pub(crate) fn approved_packages(
     let mut packages = BTreeMap::new();
     let mut denied = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        if entry.file_name() == crate::native_package::LEGACY_BUILTIN {
+            continue;
+        }
         let dir = entry.path();
         if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
             continue;
@@ -612,8 +615,8 @@ pub(crate) fn approved_packages(
     (packages, dependency_blocks)
 }
 
-// Native dependencies are independently installed by the user. Never infer
-// consent to install or enable executable code from another manifest.
+// Interactive installation resolves required packages before publication.
+// Discovery still checks availability, compatibility and enablement.
 fn dependency_errors(
     directory: &Path,
     packages: &Packages,
@@ -1224,9 +1227,7 @@ impl Extension {
         config: &Path,
         trusted: bool,
     ) -> crate::lsp::Launch {
-        let cache = dirs::cache_dir()
-            .unwrap_or_else(env::temp_dir)
-            .join("dev.dotdir.native/node");
+        let cache = crate::profile::cache().join("node");
         let roots = std::iter::once(self.root.clone())
             .chain(
                 self.dependency_packages
@@ -2361,7 +2362,7 @@ mod tests {
     use crate::extension_logs::ExtensionLogs;
     use gpui_kit::component::input::Rope;
     use lsp_types::Position;
-    use std::{env, path::PathBuf, sync::mpsc, time::Duration};
+    use std::{path::PathBuf, sync::mpsc, time::Duration};
 
     #[test]
     fn approval_precedes_version_selection_and_catalog_registration() {
@@ -3513,7 +3514,7 @@ mod tests {
     #[test]
     #[ignore = "requires Node.js and the published Sort Lines VSIX unpacked in DOTDIR_SORT_LINES_EXTENSIONS"]
     fn real_sort_lines_runs_in_node_and_waits_for_the_editor() {
-        let root = PathBuf::from(env::var_os("DOTDIR_SORT_LINES_EXTENSIONS").unwrap());
+        let root = PathBuf::from(std::env::var_os("DOTDIR_SORT_LINES_EXTENSIONS").unwrap());
         let extensions = discover(&root, &Settings::default());
         let extension = extensions
             .iter()

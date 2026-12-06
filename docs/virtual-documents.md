@@ -1,6 +1,6 @@
 # Virtual documents for .dir extensions
 
-A template extension can reuse DotDir's bundled TypeScript server without
+A template extension can reuse DotDir's installed native TypeScript server without
 Node.js. Version 1 projects a local file into one in-memory TSX document.
 The editor keeps the original path. Projected text is never saved beside it.
 

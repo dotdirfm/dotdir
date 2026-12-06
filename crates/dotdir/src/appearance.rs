@@ -1,9 +1,11 @@
 use super::*;
 
 #[derive(Clone)]
-pub(crate) enum ThemeChoice {
+pub(crate) enum PreferenceChoice {
     Builtin(&'static str, &'static str),
     Font(Option<String>),
+    Keymap(Option<String>, String),
+    WheelSensitivity(u16),
     DefaultIcons,
     Color(ThemeSource),
     Icons {
@@ -15,7 +17,7 @@ pub(crate) enum ThemeChoice {
     LoadIcons,
 }
 
-impl ThemeChoice {
+impl PreferenceChoice {
     fn label(&self) -> String {
         match self {
             Self::Builtin(_, name) => (*name).into(),
@@ -24,6 +26,8 @@ impl ThemeChoice {
                 format!("Monospace ({name})")
             }
             Self::Font(Some(name)) => name.clone(),
+            Self::Keymap(_, label) => label.clone(),
+            Self::WheelSensitivity(percent) => format!("{percent}%"),
             Self::DefaultIcons => "Built-in file icons".into(),
             Self::Color(source) => source.label.clone().unwrap_or_else(|| {
                 source
@@ -41,6 +45,30 @@ impl ThemeChoice {
 }
 
 impl DotDir {
+    pub(crate) fn choose_keymap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choices = std::iter::once(PreferenceChoice::Keymap(None, "DotDir Default".into()))
+            .chain(
+                self.keymaps
+                    .choices()
+                    .map(|(id, label)| PreferenceChoice::Keymap(Some(id), label)),
+            )
+            .collect();
+        self.show_preference_choices("Keyboard Shortcut Profile", choices, window, cx);
+    }
+
+    pub(crate) fn choose_wheel_sensitivity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut presets = vec![10, 25, 50, 75, 100, 125, 150, 200, 300];
+        let current = self.settings.panel_wheel_sensitivity();
+        if let Err(index) = presets.binary_search(&current) {
+            presets.insert(index, current);
+        }
+        let choices = presets
+            .into_iter()
+            .map(PreferenceChoice::WheelSensitivity)
+            .collect();
+        self.show_preference_choices("File Panel Wheel Sensitivity", choices, window, cx);
+    }
+
     pub(crate) fn choose_interface_font(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mono = crate::hex_view::MONO_FONT;
         let mut names = cx.text_system().all_font_names();
@@ -53,11 +81,15 @@ impl DotDir {
         names.sort_by_cached_key(|name| name.to_lowercase());
         names.dedup();
         let mut choices = vec![
-            ThemeChoice::Font(None),
-            ThemeChoice::Font(Some(mono.into())),
+            PreferenceChoice::Font(None),
+            PreferenceChoice::Font(Some(mono.into())),
         ];
-        choices.extend(names.into_iter().map(|name| ThemeChoice::Font(Some(name))));
-        self.show_theme_choices("Interface Font", choices, window, cx);
+        choices.extend(
+            names
+                .into_iter()
+                .map(|name| PreferenceChoice::Font(Some(name))),
+        );
+        self.show_preference_choices("Interface Font", choices, window, cx);
     }
 
     pub(crate) fn choose_icon_theme(
@@ -76,13 +108,13 @@ impl DotDir {
         } else {
             let choices = choices
                 .into_iter()
-                .map(|(id, label)| ThemeChoice::Icons {
+                .map(|(id, label)| PreferenceChoice::Icons {
                     root: path.clone(),
                     id,
                     label,
                 })
                 .collect();
-            self.show_theme_choices("File Icon Theme", choices, window, cx);
+            self.show_preference_choices("File Icon Theme", choices, window, cx);
         }
         Ok(())
     }
@@ -115,16 +147,18 @@ impl DotDir {
                 if seen.insert(root.clone())
                     && let Ok(entries) = IconTheme::choices(&root, locale)
                 {
-                    choices.extend(entries.into_iter().map(|(id, label)| ThemeChoice::Icons {
-                        root: root.clone(),
-                        id,
-                        label,
+                    choices.extend(entries.into_iter().map(|(id, label)| {
+                        PreferenceChoice::Icons {
+                            root: root.clone(),
+                            id,
+                            label,
+                        }
                     }));
                 }
             }
             choices.sort_by_cached_key(|c| c.label().to_lowercase());
-            choices.insert(0, ThemeChoice::DefaultIcons);
-            choices.push(ThemeChoice::LoadIcons);
+            choices.insert(0, PreferenceChoice::DefaultIcons);
+            choices.push(PreferenceChoice::LoadIcons);
         } else {
             let mut sources: Vec<_> = self
                 .market
@@ -139,17 +173,17 @@ impl DotDir {
             {
                 sources.push(current.clone());
             }
-            choices.extend(sources.into_iter().map(ThemeChoice::Color));
+            choices.extend(sources.into_iter().map(PreferenceChoice::Color));
             choices.sort_by_cached_key(|c| c.label().to_lowercase());
             choices.splice(
                 0..0,
                 crate::theme::BUILTIN_THEMES
                     .into_iter()
-                    .map(|(id, label)| ThemeChoice::Builtin(id, label)),
+                    .map(|(id, label)| PreferenceChoice::Builtin(id, label)),
             );
-            choices.push(ThemeChoice::LoadColor);
+            choices.push(PreferenceChoice::LoadColor);
         }
-        self.show_theme_choices(
+        self.show_preference_choices(
             if icons {
                 "File Icon Theme"
             } else {
@@ -161,10 +195,10 @@ impl DotDir {
         );
     }
 
-    pub(super) fn show_theme_choices(
+    pub(super) fn show_preference_choices(
         &mut self,
         title: &str,
-        choices: Vec<ThemeChoice>,
+        choices: Vec<PreferenceChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -172,20 +206,24 @@ impl DotDir {
             .iter()
             .map(|choice| {
                 let active = match choice {
-                    ThemeChoice::Builtin(id, _) => {
+                    PreferenceChoice::Builtin(id, _) => {
                         self.color_theme_name.is_none() && self.settings.theme == *id
                     }
-                    ThemeChoice::Color(source) => self
+                    PreferenceChoice::Color(source) => self
                         .settings
                         .color_theme
                         .as_ref()
                         .is_some_and(|s| s.path == source.path),
-                    ThemeChoice::Icons { root, id, .. } => self
+                    PreferenceChoice::Icons { root, id, .. } => self
                         .icon_theme
                         .as_ref()
                         .is_some_and(|t| t.root == *root && t.id == *id),
-                    ThemeChoice::Font(name) => name == &self.settings.ui_font_family,
-                    ThemeChoice::DefaultIcons => self.icon_theme.is_none(),
+                    PreferenceChoice::Font(name) => name == &self.settings.ui_font_family,
+                    PreferenceChoice::Keymap(id, _) => id == &self.settings.keymap,
+                    PreferenceChoice::WheelSensitivity(percent) => {
+                        *percent == self.settings.panel_wheel_sensitivity()
+                    }
+                    PreferenceChoice::DefaultIcons => self.icon_theme.is_none(),
                     _ => false,
                 };
                 vscode::QuickPickItem {
@@ -209,7 +247,7 @@ impl DotDir {
                     match_on_description: false,
                     match_on_detail: false,
                 },
-                action: QuickPickAction::Appearance(choices),
+                action: QuickPickAction::Preferences(choices),
             },
             window,
             cx,
@@ -220,7 +258,7 @@ impl DotDir {
     pub(super) fn preview_highlighted_theme(&mut self, cx: &mut Context<Self>) {
         let Some(Modal::QuickPick {
             request,
-            action: action @ QuickPickAction::Appearance(choices),
+            action: action @ QuickPickAction::Preferences(choices),
         }) = &self.modal
         else {
             return;
@@ -230,9 +268,15 @@ impl DotDir {
             .get(self.palette_cursor)
             .map(|&index| choices[index].clone());
         self.theme_preview_task = None;
-        let Some(choice) =
-            choice.filter(|c| !matches!(c, ThemeChoice::LoadColor | ThemeChoice::LoadIcons))
-        else {
+        let Some(choice) = choice.filter(|c| {
+            !matches!(
+                c,
+                PreferenceChoice::LoadColor
+                    | PreferenceChoice::LoadIcons
+                    | PreferenceChoice::Keymap(..)
+                    | PreferenceChoice::WheelSensitivity(_)
+            )
+        }) else {
             self.workspace.end_theme_preview(self.window_id, cx);
             self.sync_workspace(cx);
             return;
@@ -244,16 +288,21 @@ impl DotDir {
             let preview = executor
                 .spawn(async move {
                     Ok::<_, anyhow::Error>(match choice {
-                        ThemeChoice::Builtin(id, _) => ThemePreview::Builtin(Palette::named(id)),
-                        ThemeChoice::Font(name) => ThemePreview::Font(name),
-                        ThemeChoice::DefaultIcons => ThemePreview::Icons(None),
-                        ThemeChoice::Color(source) => {
+                        PreferenceChoice::Builtin(id, _) => {
+                            ThemePreview::Builtin(Palette::named(id))
+                        }
+                        PreferenceChoice::Font(name) => ThemePreview::Font(name),
+                        PreferenceChoice::DefaultIcons => ThemePreview::Icons(None),
+                        PreferenceChoice::Color(source) => {
                             ThemePreview::Color(Box::new(ImportedTheme::load(source)?))
                         }
-                        ThemeChoice::Icons { root, id, .. } => {
+                        PreferenceChoice::Icons { root, id, .. } => {
                             ThemePreview::Icons(Some(Arc::new(IconTheme::load(&root, Some(&id))?)))
                         }
-                        ThemeChoice::LoadColor | ThemeChoice::LoadIcons => unreachable!(),
+                        PreferenceChoice::LoadColor
+                        | PreferenceChoice::LoadIcons
+                        | PreferenceChoice::Keymap(..)
+                        | PreferenceChoice::WheelSensitivity(_) => unreachable!(),
                     })
                 })
                 .await;
@@ -261,7 +310,7 @@ impl DotDir {
                 if !matches!(
                     this.modal,
                     Some(Modal::QuickPick {
-                        action: QuickPickAction::Appearance(_),
+                        action: QuickPickAction::Preferences(_),
                         ..
                     })
                 ) {
@@ -287,24 +336,38 @@ impl DotDir {
         }
     }
 
-    pub(super) fn apply_theme_choice(
+    pub(super) fn apply_preference_choice(
         &mut self,
-        choice: ThemeChoice,
+        choice: PreferenceChoice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match choice {
-            ThemeChoice::Builtin(id, _) => self.use_builtin_theme(id, cx),
-            ThemeChoice::Font(name) => {
+            PreferenceChoice::Builtin(id, _) => self.use_builtin_theme(id, cx),
+            PreferenceChoice::Keymap(id, _) => {
+                if let Err(error) = self.update_shared_settings(|settings| settings.keymap = id, cx)
+                {
+                    self.report_error("Change Keyboard Shortcut Profile", &error, cx);
+                }
+            }
+            PreferenceChoice::Font(name) => {
                 if let Err(error) = self.update_shared_settings(|s| s.ui_font_family = name, cx) {
                     self.error(error, cx);
                 }
             }
-            ThemeChoice::DefaultIcons => self.clear_icon_theme(cx),
-            ThemeChoice::Color(source) => self.load_color_theme(source, cx),
-            ThemeChoice::Icons { root, id, .. } => self.load_icon_choice(root, Some(id), cx),
-            ThemeChoice::LoadColor => self.prompt_color_theme(window, cx),
-            ThemeChoice::LoadIcons => self.prompt_icon_theme(window, cx),
+            PreferenceChoice::WheelSensitivity(percent) => {
+                if let Err(error) = self.update_shared_settings(
+                    |settings| settings.panel_wheel_sensitivity = percent,
+                    cx,
+                ) {
+                    self.report_error("Change File Panel Wheel Sensitivity", &error, cx);
+                }
+            }
+            PreferenceChoice::DefaultIcons => self.clear_icon_theme(cx),
+            PreferenceChoice::Color(source) => self.load_color_theme(source, cx),
+            PreferenceChoice::Icons { root, id, .. } => self.load_icon_choice(root, Some(id), cx),
+            PreferenceChoice::LoadColor => self.prompt_color_theme(window, cx),
+            PreferenceChoice::LoadIcons => self.prompt_icon_theme(window, cx),
         }
     }
 }

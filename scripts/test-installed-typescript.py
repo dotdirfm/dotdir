@@ -16,8 +16,6 @@ arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[
 ]
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    target = folder / f"{system}-{arch}"
-    shutil.copytree(root / "dist" / provider, target)
     key = folder / "key"
     public = folder / "public"
     der = folder / "public.der"
@@ -31,23 +29,20 @@ with tempfile.TemporaryDirectory() as tmp:
         ["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER", "-out", der],
         check=True,
     )
-    subprocess.run(
-        [
-            sys.executable,
-            root / "scripts/package-typescript.py",
-            "--provider",
-            provider,
-            "--key",
-            key,
-            "--public",
-            public,
-            "--out",
-            folder,
-            target,
-        ],
-        check=True,
-    )
-    (archive,) = folder.glob("*.vsix")
+    def package(name):
+        output = folder / name
+        target = output / f"{system}-{arch}"
+        shutil.copytree(root / "dist" / name, target)
+        subprocess.run(
+            [sys.executable, root / "scripts/package-typescript.py", "--provider", name,
+             "--key", key, "--public", public, "--out", output, target],
+            check=True,
+        )
+        (archive,) = output.glob("*.vsix")
+        return archive
+
+    typescript = package("typescript")
+    archive = package("astro") if provider == "astro" else typescript
     subprocess.run(
         [
             "cargo",
@@ -71,6 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
             os.environ,
             DOTDIR_CONFIG_DIR=str(folder / "profile"),
             DOTDIR_TEST_VSIX=str(archive),
+            DOTDIR_TEST_TYPESCRIPT_VSIX=str(typescript),
             DOTDIR_TEST_PUBLIC_DER=str(der),
         ),
     )

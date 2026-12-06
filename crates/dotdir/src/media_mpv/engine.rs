@@ -204,11 +204,9 @@ fn load_library() -> Result<Library> {
     }
     #[cfg(windows)]
     {
-        let profile = std::env::var_os("DOTDIR_CONFIG_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| dirs::config_dir().map(|path| path.join("dev.dotdir.native")));
+        let profile = crate::profile::config();
         let executable = std::env::current_exe()?;
-        for directory in profile.as_deref().into_iter().chain(executable.parent()) {
+        for directory in std::iter::once(profile.as_path()).chain(executable.parent()) {
             let path = directory.join("libmpv-2.dll");
             if path.is_file() {
                 return load_at(&path)

@@ -114,6 +114,8 @@ pub(crate) mod toolbar;
 pub(crate) mod transfers;
 #[path = "update_ui.rs"]
 mod update_ui;
+#[path = "vim.rs"]
+mod vim;
 #[path = "webview_tabs.rs"]
 pub(crate) mod webview_tabs;
 #[path = "workspace_trust.rs"]
@@ -138,12 +140,6 @@ fn operation_was_cancelled(error: &anyhow::Error, cancelled: bool) -> bool {
                         | "Remote operation cancelled"
                         | "File read cancelled"
                 ))
-}
-
-fn extension_cache_directory() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("dev.dotdir.native")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1080,7 +1076,7 @@ impl DotDir {
         filesystems.set_remote_profiles(&self.settings.remote_connections, &self.settings_path);
         let directory = self.settings_path.with_file_name("extensions");
         self.load_vscode_extensions(&directory, cx);
-        crate::commands::bind_extensions(&self.vscode_extensions, cx);
+        self.keymaps = crate::keymaps::Keymaps::bundled();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
         // Legacy extension.json packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
@@ -1111,9 +1107,17 @@ impl DotDir {
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             {
                 let result = match manifest["runtime"].as_str() {
-                    Some("declarative") => {
-                        Some(self.language_servers.workspace_markers.register(manifest))
-                    }
+                    Some("declarative") => Some((|| {
+                        if !manifest["keymaps"].is_null() {
+                            self.keymaps.register(manifest.clone())?;
+                        }
+                        if !manifest["workspaceRootMarkers"].is_null()
+                            || manifest["keymaps"].is_null()
+                        {
+                            self.language_servers.workspace_markers.register(manifest)?;
+                        }
+                        Ok(())
+                    })()),
                     Some("node") => Some(
                         serde_json::from_value(manifest)
                             .map_err(Into::into)
@@ -1137,9 +1141,7 @@ impl DotDir {
             }
             let rx = self
                 .extension_host
-                .get_or_insert_with(|| {
-                    ExtensionHost::new(extension_cache_directory().join("quickjs"))
-                })
+                .get_or_insert_with(|| ExtensionHost::new(crate::profile::cache().join("quickjs")))
                 .load(path);
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -1149,7 +1151,13 @@ impl DotDir {
             });
         }
         self.filesystems = filesystems;
+        self.bind_extension_shortcuts(cx);
         self.reset_vscode_host();
+    }
+
+    fn bind_extension_shortcuts(&self, cx: &mut App) {
+        let profile = self.keymaps.bindings(self.settings.keymap.as_deref(), cx);
+        crate::commands::bind_extensions(&self.vscode_extensions, profile, cx);
     }
 
     fn report_extension_error(&mut self, error: String) {
@@ -2815,7 +2823,7 @@ impl DotDir {
                     .clear_language_server(None, cx);
                 self.enable_language_server(id, cx);
             }
-            self.status = "Bundled TypeScript restart requested".into();
+            self.status = "Native TypeScript restart requested".into();
             cx.notify();
             return;
         }
@@ -2840,7 +2848,7 @@ impl DotDir {
                             .filter(|s| !s.is_empty())
                             .unwrap_or("Inferred project");
                         this.status = format!(
-                            "Bundled TypeScript #{} · {} · {} open · {}",
+                            "Native TypeScript #{} · {} · {} open · {}",
                             session,
                             config,
                             ids.len(),
@@ -3165,7 +3173,7 @@ impl DotDir {
             && !matches!(
                 self.modal,
                 Some(Modal::QuickPick {
-                    action: QuickPickAction::Appearance(_),
+                    action: QuickPickAction::Preferences(_),
                     ..
                 })
             )
@@ -4372,6 +4380,7 @@ pub(crate) struct Document {
     pub input: Entity<EditorState>,
     inactive_view: Option<InactiveEditor>,
     pub(crate) diagnostics: DiagnosticDecorations,
+    vim: vim::VimState,
     codec: crate::encoding::Codec,
     saved: ContentHash,
     settings_draft_root: Option<PathBuf>,
@@ -4398,6 +4407,10 @@ pub(crate) struct Document {
 }
 
 impl Document {
+    pub(crate) fn vim_label(&self) -> &'static str {
+        self.vim.label()
+    }
+
     fn can_reload(&self) -> bool {
         !self.edited && !self.saving
     }
@@ -5182,7 +5195,7 @@ pub(crate) enum QuickPickAction {
     Transfer,
     Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
-    Appearance(Vec<appearance::ThemeChoice>),
+    Preferences(Vec<appearance::PreferenceChoice>),
     Locations(u64, Vec<lsp_types::Location>),
 }
 pub(crate) struct SearchState {
@@ -5333,6 +5346,7 @@ pub(crate) struct DotDir {
     pub config_catalog: Arc<crate::configuration::Catalog>,
     pub node_ui: node_ui::State,
     pub vscode_extensions: Vec<vscode::Extension>,
+    keymaps: crate::keymaps::Keymaps,
     palette_editor_focus: bool,
     pub(crate) palette_bindings: HashMap<String, KeyBinding>,
     shortcut_editor_state: (bool, bool),
@@ -5396,11 +5410,6 @@ impl DotDir {
             });
         let lsp_tx = tx.clone();
         let settings_path = workspace.settings_path();
-        if let Err(error) =
-            crate::native_package::provision(&settings_path.with_file_name("extensions"), false)
-        {
-            eprintln!("Cannot initialize TypeScript package: {error}");
-        }
         let extension_logs = workspace.logs();
         let language_servers = LanguageServers::new(
             settings_path
@@ -5431,6 +5440,7 @@ impl DotDir {
         let subscriptions = vec![
             Self::observe_presentation_keystrokes(window, cx),
             Self::observe_prompt_keys(window,cx),
+            Self::observe_vim_keys(window, cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.execute_shell(window, cx);
@@ -5497,7 +5507,7 @@ impl DotDir {
         let panes = session
             .panes
             .map(|pane| Pane::restore_tabs(pane, &mut next_id, Some(&workspace)));
-        let cache = extension_cache_directory();
+        let cache = crate::profile::cache();
         let vscode_tx = tx.clone();
         let vscode_host = vscode::Host::new(
             cache.join("node"),
@@ -5617,6 +5627,7 @@ impl DotDir {
             config_catalog: Default::default(),
             node_ui: Default::default(),
             vscode_extensions: vec![],
+            keymaps: Default::default(),
             palette_editor_focus: false,
             palette_bindings: HashMap::new(),
             shortcut_editor_state: (false, false),
@@ -5795,11 +5806,11 @@ impl DotDir {
         if sources.len() == 1 {
             self.load_color_theme(sources.pop().unwrap(), cx);
         } else {
-            self.show_theme_choices(
+            self.show_preference_choices(
                 "VS Code Color Themes",
                 sources
                     .into_iter()
-                    .map(appearance::ThemeChoice::Color)
+                    .map(appearance::PreferenceChoice::Color)
                     .collect(),
                 window,
                 cx,
@@ -5873,8 +5884,17 @@ impl DotDir {
         }
         self.settings.ui_font_family = shared.settings.ui_font_family;
         self.settings.toolbar = shared.settings.toolbar;
+        self.settings.panel_wheel_sensitivity = shared.settings.panel_wheel_sensitivity;
         self.settings.viewer_presentations = shared.settings.viewer_presentations;
         self.settings.theme = shared.settings.theme;
+        let keymap_changed = self.settings.keymap != shared.settings.keymap;
+        self.settings.keymap = shared.settings.keymap;
+        if self.settings.vim_mode != shared.settings.vim_mode {
+            self.settings.vim_mode = shared.settings.vim_mode;
+            for doc in self.documents.values_mut() {
+                doc.vim = Default::default();
+            }
+        }
         self.settings.color_theme = shared.settings.color_theme;
         self.settings.icon_theme = shared.settings.icon_theme;
         self.settings.icon_theme_id = shared.settings.icon_theme_id;
@@ -5948,6 +5968,9 @@ impl DotDir {
                     let _ = self.vscode_host.refresh_configuration(values);
                 }
                 self.refresh_vscode_language_servers(cx);
+            }
+            if keymap_changed || rediscover {
+                self.bind_extension_shortcuts(cx);
             }
         }
         if user_settings_changed {
@@ -7573,9 +7596,9 @@ impl DotDir {
                 }
             }
             QuickPickAction::Symbols(search) => self.jump_to_symbol(search, index, window, cx),
-            QuickPickAction::Appearance(choices) => {
+            QuickPickAction::Preferences(choices) => {
                 if let Some(choice) = choices.into_iter().nth(index) {
-                    self.apply_theme_choice(choice, window, cx);
+                    self.apply_preference_choice(choice, window, cx);
                 }
             }
         }
@@ -8366,6 +8389,15 @@ Selected entries will be permanently removed from the archive."
             "customize-toolbar" => self.customize_toolbar(window, cx),
             "palette" => self.show_modal(Modal::Palette, window, cx),
             "select-color-theme" => self.pick_appearance(false, window, cx),
+            "select-keymap" => self.choose_keymap(window, cx),
+            "toggle-vim-mode" => {
+                let enabled = !self.settings.vim_mode;
+                if let Err(error) =
+                    self.update_shared_settings(|settings| settings.vim_mode = enabled, cx)
+                {
+                    self.report_error("Change Vim Mode", &error, cx);
+                }
+            }
             "select-file-icon-theme" => self.pick_appearance(true, window, cx),
             "source-control" => self.open_source_control(window, cx),
             "manage-workspace-trust" => {
@@ -8861,6 +8893,7 @@ Selected entries will be permanently removed from the archive."
                 input,
                 inactive_view: None,
                 diagnostics: DiagnosticDecorations::default(),
+                vim: Default::default(),
                 settings_draft_root,
                 language_override: None,
                 untitled: None,
@@ -9777,11 +9810,17 @@ Selected entries will be permanently removed from the archive."
                 let Some((language, mut project)) = native else {
                     return;
                 };
+                if let Err(error) =
+                    crate::native_package::installed_package(&self.extensions_directory())
+                {
+                    self.documents.get_mut(&id).unwrap().lsp_status = Some(error.to_string());
+                    return;
+                }
                 let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
                     self.documents.get_mut(&id).unwrap().lsp_status =
-                        Some("Bundled TypeScript requires workspace trust".into());
+                        Some("Native TypeScript requires workspace trust".into());
                     if self.trust_prompt.is_none() && self.declined_trust.insert(root.clone()) {
                         self.trust_prompt = Some(root);
                     }
@@ -9792,7 +9831,7 @@ Selected entries will be permanently removed from the archive."
                     Ok(path) => path,
                     Err(error) => {
                         self.documents.get_mut(&id).unwrap().lsp_status =
-                            Some(format!("Cannot start bundled TypeScript: {error}"));
+                            Some(format!("Cannot start native TypeScript: {error}"));
                         return;
                     }
                 };

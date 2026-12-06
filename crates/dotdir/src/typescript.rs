@@ -9,17 +9,17 @@ pub const SETTING: &str = "editor.typescriptProvider";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Auto,
-    Bundled,
+    Native,
     External,
     Disabled,
 }
 
 impl Mode {
-    // None falls through to the bundled provider for supported languages.
+    // None falls through to the installed native provider for supported languages.
     pub fn external<T>(self, find: impl FnOnce() -> Option<T>) -> Result<Option<T>, &'static str> {
         match self {
             Self::Auto => Ok(find()),
-            Self::Bundled => Ok(None),
+            Self::Native => Ok(None),
             Self::External => find()
                 .map(Some)
                 .ok_or("No matching TypeScript extension enabled. Install or enable one in F11."),
@@ -75,7 +75,7 @@ impl Selection {
             self.trusted,
         );
         match value.as_ref().and_then(serde_json::Value::as_str) {
-            Some("bundled") => Mode::Bundled,
+            Some("native" | "bundled") => Mode::Native,
             Some("external") => Mode::External,
             Some("disabled") => Mode::Disabled,
             _ => Mode::Auto,
@@ -147,7 +147,7 @@ pub fn launch_at(
 ) -> crate::lsp::Launch {
     crate::lsp::Launch {
         protocol: crate::lsp::Protocol::Standard,
-        name: "TypeScript (bundled)".into(),
+        name: "TypeScript (native)".into(),
         script: None,
         command: Box::new(move || {
             let mut command = server_command(&executable)?;
@@ -169,7 +169,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn server_requires_an_installed_sibling() {
+    fn server_test_fixture_accepts_a_sibling() {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("dotdir");
         assert!(server_command(std::path::Path::new("dotdir")).is_err());
@@ -192,7 +192,7 @@ mod tests {
     fn provider_preference_and_trusted_overrides() {
         assert_eq!(Mode::Auto.external(|| Some(1)), Ok(Some(1)));
         assert_eq!(Mode::Auto.external(|| None::<u8>), Ok(None));
-        assert_eq!(Mode::Bundled.external::<u8>(|| panic!()), Ok(None));
+        assert_eq!(Mode::Native.external::<u8>(|| panic!()), Ok(None));
         assert!(Mode::External.external(|| None::<u8>).is_err());
         assert!(Mode::Disabled.external::<u8>(|| panic!()).is_err());
         let tmp = tempfile::tempdir().unwrap();
@@ -216,7 +216,7 @@ mod tests {
         let mut mode =
             |lang, trusted| Selection::load(root, lang, trusted, &catalog, &mut prefs).mode;
         assert_eq!(mode("typescript", true), Mode::Disabled);
-        assert_eq!(mode("typescriptreact", true), Mode::Bundled);
+        assert_eq!(mode("typescriptreact", true), Mode::Native);
         assert_eq!(mode("typescriptreact", false), Mode::External);
 
         // A disabled editor must still react when its override disappears.
@@ -236,21 +236,17 @@ pub fn server_command(app: &std::path::Path) -> anyhow::Result<std::process::Com
         app.is_absolute(),
         "Expected an absolute DotDir executable path"
     );
+    #[cfg(test)]
     let path = app.with_file_name(format!(
         "{}{}",
         dotdir_language_protocol::SERVER,
         std::env::consts::EXE_SUFFIX
     ));
     #[cfg(not(test))]
-    let profile = crate::node_runtime::config();
-    #[cfg(test)]
-    let isolated = tempfile::tempdir()?;
-    #[cfg(test)]
-    let profile = isolated.path();
-    let path = crate::native_package::resolve(&profile.join("extensions"), path)?;
+    let path = crate::native_package::resolve(&crate::profile::config().join("extensions"))?;
     anyhow::ensure!(
         path.is_file(),
-        "TypeScript server missing at {}. Reinstall DotDir or build dotdir-typescript alongside the app.",
+        "TypeScript server missing at {}. Install TypeScript from the DotDir Marketplace.",
         path.display()
     );
     let mut command = crate::vscode::background_command(&path);

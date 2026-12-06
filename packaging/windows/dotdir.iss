@@ -16,7 +16,6 @@ SolidCompression=yes
 
 [Files]
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\windows\dotdir-typescript.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dotdir.ico"; DestDir: "{app}"
@@ -27,6 +26,7 @@ Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueName: "UR
 Root: HKCU; Subkey: "Software\Classes\dotdir\shell\open\command"; ValueType: string; ValueData: """{app}\dotdir.exe"" ""%1"""
 
 [InstallDelete]
+Type: files; Name: "{app}\dotdir-typescript.exe"
 Type: files; Name: "{autoprograms}\DotDir Native.lnk"
 
 [Icons]

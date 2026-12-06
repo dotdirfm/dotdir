@@ -408,6 +408,32 @@ impl DotDir {
                     );
                 }, cx));
         }
+        if matches("files file panel wheel scroll mouse sensitivity") {
+            let percent = self.settings.panel_wheel_sensitivity();
+            content = content.child(self.button(
+                "panel-wheel-sensitivity",
+                format!("File Panel Wheel Sensitivity · {percent}%…"),
+                |this, window, cx| this.choose_wheel_sensitivity(window, cx),
+                cx,
+            ));
+        }
+        if matches("keyboard shortcut profile keymap ide") {
+            content = content.child(self.button(
+                "keyboard-profile",
+                "Keyboard Shortcut Profile…",
+                |this, window, cx| this.choose_keymap(window, cx),
+                cx,
+            ));
+        }
+        if matches("keyboard editor vim mode") {
+            content = content.child(self.dialog_checkbox(
+                "vim-mode",
+                "Vim mode in text editors",
+                self.settings.vim_mode,
+                |this, _, window, cx| this.run("toggle-vim-mode", window, cx),
+                cx,
+            ));
+        }
         if matches("keyboard edit keybindings.json") {
             content = content.child(self.button(
                 "keybindings", "Edit keybindings.json",
@@ -1093,10 +1119,15 @@ impl DotDir {
                 } else {
                     "Saved"
                 };
+                let status = if self.settings.vim_mode {
+                    format!("{} · {status}", doc.vim_label())
+                } else {
+                    status.to_owned()
+                };
                 let status = if let Some(language) = &doc.lsp_status {
                     format!("{status} · {language}")
                 } else {
-                    status.to_owned()
+                    status
                 };
                 let status = if let Some(error) = &doc.reload_error {
                     format!("{status} · Could not reload: {error}")

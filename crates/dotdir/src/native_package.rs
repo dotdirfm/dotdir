@@ -8,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 pub const ID: &str = "dotdirfm.typescript";
-pub const MANIFEST: &str = include_str!("../../../extensions/typescript/package.json");
+#[cfg(test)]
+const MANIFEST: &str = include_str!("../../../extensions/typescript/package.json");
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
@@ -178,7 +179,7 @@ mod tests {
     }
 }
 
-pub const BUILTIN: &str = "dotdirfm.typescript-1.0.0-builtin";
+pub(crate) const LEGACY_BUILTIN: &str = "dotdirfm.typescript-1.0.0-builtin";
 
 pub fn disabled(dir: &Path) -> bool {
     !matches!(dir.join(".typescript-disabled").try_exists(), Ok(false))
@@ -194,45 +195,19 @@ pub fn set_disabled(dir: &Path, value: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn provision(dir: &Path, restore: bool) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let marker = dir.join(".typescript-initialized");
-    if !restore && marker.try_exists()? {
-        return Ok(());
-    }
-    let dest = dir.join(BUILTIN);
-    if !dest.try_exists()? && (restore || !crate::open_vsx::installed(dir).contains_key(ID)) {
-        let stage = tempfile::tempdir_in(dir.parent().context("Missing profile")?)?;
-        let root = stage.path().join("extension");
-        fs::create_dir(&root)?;
-        fs::write(root.join("package.json"), MANIFEST)?;
-        fs::write(
-            root.join("README.md"),
-            include_str!("../../../extensions/typescript/README.md"),
-        )?;
-        fs::rename(stage.path(), dest)?;
-    }
-    fs::write(marker, b"")?;
-    Ok(())
-}
-
-pub fn resolve(dir: &Path, sibling: PathBuf) -> Result<PathBuf> {
+pub(crate) fn installed_package(dir: &Path) -> Result<crate::open_vsx::Installed> {
     ensure!(
         !disabled(dir),
         "TypeScript is disabled. Enable it in Extensions."
     );
-    provision(dir, false)?;
-    let package = crate::open_vsx::installed(dir)
+    crate::open_vsx::installed(dir)
         .remove(ID)
-        .context("Install dotdirfm.typescript or restore bundled TypeScript in Extensions")?;
+        .context("Install TypeScript from the DotDir Marketplace (F11)")
+}
+
+pub fn resolve(dir: &Path) -> Result<PathBuf> {
+    let package = installed_package(dir)?;
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
-    if package.root == dir.join(BUILTIN).join("extension") {
-        ensure!(
-            fs::read(package.root.join("package.json"))? == MANIFEST.as_bytes(),
-            "Invalid bundled TypeScript descriptor"
-        );
-        return Ok(sibling);
-    }
     let verified = verify(&package.root, &package.entry.version)?;
     cache_binary(dir, verified)
 }
@@ -246,7 +221,7 @@ pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     );
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
     let verified = verify_provider(root, &package.entry.version, id)?;
-    cache_binary(&crate::node_runtime::config().join("extensions"), verified)
+    cache_binary(&crate::profile::config().join("extensions"), verified)
 }
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
     ensure!(id != ID, "Invalid projection identity");
@@ -291,20 +266,28 @@ fn cache_binary(dir: &Path, verified: Verified) -> Result<PathBuf> {
 }
 
 #[test]
-fn default_install_respects_disable_removal_restore_and_tampering() -> Result<()> {
+fn fresh_profiles_and_legacy_descriptors_require_a_marketplace_install() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("extensions");
-    let run = || resolve(&dir, PathBuf::from("sibling"));
-    assert_eq!(run()?, PathBuf::from("sibling"));
-    set_disabled(&dir, true)?;
-    assert!(run().is_err());
-    set_disabled(&dir, false)?;
-    fs::remove_dir_all(dir.join(BUILTIN))?;
-    assert!(run().is_err());
-    provision(&dir, true)?;
-    assert!(run().is_ok());
-    fs::rename(dir.join(BUILTIN), dir.join("unsigned"))?;
-    assert!(run().is_err());
+    assert!(
+        resolve(&dir)
+            .unwrap_err()
+            .to_string()
+            .contains("Marketplace")
+    );
+    assert!(!dir.exists());
+    let legacy = dir.join(LEGACY_BUILTIN).join("extension");
+    fs::create_dir_all(&legacy)?;
+    fs::write(legacy.join("package.json"), MANIFEST)?;
+    assert!(!crate::open_vsx::installed(&dir).contains_key(ID));
+    let (approved, _) = crate::vscode::approved_packages(&dir, None, &crate::policy::current());
+    assert!(!approved.contains_key(ID));
+    assert!(
+        resolve(&dir)
+            .unwrap_err()
+            .to_string()
+            .contains("Marketplace")
+    );
     Ok(())
 }
 
@@ -383,31 +366,20 @@ fn describe(exe: &Path, version: &str) -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires packaged TypeScript server"]
-fn check_upgrade_handshake() -> Result<()> {
-    let app = PathBuf::from(std::env::var("DOTDIR_TEST_BINARY")?);
-    let exe = app.with_file_name(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
-    let manifest: serde_json::Value = serde_json::from_str(MANIFEST)?;
-    describe(&exe, manifest["version"].as_str().unwrap())?;
-    assert!(describe(&exe, "0.0.0").is_err());
-    Ok(())
-}
-
-#[test]
 #[ignore = "requires an ephemeral signed VSIX and its test public key"]
 fn offline_provider_roundtrip() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path().join("extensions");
-    provision(&dir, false)?;
     let archive = PathBuf::from(std::env::var("DOTDIR_TEST_VSIX")?);
     // An arbitrary test publisher must be rejected by the production trust root.
     assert!(crate::open_vsx::install_from_vsix(&archive, &dir).is_err());
     let der = fs::read(std::env::var("DOTDIR_TEST_PUBLIC_DER")?)?;
     FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
     let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
-    let run = || resolve(&dir, PathBuf::from("unused"));
+    let run = || resolve(&dir);
     let exe = run()?;
     describe(&exe, &package.entry.version)?;
+    assert!(describe(&exe, "0.0.0").is_err());
     set_disabled(&dir, true)?;
     assert!(run().is_err());
     set_disabled(&dir, false)?;

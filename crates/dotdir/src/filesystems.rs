@@ -910,9 +910,7 @@ impl NodeProvider {
     fn request(&self, operation: &str, path: &ProviderPath, limit: usize) -> Result<Vec<u8>> {
         let node = vscode::node_path(self.node.as_deref())
             .context("Node.js 22.15 or newer is required for filesystem extensions")?;
-        let cache = dirs::cache_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("dev.dotdir.native/node");
+        let cache = crate::profile::cache().join("node");
         let address =
             json!({"uri": path.to_string(), "scheme": path.scheme, "segments": path.parts})
                 .to_string();

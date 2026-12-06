@@ -817,6 +817,8 @@ pub fn trust_now() -> u64 {
 pub struct Settings {
     pub toolbar: crate::app::toolbar::Settings,
     pub theme: String,
+    pub keymap: Option<String>,
+    pub vim_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_theme: Option<crate::vscode_theme::ThemeSource>,
     pub icon_theme: Option<PathBuf>,
@@ -831,6 +833,7 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_font_family: Option<String>,
     pub font_size: f32,
+    pub panel_wheel_sensitivity: u16,
     pub left: Vec<SavedLocation>,
     pub right: Vec<SavedLocation>,
     pub left_active: usize,
@@ -865,6 +868,8 @@ impl Default for Settings {
             toolbar: Default::default(),
             theme: "ayu".into(),
             color_theme: None,
+            keymap: None,
+            vim_mode: false,
             icon_theme: None,
             icon_theme_id: None,
             show_hidden: true,
@@ -873,6 +878,7 @@ impl Default for Settings {
             viewer_presentations: BTreeMap::new(),
             ui_font_family: None,
             font_size: 13.,
+            panel_wheel_sensitivity: 100,
             left: vec![SavedLocation::Local(home.clone())],
             right: vec![SavedLocation::Local(home)],
             left_active: 0,
@@ -891,6 +897,14 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn panel_wheel_sensitivity(&self) -> u16 {
+        self.panel_wheel_sensitivity.clamp(10, 300)
+    }
+
+    pub fn panel_wheel_scale(&self) -> f32 {
+        f32::from(self.panel_wheel_sensitivity()) / 100.
+    }
+
     // Start automatic grants and expiry from disk so a manual revocation wins.
     pub fn update_disk_trust(
         &mut self,
@@ -1538,6 +1552,28 @@ mod tests {
             assert_eq!(directory.marked, marks);
             assert!(!layout.scroll_pixels(&mut numbered_directory(0), 26.));
         }
+    }
+
+    #[test]
+    fn wheel_sensitivity_scales_rows_and_keeps_fractional_motion() {
+        let layout = PanelLayout {
+            presentation: Presentation::Details,
+            rows: 4,
+            columns: 1,
+            cell_height: 26.,
+        };
+        let settings = Settings {
+            panel_wheel_sensitivity: 25,
+            ..Settings::default()
+        };
+        let mut directory = numbered_directory(100);
+        for _ in 0..4 {
+            layout.scroll_pixels(
+                &mut directory,
+                3. * layout.cell_height * settings.panel_wheel_scale(),
+            );
+        }
+        assert_eq!((directory.cursor, directory.top), (3, 3));
     }
 
     #[test]

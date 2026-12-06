@@ -74,19 +74,17 @@ fn main() -> Result<()> {
     let standalone = mode
         .as_deref()
         .filter(|m| matches!(*m, "typescript" | "astro" | "pdf" | "font" | "sqlite"));
-    let (executable, server, manifests) =
-        build(workspace, mode.as_deref() != Some("debug"), standalone)?;
+    let (executable, manifests) = build(workspace, mode.as_deref() != Some("debug"), standalone)?;
     if let Some(name) = standalone {
         let out = workspace.join("dist").join(name);
         fs::create_dir_all(&out)?;
         fs::copy(
-            &server,
-            out.join(server.file_name().context("Missing binary name")?),
+            &executable,
+            out.join(executable.file_name().context("Missing binary name")?),
         )?;
         stage_notices(&out, &notices::generate(workspace, &manifests)?)?;
         return Ok(());
     }
-    let executable = executable.context("Cargo did not report a DotDir executable")?;
 
     let dist = workspace.join("dist");
     fs::create_dir_all(&dist)?;
@@ -95,14 +93,7 @@ fn main() -> Result<()> {
         .tempdir_in(&dist)?;
     let package = staging.path().join("package");
     let licenses = notices::generate(workspace, &manifests)?;
-    stage_package(
-        platform,
-        workspace,
-        &executable,
-        &server,
-        &package,
-        &licenses,
-    )?;
+    stage_package(platform, workspace, &executable, &package, &licenses)?;
     if platform == Platform::Macos {
         let status = Command::new("codesign")
             .args(["--force", "--deep", "--sign", "-"])
@@ -122,19 +113,17 @@ fn build(
     workspace: &Path,
     release: bool,
     standalone: Option<&str>,
-) -> Result<(Option<PathBuf>, PathBuf, BTreeSet<PathBuf>)> {
+) -> Result<(PathBuf, BTreeSet<PathBuf>)> {
+    let target = standalone.map_or_else(|| "dotdir".to_owned(), |name| format!("dotdir-{name}"));
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.current_dir(workspace).args([
         "build",
         "--locked",
         "--package",
-        &format!("dotdir-{}", standalone.unwrap_or("typescript")),
+        &target,
         "--bins",
         "--message-format=json-render-diagnostics",
     ]);
-    if standalone.is_none() {
-        cargo.args(["--package", "dotdir"]);
-    }
     if release {
         cargo.arg("--release");
     } else if env::var_os("DOTDIR_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("pre")) {
@@ -146,7 +135,6 @@ fn build(
         .with_context(|| format!("Could not start Cargo in {}", workspace.display()))?;
     let mut manifests = BTreeSet::new();
     let mut executable = None;
-    let mut server = None;
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let line = line?;
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -163,20 +151,14 @@ fn build(
         if message["reason"] == "compiler-artifact"
             && let Some(path) = message["executable"].as_str()
         {
-            match message["target"]["name"].as_str() {
-                Some("dotdir") => executable = Some(PathBuf::from(path)),
-                Some(
-                    "dotdir-typescript" | "dotdir-astro" | "dotdir-pdf" | "dotdir-font"
-                    | "dotdir-sqlite",
-                ) => server = Some(PathBuf::from(path)),
-                _ => {}
+            if message["target"]["name"] == target {
+                executable = Some(PathBuf::from(path));
             }
         }
     }
     ensure!(child.wait()?.success(), "DotDir build failed");
     Ok((
-        executable,
-        server.context("Cargo did not report a provider executable")?,
+        executable.with_context(|| format!("Cargo did not report the {target} executable"))?,
         manifests,
     ))
 }
@@ -185,7 +167,6 @@ fn stage_package(
     platform: Platform,
     workspace: &Path,
     executable: &Path,
-    server: &Path,
     package: &Path,
     licenses: &str,
 ) -> Result<()> {
@@ -212,12 +193,6 @@ fn stage_package(
         package.to_owned()
     };
     stage_notices(&docs, licenses)?;
-    let helper = binary.with_file_name(if platform == Platform::Windows {
-        "dotdir-typescript.exe"
-    } else {
-        "dotdir-typescript"
-    });
-    fs::copy(server, &helper).with_context(|| format!("Could not stage {}", helper.display()))?;
     fs::copy(executable, &binary)
         .with_context(|| format!("Could not stage {}", binary.display()))?;
     Ok(())
@@ -282,28 +257,19 @@ mod tests {
     }
 
     #[test]
-    fn stages_each_platform_with_typescript_server() -> Result<()> {
+    fn stages_each_platform_without_typescript_server() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let cwd = env::current_dir()?;
         let workspace = workspace_root(&cwd)?;
         let binary = temp.path().join("fake-binary");
         fs::write(&binary, b"binary")?;
-        let server = temp.path().join("server");
-        fs::write(&server, b"server")?;
         for (platform, executable) in [
             (Platform::Macos, "DotDir.app/Contents/MacOS/dotdir"),
             (Platform::Windows, "dotdir.exe"),
             (Platform::Linux, "dotdir"),
         ] {
             let package = temp.path().join(platform.directory());
-            stage_package(
-                platform,
-                workspace,
-                &binary,
-                &server,
-                &package,
-                "sample notices",
-            )?;
+            stage_package(platform, workspace, &binary, &package, "sample notices")?;
             let docs = if platform == Platform::Macos {
                 package.join("DotDir.app/Contents/Resources")
             } else {
@@ -315,16 +281,12 @@ mod tests {
             );
             assert!(docs.join("RUST-STD-NOTICES.html").is_file());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
-            assert_eq!(
-                fs::read(package.join(executable).with_file_name(
-                    if platform == Platform::Windows {
-                        "dotdir-typescript.exe"
-                    } else {
-                        "dotdir-typescript"
-                    }
-                ))?,
-                b"server"
-            );
+            let helper = if platform == Platform::Windows {
+                "dotdir-typescript.exe"
+            } else {
+                "dotdir-typescript"
+            };
+            assert!(!package.join(executable).with_file_name(helper).exists());
         }
         let contents = temp.path().join("macos/DotDir.app/Contents");
         assert!(contents.join("Resources/icon.icns").is_file());

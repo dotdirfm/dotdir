@@ -50,6 +50,9 @@ interaction checks are recorded in `validation.md`.
 
 ## Bundled TypeScript
 
+These measurements describe the earlier desktop bundle. TypeScript is now
+installed separately from the DotDir Marketplace.
+
 The initial server and standard declarations added 2.62–4.23 MiB to the
 distributed packages. These are the downloaded installer files inside the
 Actions artifacts from [the parent commit](https://github.com/dotdirfm/dotdir/actions/runs/47050347480)
@@ -102,7 +105,7 @@ python3 scripts/test-native-typescript.py /path/to/dotdir
 python3 scripts/test-native-typescript-remote.py /path/to/dotdir
 ```
 
-The bundled provider works without Node and can read virtual projects.
+The native provider works without Node and can read virtual projects.
 The Microsoft extension remains useful for extension-specific commands
 and SDK selection. Cross-file workspace edits require local files.
 Remote discovery follows imports and open branches, so references in

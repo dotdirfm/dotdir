@@ -233,15 +233,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires test-signed Astro VSIX, public DER and template VSIX"]
+    #[ignore = "requires test-signed Astro and TypeScript VSIX files, public DER and template VSIX"]
     fn install_projection_packages_without_node() {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("extensions");
-        crate::native_package::provision(&directory, false).unwrap();
         let archive = PathBuf::from(std::env::var_os("DOTDIR_TEST_VSIX").unwrap());
         assert!(crate::open_vsx::install_from_vsix(&archive, &directory).is_err());
         let der = std::fs::read(std::env::var_os("DOTDIR_TEST_PUBLIC_DER").unwrap()).unwrap();
         crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
+        let typescript = PathBuf::from(std::env::var_os("DOTDIR_TEST_TYPESCRIPT_VSIX").unwrap());
+        crate::open_vsx::install_from_vsix(&typescript, &directory).unwrap();
         crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
         let template = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../dist/example.template-projection-1.0.0.vsix");

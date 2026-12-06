@@ -1,19 +1,14 @@
 # Native TypeScript server
 
-`cargo build -p dotdir-typescript` builds the native server and its embedded
-TypeScript declarations. DotDir currently distributes it beside the desktop
-executable. The host never searches the project or PATH for this executable.
-
-In **F11 → Installed**, you can disable or uninstall the provider. Removing
-it leaves the bundled executable in the application for offline recovery.
-Choose **Restore bundled TypeScript** to register it again. Signed marketplace
-and offline VSIX builds can override the bundled version. Use **Install Another
-Version** to downgrade, or uninstall and restore the bundled version offline.
+Install **TypeScript** (`dotdirfm.typescript`) from **F11 → DotDir** or install a
+signed VSIX offline. In **F11 → Installed**, you can disable or uninstall the
+provider, or use **Install Another Version** to downgrade.
 
 Extensions can declare a `dotdirDependencies` object mapping package IDs to
 Node semver ranges, for example `{"dotdirfm.typescript":"^1.0.0"}`. DotDir
-checks the installed graph before activation. Missing or disabled dependencies
-require an explicit install or enable action in Extensions. Updates that would
+checks the installed graph before activation. Interactive installs fetch missing
+required dependencies. A dependency you previously disabled can be enabled in
+Extensions. Updates that would
 break an active dependency are paused.
 
 The first argument selects the process protocol. Version 1 accepts these calls.
@@ -32,8 +27,8 @@ The server rejects unknown protocol versions. Its self-description is
 information for compatibility checks and does not authenticate a publisher.
 
 Run `cargo test -p dotdir-typescript` for the process contract. After
-`cargo dist debug`, run `python3 scripts/test-native-typescript.py PATH_TO_DOTDIR`
-to exercise the desktop compatibility entry point and the packaged server.
+`cargo dist typescript`, run `python3 scripts/test-native-typescript.py PATH_TO_SERVER --standalone`
+to exercise the packaged server.
 
 ## Distribution
 

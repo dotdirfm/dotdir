@@ -3,7 +3,7 @@ use crate::{
     archive::VirtualFile,
     markdown_view::markdown_view,
     media_native::NativeMedia,
-    open_vsx::{self, Detail, Entry, Event, InstallSource, Installed},
+    open_vsx::{self, Detail, Entry, Event, InstallRequest, InstallSource, Installed},
     open_vsx_features::Support,
     open_vsx_media::{IconSource, MarketIcon, Readme, ReadmeVideo, VIDEO_BLOCK},
     ui::text,
@@ -309,12 +309,7 @@ impl DotDir {
                 .market
                 .installed
                 .get(&entry.id())
-                .is_some_and(|package| {
-                    package.local_vsix
-                        || package.root.ends_with(
-                            std::path::Path::new(crate::native_package::BUILTIN).join("extension"),
-                        )
-                })
+                .is_some_and(|package| package.local_vsix)
         {
             self.market.detail_request = None;
             self.market.detail = Some(Detail {
@@ -447,6 +442,68 @@ impl DotDir {
         }
     }
 
+    fn confirm_extension_uninstall(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.market.installing.is_some() {
+            return;
+        }
+        let dependents = open_vsx::dependents(&self.extensions_directory(), &id);
+        if dependents.is_empty() {
+            self.uninstall_extension(id, cx);
+            return;
+        }
+        let mut details = format!(
+            "These installed extensions require {id} and may stop working:\n\n{}",
+            dependents
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        if dependents.len() > 12 {
+            details.push_str(&format!("\n…and {} more", dependents.len() - 12));
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Uninstall {id}?"),
+            Some(&details),
+            &["Cancel", "Uninstall"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = this.update(cx, |this, cx| this.uninstall_extension(id, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn uninstall_extension(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.market.installing.is_some() {
+            return;
+        }
+        let enabled = self.settings.vscode.enabled(&id);
+        if enabled {
+            self.toggle_vscode_extension(&id, cx);
+            if self.settings.vscode.enabled(&id) {
+                return;
+            }
+        }
+        self.market.installing = Some(InstallSource::Uninstall(id.clone(), enabled));
+        let directory = self.extensions_directory();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = open_vsx::uninstall(&directory, &id);
+            let _ = tx.send(Message::Market(Event::Uninstalled(id, result)));
+        });
+        cx.notify();
+    }
+
     fn install_market_entry(&mut self, cx: &mut Context<Self>) {
         if self.market.installing.is_some() {
             return;
@@ -467,7 +524,7 @@ impl DotDir {
         self.market.install_error = None;
         self.start_extension_install(
             InstallSource::OpenVsx(entry.id()),
-            move |directory| open_vsx::install(&entry, directory),
+            InstallRequest::Marketplace(entry),
             cx,
         );
     }
@@ -495,12 +552,15 @@ impl DotDir {
                     let path = paths.remove(0);
                     this.start_extension_install(
                         InstallSource::Vsix,
-                        move |directory| open_vsx::install_from_vsix(&path, directory),
+                        InstallRequest::Vsix(path),
                         cx,
                     );
                 }
                 Ok(Err(error)) => {
-                    this.handle_marketplace(Event::Installed(InstallSource::Vsix, Err(error)), cx);
+                    this.handle_marketplace(
+                        Event::Installed(InstallSource::Vsix, Err(error), vec![]),
+                        cx,
+                    );
                 }
                 _ => {
                     this.market.installing = None;
@@ -515,16 +575,18 @@ impl DotDir {
     fn start_extension_install(
         &mut self,
         source: InstallSource,
-        install: impl FnOnce(&Path) -> anyhow::Result<Installed> + Send + 'static,
+        request: InstallRequest,
         cx: &mut Context<Self>,
     ) {
         self.market.installing = Some(source.clone());
         let tx = self.tx.clone();
         let directory = self.extensions_directory();
         std::thread::spawn(move || {
+            let (result, enable) = open_vsx::install_requested(&directory, request);
             let _ = tx.send(Message::Market(Event::Installed(
                 source,
-                install(&directory).map(Box::new),
+                result.map(Box::new),
+                enable,
             )));
         });
         cx.notify();
@@ -612,8 +674,30 @@ impl DotDir {
                     self.load_market_features(cx);
                 }
             }
-            Event::Installed(source, result) => {
+            Event::Installed(source, result, mut enable) => {
                 self.market.installing = None;
+                let mut enable_error = None;
+                if enable.iter().any(|id| id == crate::native_package::ID) {
+                    enable.retain(|id| id != crate::native_package::ID);
+                    enable_error =
+                        crate::native_package::set_disabled(&self.extensions_directory(), false)
+                            .err();
+                }
+                if !enable.is_empty()
+                    && let Err(error) = self.workspace.update_settings(|settings| {
+                        for id in enable {
+                            if !settings.vscode.enabled(&id) {
+                                settings.vscode.enabled.push(id);
+                            }
+                        }
+                    })
+                {
+                    enable_error = Some(error);
+                }
+                self.reload_shared_extensions(cx);
+                if let Some(error) = enable_error {
+                    self.report_error("Could Not Enable Installed Extensions", &error, cx);
+                }
                 match result {
                     Ok(mut package) => {
                         package.localize_labels(&crate::vscode_nls::Locale::detect(
@@ -624,11 +708,13 @@ impl DotDir {
                             package.entry.title(),
                             package.entry.version
                         );
-                        self.node_ui.pending = Some(package.entry.id());
+                        let id = package.entry.id();
+                        if self.settings.vscode.enabled(&id) {
+                            self.node_ui.pending = Some(id);
+                        }
                         if source == InstallSource::Vsix {
                             self.market.vsix_result = Some(Ok(self.status.clone()));
                         }
-                        self.reload_shared_extensions(cx);
                     }
                     Err(error) => {
                         let message = format!("{error:#}");
@@ -983,31 +1069,6 @@ impl DotDir {
                         )
                         .when(self.market.updates_only, |d| d.border_color(p.accent)),
                     )
-                    .when(
-                        self.market.installed_only
-                            && !self
-                                .market
-                                .installed
-                                .contains_key(crate::native_package::ID),
-                        |d| {
-                            d.child(self.button(
-                                "restore-typescript",
-                                "Restore bundled TypeScript",
-                                |a, _, cx| match crate::native_package::provision(
-                                    &a.extensions_directory(),
-                                    true,
-                                ) {
-                                    Ok(()) => {
-                                        a.refresh_market_installed();
-                                        a.sync_market_selection(cx);
-                                        a.reload_shared_extensions(cx);
-                                    }
-                                    Err(e) => a.error(e.to_string(), cx),
-                                },
-                                cx,
-                            ))
-                        },
-                    )
                     .when(self.market.updates_only, |d| {
                         d.child(
                             div()
@@ -1184,13 +1245,6 @@ impl DotDir {
         if !release.version.is_empty() {
             metadata.push_str(&format!("  ·  v{}", release.version));
         }
-        if installed.is_some_and(|package| {
-            package
-                .root
-                .ends_with(std::path::Path::new(crate::native_package::BUILTIN).join("extension"))
-        }) {
-            metadata.push_str("  ·  Included with DotDir");
-        }
         if release.pre_release {
             metadata.push_str("  ·  Pre-release");
         }
@@ -1205,13 +1259,8 @@ impl DotDir {
         }
         let page = release.page_url();
         let external = page.clone();
-        let local_vsix = self.market.installed_only
-            && installed.is_some_and(|package| {
-                package.local_vsix
-                    || package.root.ends_with(
-                        std::path::Path::new(crate::native_package::BUILTIN).join("extension"),
-                    )
-            });
+        let local_vsix =
+            self.market.installed_only && installed.is_some_and(|package| package.local_vsix);
         let mut actions =
             self.market_install_controls(release, installed, cx)
                 .when(!local_vsix, |actions| {
@@ -1814,27 +1863,8 @@ impl DotDir {
                 actions = actions.child(self.button(
                     "open-vsx-uninstall",
                     "Uninstall",
-                    move |this, _, cx| {
-                        if this.market.installing.is_some() {
-                            return;
-                        }
-                        let enabled = this.settings.vscode.enabled(&package_id);
-                        if enabled {
-                            this.toggle_vscode_extension(&package_id, cx);
-                            if this.settings.vscode.enabled(&package_id) {
-                                return;
-                            }
-                        }
-                        this.market.installing =
-                            Some(InstallSource::Uninstall(package_id.clone(), enabled));
-                        let directory = this.extensions_directory();
-                        let id = package_id.clone();
-                        let tx = this.tx.clone();
-                        std::thread::spawn(move || {
-                            let result = open_vsx::uninstall(&directory, &id);
-                            let _ = tx.send(Message::Market(Event::Uninstalled(id, result)));
-                        });
-                        cx.notify();
+                    move |this, window, cx| {
+                        this.confirm_extension_uninstall(package_id.clone(), window, cx)
                     },
                     cx,
                 ));

@@ -492,9 +492,14 @@ impl DotDir {
                                 .or_default()
                                 .hold_position();
                         }
+                        let scale = if event.source == ScrollSource::Pointer {
+                            this.settings.panel_wheel_scale()
+                        } else {
+                            1.
+                        };
                         let changed = this
                             .directory_by_id(id)
-                            .is_some_and(|directory| layout.scroll_pixels(directory, -y));
+                            .is_some_and(|directory| layout.scroll_pixels(directory, -y * scale));
                         cx.stop_propagation();
                         if changed {
                             if let Some(browser) = this.browser_mut(pane) {

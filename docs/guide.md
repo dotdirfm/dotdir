@@ -144,9 +144,8 @@ On macOS and Windows, only the standalone integration tests need this helper.
 For those tests, build with `cargo build -p dotdir --features standalone-webview`
 and point `DOTDIR_TEST_WEBVIEW_EXE` at the resulting executable.
 
-The workspace build produces both DotDir and its native TypeScript server.
-Keep the executables together. If building only the UI package, first run
-`cargo build -p dotdir-typescript` with the same profile and target.
+Install the native TypeScript extension from **F11 → DotDir**. To build the
+standalone server for extension packaging, run `cargo dist typescript`.
 
 Debug packages use GPUI Fast. For the same backend with Cargo, run
 `cargo run -p dotdir --features fast-ui`. Set `DOTDIR_UI_BACKEND=pre` when
@@ -334,10 +333,41 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | ⌘O | Toggle file panes over terminal |
 | Escape | Cancel dialog or close document with dirty-buffer confirmation |
 
-Settings and keybindings are separate from the original app, under
-`~/Library/Application Support/dev.dotdir.native` on macOS. Override the location
-with `DOTDIR_CONFIG_DIR`. Edit `keybindings.json` to override commands; restart
+DotDir stores settings and keybindings in its profile folder.
+
+| Platform | Default profile |
+| --- | --- |
+| Windows | `%APPDATA%\DotDir` |
+| macOS | `~/Library/Application Support/DotDir` |
+| Linux | `$XDG_CONFIG_HOME/DotDir` or `~/.config/DotDir` |
+
+Set `DOTDIR_CONFIG_DIR` to use a different profile. Existing profiles under
+`dev.dotdir.native` stay in place. DotDir starts fresh in the new default folder.
+Edit `keybindings.json` to override commands. Restart
 after changing bindings. Hold Option or Alt to see toolbar shortcut badges.
+
+Open **F1 → Preferences: Keyboard Shortcut Profile…** to select DotDir Default,
+VS Code, Visual Studio, JetBrains, Zed, Norton Commander, or an installed keymap.
+Profiles add familiar shortcuts for supported DotDir commands. At the same
+keyboard context, your `keybindings.json` overrides the active profile.
+
+Open **F1 → Preferences: Toggle Vim Mode** to enable or disable Vim in text
+editors. The editor status shows **NORMAL**, **INSERT**, or **VISUAL**. Use
+`i`, `a`, `I`, or `A` to enter Insert mode, `Esc` to return to Normal, and
+`v` to select characters in Visual mode. Normal mode supports `h j k l`,
+`w b e`, `0 ^ $`, `gg G`, `x`, `d y c` with motions, `dd yy cc`, `p P`,
+`u`, and `Ctrl+R`. F1 and profile shortcuts with modifiers remain available.
+
+To jump by filename, focus a file panel and type the start of the name.
+Pause for about a second to start a new prefix. Use **Jump To…** in the panel
+menu to search the current directory and cycle through matches. The Jump To
+field accepts ordinary text with Vim enabled. While a text editor has focus,
+Normal-mode letters act on the document. Use **Ctrl+Tab** to move to the
+other pane or click a file panel before typing a filename.
+
+In **Settings → DotDir**, use **File Panel Wheel Sensitivity** to adjust how far
+vertical scrolling moves through file entries. The default is 100%. For a wheel
+that usually moves three or four entries at a time, try 25% or 50%.
 
 Use **Find in Files** (Cmd+Shift+F on macOS or Ctrl+Shift+F elsewhere) to
 search local text. The dialog shows the search root and accepts a filename
@@ -602,7 +632,7 @@ projects reached through **Go to Definition**. This allows project tools and
 extensions to run in the destination without confirmation. Only enable it for
 sources whose definition targets you trust. DotDir requires a detected project
 root and leaves automatic trust off for each new grant. Removing an automatic
-grant also switches off the originating folder’s opt-in. Bundled TypeScript
+grant also switches off the originating folder’s opt-in. Native TypeScript
 declarations open read-only and need no grant.
 
 Remote connections over plain `ftp://` or `http://` show a warning, and saving a
@@ -620,13 +650,16 @@ editor and do nothing outside a comparison.
 
 Open **F11 → Open VSX** to browse or search the registry by name,
 extension ID, or Open VSX page URL. Select a result to read its README and
-install a compatible release. Open **Features** to inspect its declared themes, commands,
+install a compatible release. Marketplace and VSIX installs also install missing
+required extensions and enable new executable extensions. Updates keep their
+current enabled state. Open **Features** to inspect its declared themes, commands,
 settings and other contributions. Badges identify partial or unsupported contributions
 in DotDir. The Installed view reads the installed version’s manifest. README screenshots and animated GIFs render
 inline. Direct video embeds play on macOS, with a browser link also available.
 Use **Installed** to find local packages,
 uninstall a package, enable or disable executable extensions, and apply color or file
-icon themes. Extension commands and features depend on DotDir's VS Code API
+icon themes. DotDir asks for confirmation before removing a package required by
+other installed extensions. Extension commands and features depend on DotDir's VS Code API
 support.
 
 **Extension updates.** DotDir checks Open VSX every 12 hours by default,
@@ -662,22 +695,21 @@ For **Go**, enable `golang.go` in **F11 → Installed**. With Go and `gopls`
 installed, the extension provides diagnostics for unsaved edits, hover,
 completion, and Go to Definition across files.
 
-For **JavaScript and TypeScript**, including JSX and TSX, DotDir bundles
-[tsrs](https://github.com/oxc-project/tsrs). It runs automatically when editing
-trusted local files without an enabled matching language extension. Diagnostics,
-completion, signature help, hover and navigation work without Node.js. DotDir reuses the server
-per project for 30 seconds after the last editor closes. Run
-`dotdir --language-server typescript-notices` for attribution.
+For **JavaScript and TypeScript**, including JSX and TSX, install **TypeScript**
+(`dotdirfm.typescript`) from **F11 → DotDir**. The extension runs
+[tsrs](https://github.com/oxc-project/tsrs) for trusted files and provides diagnostics,
+completion, signature help, hover and navigation without Node.js. DotDir reuses
+the server per project for 30 seconds after the last editor closes.
 
 In **F9 → Text Editor → TypeScript Provider** (`editor.typescriptProvider`),
-choose **auto** (prefer an enabled matching extension), **bundled** (tsrs),
+choose **auto** (prefer an enabled matching extension), **native** (installed tsrs provider),
 **external** (require an extension), or **disabled**. The editor status shows
 the active providers. Changes apply to open editors, including unsaved buffers.
 Trusted projects can override the choice in `.vscode/settings.json`, including
 language overrides such as `[typescriptreact]`.
 
 Several providers can serve the same document. For example, Svelte can listen
-to changes in a TypeScript file while bundled TypeScript handles navigation.
+to changes in a TypeScript file while native TypeScript handles navigation.
 Auto uses file associations and language activation events to distinguish
 dedicated TypeScript clients from companion extensions.
 
@@ -688,20 +720,20 @@ Save listeners run in order. Formatting uses the first capable provider unless
 `editor.defaultFormatter` specifies an extension ID, optionally per language.
 This choice also applies to Format on Save.
 
-Bundled TypeScript adds semantic highlighting for JavaScript and TypeScript,
+Native TypeScript adds semantic highlighting for JavaScript and TypeScript,
 including expressions inside JSX and TSX. JSX tag names keep their syntax
 colors. Use `editor.semanticHighlighting.enabled` and
 `editor.semanticTokenColorCustomizations` to override theme defaults.
 
 See the [TypeScript benchmarks and package sizes](release-size.md#bundled-typescript).
 
-With bundled TypeScript, **F1 → Language: Rename Symbol** updates references
+With native TypeScript, **F1 → Language: Rename Symbol** updates references
 across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
 
 Local moves through F6, Shift+F6 and drag-and-drop can update imports after
 the move succeeds. Use **TypeScript: Show Project Status** to see the project
-configuration and open document count, or **TypeScript: Restart Bundled Server**
+configuration and open document count, or **TypeScript: Restart Native Server**
 to reconnect the editors with their current contents. Configure parameter
 and type hints under `js/ts.inlayHints` in F9.
 
@@ -716,12 +748,12 @@ fixes, such as adding a missing import. These actions use the current editor
 contents and support Undo. Actions that require a VS Code command still need
 the external TypeScript extension.
 In editable archives, **auto** keeps the TypeScript 7 archive adapter when
-enabled and otherwise uses the bundled server. Select **bundled** to use it
+enabled and otherwise uses the installed native server. Select **native** to use it
 explicitly. The helper reads configs, declarations and unsaved imports through
 DotDir, including nested archives. No project files are extracted. Cross-file
 workspace edits still require local files.
 
-On remote connections the bundled server reads through the selected mount.
+On remote connections the installed native server reads through the selected mount.
 S3 editors can use unsaved imports. Read-only protocols can use navigation
 in the text viewer. Each mount has its own server and in-memory cache. Refresh
 to pick up external changes. Disconnecting cancels outstanding reads.
@@ -989,7 +1021,7 @@ containing its retained output for this session. Open it with **Enter** or **F3*
 Open **F11 → Extension Tools → Open DotDir Log** for persistent app and extension errors.
 DotDir appends these errors to `dotdir.log` next to `settings.json`, including
 VS Code command IDs and JavaScript stack traces when available. The default
-path on macOS is `~/Library/Application Support/dev.dotdir.native/dotdir.log`.
+path on macOS is `~/Library/Application Support/DotDir/dotdir.log`.
 
 Node.js extensions can register custom protocols for browsing folders and
 previewing files in DotDir. [Filesystem extension API](architecture.md#filesystem-extensions)
@@ -1045,7 +1077,10 @@ files show an external-open action. See the
 [media viewer notes](../extensions/image-viewer/README.md).
 
 Open **F1 → Preferences: Color Theme…** or **Preferences: File Icon Theme…**
-to switch between built-in and installed themes. Use the arrow keys to preview
+to switch between built-in and installed themes. The embedded pack includes
+Ayu Mirage, Catppuccin Mocha and Latte, VS Code Light and Dark Modern, light
+and dark palettes inspired by Visual Studio, JetBrains, and Zed, the classic
+Norton Commander blue, and Solarized Light and Dark. Use the arrow keys to preview
 the highlighted theme in open windows. **Enter** saves the choice and **Escape**
 restores the saved theme. In the command palette and theme pickers, **Home**
 and **End** jump to the first and last matches, and **Page Up** and **Page Down**
@@ -1115,7 +1150,7 @@ Install and enable Astro for .dir 2.x and TypeScript 1.x in F11. See the
 [package build and installation instructions](virtual-documents.md).
 In a trusted local project, open an `.astro` file and use Go to Definition,
 hover or completion in frontmatter and template expressions. DotDir converts
-the buffer to TSX in memory and uses its bundled TypeScript server. No Node.js
+the buffer to TSX in memory and uses the installed native TypeScript server. No Node.js
 or JavaScript TypeScript SDK is required for this provider. Install your
 project dependencies for Astro's own types.
 

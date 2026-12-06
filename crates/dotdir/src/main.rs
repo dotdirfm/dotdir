@@ -33,6 +33,7 @@ mod hex_view;
 mod hover;
 mod icon_theme;
 mod json_language;
+mod keymaps;
 mod keystrokes;
 mod lsp;
 mod markdown_view;
@@ -54,6 +55,7 @@ mod panel_menu;
 mod panels;
 mod path_input;
 mod policy;
+mod profile;
 mod project_settings;
 mod prompts;
 mod quick_actions;
@@ -135,7 +137,7 @@ fn main() {
         // Set the process default before starting GPUI or any worker threads.
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true") };
     }
-    let config = node_runtime::config();
+    let config = profile::config();
     let link = first.as_ref().and_then(|s| s.to_str()).filter(|s| {
         s.get(..7)
             .is_some_and(|p| p.eq_ignore_ascii_case("dotdir:"))

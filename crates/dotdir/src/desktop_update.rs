@@ -100,7 +100,7 @@ fn verify(path: &Path, p: &Package) -> Result<()> {
     Ok(())
 }
 pub fn directory() -> PathBuf {
-    crate::node_runtime::config().join("desktop-updates")
+    crate::profile::config().join("desktop-updates")
 }
 pub fn check(download: bool, manual: bool) -> Result<Option<Update>> {
     let mut result = check_at(download, env!("CARGO_PKG_VERSION"), &directory(), manual)?;

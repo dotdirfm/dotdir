@@ -34,8 +34,8 @@ jobs:
           grep -q 'alacritty_terminal' "$resources/THIRD-PARTY-NOTICES.txt"
           test -s "$resources/RUST-STD-NOTICES.html"
 
-      - name: Verify packaged TypeScript server without Node
-        run: python3 scripts/test-native-typescript.py "dist/macos/DotDir.app/Contents/MacOS/dotdir"
+      - name: Verify TypeScript is distributed separately
+        run: test ! -e dist/macos/DotDir.app/Contents/MacOS/dotdir-typescript
 
       - name: Build and verify disk image
         run: |
@@ -87,8 +87,9 @@ jobs:
       - name: Build application
         run: cargo dist
 
-      - name: Verify packaged TypeScript server without Node
-        run: python scripts/test-native-typescript.py dist/windows/dotdir.exe
+      - name: Verify TypeScript is distributed separately
+        shell: pwsh
+        run: if (Test-Path dist/windows/dotdir-typescript.exe) { throw 'Unexpected TypeScript executable' }
 
       - name: Build installer
         shell: pwsh
@@ -115,7 +116,7 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "DotDir installation failed with exit code $($setup.ExitCode)" }
           if ((Get-FileHash "$installDir\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash dist/windows/THIRD-PARTY-NOTICES.txt).Hash) { throw 'Installed notices mismatch' }
           if ((Get-FileHash "$installDir\RUST-STD-NOTICES.html").Hash -ne (Get-FileHash dist/windows/RUST-STD-NOTICES.html).Hash) { throw 'Installed notices mismatch' }
-          if ((Get-FileHash "$installDir\dotdir-typescript.exe").Hash -ne (Get-FileHash dist/windows/dotdir-typescript.exe).Hash) { throw 'Installed TypeScript server mismatch' }
+          if (Test-Path "$installDir\dotdir-typescript.exe") { throw 'Unexpected installed TypeScript executable' }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash
           if ((Get-FileHash "$installDir\dotdir.exe").Hash -ne $expected) { throw 'Installed executable checksum mismatch' }
           # Exercise the same installer helper, suppressing only the GUI relaunch.
@@ -161,8 +162,8 @@ jobs:
       - name: Build application
         run: cargo dist
 
-      - name: Verify packaged TypeScript server without Node
-        run: python3 scripts/test-native-typescript.py dist/linux/dotdir
+      - name: Verify TypeScript is distributed separately
+        run: test ! -e dist/linux/dotdir-typescript
 
       - name: Build and verify AppImage
         env:
@@ -182,7 +183,6 @@ jobs:
           install -Dm644 dist/linux/RUST-STD-NOTICES.html "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/RUST-STD-NOTICES.html"
           "$tool" --appdir "$RUNNER_TEMP/DotDir.AppDir" \
             --executable dist/linux/dotdir \
-            --executable dist/linux/dotdir-typescript \
             --desktop-file packaging/linux/dev.dotdir.native.desktop \
             --icon-file packaging/linux/dev.dotdir.native.png \
             --output appimage
@@ -191,7 +191,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$LDAI_OUTPUT" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/dotdir
-          test -x squashfs-root/usr/bin/dotdir-typescript
+          test ! -e squashfs-root/usr/bin/dotdir-typescript
           cmp "$GITHUB_WORKSPACE/dist/linux/THIRD-PARTY-NOTICES.txt" squashfs-root/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt
           cmp "$GITHUB_WORKSPACE/dist/linux/RUST-STD-NOTICES.html" squashfs-root/usr/share/doc/dotdir/RUST-STD-NOTICES.html
           test -x squashfs-root/AppRun

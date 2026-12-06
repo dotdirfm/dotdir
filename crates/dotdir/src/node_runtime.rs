@@ -15,20 +15,11 @@ use std::{
 pub const OFFICIAL: &str = "https://nodejs.org/dist";
 const EXE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 const MARK: &str = ".dotdir-node";
-pub fn config() -> PathBuf {
-    env::var_os("DOTDIR_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::config_dir()
-                .unwrap_or_else(env::temp_dir)
-                .join("dev.dotdir.native")
-        })
-}
 pub fn has_downloads() -> bool {
     root().is_dir()
 }
 fn root() -> PathBuf {
-    config().join("runtimes/node")
+    crate::profile::config().join("runtimes/node")
 }
 #[derive(Clone, Debug)]
 pub struct Runtime {
@@ -459,7 +450,8 @@ mod tests {
     #[ignore = "requires the installed Go and Vira packages and compatible runtimes"]
     fn installed_requirements() {
         let settings = crate::vscode::Settings::default();
-        let packages = crate::vscode::discover(&config().join("extensions"), &settings);
+        let packages =
+            crate::vscode::discover(&crate::profile::config().join("extensions"), &settings);
         let all = inventory(None);
         for (id, expected) in [
             ("golang.go", ">=22.22.0"),

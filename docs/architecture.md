@@ -67,7 +67,7 @@ the file panes and application chrome are custom GPUI elements.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- The bundled TypeScript provider starts the adjacent [native server](../extensions/typescript/README.md).
+- The TypeScript extension starts the installed [native server](../extensions/typescript/README.md).
   Only the server links tsrs and embeds the standard declarations. Local projects can
   instead use the Microsoft extension. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
@@ -242,6 +242,20 @@ A window keeps each language session alive for 30 seconds after its last
 editor closes and the active workspace releases it. Opening another matching file during that interval reuses the
 session and cancels shutdown.
 
+## Keyboard shortcut profiles
+
+A declarative native extension can contribute selectable keyboard profiles in
+`<config>/extensions/<extension-name>/extension.json`. Use `"runtime": "declarative"`
+and `"api_version": 1`. Each entry in `keymaps` has an `id`, a display `label`,
+and a list of `bindings`. A binding specifies a `key` and a DotDir `command` ID.
+Use `mac` for a macOS override and `context` to change the command's usual
+keyboard context. Separate keystrokes with spaces to define a chord. Restart
+or reload extensions after changing the manifest, then select the profile in
+**Preferences: Keyboard Shortcut Profile…**.
+
+The embedded [IDE Keymaps extension](../extensions/ide-keymaps/extension.json)
+shows the complete manifest format. Keymap contributions require no extension host.
+
 ## Filesystem extensions
 
 DotDir routes `scheme://…` locations to filesystem providers. The read-only
@@ -356,7 +370,7 @@ range can appear in several generated locations. Reverse mapping requires
 one unambiguous contiguous match. Reject an entire multi-edit operation if
 any required edit cannot be mapped safely.
 
-The bundled TypeScript adapter accepts one TSX output per source. A trusted
+The native TypeScript adapter accepts one TSX output per source. A trusted
 project shares a separate tsrs session for projected documents. The worker
 reprojects after the normal edit debounce or before a query, sends incremental
 changes, and invalidates pending replies whenever the projection set changes.

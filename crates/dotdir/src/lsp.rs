@@ -3615,11 +3615,7 @@ mod tests {
     fn installed_extensions_root() -> PathBuf {
         std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                dirs::config_dir()
-                    .unwrap()
-                    .join("dev.dotdir.native/extensions")
-            })
+            .unwrap_or_else(|| crate::profile::config().join("extensions"))
     }
 
     fn query(buffer: &Buffer, method: &'static str, line: u32, character: u32) -> Value {

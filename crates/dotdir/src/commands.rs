@@ -578,6 +578,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
+        id: "select-keymap",
+        title: "Preferences: Keyboard Shortcut Profile…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "toggle-vim-mode",
+        title: "Preferences: Toggle Vim Mode",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "select-file-icon-theme",
         title: "Preferences: File Icon Theme…",
         key: "",
@@ -1046,7 +1060,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "typescript.restart",
-        title: "TypeScript: Restart Bundled Server",
+        title: "TypeScript: Restart Native Server",
         key: "",
         context: "TextEditor",
         availability: Availability::NativeTypeScript,
@@ -1421,14 +1435,21 @@ pub struct ExtensionShortcut {
 
 const USER_BINDING: gpui_kit::KeyBindingMetaIndex = gpui_kit::KeyBindingMetaIndex(0);
 
-/// Rebuild only the extension layer on discovery/reload. This also removes
-/// contributions uninstalled since the previous discovery in another window.
-pub fn bind_extensions(extensions: &[crate::vscode::Extension], cx: &mut App) {
+/// Refresh extension shortcuts and the selected profile above the defaults.
+/// User bindings retain the last layer.
+pub fn bind_extensions(
+    extensions: &[crate::vscode::Extension],
+    profile: Vec<KeyBinding>,
+    cx: &mut App,
+) {
     let keymap = cx.key_bindings();
     let (user, defaults): (Vec<_>, Vec<_>) = keymap
         .borrow()
         .bindings()
-        .filter(|b| !b.action().as_any().is::<ExtensionShortcut>())
+        .filter(|b| {
+            b.meta() != Some(crate::keymaps::KEYMAP_BINDING)
+                && !b.action().as_any().is::<ExtensionShortcut>()
+        })
         .cloned()
         .partition(|b| b.meta() == Some(USER_BINDING) && b.action().as_any().is::<RunCommand>());
     let mut bindings = defaults;
@@ -1457,6 +1478,7 @@ pub fn bind_extensions(extensions: &[crate::vscode::Extension], cx: &mut App) {
             }
         }
     }
+    bindings.extend(profile);
     bindings.extend(user);
     keymap.borrow_mut().clear();
     cx.bind_keys(bindings);
