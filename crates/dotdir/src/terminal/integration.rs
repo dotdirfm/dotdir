@@ -114,6 +114,7 @@ pub(super) struct Stream {
     prefix: Vec<u8>,
     pending: Vec<u8>,
     pub(super) running: bool,
+    pub command: Option<String>,
     pub echo: Option<super::CommandEcho>,
     pub ready: bool,
     pub awaiting_start: bool,
@@ -252,6 +253,11 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
             if let Some(line) = marker.strip_prefix("start;") {
                 self.ready = false;
                 echo = self.echo.take();
+                self.command = Some(
+                    echo.as_ref()
+                        .map_or(line, |e| e.command.as_str())
+                        .to_owned(),
+                );
                 self.awaiting_start = false;
                 self.running = true;
                 self.events.push_back(json!({"line":line,"cwd":self.cwd}));
@@ -265,6 +271,7 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                     self.events
                         .push_back(json!({"code":code.parse::<i32>().ok()}));
                 }
+                self.command = None;
                 self.running = false;
                 self.cwd = Some(cwd.into());
             }

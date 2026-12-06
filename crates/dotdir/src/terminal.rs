@@ -55,6 +55,7 @@ mod integration;
 // continuation prompts and interactive input untouched. Never send the
 // presentation string to the shell or expose it as command output to extensions.
 struct CommandEcho {
+    command: String,
     sent: String,
     display: String,
 }
@@ -94,6 +95,8 @@ pub struct Terminal {
     hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
     wheel_remainder: f32,
+    viewport: Option<usize>,
+    scroll_back: usize,
     pub origin: std::path::PathBuf,
     pub id: u64,
     pub shell: String,
@@ -290,6 +293,8 @@ impl Terminal {
             hooks,
             interacted: false,
             wheel_remainder: 0.,
+            viewport: None,
+            scroll_back: 0,
             origin: cwd.into(),
             shell,
             title,
@@ -359,6 +364,7 @@ impl Terminal {
             if submitting {
                 // The initial prompt may arrive after the first command was queued.
                 stream.echo = Some(CommandEcho {
+                    command: command.into(),
                     sent: line.clone(),
                     display: format!("{}> {command}", crate::archive::display_local_path(cwd)),
                 });
@@ -404,16 +410,42 @@ impl Terminal {
     }
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.stream.lock().unwrap().ready = false;
-        self.term.lock().unwrap().scroll_display(Scroll::Bottom);
+        self.scroll_back = 0;
+        {
+            let mut t = self.term.lock().unwrap();
+            t.selection = None;
+            t.scroll_display(Scroll::Bottom);
+        }
         self.writer.lock().unwrap().write_all(bytes)?;
         Ok(())
     }
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let (cols, rows) = (cols.max(2), rows.max(1));
+        // ConPTY repaints its own copy of the buffer on resize, overwriting
+        // integrated prompt echoes and losing rows when the window grows again.
+        // Keep a stable backing height for line-oriented PowerShell sessions.
+        // Interactive screen applications must see the actual viewport dimensions.
+        let buffered = cfg!(windows)
+            && self.dialect == "powershell"
+            && self.stream.lock().unwrap().integrated
+            && !self
+                .term
+                .lock()
+                .unwrap()
+                .mode()
+                .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE);
+        self.viewport = buffered.then_some(rows);
+        let rows = if buffered {
+            rows.max(self.size.rows).max(64)
+        } else {
+            self.scroll_back = 0;
+            rows
+        };
         if self.size.cols == cols && self.size.rows == rows {
             return;
         }
         self.size = Size { cols, rows };
+        self.term.lock().unwrap().resize(self.size);
         if let Some(master) = &self.master {
             let _ = master.resize(PtySize {
                 cols: cols as u16,
@@ -422,7 +454,6 @@ impl Terminal {
                 pixel_height: 0,
             });
         }
-        self.term.lock().unwrap().resize(self.size);
         self.dirty.store(true, Ordering::Relaxed);
     }
     pub fn clear_screen(&mut self) {
@@ -432,10 +463,14 @@ impl Terminal {
         self.dirty.store(true, Ordering::Release);
     }
     pub fn scroll(&mut self, lines: i32) {
-        self.term
-            .lock()
-            .unwrap()
-            .scroll_display(Scroll::Delta(lines));
+        let mut t = self.term.lock().unwrap();
+        let top = self.live_top(&t);
+        let current =
+            top.saturating_sub(self.scroll_back) as i32 - t.grid().display_offset() as i32;
+        let target = current.saturating_sub(lines).min(top as i32);
+        self.scroll_back = top - target.max(0) as usize;
+        let delta = target.min(0).saturating_neg() - t.grid().display_offset() as i32;
+        t.scroll_display(Scroll::Delta(delta));
         self.dirty.store(true, Ordering::Relaxed);
     }
     pub fn paste(&mut self, text: &str) -> Result<()> {
@@ -454,17 +489,67 @@ impl Terminal {
         }
         Ok(())
     }
+    pub fn tab_title(&self) -> String {
+        let s = self.stream.lock().unwrap();
+        s.command
+            .as_ref()
+            .or(s.cwd.as_ref())
+            .cloned()
+            .unwrap_or_else(|| self.title.lock().unwrap().clone())
+    }
+    fn live_top(&self, t: &Term<Listener>) -> usize {
+        self.viewport.map_or(0, |rows| {
+            (t.grid().cursor.point.line.0 as usize + 1).saturating_sub(rows)
+        })
+    }
+    fn first_line(&self, t: &Term<Listener>) -> i32 {
+        self.live_top(t).saturating_sub(self.scroll_back) as i32 - t.grid().display_offset() as i32
+    }
+    pub fn select(&self, (x, y): (usize, usize), start: bool) {
+        use alacritty_terminal::{
+            index::{Column, Line, Point, Side},
+            selection::{Selection, SelectionType},
+        };
+        let mut t = self.term.lock().unwrap();
+        let y = y.min(self.viewport.unwrap_or(self.size.rows) - 1);
+        let point = Point::new(
+            Line(self.first_line(&t) + y as i32),
+            Column(x.min(self.size.cols - 1)),
+        );
+        let side = if x >= self.size.cols {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        if start {
+            t.selection = Some(Selection::new(SelectionType::Simple, point, side));
+        } else if let Some(s) = &mut t.selection {
+            s.update(point, side);
+        }
+    }
+    pub fn selection_text(&self) -> Option<String> {
+        self.term
+            .lock()
+            .unwrap()
+            .selection_to_string()
+            .filter(|s| !s.is_empty())
+    }
     pub fn snapshot(&self) -> Vec<Vec<CellRun>> {
         let idle = self.prompt_directory().is_some();
         let term = self.term.lock().unwrap();
+        let first = self.first_line(&term);
         let content = term.renderable_content();
-        let mut rows = vec![Vec::<CellRun>::new(); self.size.rows];
+        let mut rows = vec![Vec::<CellRun>::new(); self.viewport.unwrap_or(self.size.rows)];
         for indexed in content.display_iter {
-            let y = indexed.point.line.0 + content.display_offset as i32;
+            let y = indexed.point.line.0 - first;
             if y < 0 || y as usize >= rows.len() || indexed.flags.contains(Flags::WIDE_CHAR_SPACER)
             {
                 continue;
             }
+            let selected = content
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.contains(indexed.point));
             let cursor = !idle
                 && content.mode.contains(TermMode::SHOW_CURSOR)
                 && content.cursor.point == indexed.point;
@@ -485,16 +570,16 @@ impl Terminal {
                 text.extend(extra);
             }
             let row = &mut rows[y as usize];
-            if let Some(run) = row
-                .last_mut()
-                .filter(|r| r.fg == fg && r.bg == bg && r.cursor == cursor)
-            {
+            if let Some(run) = row.last_mut().filter(|r| {
+                r.fg == fg && r.bg == bg && r.cursor == cursor && r.selected == selected
+            }) {
                 run.text.push_str(&text);
             } else {
                 row.push(CellRun {
                     text,
                     fg,
                     bg,
+                    selected,
                     cursor,
                 });
             }
@@ -514,6 +599,7 @@ pub struct CellRun {
     pub text: String,
     pub fg: Color,
     pub bg: Color,
+    pub selected: bool,
     pub cursor: bool,
 }
 pub fn color(
@@ -804,6 +890,8 @@ impl Terminal {
             exit_code: None,
             interacted: false,
             wheel_remainder: 0.,
+            viewport: None,
+            scroll_back: 0,
             stream: Default::default(),
             submitted_from: None,
             dialect: String::new(),
@@ -873,4 +961,76 @@ fn full_screen_apps_keep_normal_backgrounds_and_bright_foregrounds() {
     }
     t.virtual_output("\x1b[?1049l");
     assert!(!t.command_running());
+}
+
+#[test]
+fn selection_tracks_visible_rows() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.virtual_output("first\r\nsecond\r\nthird");
+    t.viewport = Some(2);
+    for (a, b) in [(0, 6), (6, 0)] {
+        t.select((a, 0), true);
+        t.select((b, 0), false);
+        assert_eq!(t.selection_text().as_deref(), Some("second"));
+        assert!(t.snapshot()[0][0].selected);
+    }
+    t.scroll(1);
+    t.select((0, 0), true);
+    t.select((5, 0), false);
+    assert_eq!(t.selection_text().as_deref(), Some("first"));
+}
+#[cfg(windows)]
+#[test]
+fn powershell_vertical_resize() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let mut t = Terminal::launch(
+        1,
+        dir.path(),
+        &serde_json::json!({"shell":"powershell.exe"}),
+        &[],
+        None,
+        true,
+        true,
+    )
+    .unwrap();
+    t.resize(120, 20);
+    let wait = |test: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !test() {
+            assert!(Instant::now() < end, "PowerShell timed out");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    wait(&|| t.prompt_directory().is_some());
+    let title = t.tab_title();
+    assert_eq!(
+        Path::new(&title).canonicalize().unwrap(),
+        dir.path().canonicalize().unwrap()
+    );
+    let cmd = "1..10; Start-Sleep 3";
+    t.submit(dir.path(), cmd).unwrap();
+    let screen = |t: &Terminal| {
+        t.snapshot()
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|r| r.text)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    wait(&|| t.tab_title() == cmd && screen(&t).contains("\n10\n"));
+    let before = screen(&t);
+    assert!(before.contains("> 1..10; Start-Sleep 3"), "{before}");
+    t.resize(120, 3);
+    assert!(screen(&t).contains("10"));
+    t.resize(120, 20);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(screen(&t), before);
+    wait(&|| t.prompt_directory().is_some());
+    assert_eq!(t.tab_title(), title);
 }

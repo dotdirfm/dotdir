@@ -341,6 +341,33 @@ impl DotDir {
             if window.window_handle() != handle {
                 return;
             }
+            if key.eq_ignore_ascii_case("c")
+                && (modifiers.control || modifiers.platform)
+                && !modifiers.alt
+                && view
+                    .update(cx, |this, cx| {
+                        if !this.terminal_visible
+                            || !this.terminal_focus.is_focused(window)
+                            || this.has_dialog()
+                        {
+                            return false;
+                        }
+                        if let Some(text) = this
+                            .terminals
+                            .get(this.terminal_active)
+                            .and_then(|t| t.selection_text())
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            return true;
+                        }
+                        modifiers.control && modifiers.shift
+                    })
+                    .unwrap_or(false)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             // Global panel bindings run before the terminal's raw key listener.
             // Give the focused application first refusal on navigation and function keys.
             if !modifiers.platform

@@ -2046,7 +2046,11 @@ impl DotDir {
         let fonts = window.text_system();
         let cell = f32::from(
             fonts
-                .advance(fonts.resolve_font(&font("Menlo")), px(13.), 'M')
+                .advance(
+                    fonts.resolve_font(&font(crate::hex_view::MONO_FONT)),
+                    px(13.),
+                    'M',
+                )
                 .map_or(px(7.83), |s| s.width.max(px(1.))),
         );
         let origin = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
@@ -2088,7 +2092,7 @@ impl DotDir {
             .flex_shrink_0()
             .overflow_hidden()
             .text_color(p.fg)
-            .font_family("Menlo")
+            .font_family(crate::hex_view::MONO_FONT)
             .text_size(px(13.))
             .line_height(px(TERMINAL_ROW_HEIGHT))
             .px(px(8.))
@@ -2103,7 +2107,13 @@ impl DotDir {
                     b,
                     cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         this.terminal_focus.focus(w, cx);
-                        if tracking {
+                        if b == MouseButton::Left
+                            && (!tracking || e.modifiers.shift)
+                            && let Some(t) = this.terminals.get(this.terminal_active)
+                        {
+                            t.select(down(e.position + point(px(cell / 2.), px(0.))), true);
+                            cx.notify();
+                        } else if tracking {
                             this.terminal_mouse(code, false, down(e.position), e.modifiers, cx);
                         }
                     }),
@@ -2111,7 +2121,7 @@ impl DotDir {
                 .on_mouse_up(
                     b,
                     cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                        if tracking {
+                        if tracking && !(b == MouseButton::Left && e.modifiers.shift) {
                             this.terminal_mouse(code, true, up(e.position), e.modifiers, cx);
                         }
                     }),
@@ -2120,7 +2130,13 @@ impl DotDir {
         let motion = grid.clone();
         body = body
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                if tracking {
+                if e.pressed_button == Some(MouseButton::Left)
+                    && (!tracking || e.modifiers.shift)
+                    && let Some(t) = this.terminals.get(this.terminal_active)
+                {
+                    t.select(motion(e.position + point(px(cell / 2.), px(0.))), false);
+                    cx.notify();
+                } else if tracking {
                     this.terminal_mouse(
                         32 + e.pressed_button.and_then(button).unwrap_or(3),
                         false,
@@ -2179,12 +2195,12 @@ impl DotDir {
                     highlights.push((
                         start..line.len(),
                         HighlightStyle {
-                            color: Some(if run.cursor {
+                            color: Some(if run.cursor || run.selected {
                                 p.accent_fg
                             } else {
                                 terminal::color(run.fg, &p, p.fg)
                             }),
-                            background_color: Some(if run.cursor {
+                            background_color: Some(if run.cursor || run.selected {
                                 p.accent
                             } else {
                                 terminal::color(run.bg, &p, p.bg)
@@ -2272,7 +2288,7 @@ impl DotDir {
         let titles: Vec<_> = self
             .terminals
             .iter()
-            .map(|t| crate::display_name::sanitize_label(&t.title.lock().unwrap()).into_owned())
+            .map(|t| crate::display_name::sanitize_label(&t.tab_title()).into_owned())
             .collect();
         for (i, (t, label)) in self
             .terminals
@@ -4473,7 +4489,7 @@ impl Render for DotDir {
                     .items_center()
                     .px(px(6.))
                     .bg(chrome)
-                    .font_family("Menlo")
+                    .font_family(crate::hex_view::MONO_FONT)
                     .text_size(px(12.))
                     .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
                     .child(
