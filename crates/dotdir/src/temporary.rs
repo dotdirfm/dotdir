@@ -495,6 +495,7 @@ impl DotDir {
                     self.report_error("Could Not Transfer Files", &e, cx);
                 }
             }
+            "open-system" => self.open_system_location(&path, false, w, cx),
             "temp-reveal" => {
                 if let Some(parent) = path.parent() {
                     self.navigate(other, parent, w, cx);

@@ -179,7 +179,7 @@ pub(crate) enum Message {
     Lsp(lsp::Notice),
     ProjectSettings(Vec<crate::project_settings::Change>),
     IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
-    MountedRoots(Vec<PathBuf>),
+    MountedRoots(Vec<crate::mounts::Drive>),
     Directory(
         u64,
         u64,
@@ -688,16 +688,18 @@ impl DotDir {
                 PromptKind::CloseOtherTabs { pane, keep, ids } => {
                     self.close_tabs(pane, &ids, Some(keep), window, cx);
                 }
-                PromptKind::OpenExternal { path, can_skip } => {
+                PromptKind::OpenExternal {
+                    path,
+                    folder,
+                    can_skip,
+                } => {
                     if can_skip && self.skip_run_confirmation {
                         self.update_shared_settings(
                             |settings| settings.confirm_run_programs = false,
                             cx,
                         )?;
                     }
-                    std::thread::spawn(move || {
-                        let _ = open::that(path);
-                    });
+                    self.launch_system(path, folder, cx);
                 }
                 PromptKind::QuitApplication => self.request_quit_application(true, window, cx),
                 PromptKind::Quit => {
@@ -5224,6 +5226,7 @@ pub(crate) enum PromptKind {
     Quit,
     OpenExternal {
         path: PathBuf,
+        folder: bool,
         /// The file is a program with an ordinary name, so the user may turn
         /// these confirmations off.
         can_skip: bool,
@@ -5487,7 +5490,7 @@ pub(crate) struct DotDir {
     pub notifications: Entity<gpui_kit::component::notification::NotificationList>,
     pub palette_cursor: usize,
     theme_preview_task: Option<Task<()>>,
-    pub mounted_roots: Vec<PathBuf>,
+    pub mounted_roots: Vec<crate::mounts::Drive>,
     pub panel_menu_scroll: ScrollHandle,
     pub operation: Option<Operation>,
     pub saving_file: Option<String>,
@@ -6512,15 +6515,21 @@ impl DotDir {
             if columns && let Some(index) = browser.columns.iter().position(|d| d.path == path) {
                 browser.active = index;
             } else if columns
-                && path.parent().as_ref() == Some(&browser.current().path)
-                && let Some(index) = browser
-                    .current()
-                    .entries
-                    .iter()
-                    .position(|entry| entry.directory && !entry.parent && entry.path == path)
+                && let Some(index) =
+                    if path.archive_member() == Some(Path::new("")) {
+                        browser
+                            .current()
+                            .focused()
+                            .filter(|e| !e.parent && path.matches_listing_entry(&e.path))
+                            .map(|_| browser.current().cursor)
+                    } else {
+                        browser.current().entries.iter().position(|entry| {
+                            entry.directory && !entry.parent && entry.path == path
+                        })
+                    }
             {
                 browser.current_mut().cursor = index;
-                reload = browser.preview(next_id);
+                reload = browser.preview_path(next_id, Some(path.clone()));
                 if browser
                     .columns
                     .get(browser.active + 1)
@@ -7089,6 +7098,7 @@ impl DotDir {
             });
             let mut diagnostics = DiagnosticDecorations::default();
             diagnostics.set(&input, doc.diagnostic_styles(cx), cx);
+            doc.gutter.attach(&input, cx);
             doc.inactive_view = Some(InactiveEditor { input, diagnostics });
         }
         let view = doc.inactive_view.as_ref().unwrap();
@@ -7140,6 +7150,39 @@ impl DotDir {
             Some(TabContent::Directory(browser)) => Some(browser),
             _ => None,
         }
+    }
+    pub(crate) fn leave_unmounted_drive(&mut self, path: &std::path::Path, cx: &App) {
+        let mut old = vec![];
+        let mut reload = vec![];
+        for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+            let TabContent::Directory(b) = &mut tab.content else {
+                continue;
+            };
+            let Some(i) = b
+                .columns
+                .iter()
+                .position(|d| d.path.host_path().is_some_and(|p| p.starts_with(path)))
+            else {
+                continue;
+            };
+            old.extend(b.columns[i..].iter().map(|d| d.id));
+            if i == 0 {
+                let fallback = dirs::home_dir()
+                    .filter(|p| !p.starts_with(path))
+                    .or_else(|| path.parent().map(ToOwned::to_owned))
+                    .unwrap_or_default();
+                *b = DirectoryBrowser::new(b.id, fallback.into());
+            } else {
+                b.columns.truncate(i);
+                b.active = b.active.min(i - 1);
+            }
+            reload.push(b.current().id);
+        }
+        self.unwatch_removed_columns(old);
+        for id in reload {
+            self.reload(id);
+        }
+        self.persist(cx);
     }
     fn unwatch_removed_columns(&mut self, ids: Vec<u64>) {
         for id in ids {
@@ -8012,6 +8055,15 @@ impl DotDir {
                 if layout.presentation == Presentation::Columns && horizontal {
                     let pane = self.active;
                     if id == "right" {
+                        if let Some(entry) = self
+                            .directory(pane)
+                            .and_then(Directory::focused)
+                            .filter(|e| !e.directory)
+                            .cloned()
+                        {
+                            self.enter_possible_archive(pane, entry, None, window, cx);
+                            return;
+                        }
                         self.update_column_preview(pane);
                     }
                     if let Some(browser) = self.browser_mut(pane) {
@@ -8042,6 +8094,14 @@ impl DotDir {
                 let pane = 1 - self.active;
                 let index = self.panes[self.active].opposite_tab(&self.panes[pane]);
                 self.set_tab(pane, index, window, cx);
+            }
+            "open-system" => {
+                if let Some((path, current_folder)) = self
+                    .directory(self.active)
+                    .and_then(Directory::system_open_target)
+                {
+                    self.open_system_location(&path, current_folder, window, cx);
+                }
             }
             "open" => {
                 if let Some(e) = self
@@ -8403,30 +8463,20 @@ impl DotDir {
                         );
                         return;
                     }
-                    // ISO has a selectable presentation. Route F3 through the viewer
-                    // so it respects the saved mode and preserves the source tab.
-                    if id == "view"
-                        && ARCHIVE_FORMATS
-                            .for_path(e.path.name_path())
-                            .is_some_and(|f| f.info().id != "iso")
-                    {
-                        self.open_entry(pane, e, false, window, cx);
-                    } else {
-                        self.open_document_into(
-                            pane,
-                            e.path,
-                            id == "view",
-                            if opposite {
-                                FileTab::OppositeEdit { source }
-                            } else {
-                                FileTab::Preview {
-                                    after: Some(source),
-                                }
-                            },
-                            window,
-                            cx,
-                        );
-                    }
+                    self.open_document_into(
+                        pane,
+                        e.path,
+                        id == "view",
+                        if opposite {
+                            FileTab::OppositeEdit { source }
+                        } else {
+                            FileTab::Preview {
+                                after: Some(source),
+                            }
+                        },
+                        window,
+                        cx,
+                    );
                 }
             }
             #[cfg(target_os = "macos")]
@@ -9226,11 +9276,13 @@ Selected entries will be permanently removed from the archive."
                 }
             },
         );
+        let mut gutter = vcs_gutter::Gutter::default();
+        gutter.attach(&input, cx);
         self.documents.insert(
             id,
             Document {
                 gutter_provider: Default::default(),
-                gutter: Default::default(),
+                gutter,
                 draft_cache: Default::default(),
                 id,
                 path,
@@ -9493,50 +9545,183 @@ Selected entries will be permanently removed from the archive."
             .filter(|p| crate::callback::is_dotdir_package(p))
         {
             self.confirm_extension_package(path.to_owned(), window, cx);
-        } else if let Some(format) = ARCHIVE_FORMATS.for_path(entry.path.name_path()) {
-            match Archive::mount_location(entry.path, format) {
-                Ok(root) => self.navigate(pane, root, window, cx),
-                Err(error) => self.error(error, cx),
+        } else {
+            self.enter_possible_archive(pane, entry, Some(external), window, cx);
+        }
+    }
+
+    // Right only enters containers. Enter and double-click retain their normal
+    // file action if a bounded signature probe finds no archive.
+    fn enter_possible_archive(
+        &mut self,
+        pane: usize,
+        entry: Entry,
+        fallback: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(format) = ARCHIVE_FORMATS.for_path(entry.path.name_path()) {
+            return self.enter_archive(pane, entry.path, format, window, cx);
+        }
+        let Some(path) = entry.path.local().map(Path::to_owned) else {
+            if let Some(external) = fallback {
+                self.open_regular_entry(pane, entry, external, window, cx)
             }
-        } else if let Some(path) = entry.path.local().filter(|_| external) {
-            let path = path.to_path_buf();
-            let warning = crate::display_name::name_warning(&entry.name);
-            let risk = crate::display_name::launch_risk(&entry.name, entry.mode)
-                .filter(|_| warning.is_some() || self.settings.confirm_run_programs);
-            if warning.is_some() || risk.is_some() {
-                // Never let a disguised name or a program open on a single keypress.
-                let title = if risk.is_some() {
-                    "Run Program?"
-                } else {
-                    "Open Suspicious File?"
-                };
-                let shown = crate::display_name::display_name(&entry.name);
-                let mut description = format!("Open “{shown}” with the system?");
-                for reason in [warning.map(|w| format!("{w}.")), risk]
-                    .into_iter()
-                    .flatten()
+            return;
+        };
+        let Some(directory) = self.directory(pane) else {
+            return;
+        };
+        let listing = directory.id;
+        self.open_request[pane] += 1;
+        let request = self.open_request[pane];
+        let probe = cx
+            .background_executor()
+            .spawn(async move { crate::detection::local_archive(&path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let format = probe.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.active != pane
+                    || this.open_request[pane] != request
+                    || this.has_dialog()
+                    || !this.directory(pane).is_some_and(|d| {
+                        d.id == listing && d.focused().is_some_and(|e| e.path == entry.path)
+                    })
                 {
-                    description.push('\n');
-                    description.push_str(&reason);
+                    return;
                 }
-                self.skip_run_confirmation = false;
-                self.prompt(
-                    PromptKind::OpenExternal {
-                        path,
-                        // Disguised names always ask; only plain programs can opt out.
-                        can_skip: warning.is_none(),
-                    },
-                    title,
-                    description,
-                    String::new(),
-                    window,
-                    cx,
-                );
+                if let Some(format) = format {
+                    this.enter_archive(pane, entry.path, format, window, cx);
+                } else if let Some(external) = fallback {
+                    this.open_regular_entry(pane, entry, external, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    fn enter_archive(
+        &mut self,
+        pane: usize,
+        path: Location,
+        format: &'static dyn dotdir_archive_api::ArchiveFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match Archive::mount_location(path, format) {
+            Ok(root) => self.navigate(pane, root, window, cx),
+            Err(error) => self.error(error, cx),
+        }
+    }
+    pub(crate) fn open_system_location(
+        &mut self,
+        location: &Location,
+        current_folder: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = location.local() else {
+            self.error(
+                "Open with System Default requires a local file or folder.",
+                cx,
+            );
+            return;
+        };
+        let metadata = match std::fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                self.error(e, cx);
                 return;
             }
-            std::thread::spawn(move || {
-                let _ = open::that(path);
-            });
+        };
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(unix)]
+        let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
+        #[cfg(not(unix))]
+        let mode = 0;
+        let app = metadata.is_dir() && !current_folder && crate::system_open::is_application(path);
+        let folder = metadata.is_dir() && !app;
+        let risk = if app {
+            Some("This is a macOS application bundle.".into())
+        } else if folder {
+            None
+        } else {
+            crate::display_name::launch_risk(&name, mode)
+        };
+        self.request_system_open(path.to_owned(), name, folder, risk, window, cx);
+    }
+    fn request_system_open(
+        &mut self,
+        path: PathBuf,
+        name: String,
+        folder: bool,
+        risk: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let warning = crate::display_name::name_warning(&name);
+        let risk = risk.filter(|_| warning.is_some() || self.settings.confirm_run_programs);
+        if warning.is_some() || risk.is_some() {
+            // Never let a disguised name or a program open on a single keypress.
+            let title = if risk.is_some() {
+                "Run Program?"
+            } else {
+                "Open Suspicious File?"
+            };
+            let shown = crate::display_name::display_name(&name);
+            let mut description = format!("Open “{shown}” with the system?");
+            for reason in [warning.map(|w| format!("{w}.")), risk]
+                .into_iter()
+                .flatten()
+            {
+                description.push('\n');
+                description.push_str(&reason);
+            }
+            self.skip_run_confirmation = false;
+            self.prompt(
+                PromptKind::OpenExternal {
+                    path,
+                    folder,
+                    // Disguised names always ask; only plain programs can opt out.
+                    can_skip: warning.is_none(),
+                },
+                title,
+                description,
+                String::new(),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.launch_system(path, folder, cx);
+    }
+    fn launch_system(&mut self, path: PathBuf, folder: bool, cx: &mut Context<Self>) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::system_open::launch(&path, folder) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.error(format!("Could not open item: {e}"), cx)
+                });
+            }
+        })
+        .detach();
+    }
+    fn open_regular_entry(
+        &mut self,
+        pane: usize,
+        entry: Entry,
+        external: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = entry.path.local().filter(|_| external) {
+            let risk = crate::display_name::launch_risk(&entry.name, entry.mode);
+            self.request_system_open(path.to_owned(), entry.name, false, risk, window, cx);
         } else {
             let readonly = entry.path.archive_member().is_some()
                 || matches!(entry.path, Location::Provider(_));
@@ -9990,7 +10175,11 @@ Selected entries will be permanently removed from the archive."
                 path,
                 readonly,
                 target,
-                byte_mode: byte_mode.unwrap_or_default(),
+                byte_mode: byte_mode.unwrap_or(if readonly {
+                    ByteViewMode::Dump
+                } else {
+                    ByteViewMode::Hex
+                }),
                 hint,
                 result,
             });

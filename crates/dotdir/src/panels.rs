@@ -1,6 +1,6 @@
 //! Directory presentations share selection, commands, watches and icon assets.
 use crate::{app::*, column_scroll::COLUMN_WIDTH, icon_theme::IconKind, model::*, ui::text};
-use gpui_kit::{component::scroll::ScrollableElement, prelude::FluentBuilder, *};
+use gpui_kit::{base::Scrollbar, prelude::FluentBuilder, *};
 
 #[path = "file_drag.rs"]
 mod file_drag;
@@ -530,9 +530,28 @@ impl DotDir {
     ) -> AnyElement {
         let p = self.palette;
         let active = self.active == pane;
+        let layout = self.layout_for(pane, window);
+        let browser_id = self.browser(pane).expect("directory tab").id;
+        if layout.presentation == Presentation::Columns
+            && let Some((id, top)) = self
+                .panel_scrolls
+                .get(&browser_id)
+                .and_then(|s| s.pending.take())
+            && let Some(browser) = self.browser_mut(pane)
+            && let Some(index) = browser.columns.iter().position(|d| d.id == id)
+        {
+            browser.select_column(index);
+            let directory = browser.current_mut();
+            let delta = top as isize - directory.top as isize;
+            layout.scroll_pixels(directory, delta as f32 * layout.cell_height);
+            self.panel_scrolls
+                .get_mut(&browser_id)
+                .unwrap()
+                .hold_position();
+            self.update_column_preview(pane);
+        }
         let browser = self.browser(pane).expect("directory tab").clone();
         let d = browser.current();
-        let layout = self.layout_for(pane, window);
         let breadcrumbs = self.render_breadcrumbs(pane, &d.path, false, cx);
         let mut header = div()
             .flex()
@@ -553,6 +572,7 @@ impl DotDir {
             }
             let trailing_space = motion.trailing_space(column_count);
             let scroll = motion.handle.clone();
+            let pending = motion.pending.clone();
             let browser_id = browser.id;
             for (direction, label) in [(-1, "‹"), (1, "›")] {
                 header = header.child(
@@ -651,14 +671,44 @@ impl DotDir {
                                     this.persist(cx);
                                 })),
                         )
-                        .child(self.panel_entries(
-                            (pane, index),
-                            directory.clone(),
-                            layout,
-                            active && browser.active == index,
-                            window,
-                            cx,
-                        )),
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .child(self.panel_entries(
+                                    (pane, index),
+                                    directory.clone(),
+                                    layout,
+                                    active && browser.active == index,
+                                    window,
+                                    cx,
+                                ))
+                                .when(directory.entries.len() > layout.rows, |list| {
+                                    let rows = crate::column_scroll::Rows {
+                                        bounds: Default::default(),
+                                        id: directory.id,
+                                        top: directory.top,
+                                        visible: layout.rows,
+                                        total: directory.entries.len(),
+                                        pending: pending.clone(),
+                                    };
+                                    let bounds = rows.bounds.clone();
+                                    list.child(
+                                        canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| ())
+                                            .absolute()
+                                            .size_full(),
+                                    )
+                                    .child(
+                                        crate::column_scroll::thin(
+                                            Scrollbar::vertical(&rows)
+                                                .id(("column-rows", directory.id)),
+                                        ),
+                                    )
+                                }),
+                        ),
                 );
             }
             let blank_space = div()
@@ -687,7 +737,11 @@ impl DotDir {
                 .w_full()
                 .overflow_hidden()
                 .child(columns)
-                .horizontal_scrollbar(&scroll)
+                .child(crate::column_scroll::thin(
+                    Scrollbar::horizontal(&scroll)
+                        .id(("column-strip", browser.id))
+                        .viewport_from_layout(),
+                ))
                 .into_any_element()
         } else {
             let mut list = div().flex().flex_col().flex_1().min_h_0();

@@ -54,6 +54,8 @@ mod open_vsx_features;
 mod open_vsx_media;
 mod operations;
 mod panel_menu;
+mod mounts;
+mod system_open;
 mod panels;
 mod path_input;
 mod policy;

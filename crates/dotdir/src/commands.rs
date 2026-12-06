@@ -269,7 +269,7 @@ impl Command {
         }
         if state.file_listing {
             match self.id {
-                "open" | "view" => return state.temp_entry,
+                "open" | "open-system" | "view" => return state.temp_entry,
                 "trash" | "delete-permanently" => return state.temp && state.temp_entry,
                 "edit" => return state.temp_editable,
                 "copy" => {
@@ -833,6 +833,13 @@ pub const COMMANDS: &[Command] = &[
         id: "page-down",
         title: "Next Page",
         key: "pagedown",
+        context: "FilePane",
+        availability: Availability::Entry,
+    },
+    Command {
+        id: "open-system",
+        title: "Open with System Default",
+        key: "shift-enter",
         context: "FilePane",
         availability: Availability::Entry,
     },

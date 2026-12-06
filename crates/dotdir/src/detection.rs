@@ -9,6 +9,26 @@ pub struct Hint {
     pub extension: &'static str,
     pub viewer: Option<Viewer>,
 }
+pub fn local_archive(path: &Path) -> Option<&'static dyn dotdir_archive_api::ArchiveFormat> {
+    use std::io::Read;
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(32774)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let (mime, extension) = signature(&bytes)?;
+    let hint = Hint {
+        mime,
+        extension,
+        viewer: None,
+    };
+    ARCHIVE_FORMATS.for_path(Path::new(hint.archive()?))
+}
+
 impl Hint {
     pub fn archive(&self) -> Option<&'static str> {
         match self.extension {
@@ -327,14 +347,13 @@ impl Hint {
             .archive()
             .map(Path::new)
             .unwrap_or_else(|| path.name_path());
-        if (mode == ViewerPresentation::Archive
-            || (auto
-                && (self.archive().is_some()
-                    || (self.extension.is_empty()
-                        && ViewerPresentation::file_type(path.name_path()) == ".iso"))))
-            && ARCHIVE_FORMATS.for_path(archive).is_some()
-        {
-            return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Archive)));
+        if ARCHIVE_FORMATS.for_path(archive).is_some() {
+            if mode == ViewerPresentation::Archive {
+                return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Archive)));
+            }
+            if auto {
+                return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Dump)));
+            }
         }
         if auto || mode == ViewerPresentation::Media {
             let named = image_format(path);

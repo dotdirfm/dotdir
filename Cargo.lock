@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2478,9 +2478,9 @@ dependencies = [
  "dispatch2",
  "dotdir-archive-api",
  "dotdir-core",
+ "dotdir-disk-images",
  "dotdir-extension-host",
  "dotdir-git",
- "dotdir-iso",
  "dotdir-language-protocol",
  "dotdir-processes",
  "dotdir-remote",
@@ -2511,6 +2511,7 @@ dependencies = [
  "jsonc-parser",
  "jsonschema",
  "keyring",
+ "libc",
  "libloading",
  "lsp-types",
  "markdown",
@@ -2566,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-archive-api"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "zeroize",
@@ -2605,8 +2606,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-disk-images"
+version = "2.6.0"
+dependencies = [
+ "anyhow",
+ "dotdir-archive-api",
+ "tempfile",
+]
+
+[[package]]
 name = "dotdir-extension-host"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "globset",
@@ -2631,21 +2641,13 @@ dependencies = [
 
 [[package]]
 name = "dotdir-git"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "git2",
  "serde_json",
  "tempfile",
  "trash",
-]
-
-[[package]]
-name = "dotdir-iso"
-version = "2.5.0"
-dependencies = [
- "anyhow",
- "dotdir-archive-api",
 ]
 
 [[package]]
@@ -2668,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-processes"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "sysinfo",
@@ -2676,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "dotdir-core",
@@ -2701,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sevenz"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -2733,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tar"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2759,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vcs-api"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2768,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-zip"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -14324,7 +14326,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "serde_json",

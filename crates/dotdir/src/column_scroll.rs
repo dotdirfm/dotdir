@@ -1,5 +1,57 @@
 //! Frame-driven column scrolling. Direct manipulation always takes priority.
-use gpui_kit::{ScrollHandle, px};
+use gpui_kit::{
+    Bounds, Pixels, Point, ScrollHandle, Size,
+    base::{Scrollbar, ScrollbarHandle, ScrollbarMode},
+    point, px, size,
+};
+use std::{cell::Cell, rc::Rc};
+
+pub(crate) fn thin(bar: Scrollbar) -> Scrollbar {
+    bar.mode(ScrollbarMode::Always).styles(|s| {
+        s.track(|t| t.width(px(10.)))
+            .thumb(|t| t.width(px(4.)).inset(px(2.)).radius(px(3.)))
+            .thumb_hover(|t| t.width(px(6.)).inset(px(2.)).radius(px(3.)))
+            .thumb_active(|t| t.width(px(6.)).inset(px(2.)).radius(px(3.)))
+    })
+}
+
+// The panel renders only whole visible rows. Translate the native scrollbar's
+// pixel offsets into row requests, consumed before the next listing is drawn.
+#[derive(Clone)]
+pub(crate) struct Rows {
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub id: u64,
+    pub top: usize,
+    pub visible: usize,
+    pub total: usize,
+    pub pending: Rc<Cell<Option<(u64, usize)>>>,
+}
+impl Rows {
+    fn stride(&self) -> f32 {
+        f32::from(self.bounds.get().size.height) / self.visible.max(1) as f32
+    }
+}
+impl ScrollbarHandle for Rows {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.bounds.get()
+    }
+    fn content_size(&self) -> Size<Pixels> {
+        size(px(0.), px(self.stride() * self.total as f32))
+    }
+    fn offset(&self) -> Point<Pixels> {
+        point(px(0.), px(-self.stride() * self.top as f32))
+    }
+    fn set_offset(&self, offset: Point<Pixels>) {
+        if self.stride() > 0. {
+            let top = (-f32::from(offset.y) / self.stride()).round() as usize;
+            self.pending.set(Some((
+                self.id,
+                top.min(self.total.saturating_sub(self.visible)),
+            )));
+        }
+    }
+}
+
 use std::time::{Duration, Instant};
 
 pub(crate) const COLUMN_WIDTH: f32 = 240.;
@@ -15,6 +67,7 @@ struct Transition {
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
     pub handle: ScrollHandle,
+    pub pending: Rc<Cell<Option<(u64, usize)>>>,
     restore: Option<f32>,
     reveal: Option<usize>,
     transition: Option<Transition>,
@@ -307,4 +360,25 @@ mod tests {
         assert!(!scroll.advance_with_width(4, 480., now + DURATION));
         assert_eq!(x(&scroll), -55.);
     }
+}
+
+#[test]
+fn vertical_scrollbar_rounds_to_rows_and_reaches_last_page() {
+    let rows = Rows {
+        bounds: Default::default(),
+        id: 7,
+        top: 3,
+        visible: 10,
+        total: 100,
+        pending: Default::default(),
+    };
+    rows.bounds
+        .set(Bounds::new(Point::default(), size(px(240.), px(235.))));
+    assert_eq!(rows.content_size().height, px(2350.));
+    rows.set_offset(rows.offset());
+    assert_eq!(rows.pending.take(), Some((7, 3)));
+    rows.set_offset(point(px(0.), px(-9999.)));
+    assert_eq!(rows.pending.take(), Some((7, 90)));
+    rows.set_offset(point(px(0.), px(10.)));
+    assert_eq!(rows.pending.take(), Some((7, 0)));
 }

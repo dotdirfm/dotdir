@@ -461,6 +461,14 @@ impl Directory {
     pub fn focused(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
     }
+    pub fn system_open_target(&self) -> Option<(Location, bool)> {
+        let entry = self.focused()?;
+        Some(if entry.parent {
+            (self.path.clone(), true)
+        } else {
+            (entry.path.clone(), false)
+        })
+    }
     pub fn selected(&self) -> Vec<Entry> {
         if self.marked.is_empty() {
             self.focused()
@@ -747,7 +755,10 @@ impl DirectoryBrowser {
             if parent.loading || parent.error.is_some() {
                 continue;
             }
-            if parent.focused().map(|entry| &entry.path) != Some(&self.columns[index].path) {
+            if !parent
+                .focused()
+                .is_some_and(|entry| self.columns[index].path.matches_listing_entry(&entry.path))
+            {
                 self.columns.truncate(index);
                 break;
             }
@@ -779,8 +790,22 @@ impl DirectoryBrowser {
         let path = self
             .current()
             .focused()
-            .filter(|e| e.directory && !e.parent)
-            .map(|e| e.path.clone());
+            .filter(|e| !e.parent)
+            .and_then(|e| {
+                if e.directory {
+                    return Some(e.path.clone());
+                }
+                self.columns
+                    .get(self.active + 1)
+                    .filter(|child| {
+                        child.path.archive_source().is_some()
+                            && child.path.matches_listing_entry(&e.path)
+                    })
+                    .map(|child| child.path.clone())
+            });
+        self.preview_path(child_id, path)
+    }
+    pub fn preview_path(&mut self, child_id: u64, path: Option<Location>) -> Option<u64> {
         if self.columns.get(self.active + 1).map(|d| &d.path) == path.as_ref() {
             return None;
         }
@@ -1633,10 +1658,12 @@ mod tests {
         let mut d = Directory::new(1, child.clone().into());
         d.generation = 1;
         d.apply(1, read_directory(&child, true, SortOrder::Name));
+        assert_eq!(d.system_open_target(), Some((child.clone().into(), true)));
         d.toggle_mark();
         assert!(d.selected().is_empty());
         d.navigate(temp.path().into());
         d.apply(1, read_directory(temp.path(), true, SortOrder::Name));
+        assert_eq!(d.system_open_target(), Some((child.clone().into(), false)));
         assert_eq!(d.focused().unwrap().path, child.into());
     }
     #[test]
@@ -1684,6 +1711,36 @@ mod tests {
         let narrow = PanelLayout::new(Presentation::Icons, 0., 0.);
         assert_eq!((narrow.rows, narrow.columns), (1, 1));
     }
+    #[test]
+    #[cfg(feature = "zip-extension")]
+    fn signature_archive_keeps_parent_column() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("game.jsdos");
+        std::fs::write(&file, b"PK\x03\x04abcdefgh").unwrap();
+        let format = crate::detection::local_archive(&file).unwrap();
+        assert_eq!(format.info().id, "dotdir.zip");
+        let root = crate::archive::Archive::mount_location(file.clone().into(), format).unwrap();
+        let mut browser = DirectoryBrowser::new(1, temp.path().into());
+        browser
+            .current_mut()
+            .apply(0, read_directory(temp.path(), true, SortOrder::Name));
+        browser.current_mut().cursor = browser
+            .current()
+            .entries
+            .iter()
+            .position(|e| e.path.local() == Some(&file))
+            .unwrap();
+        assert_eq!(browser.preview_path(2, Some(root.clone())), Some(2));
+        browser.select_column(1);
+        browser.reconcile();
+        assert_eq!(browser.current().path, root);
+        browser.select_column(0);
+        assert_eq!(browser.preview(3), None);
+        assert_eq!(browser.columns.len(), 2);
+        std::fs::write(&file, b"ordinary text").unwrap();
+        assert!(crate::detection::local_archive(&file).is_none());
+    }
+
     #[test]
     fn columns_preview_without_changing_operation_target_and_discard_replaced_branches() {
         let temp = tempfile::tempdir().unwrap();

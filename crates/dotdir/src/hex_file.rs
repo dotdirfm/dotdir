@@ -151,7 +151,13 @@ pub fn open_with(
     if let Some(probe) = probe {
         let bytes = file.source.read(0, PAGE_BYTES)?;
         if let Some(opened) = probe(&file, &bytes)? {
-            return Ok(opened);
+            // Keep the already-open source and its file identity for byte views.
+            return Ok(match opened {
+                OpenedFile::Presentation(Presentation::Dump | Presentation::Hex) => {
+                    OpenedFile::Hex(file)
+                }
+                other => other,
+            });
         }
         sample = Some(bytes);
     }
@@ -370,6 +376,43 @@ pub fn save(
 mod tests {
     use super::*;
     use std::io::SeekFrom;
+
+    #[test]
+    #[cfg(feature = "zip-extension")]
+    fn automatic_archive_view_keeps_bytes_and_explicit_archive_still_mounts() {
+        let temp = tempfile::tempdir().unwrap();
+        let fs = Filesystems::new(Default::default());
+        let catalog = crate::configuration::Catalog::builtin();
+        for name in ["game.zip", "game.jsdos"] {
+            let file = temp.path().join(name);
+            let bytes = b"PK\x03\x04abcdefgh";
+            std::fs::write(&file, bytes).unwrap();
+            let path = Location::Local(file);
+            let view = |mode| {
+                open_with(
+                    &path,
+                    true,
+                    mode,
+                    &fs,
+                    None,
+                    Some(&mut |source, sample| {
+                        catalog
+                            .hint(path.name_path(), sample, true, &[])
+                            .open(&path, source, mode, false)
+                    }),
+                )
+                .unwrap()
+            };
+            let OpenedFile::Hex(file) = view(Presentation::Auto) else {
+                panic!("expected byte viewer")
+            };
+            assert_eq!(file.source.read(0, 12).unwrap(), bytes);
+            assert!(matches!(
+                view(Presentation::Archive),
+                OpenedFile::Presentation(Presentation::Archive)
+            ));
+        }
+    }
 
     #[test]
     fn presentation_overrides_preserve_raw_bytes_and_editor_detection() {

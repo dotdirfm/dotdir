@@ -1,3 +1,4 @@
+use crate::mounts::{Drive, mounted_roots};
 use crate::{
     app::{DotDir, Message, Modal},
     archive::Location,
@@ -5,7 +6,6 @@ use crate::{
     ui::text,
 };
 use gpui_kit::{component::input::Input, prelude::FluentBuilder, *};
-use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -34,6 +34,7 @@ enum Action {
 }
 
 struct Item {
+    drive: Option<Drive>,
     label: SharedString,
     action: Option<Action>,
     section: Option<&'static str>,
@@ -45,6 +46,7 @@ impl Item {
             label: label.into(),
             action,
             section: None,
+            drive: None,
         }
     }
 }
@@ -133,15 +135,54 @@ impl DotDir {
         }
         for (index, root) in self.mounted_roots.iter().enumerate() {
             let mut item = Item::new(
-                root.display().to_string(),
-                Some(Action::Location(root.clone().into())),
+                crate::display_name::sanitize_label(&root.path.to_string_lossy()).into_owned(),
+                Some(Action::Location(root.path.clone().into())),
             );
+            item.drive = root.removable().then(|| root.clone());
             item.section = (index == 0).then_some("Mounted Drives");
             items.push(item);
         }
         items
     }
 
+    fn confirm_unmount(&mut self, d: Drive, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx);
+        let name = crate::display_name::sanitize_label(&d.path.to_string_lossy()).into_owned();
+        let details = format!(
+            "Unmount {name}? Close files on this drive first. No files will be deleted.{}",
+            if cfg!(windows) {
+                " Windows may eject the entire device."
+            } else {
+                ""
+            }
+        );
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Unmount drive?",
+            Some(&details),
+            &["Cancel", "Unmount"],
+            cx,
+        );
+        let worker = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            if !matches!(answer.await, Ok(1)) {
+                return;
+            }
+            let path = d.path.clone();
+            let (result, roots) = worker
+                .spawn(async move { (d.unmount(), mounted_roots()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.mounted_roots = roots;
+                match result {
+                    Ok(()) => this.leave_unmounted_drive(&path, cx),
+                    Err(e) => this.error(format!("Could not unmount {name}: {e:#}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     fn select_panel_menu_item(
         &mut self,
         index: usize,
@@ -237,6 +278,12 @@ impl DotDir {
             return true;
         }
         let items = self.panel_menu_items(menu);
+        if key == "delete" || (cfg!(target_os = "macos") && key == "backspace") {
+            if let Some(d) = items.get(cursor).and_then(|i| i.drive.clone()) {
+                self.confirm_unmount(d, window, cx);
+            }
+            return true;
+        }
         let enabled = items
             .iter()
             .enumerate()
@@ -568,32 +615,6 @@ fn jump_matches(entries: &[Entry], query: &str, regexp: bool) -> Vec<usize> {
         )
     });
     matches
-}
-
-fn mounted_roots() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    let mut roots = (b'A'..=b'Z')
-        .map(|drive| PathBuf::from(format!("{}:\\", char::from(drive))))
-        .filter(|path| path.is_dir())
-        .collect::<Vec<_>>();
-    #[cfg(not(windows))]
-    let mut roots = vec![PathBuf::from("/")];
-    #[cfg(target_os = "macos")]
-    let mount_dirs = ["/Volumes"];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mount_dirs = ["/mnt", "/media", "/run/media"];
-    #[cfg(not(unix))]
-    let mount_dirs: [&str; 0] = [];
-    roots.extend(
-        mount_dirs
-            .into_iter()
-            .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir()),
-    );
-    roots.sort_unstable();
-    roots.dedup();
-    roots
 }
 
 #[cfg(test)]

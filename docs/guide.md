@@ -229,6 +229,12 @@ attaches the packages to that release and preserves its title and notes.
 
 ## Source control gutter
 
+In **F9 → Text Editor → Change Indicators**, choose both indicators,
+the gutter only, the scrollbar only, or Off. Choose **Scrollbar only** to
+hide the left markers while keeping the overview. The text stays aligned
+when marks change. The corresponding setting is `scm.diffDecorations`
+(`all`, `gutter`, `overview`, or `none`).
+
 The text editor and viewer mark added and modified lines with thin bars and
 deleted lines with a short tick. Matching marks on the scrollbar show changes
 throughout the file, alongside diagnostics. Themes can override the default green, blue
@@ -337,6 +343,7 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | Tab | Switch file pane |
 | Arrows / Home / End / Page Up / Page Down | Navigate entries and columns |
 | Enter / Backspace | Open entry / parent directory |
+| Shift+Enter | Open a local file with its default app or a folder in the system file manager. On `..`, open the current folder. On macOS, launch valid `.app` bundles. |
 | Space / Insert / Shift+arrows / ⌘A | Mark entries |
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
@@ -466,6 +473,8 @@ returns to the originating tab. Unsaved edits still require confirmation.
 
 Open the three-dot menu on a pane, or press **Alt+F1** for the left pane and
 **Alt+F2** for the right. On macOS, **⌘F1** and **⌘F2** also work.
+For a removable volume or network share, select its mounted drive entry and press **Delete**. Confirm to disconnect it. DotDir never forces an unmount. Close open files and try again if the drive is busy. On Windows, ejecting a device can disconnect all its volumes.
+
 Choose the opposite pane’s location, your home folder, a bookmark, a mounted
 drive, a temporary panel, Processes, or a path you enter. Middle-click a saved location or use **Shift+Enter** to
 open it in a new tab. Define bookmarks in the `pathAliases` object in
@@ -491,7 +500,8 @@ scroll position. These positions are saved separately for each window.
 - **Columns** (⌘4): Finder-style directory browsing. Select a folder to preview
   its contents to the right. Only the first column shows `..`, and only when
   that directory has a parent. Left/Right moves between directory columns;
-  horizontal trackpad scrolling, Shift+wheel, the scrollbar and ‹/› buttons
+  each overflowing column has a persistent thin scrollbar. Horizontal trackpad
+  scrolling, Shift+wheel, the horizontal scrollbar and ‹/› buttons
   move across the trail. File commands use the selected column, including while
   a child folder is being previewed. Revealing columns and using ‹/› animates
   with a 220 ms ease-out; direct scrolling stays responsive. Reduce Motion
@@ -565,15 +575,25 @@ Three optional signed .dir extensions add presentations.
 
 ## Archives
 
-Open an ISO image with **Enter** or **F3** to browse and copy files without
-mounting it. The built-in reader supports single-extent ISO 9660 files,
-Joliet names and basic Rock Ridge names. UDF-only images are unsupported.
+The bundled **Disk Images** extension opens ISO and DMG files as read-only
+folders. Press **Enter** (or **Right** in Columns) to browse and copy files
+without mounting the image. **F3** opens the raw bytes in Dump view.
+
+- ISO works out of the box with single-extent ISO 9660 files, Joliet names
+  and basic Rock Ridge names. UDF-only images are unsupported.
+- Compressed and uncompressed UDIF DMGs require a recent **7-Zip** executable
+  (`7zz` or `7z`). On macOS, install it with `brew install sevenzip`.
+  Filesystem support depends on the installed decoder. DotDir stages a
+  temporary copy of the image, so allow space for it. Encrypted images,
+  symbolic links and alternate streams are unsupported.
 
 The bundled **ZIP**, **7-Zip**, and **TAR** providers use DotDir's shared archive
 API and appear under **F11 → Extension Tools**. TAR browsing includes plain TAR and
 gzip, bzip2, xz, and Zstandard tarballs.
 
-Select an archive and press **Enter** or **F3** to browse it in the current pane.
+Press **Enter** to browse an archive like a folder, or **Right** in Columns view.
+DotDir also recognizes local archives by their contents, including ZIP files named
+`.jsdos`. **F3** opens the archive in the byte viewer instead.
 Formats can be mixed within the same nested path, up to eight levels deep.
 Use **F3** to preview text, hex, images, or supported videos, and **⌘F3** to
 preview in the opposite pane. Use **Left/Right** in the media viewer to browse
@@ -591,7 +611,8 @@ remembers the choice by file extension across windows and restarts. Choose
 **Automatic** to restore detection. Text previews use UTF-8 with replacement
 characters for invalid bytes. Files over the 16 MiB text limit use a paged byte view.
 
-Press **F3** to view a binary file and **F4** to edit a local binary file.
+**F3** defaults to **Dump** for archives and binary files without a dedicated
+viewer. A saved presentation takes precedence. **F4** edits local binaries in Hex.
 **View as Hex** and **Edit as Hex** in the command palette can also open any
 supported file as bytes. Use the offset field to jump to a hexadecimal address.
 **View as Dump** fills the pane with one character per byte. It shows printable

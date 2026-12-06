@@ -14,7 +14,7 @@ use std::{
 
 const PROBE_DELAY: Duration = Duration::from_millis(250);
 const BUTTON_SIZE: Pixels = px(16.);
-pub(crate) const GUTTER_WIDTH: Pixels = px(18.);
+pub(crate) const GUTTER_WIDTH: Pixels = px(20.);
 pub(crate) const ICON_PATH: &str = "icons/lightbulb.svg";
 
 pub(crate) fn action_range(buffer: &Buffer, text: &Rope, selection: Range<usize>) -> Range<usize> {
@@ -201,7 +201,7 @@ impl Element for QuickActionButton {
         let input = geometry.input_bounds();
         let row = geometry.cursor_bounds().top() + geometry.scroll_offset().y;
         let origin = point(
-            input.left() - GUTTER_WIDTH + px(1.),
+            input.left() + state.text_origin_offset()? - (GUTTER_WIDTH + BUTTON_SIZE) / 2.,
             row + (geometry.line_height() - BUTTON_SIZE) / 2.,
         );
         if origin.y < input.top() || origin.y + BUTTON_SIZE > input.bottom() {

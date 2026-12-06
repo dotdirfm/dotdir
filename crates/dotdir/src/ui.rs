@@ -1055,7 +1055,30 @@ impl DotDir {
                     .aria_expanded(
                         matches!(&self.modal, Some(Modal::PanelMenu(menu)) if menu.pane == pane),
                     )
-                    .size(px(24.))
+                    .w(px(24.))
+                    .h(px(21.))
+                    .mb(px(3.))
+                    .tooltip(move |w, cx| {
+                        let action = crate::commands::RunCommand {
+                            id: if pane == 0 {
+                                "left-panel-menu"
+                            } else {
+                                "right-panel-menu"
+                            }
+                            .into(),
+                        };
+                        let mut tip = String::from("Choose location");
+                        if let Some(b) = w.highest_precedence_binding_for_action(&action) {
+                            for k in b.keystrokes() {
+                                tip.push(' ');
+                                tip.push_str(
+                                    &crate::keystrokes::keycap_labels(k, cx.platform_info().os)
+                                        .join(if cfg!(target_os = "macos") { "" } else { "+" }),
+                                );
+                            }
+                        }
+                        gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)
+                    })
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -1109,8 +1132,7 @@ impl DotDir {
                     doc.diagnostics
                         .scrollbar_renderer(&state, pane, id, cx.weak_entity());
                 state.update(cx, |editor, _| editor.set_scrollbar_renderer(scrollbar));
-                let code_action_gutter =
-                    doc.path.local().is_some() && doc.services.primary().is_some();
+                let code_action_gutter = !readonly && doc.path.local().is_some();
                 let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, cx);
                 let status = if doc.saving {
                     "Saving…"
@@ -1153,9 +1175,6 @@ impl DotDir {
                             .overflow_hidden()
                             .when(!retained, |editor| {
                                 editor.key_context(self.editor_navigation_context())
-                            })
-                            .when(code_action_gutter, |editor| {
-                                editor.pl(quick_actions::GUTTER_WIDTH)
                             })
                             .font_family("Menlo")
                             .when(!readonly, |editor| {
@@ -1225,26 +1244,36 @@ impl DotDir {
                                 },
                             ))
                             .child(
-                                Editor::new(&state)
-                                    .when(!retained, |editor| {
-                                        references::editor_menu(
-                                            editor,
-                                            &state,
-                                            readonly,
-                                            has_refs,
-                                            doc.services
-                                                .buffers
-                                                .iter()
-                                                .any(|b| b.providers.borrow().declaration),
-                                            cx.weak_entity(),
-                                            pane,
-                                            id,
-                                        )
-                                    })
-                                    .h(relative(1.))
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .readonly(readonly),
+                                // GPUI adds a 6 px inset inside code editors. Clip that
+                                // inset so the change stripe meets the panel border.
+                                div().h_full().ml(px(-6.)).child(
+                                    Editor::new(&state)
+                                        .when(code_action_gutter, |editor| {
+                                            editor.gutter_style(
+                                                gpui_kit::component::input::GutterStyle::default()
+                                                    .with_gap(quick_actions::GUTTER_WIDTH),
+                                            )
+                                        })
+                                        .when(!retained, |editor| {
+                                            references::editor_menu(
+                                                editor,
+                                                &state,
+                                                readonly,
+                                                has_refs,
+                                                doc.services
+                                                    .buffers
+                                                    .iter()
+                                                    .any(|b| b.providers.borrow().declaration),
+                                                cx.weak_entity(),
+                                                pane,
+                                                id,
+                                            )
+                                        })
+                                        .h(relative(1.))
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .readonly(readonly),
+                                ),
                             )
                             .children(
                                 doc.services

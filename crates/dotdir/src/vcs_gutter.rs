@@ -173,10 +173,24 @@ fn diff(old: &str, new: &str) -> Marks {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Visibility {
+    gutter: bool,
+    ruler: bool,
+}
+impl Visibility {
+    fn from_setting(value: Option<&str>) -> Self {
+        Self {
+            gutter: !matches!(value, Some("none" | "overview" | "minimap")),
+            ruler: !matches!(value, Some("none" | "gutter" | "minimap")),
+        }
+    }
+}
+
 struct ViewMarks {
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
-    applied: Option<[Hsla; 3]>,
+    applied: Option<([Hsla; 3], Visibility)>,
 }
 
 #[derive(Default)]
@@ -185,6 +199,22 @@ pub(super) struct Gutter {
     pending: Option<mpsc::Receiver<ResultSet>>,
     cached: Option<ResultSet>,
     views: HashMap<gpui_kit::EntityId, ViewMarks>,
+}
+
+impl Gutter {
+    pub(super) fn attach(&mut self, editor: &Entity<EditorState>, cx: &mut App) {
+        // GPUI reserves the lane only while a collection exists, even if empty.
+        // Keep it for the lifetime of this view, including clean and untracked files.
+        let marks = editor.update(cx, |e, cx| {
+            e.set_gutter_decorations_width(px(4.), cx);
+            ViewMarks {
+                gutter: e.create_gutter_decorations_collection(vec![], cx),
+                ruler: e.create_overview_ruler_decorations_collection(vec![], cx),
+                applied: None,
+            }
+        });
+        self.views.insert(editor.entity_id(), marks);
+    }
 }
 
 impl DotDir {
@@ -203,9 +233,29 @@ impl DotDir {
             let Some(doc) = self.documents.get_mut(id) else {
                 continue;
             };
+            let settings = &self.settings.vscode;
+            let root = doc
+                .services
+                .primary()
+                .map(|b| b.workspace_root())
+                .or_else(|| {
+                    doc.path.local()?.ancestors().find(|p| {
+                        settings.project_layers.contains_key(*p)
+                            || settings.workspaces.contains_key(*p)
+                    })
+                });
+            let setting = self.config_catalog.runtime_value(
+                "scm.diffDecorations",
+                settings,
+                root,
+                None,
+                doc.restricted_folder.is_none(),
+            );
+            let visible = Visibility::from_setting(setting.as_ref().and_then(|v| v.as_str()));
             let key = doc
                 .path
                 .local()
+                .filter(|_| visible.gutter || visible.ruler)
                 .and_then(|p| {
                     let git = self.native_git.gutter_base(p);
                     let external =
@@ -227,12 +277,22 @@ impl DotDir {
                 .map(|base| (base, doc.input.read(cx).document_revision()));
             let editors = [Some(doc.input.clone()), doc.inactive_editor().cloned()];
             let g = &mut doc.gutter;
-            let Some(key) = key else {
-                for (_, view) in g.views.drain() {
-                    view.gutter.dispose(cx);
-                    view.ruler.dispose(cx);
+            g.views
+                .retain(|id, _| editors.iter().flatten().any(|e| e.entity_id() == *id));
+            for view in g.views.values_mut() {
+                if view
+                    .applied
+                    .is_some_and(|(_, previous)| key.is_none() || previous != visible)
+                {
+                    view.gutter.set(vec![], cx);
+                    view.ruler.set(vec![], cx);
+                    view.applied = None;
                 }
-                *g = Gutter::default();
+            }
+            let Some(key) = key else {
+                g.wanted = None;
+                g.cached = None;
+                g.pending = None;
                 continue;
             };
             if g.wanted.as_ref().map(|v| &v.0) != Some(&key) {
@@ -253,43 +313,39 @@ impl DotDir {
                     Err(_) => (),
                 }
             }
-            g.views
-                .retain(|id, _| editors.iter().flatten().any(|e| e.entity_id() == *id));
             if let Some((_, _, marks)) = g.cached.as_ref().filter(|r| r.0 == key) {
                 let colors = self.palette.gutter;
-                for editor in editors.iter().flatten() {
-                    let view = g.views.entry(editor.entity_id()).or_insert_with(|| {
-                        editor.update(cx, |e, cx| {
-                            e.set_gutter_decorations_width(px(4.), cx);
-                            ViewMarks {
-                                gutter: e.create_gutter_decorations_collection(vec![], cx),
-                                ruler: e.create_overview_ruler_decorations_collection(vec![], cx),
-                                applied: None,
-                            }
-                        })
-                    });
-                    if view.applied != Some(colors) {
+                for view in g.views.values_mut() {
+                    if view.applied != Some((colors, visible)) {
                         view.gutter.set(
-                            marks
-                                .iter()
-                                .map(|(r, k)| {
-                                    GutterDecoration::new(r.clone()).with_color(colors[*k])
-                                })
-                                .collect(),
+                            if !visible.gutter {
+                                vec![]
+                            } else {
+                                marks
+                                    .iter()
+                                    .map(|(r, k)| {
+                                        GutterDecoration::new(r.clone()).with_color(colors[*k])
+                                    })
+                                    .collect()
+                            },
                             cx,
                         );
                         view.ruler.set(
-                            marks
-                                .iter()
-                                .map(|(range, kind)| {
-                                    OverviewRulerDecoration::new(range.clone())
-                                        .with_lane(OverviewRulerLane::Left)
-                                        .with_color(colors[*kind])
-                                })
-                                .collect(),
+                            if !visible.ruler {
+                                vec![]
+                            } else {
+                                marks
+                                    .iter()
+                                    .map(|(range, kind)| {
+                                        OverviewRulerDecoration::new(range.clone())
+                                            .with_lane(OverviewRulerLane::Left)
+                                            .with_color(colors[*kind])
+                                    })
+                                    .collect()
+                            },
                             cx,
                         );
-                        view.applied = Some(colors);
+                        view.applied = Some((colors, visible));
                     }
                 }
             } else if g.pending.is_none()
@@ -338,4 +394,21 @@ fn provider_diff_includes_unsaved_changes() {
         vec![(0..6, 1), (11..15, 0)]
     );
     assert!(original("unrelated", patch).is_none());
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn change_indicator_locations() {
+    for (setting, gutter, ruler) in [
+        (None, true, true),
+        (Some("all"), true, true),
+        (Some("overview"), false, true),
+        (Some("gutter"), true, false),
+        (Some("none"), false, false),
+    ] {
+        assert_eq!(
+            Visibility::from_setting(setting),
+            Visibility { gutter, ruler }
+        );
+    }
 }

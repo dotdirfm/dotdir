@@ -132,6 +132,12 @@ impl Catalog {
             "git.autofetchPeriod":{"title":"Auto Fetch Period","type":"number","scope":"resource","minimum":1,"default":180,"description":"Seconds between automatic Git fetches."},
             "dotdir.git.enabled":{"title":"Bundled Git Status","type":"boolean","scope":"application","default":true,"description":"Show local Git changes on files and folders, including in Restricted Mode. Show the branch and change count when no extension supplies repository controls."}
         }}));
+        catalog.declare("scm", "Source Control", &json!({"properties":{
+            "scm.diffDecorations":{"title":"Change Indicators","type":"string","scope":"resource","default":"all",
+                "enum":["all","gutter","overview","none"],
+                "enumItemLabels":["Gutter and scrollbar","Gutter only","Scrollbar only","Off"],
+                "description":"Show source control changes in the left gutter, on the right scrollbar, or both in the text editor and viewer."}
+        }}));
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
             "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},

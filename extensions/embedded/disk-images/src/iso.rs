@@ -6,9 +6,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-#[derive(Debug)]
-pub struct Iso;
-pub static ISO: Iso = Iso;
+
 #[derive(Debug)]
 struct Disc {
     source: VirtualFile,
@@ -80,89 +78,74 @@ fn name(record: &[u8], joliet: bool) -> Result<Option<String>> {
     );
     Ok(Some(name))
 }
-impl ArchiveFormat for Iso {
-    fn info(&self) -> &'static FormatInfo {
-        &FormatInfo {
-            id: "iso",
-            name: "ISO 9660",
-            version: env!("CARGO_PKG_VERSION"),
-            suffixes: &["iso"],
-            writable: false,
+pub(super) fn open(mut source: VirtualFile) -> Result<Box<dyn ArchiveReader>> {
+    source.seek(SeekFrom::Start(16 * 2048))?;
+    let mut root = None;
+    for _ in 0..128 {
+        let mut b = [0; 2048];
+        source.read_exact(&mut b)?;
+        ensure!(&b[1..6] == b"CD001", "Expected an ISO 9660 image");
+        if b[0] == 255 {
+            break;
+        }
+        let joliet = b[0] == 2 && matches!(&b[88..91], b"%/@" | b"%/C" | b"%/E");
+        if joliet || b[0] == 1 && root.is_none() {
+            ensure!(
+                u16::from_le_bytes([b[128], b[129]]) == 2048,
+                "Unsupported ISO block size"
+            );
+            root = Some((extent(&b[156..190])?, joliet));
         }
     }
-    fn open(
-        &self,
-        mut source: VirtualFile,
-        _: &dyn PasswordAccess,
-    ) -> Result<Box<dyn ArchiveReader>> {
-        source.seek(SeekFrom::Start(16 * 2048))?;
-        let mut root = None;
-        for _ in 0..128 {
-            let mut b = [0; 2048];
-            source.read_exact(&mut b)?;
-            ensure!(&b[1..6] == b"CD001", "Expected an ISO 9660 image");
-            if b[0] == 255 {
-                break;
-            }
-            let joliet = b[0] == 2 && matches!(&b[88..91], b"%/@" | b"%/C" | b"%/E");
-            if joliet || b[0] == 1 && root.is_none() {
+    let (root, joliet) = root.context("Missing ISO volume")?;
+    let mut pending = vec![(PathBuf::new(), root)];
+    let mut seen = HashSet::new();
+    let mut entries = BTreeMap::new();
+    let mut total = 0;
+    while let Some((base, (start, size))) = pending.pop() {
+        ensure!(
+            seen.insert(start) && base.components().count() < 128,
+            "Cyclic or deeply nested ISO"
+        );
+        total += size;
+        ensure!(total <= 128 << 20, "ISO directory index exceeds 128 MiB");
+        let mut directory = source.clone().slice(start, size)?;
+        let mut pos = 0;
+        while pos < size {
+            let mut sector = [0; 2048];
+            let len = (size - pos).min(2048) as usize;
+            directory.read_exact(&mut sector[..len])?;
+            pos += len as u64;
+            let mut records = &sector[..len];
+            while !records.is_empty() && records[0] != 0 {
+                let n = records[0] as usize;
+                let record = records.get(..n).context("Truncated ISO entry")?;
+                records = &records[n..];
+                let (offset, length) = extent(record)?;
+                let Some(name) = name(record, joliet)? else {
+                    continue;
+                };
+                let path = base.join(name);
+                let folder = record[25] & 2 != 0;
                 ensure!(
-                    u16::from_le_bytes([b[128], b[129]]) == 2048,
-                    "Unsupported ISO block size"
+                    offset + length <= source.len()
+                        && entries.len() < 500000
+                        && path.as_os_str().len() <= 4096,
+                    "Invalid or oversized ISO index"
                 );
-                root = Some((extent(&b[156..190])?, joliet));
-            }
-        }
-        let (root, joliet) = root.context("Missing ISO volume")?;
-        let mut pending = vec![(PathBuf::new(), root)];
-        let mut seen = HashSet::new();
-        let mut entries = BTreeMap::new();
-        let mut total = 0;
-        while let Some((base, (start, size))) = pending.pop() {
-            ensure!(
-                seen.insert(start) && base.components().count() < 128,
-                "Cyclic or deeply nested ISO"
-            );
-            total += size;
-            ensure!(total <= 128 << 20, "ISO directory index exceeds 128 MiB");
-            let mut directory = source.clone().slice(start, size)?;
-            let mut pos = 0;
-            while pos < size {
-                let mut sector = [0; 2048];
-                let len = (size - pos).min(2048) as usize;
-                directory.read_exact(&mut sector[..len])?;
-                pos += len as u64;
-                let mut records = &sector[..len];
-                while !records.is_empty() && records[0] != 0 {
-                    let n = records[0] as usize;
-                    let record = records.get(..n).context("Truncated ISO entry")?;
-                    records = &records[n..];
-                    let (offset, length) = extent(record)?;
-                    let Some(name) = name(record, joliet)? else {
-                        continue;
-                    };
-                    let path = base.join(name);
-                    let folder = record[25] & 2 != 0;
-                    ensure!(
-                        offset + length <= source.len()
-                            && entries.len() < 500000
-                            && path.as_os_str().len() <= 4096,
-                        "Invalid or oversized ISO index"
-                    );
-                    ensure!(
-                        entries
-                            .insert(path.clone(), (folder, offset, length))
-                            .is_none(),
-                        "Duplicate ISO entry"
-                    );
-                    if folder {
-                        pending.push((path, (offset, length)))
-                    }
+                ensure!(
+                    entries
+                        .insert(path.clone(), (folder, offset, length))
+                        .is_none(),
+                    "Duplicate ISO entry"
+                );
+                if folder {
+                    pending.push((path, (offset, length)))
                 }
             }
         }
-        Ok(Box::new(Disc { source, entries }))
     }
+    Ok(Box::new(Disc { source, entries }))
 }
 impl ArchiveReader for Disc {
     fn visit_entries(&self, visit: &mut dyn FnMut(Entry) -> Result<()>) -> Result<()> {
@@ -222,10 +205,14 @@ mod tests {
     }
     #[test]
     fn reads_only_member_extent_and_rejects_traversal() -> Result<()> {
-        let disc = ISO.open(image(b"FILE.TXT;1"), &NoPassword)?;
+        let disc = crate::DISK_IMAGES.open(image(b"FILE.TXT;1"), &NoPassword)?;
         let file = disc.seekable_member(Path::new("FILE.TXT"))?.unwrap();
         assert_eq!(std::io::read_to_string(file)?, "abc");
-        assert!(ISO.open(image(b"../bad"), &NoPassword).is_err());
+        assert!(
+            crate::DISK_IMAGES
+                .open(image(b"../bad"), &NoPassword)
+                .is_err()
+        );
         Ok(())
     }
 }

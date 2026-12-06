@@ -38,7 +38,7 @@ dotdir-processes = { path = "../../extensions/embedded/processes" }
 dotdir-remote = { path = "../../extensions/embedded/remote" }
 dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
-dotdir-iso = { path = "../../extensions/embedded/iso" }
+dotdir-disk-images = { path = "../../extensions/embedded/disk-images" }
 dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",
@@ -132,11 +132,12 @@ raw-window-handle = "0.6"
 keyring = { version = "3.6.3", features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace", "NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGContext", "CGImage", "CGColorSpace"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKSnapshotConfiguration"] }
 objc2 = "=0.6.5"

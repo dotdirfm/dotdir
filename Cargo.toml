@@ -12,7 +12,7 @@ members = [
     "extensions/marketplace/sqlite",
     "extensions/marketplace/astro",
     "extensions/marketplace/svn",
-    "extensions/embedded/iso",
+    "extensions/embedded/disk-images",
     "extensions/embedded/git",
     "extensions/embedded/processes",
     "extensions/embedded/remote",
@@ -27,7 +27,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.5.0"
+version = "2.6.0"
 
 [workspace.dependencies]
 anyhow = "1"

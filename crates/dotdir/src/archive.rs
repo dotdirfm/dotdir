@@ -213,6 +213,19 @@ pub(crate) fn windows_display_path(value: &str) -> String {
 }
 
 impl Location {
+    // An archive root occupies the same place in its parent listing as the container file.
+    pub fn matches_listing_entry(&self, entry: &Self) -> bool {
+        let Self::Archive { archive, member } = self else {
+            return self == entry;
+        };
+        if !member.as_os_str().is_empty() {
+            return self == entry;
+        }
+        // Mounting canonicalizes local paths, while the listing may use a symlink.
+        archive.source == *entry
+            || matches!((entry.local(),archive.source.local()),(Some(path),Some(source)) if path.canonicalize().ok().as_deref()==Some(source))
+    }
+
     pub fn archive_source(&self) -> Option<&Location> {
         match self {
             Self::Archive { archive, .. } => Some(&archive.source),
