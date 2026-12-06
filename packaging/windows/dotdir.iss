@@ -10,6 +10,7 @@ WizardStyle=modern
 DisableProgramGroupPage=yes
 SetupIconFile=dotdir.ico
 UninstallDisplayIcon={app}\dotdir.ico
+ChangesAssociations=yes
 OutputDir=..\..\dist\installers
 OutputBaseFilename=DotDir-Windows-x64-Setup
 SolidCompression=yes
@@ -21,6 +22,11 @@ Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ign
 Source: "dotdir.ico"; DestDir: "{app}"
 
 [Registry]
+Root: HKCU; Subkey: "Software\Classes\.dotdirext\OpenWithProgids"; ValueType: none; ValueName: "DotDir.ExtensionPackage"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.dotdirext"; ValueType: string; ValueData: "DotDir.ExtensionPackage"; Flags: createvalueifdoesntexist uninsclearvalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\DotDir.ExtensionPackage"; ValueType: string; ValueData: "DotDir Extension Package"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\DotDir.ExtensionPackage\DefaultIcon"; ValueType: string; ValueData: """{app}\dotdir.ico"",0"
+Root: HKCU; Subkey: "Software\Classes\DotDir.ExtensionPackage\shell\open\command"; ValueType: string; ValueData: """{app}\dotdir.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueData: "URL:DotDir"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\dotdir"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\dotdir\shell\open\command"; ValueType: string; ValueData: """{app}\dotdir.exe"" ""%1"""

@@ -779,7 +779,24 @@ impl DotDir {
         let mut divider = false;
         let mut shown = false;
         let mut spacer = false;
+        let pane = &self.panes[self.active];
+        let external_scm = matches!(
+            pane.tabs.get(pane.active).map(|tab| &tab.content),
+            Some(TabContent::SourceControl(page)) if page.has_external_provider()
+        );
         for (i, id) in self.settings.toolbar.actions(scope).into_iter().enumerate() {
+            if external_scm
+                && matches!(
+                    id.as_str(),
+                    "git-stage-all"
+                        | "git-refresh"
+                        | "git-history"
+                        | "git-repository"
+                        | "git-commit"
+                )
+            {
+                continue;
+            }
             if id == "|" {
                 divider = shown;
                 continue;

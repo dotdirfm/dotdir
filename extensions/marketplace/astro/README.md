@@ -6,7 +6,7 @@ visit its definition. Hover over props to see their types.
 
 ## Upgrading
 
-Install the signed Astro 2.x VSIX for your platform or the universal package.
+Install the signed Astro 2.x `.dotdirext` package for your platform or the universal package.
 In **F11 → Installed**, enable Astro and check that TypeScript 1.x is enabled.
 Restore bundled TypeScript there if necessary. Earlier Astro packages and
 standalone grammars provide highlighting only in builds without the embedded
@@ -17,7 +17,7 @@ JavaScript TypeScript SDK is required. Install project dependencies for types.
 
 ## Building
 
-Run `cargo dist extension astro` for the executable and notices. The manual **Package Marketplace extension** workflow signs platform and universal VSIX files
+Run `cargo dist extension astro` for the executable and notices. The manual **Package Marketplace extension** workflow signs platform and universal `.dotdirext` files
 when you select **astro**. Only the publisher can sign production packages.
 For local verification, run `python3 scripts/package-projection.py template`
 and `python3 scripts/test-installed-typescript.py --astro` after building.

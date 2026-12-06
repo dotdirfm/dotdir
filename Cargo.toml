@@ -5,11 +5,13 @@ members = [
     "crates/dotdir-core",
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
+    "crates/dotdir-vcs-api",
     "extensions/marketplace/typescript",
     "extensions/marketplace/pdf",
     "extensions/marketplace/font",
     "extensions/marketplace/sqlite",
     "extensions/marketplace/astro",
+    "extensions/marketplace/svn",
     "extensions/embedded/iso",
     "extensions/embedded/git",
     "extensions/embedded/processes",
@@ -25,7 +27,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.3.0"
+version = "2.4.0"
 
 [workspace.dependencies]
 anyhow = "1"

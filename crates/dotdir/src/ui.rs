@@ -2532,6 +2532,10 @@ impl DotDir {
             Modal::ExtensionTools => ("Extension Tools".into(), String::new()),
             Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
             Modal::OpenVsx => ("Extensions".into(), String::new()),
+            Modal::InstallExtensionPackage(path) => (
+                "Install this extension in DotDir?".into(),
+                crate::display_name::display_name(&path.to_string_lossy()).into_owned(),
+            ),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
             Modal::Search => (
                 "Find Files".into(),
@@ -3068,12 +3072,12 @@ impl DotDir {
             Modal::OpenVsx => {
                 content = content.child(self.render_marketplace(window, cx));
                 self.mnemonics.reserve("Extension Tools…");
-                self.mnemonics.reserve("Install from VSIX…");
+                self.mnemonics.reserve("Install from File…");
                 let install_vsix = match self.market.installing.as_ref() {
                     None => self
                         .button(
                             "install-vsix",
-                            "Install from VSIX…",
+                            "Install from File…",
                             |this, window, cx| this.choose_vsix(window, cx),
                             cx,
                         )
@@ -3415,6 +3419,21 @@ impl DotDir {
                     }
                     content = content.child(list);
                 }
+            }
+            Modal::InstallExtensionPackage(_) => {
+                footer = Some(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(self.button("cancel-extension-package", "Cancel", Self::dismiss, cx))
+                        .child(self.primary_button(
+                            "confirm-extension-package",
+                            "Install",
+                            Self::install_opened_package,
+                            cx,
+                        )),
+                );
             }
             Modal::ExternalChange { .. } => {
                 let mut buttons = div().flex().justify_end().gap(px(8.));

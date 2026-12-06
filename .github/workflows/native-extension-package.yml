@@ -40,6 +40,12 @@ jobs:
             echo '["Page.astro","<h1>Hello</h1>"]' | stage/dotdir-astro${{ matrix.suffix }} --dotdir-project-v1
             exit 0
           fi
+          if [[ "$PROVIDER" == svn && "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y subversion
+            cargo test --locked -p dotdir-svn -- --include-ignored
+            exit 0
+          fi
           if [[ "$PROVIDER" != typescript ]]; then cargo test --locked -p "dotdir-$PROVIDER"; exit 0; fi
           stage/dotdir-typescript${{ matrix.suffix }} --dotdir-v1 describe
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/test-native-typescript.py stage/dotdir-$PROVIDER${{ matrix.suffix }} --standalone
@@ -74,4 +80,4 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-${{ inputs.provider }}
-          path: dist/*.vsix
+          path: dist/*.dotdirext

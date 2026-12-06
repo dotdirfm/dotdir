@@ -137,7 +137,7 @@ def build(inputs, destination, key, public, name="typescript"):
             types, "Default", Extension=ext, ContentType="application/octet-stream"
         )
     destination.mkdir(parents=True, exist_ok=True)
-    out = destination / f"dotdirfm.{name}-{version}-{target}.vsix"
+    out = destination / f"dotdirfm.{name}-{version}-{target}.dotdirext"
     with ZipFile(out, "w", ZIP_DEFLATED) as z:
         for name, content in [
             ("extension.vsixmanifest", ET.tostring(xml)),

@@ -245,7 +245,7 @@ mod tests {
         crate::open_vsx::install_from_vsix(&typescript, &directory).unwrap();
         crate::open_vsx::install_from_vsix(&archive, &directory).unwrap();
         let template = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../dist/example.template-projection-1.0.0.vsix");
+            .join("../../dist/example.template-projection-1.0.0.dotdirext");
         crate::open_vsx::install_from_vsix(&template, &directory).unwrap();
         let external = std::env::var_os("DOTDIR_TEST_ASTRO_VSCODE");
         if let Some(path) = &external {

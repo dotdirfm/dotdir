@@ -3086,6 +3086,7 @@ impl DotDir {
         self.poll_desktop_update(window, cx);
         self.restore_listing_layouts(cx);
         self.poll_extensions();
+        self.poll_extension_package(self.window_id, window, cx);
         self.poll_callback(window, cx);
         self.poll_transfers(window, cx);
         let before = self.reviews.len();
@@ -5097,6 +5098,7 @@ pub(crate) enum Modal {
     },
     ExtensionTools,
     OpenVsx,
+    InstallExtensionPackage(PathBuf),
     ExtensionLogs,
     Search,
     #[cfg(windows)]
@@ -9142,6 +9144,12 @@ Selected entries will be permanently removed from the archive."
     ) {
         if entry.directory {
             self.navigate(pane, entry.path, window, cx);
+        } else if let Some(path) = entry
+            .path
+            .local()
+            .filter(|p| crate::callback::is_dotdir_package(p))
+        {
+            self.confirm_extension_package(path.to_owned(), window, cx);
         } else if let Some(format) = ARCHIVE_FORMATS.for_path(entry.path.name_path()) {
             match Archive::mount_location(entry.path, format) {
                 Ok(root) => self.navigate(pane, root, window, cx),

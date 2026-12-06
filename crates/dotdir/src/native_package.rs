@@ -93,14 +93,29 @@ fn verify_with_id(
     node_semver::Version::parse(version)?;
     let native = &m["dotdirNative"];
     let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
-    let capability = if viewer {
+    let source_control = id != ID && m["contributes"]["dotdirSourceControl"].is_object();
+    let capability = if source_control {
+        let contribution = &m["contributes"]["dotdirSourceControl"];
+        ensure!(
+            !viewer
+                && contribution["version"] == 1
+                && contribution["label"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                && contribution["marker"]
+                    .as_str()
+                    .is_some_and(valid_source_control_marker),
+            "Invalid Source Control contribution"
+        );
+        "sourceControl"
+    } else if viewer {
         "viewer"
     } else if id == ID {
         "projectedDocuments"
     } else {
         "projection"
     };
-    if id != ID && !viewer {
+    if id != ID && !viewer && !source_control {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -175,6 +190,22 @@ mod tests {
         m["dotdirNative"]["protocol"] = 2.into();
         sign(&m)?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
+
+        let mut svn: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../extensions/marketplace/svn/package.json"
+        ))?;
+        let svn_binary = bin.join(format!("dotdir-svn{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&svn_binary, b"svn fixture")?;
+        svn["dotdirNative"]["platforms"]["test"] = hash(&svn_binary)?.into();
+        let svn_version = svn["version"].as_str().unwrap().to_owned();
+        sign(&svn)?;
+        assert_eq!(
+            verify_with_id("dotdirfm.svn", root, &svn_version, "test", key)?.binary,
+            svn_binary
+        );
+        svn["contributes"]["dotdirSourceControl"]["marker"] = "../.svn".into();
+        sign(&svn)?;
+        assert!(verify_with_id("dotdirfm.svn", root, &svn_version, "test", key).is_err());
         Ok(())
     }
 }
@@ -223,6 +254,15 @@ pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     let verified = verify_provider(root, &package.entry.version, id)?;
     cache_binary(&crate::profile::config().join("extensions"), verified)
 }
+pub(crate) fn valid_source_control_marker(marker: &str) -> bool {
+    marker.starts_with('.')
+        && marker.len() > 1
+        && !matches!(marker, ".." | ".git")
+        && marker
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+}
+
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
     ensure!(id != ID, "Invalid projection identity");
     verify_provider(root, version, id)?;

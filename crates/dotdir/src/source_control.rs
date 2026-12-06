@@ -1,4 +1,6 @@
 use super::*;
+#[path = "source_control_provider.rs"]
+mod provider;
 #[path = "repository_menu.rs"]
 mod repository_menu;
 use crate::{app::prompt_ui::glyph, icon_theme::IconKind};
@@ -42,9 +44,117 @@ impl ChangeSection {
 }
 use gpui_kit::{
     component::input::{Textarea, TextareaState},
+    component::{
+        IconName, Sizable,
+        button::{Button, ButtonVariants},
+        menu::{DropdownMenu, PopupMenuItem},
+    },
     prelude::FluentBuilder,
 };
+use std::ffi::OsStr;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ChangeSort {
+    Name,
+    #[default]
+    Path,
+    Status,
+}
+
+#[derive(Clone, Default)]
+struct ListOptions {
+    tree: bool,
+    sort: ChangeSort,
+    folded: Vec<(ChangeSection, PathBuf)>,
+}
+
+enum ListRow {
+    Section(ChangeSection, usize, bool),
+    Folder(ChangeSection, PathBuf, usize, bool),
+    File(usize, usize),
+}
+
+type Entry<'a> = (usize, &'a Path, &'static str);
+
+#[derive(Default)]
+struct ChangeTree<'a> {
+    directories: std::collections::BTreeMap<&'a OsStr, ChangeTree<'a>>,
+    files: Vec<Entry<'a>>,
+}
+
+impl ListOptions {
+    fn sorted(&self, files: &mut [Entry<'_>]) {
+        files.sort_by(|(_, a, a_status), (_, b, b_status)| {
+            match self.sort {
+                ChangeSort::Name => a.file_name().cmp(&b.file_name()),
+                ChangeSort::Path => a.cmp(b),
+                ChangeSort::Status => a_status.cmp(b_status),
+            }
+            .then_with(|| a.cmp(b))
+        });
+    }
+
+    fn rows<'a>(
+        &self,
+        section: ChangeSection,
+        files: impl Iterator<Item = Entry<'a>>,
+    ) -> Vec<ListRow> {
+        if !self.tree {
+            let mut files: Vec<_> = files.collect();
+            self.sorted(&mut files);
+            return files
+                .into_iter()
+                .map(|(i, _, _)| ListRow::File(i, 0))
+                .collect();
+        }
+        let mut tree = ChangeTree::default();
+        for entry @ (_, path, _) in files {
+            let mut level = &mut tree;
+            if let Some(parent) = path.parent() {
+                for part in parent.components() {
+                    level = level.directories.entry(part.as_os_str()).or_default();
+                }
+            }
+            level.files.push(entry);
+        }
+        let mut rows = Vec::new();
+        let mut pending = vec![(PathBuf::new(), 0, tree)];
+        while let Some((path, depth, mut level)) = pending.pop() {
+            if !path.as_os_str().is_empty() {
+                let expanded = !self
+                    .folded
+                    .iter()
+                    .any(|(group, dir)| *group == section && dir == &path);
+                rows.push(ListRow::Folder(section, path.clone(), depth - 1, expanded));
+                if !expanded {
+                    continue;
+                }
+            }
+            self.sorted(&mut level.files);
+            rows.extend(
+                level
+                    .files
+                    .into_iter()
+                    .map(|(i, _, _)| ListRow::File(i, depth)),
+            );
+            pending.extend(
+                level
+                    .directories
+                    .into_iter()
+                    .rev()
+                    .map(|(name, child)| (path.join(name), depth + 1, child)),
+            );
+        }
+        rows
+    }
+}
+
+fn reveal_row_action(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .opacity(0.)
+        .group_hover("scm-file-row", |s| s.opacity(1.))
+        .focus_visible(|s| s.opacity(1.))
+}
 pub(crate) struct Page {
     pub id: u64,
     pub root: PathBuf,
@@ -56,6 +166,8 @@ pub(crate) struct Page {
     history_open: bool,
     history: Option<History>,
     _message_subscription: Subscription,
+    external: Option<provider::State>,
+    options: ListOptions,
 }
 
 pub(super) fn label(path: &Path) -> String {
@@ -79,6 +191,8 @@ impl Page {
             root,
             message,
             _message_subscription: message_subscription,
+            external: None,
+            options: ListOptions::default(),
             repository: repository_menu::State::new(window, cx),
             confirm: None,
             hunks: None,
@@ -128,6 +242,10 @@ impl Page {
         true
     }
 
+    pub(super) fn has_external_provider(&self) -> bool {
+        self.external.is_some()
+    }
+
     pub fn title(&self) -> String {
         format!(
             "Source Control · {}",
@@ -137,6 +255,8 @@ impl Page {
     pub fn duplicate(&self, id: u64, window: &mut Window, cx: &mut Context<DotDir>) -> Self {
         let mut page = Self::new(id, self.root.clone(), window, cx);
         page.collapsed.clone_from(&self.collapsed);
+        page.external = self.external.as_ref().map(provider::State::duplicate);
+        page.options = self.options.clone();
         page.history_open = self.history_open;
         let value = self.message.read(cx).value();
         page.message
@@ -154,6 +274,23 @@ enum Job {
 impl DotDir {
     pub(crate) fn open_source_control(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let location = self.pane_location(self.active);
+        let git_root = location
+            .local()
+            .and_then(|folder| self.native_git.repository(folder))
+            .map(|repo| repo.root.clone());
+        if let Some((root, provider)) = location
+            .local()
+            .and_then(|folder| self.source_control_provider(folder))
+            .filter(|(root, _)| {
+                git_root
+                    .as_ref()
+                    .is_none_or(|git| root.starts_with(git) && root != git)
+            })
+        {
+            let id = self.show_source_control(root, Some(provider), window, cx);
+            self.run_external_source_control(id, dotdir_vcs_api::Request::Status, window, cx);
+            return;
+        }
         if let Some(error) = location
             .local()
             .and_then(|dir| self.native_git.scan_error(dir))
@@ -165,22 +302,37 @@ impl DotDir {
             .local()
             .and_then(|dir| self.native_git.repository(dir))
         else {
-            self.error("No Git repository is available for this tab. Check Bundled Git Status in Settings.",cx);
+            self.error("No Source Control provider found for this folder. Enable Bundled Git Status or install a provider from Extensions.", cx);
             return;
         };
-        let root = repo.root.clone();
+        self.show_source_control(repo.root.clone(), None, window, cx);
+    }
+
+    fn show_source_control(
+        &mut self,
+        root: PathBuf,
+        provider: Option<provider::Provider>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         for (pane, p) in self.panes.iter().enumerate() {
             if let Some(index) = p.tabs.iter().position(
-                |t| matches!(&t.content,TabContent::SourceControl(page) if page.root==root),
+                |t| matches!(&t.content,TabContent::SourceControl(page) if page.root==root
+                    && page.external.as_ref().map(|state| &state.provider.id) == provider.as_ref().map(|p| &p.id)),
             ) {
+                let TabContent::SourceControl(page) = &p.tabs[index].content else { unreachable!() };
+                let id = page.id;
                 self.set_tab(pane, index, window, cx);
-                return;
+                return id;
             }
         }
         let pane = 1 - self.active;
-        let page = Page::new(self.id(), root, window, cx);
+        let id = self.id();
+        let mut page = Page::new(id, root, window, cx);
+        page.external = provider.map(provider::State::new);
         self.panes[pane].insert_after_active(Tab::new(TabContent::SourceControl(Box::new(page))));
         self.set_tab(pane, self.panes[pane].active, window, cx);
+        id
     }
 
     fn scm_page(&mut self, id: u64) -> Option<&mut Page> {
@@ -268,6 +420,9 @@ impl DotDir {
     }
 
     pub(crate) fn render_source_control(&self, page: &Page, cx: &Context<Self>) -> AnyElement {
+        if let Some(state) = &page.external {
+            return self.render_external_source_control(page, state, cx);
+        }
         let id = page.id;
         let p = self.palette;
         let mut body = div()
@@ -351,7 +506,8 @@ impl DotDir {
                         this.repository_action(id, None, w, cx);
                     },
                     cx,
-                )),
+                ))
+                .child(self.scm_list_options(page, cx)),
         );
         if repo.has_remote {
             body = body.child(
@@ -588,36 +744,29 @@ impl DotDir {
                     ),
             );
         }
-        enum Row {
-            Heading(ChangeSection, usize, bool),
-            File(usize),
-        }
         let mut rows = Vec::new();
         for section in [
             ChangeSection::Conflicts,
             ChangeSection::Staged,
             ChangeSection::Working,
         ] {
-            let count = repo
+            let files: Vec<_> = repo
                 .files
                 .iter()
-                .filter(|file| section.includes(file.group))
-                .count();
-            if count == 0 {
+                .enumerate()
+                .filter(|(_, file)| section.includes(file.group))
+                .map(|(index, file)| (index, file.path.as_path(), file.change.badge()))
+                .collect();
+            if files.is_empty() {
                 continue;
             }
             let expanded = !page.collapsed.contains(&section);
-            rows.push(Row::Heading(section, count, expanded));
+            rows.push(ListRow::Section(section, files.len(), expanded));
             if expanded {
-                rows.extend(
-                    repo.files
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, file)| section.includes(file.group))
-                        .map(|(index, _)| Row::File(index)),
-                );
+                rows.extend(page.options.rows(section, files.into_iter()));
             }
         }
+        let tree = page.options.tree;
         let history = self.render_source_history(page, repo.head.as_deref(), cx);
         let view = cx.entity();
         let changes = if rows.is_empty() {
@@ -626,31 +775,11 @@ impl DotDir {
             uniform_list(("source-files", id), rows.len(), move |range, _, cx| {
                 view.update(cx, |this, cx| {
                     range
-                        .map(|i| match rows[i] {
-                            Row::Heading(section, count, expanded) => {
-                                let mut heading = div()
-                                    .w_full()
-                                    .h(px(ROW_HEIGHT))
-                                    .flex()
-                                    .items_center()
-                                    .bg(p.secondary)
-                                    .child(this.scm_section(
-                                        i,
-                                        section.title(),
-                                        expanded,
-                                        Some(count),
-                                        move |this, _, cx| {
-                                            if let Some(page) = this.scm_page(id) {
-                                                if expanded {
-                                                    page.collapsed.push(section);
-                                                } else {
-                                                    page.collapsed.retain(|&item| item != section);
-                                                }
-                                            }
-                                            cx.notify();
-                                        },
-                                        cx,
-                                    ));
+                        .map(|i| match &rows[i] {
+                            ListRow::Section(section, count, expanded) => {
+                                let section = *section;
+                                let mut heading =
+                                    this.change_heading(id, i, section, *count, *expanded, cx);
                                 if section == ChangeSection::Working && !busy && !conflicts {
                                     heading = heading.child(this.scm_icon(
                                         ("scm-stage-all", id),
@@ -681,9 +810,18 @@ impl DotDir {
                                 }
                                 heading.into_any_element()
                             }
-                            Row::File(index) => {
-                                this.source_row(id, index, &repo.root, &repo.files[index], cx)
-                            }
+                            ListRow::Folder(section, path, depth, expanded) => this
+                                .change_folder(id, i, *section, path, *depth, *expanded, cx)
+                                .into_any_element(),
+                            ListRow::File(index, depth) => this.source_row(
+                                id,
+                                *index,
+                                &repo.root,
+                                &repo.files[*index],
+                                tree,
+                                *depth,
+                                cx,
+                            ),
                         })
                         .collect()
                 })
@@ -693,6 +831,147 @@ impl DotDir {
             .into_any_element()
         };
         body.child(changes).child(history).into_any_element()
+    }
+
+    fn scm_list_options(&self, page: &Page, cx: &Context<Self>) -> impl IntoElement {
+        let id = page.id;
+        let tree = page.options.tree;
+        let sort = page.options.sort;
+        let owner = cx.weak_entity();
+        Button::new(("scm-view-options", id))
+            .ghost()
+            .xsmall()
+            .icon(IconName::EllipsisVertical)
+            .tooltip("View and sort changes")
+            .dropdown_menu(move |mut menu, _, _| {
+                for (value, label) in [(false, "View as list"), (true, "View as tree")] {
+                    let owner = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(tree == value).on_click(
+                        move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if let Some(page) = this.scm_page(id) {
+                                    page.options.tree = value;
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu = menu.separator();
+                for (value, label) in [
+                    (ChangeSort::Name, "Sort by name"),
+                    (ChangeSort::Path, "Sort by path"),
+                    (ChangeSort::Status, "Sort by status"),
+                ] {
+                    let owner = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(sort == value).on_click(
+                        move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if let Some(page) = this.scm_page(id) {
+                                    page.options.sort = value;
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn change_heading(
+        &self,
+        id: u64,
+        index: usize,
+        section: ChangeSection,
+        count: usize,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .bg(self.palette.secondary)
+            .child(self.scm_section(
+                index,
+                section.title(),
+                expanded,
+                Some(count),
+                move |this, _, cx| {
+                    if let Some(page) = this.scm_page(id) {
+                        if expanded {
+                            if !page.collapsed.contains(&section) {
+                                page.collapsed.push(section);
+                            }
+                        } else {
+                            page.collapsed.retain(|&item| item != section);
+                        }
+                    }
+                    cx.notify();
+                },
+                cx,
+            ))
+    }
+
+    fn change_folder(
+        &self,
+        id: u64,
+        index: usize,
+        section: ChangeSection,
+        path: &Path,
+        depth: usize,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let dir = path.to_owned();
+        let name = path
+            .file_name()
+            .map_or_else(|| label(path), |name| label(Path::new(name)));
+        let p = self.palette;
+        div()
+            .id(("scm-folder", index))
+            .role(Role::Button)
+            .aria_expanded(expanded)
+            .tab_index(0)
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(12. + depth as f32 * 14.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.secondary))
+            .children(glyph(if expanded {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            }))
+            .child(self.entry_icon(
+                &name,
+                if expanded {
+                    IconKind::ExpandedFolder
+                } else {
+                    IconKind::Folder
+                },
+                15.,
+            ))
+            .child(div().truncate().child(name))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(page) = this.scm_page(id) {
+                    let folded = &mut page.options.folded;
+                    if let Some(index) = folded
+                        .iter()
+                        .position(|(group, path)| *group == section && *path == dir)
+                    {
+                        folded.remove(index);
+                    } else {
+                        folded.push((section, dir.clone()));
+                    }
+                }
+                cx.notify();
+            }))
     }
 
     fn commit_from_source_control(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
@@ -962,6 +1241,8 @@ impl DotDir {
         i: usize,
         root: &Path,
         file: &FileChange,
+        tree: bool,
+        depth: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
@@ -971,9 +1252,9 @@ impl DotDir {
             .path
             .file_name()
             .map_or_else(|| full_path.clone(), |name| label(Path::new(name)));
-        let directory = file
-            .path
-            .parent()
+        let directory = (!tree)
+            .then(|| file.path.parent())
+            .flatten()
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(label);
         let color = match file.change {
@@ -1020,7 +1301,7 @@ impl DotDir {
             .group("scm-file-row")
             .w_full()
             .h(px(ROW_HEIGHT))
-            .pl_3()
+            .pl(px(12. + depth as f32 * 14.))
             .pr_2()
             .flex()
             .items_center()
@@ -1081,16 +1362,10 @@ impl DotDir {
                 )
             });
         if !self.native_git.busy {
-            let reveal = |button: Stateful<Div>| {
-                button
-                    .opacity(0.)
-                    .group_hover("scm-file-row", |s| s.opacity(1.))
-                    .focus_visible(|s| s.opacity(1.))
-            };
             let action =
                 |key: &'static str, icon: &'static str, title: &'static str, action: GitAction| {
                     let file = file.clone();
-                    reveal(self.scm_icon(
+                    reveal_row_action(self.scm_icon(
                         (key, i),
                         icon,
                         title,
@@ -1101,7 +1376,7 @@ impl DotDir {
                     ))
                 };
             if file.group != Group::Conflict && file.change != Change::Deleted {
-                row = row.child(reveal(self.scm_icon(
+                row = row.child(reveal_row_action(self.scm_icon(
                     ("git-edit", i),
                     "open-preview",
                     "Open file",
@@ -1137,7 +1412,7 @@ impl DotDir {
             } else {
                 if file.group != Group::Conflict {
                     let file = file.clone();
-                    row = row.child(reveal(self.scm_icon(
+                    row = row.child(reveal_row_action(self.scm_icon(
                         ("discard", i),
                         "discard",
                         if file.group == Group::Untracked {
@@ -1178,6 +1453,9 @@ impl DotDir {
         else {
             return false;
         };
+        if page.external.is_some() {
+            return false;
+        }
         if id == "git-stage-all" {
             return !self.native_git.busy
                 && self.native_git.snapshot(&page.root).is_some_and(|repo| {

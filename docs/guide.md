@@ -687,9 +687,14 @@ Updates wait while language documents are active in any window. Choose
 **Apply and Restart Extensions** to apply ready updates with documents open.
 If package replacement fails, DotDir attempts to restore the previous files.
 
-Use **F11 → Install from VSIX…** to install a local VSIX from a publisher or
-private registry. Choose the package for your platform, then enable the
-extension through **F11** if it provides commands or a language server.
+Open a `.dotdirext` package to review and confirm installation in DotDir.
+The Windows installer and macOS application register this file type. To add
+DotDir to **Open With** on Linux, run the AppImage with
+`--register-file-types`. The AppImage should be in the location you intend to
+keep it.
+
+Use **F11 → Install from File…** to select a `.dotdirext` or `.vsix` package
+manually. Choose the package for your platform.
 
 For **Go**, enable `golang.go` in **F11 → Installed**. With Go and `gopls`
 installed, the extension provides diagnostics for unsaved edits, hover,

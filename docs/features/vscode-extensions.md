@@ -18,7 +18,7 @@ Select **DotDir Midnight** and click **Install**.
 
 [![DotDir Midnight in the .dir catalog with the Install button visible](images/extensions.png)](images/extensions.png)
 
-If your version has no **.dir** button, download [DotDir Midnight](https://extensions.dotdir.dev/extension/dotdirfm/midnight) and choose **F11 → Install from VSIX…**.
+If your version has no **.dir** button, download [DotDir Midnight](https://extensions.dotdir.dev/extension/dotdirfm/midnight) and open the downloaded `.dotdirext` package in DotDir or choose **F11 → Install from File…**.
 
 For the directory and file icons, search Open VSX for `PKief.material-icon-theme`.
 

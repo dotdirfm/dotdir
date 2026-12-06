@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "pdf",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "PDF Viewer",
   "description": "Open pdf files in the PDF Viewer with F3.",
   "engines": {

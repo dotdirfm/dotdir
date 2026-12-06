@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check=True,
         )
         platform = target if len(inputs) == 1 else "universal"
-        archive = next(root.glob("*-" + platform + ".vsix"))
+        archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
             raw = z.read("extension/package.json")
             assert len(z.read("extension/package.sig")) == 64

@@ -1,4 +1,4 @@
-"""Build one of the reviewed .dir projection VSIX packages deterministically."""
+"""Build one of the reviewed .dir projection packages deterministically."""
 import argparse
 import json
 from pathlib import Path
@@ -31,7 +31,7 @@ def build(name, destination):
                       "js": "text/javascript", "vsixmanifest": "text/xml"}.items():
         ET.SubElement(types, "Default", Extension=ext, ContentType=mime)
     destination.mkdir(parents=True, exist_ok=True)
-    path = destination / f"{package['publisher']}.{package['name']}-{package['version']}.vsix"
+    path = destination / f"{package['publisher']}.{package['name']}-{package['version']}.dotdirext"
     with ZipFile(path, "w") as archive:
         archive.writestr(ZipInfo("extension.vsixmanifest"), ET.tostring(manifest), ZIP_DEFLATED)
         archive.writestr(ZipInfo("[Content_Types].xml"), ET.tostring(types), ZIP_DEFLATED)

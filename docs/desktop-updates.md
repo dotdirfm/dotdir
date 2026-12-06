@@ -50,8 +50,10 @@ Build a package locally with `cargo dist extension <name>`. Declare extra
 package files in `dotdirNative.assets` in package.json. To build an existing version for its first publication,
 run **Package Marketplace extension** on main and choose the provider.
 A successful main build triggers **Publish signed extension**. It creates
-a separate GitHub release marked non-latest, with three platform VSIX files
-and a signed index. The server polls every three minutes and imports verified
+a separate GitHub release marked non-latest, with three platform `.dotdirext`
+downloads and a signed index. During the registry transition, the signed index
+lists byte-identical `.vsix` copies for the existing mirror. The server polls
+every three minutes and imports verified
 packages. Actions checks the public downloads against the index. A published
 version is immutable. Bump again for corrections.
 

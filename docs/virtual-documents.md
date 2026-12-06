@@ -12,7 +12,7 @@ Run these commands from the repository root.
 python3 scripts/package-projection.py template
 ```
 
-Install the desired VSIX from `dist/` through Extensions. Enable the template
+Install the `.dotdirext` package from `dist/` through Extensions. Enable the template
 example explicitly. In a trusted project, save this as `demo.ddtemplate` and
 Cmd-click or Ctrl-click the second occurrence of `greeting`.
 

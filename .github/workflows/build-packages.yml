@@ -54,6 +54,7 @@ jobs:
           trap 'hdiutil detach "$mount_dir"' EXIT
           test "$(readlink "$mount_dir/Applications")" = /Applications
           test -s "$mount_dir/.background.tiff"
+          python3 -c 'import plistlib,sys; p=plistlib.load(open(sys.argv[1],"rb")); assert p["UTExportedTypeDeclarations"][0]["UTTypeTagSpecification"]["public.filename-extension"] == ["dotdirext"]; assert p["CFBundleDocumentTypes"][0]["LSItemContentTypes"] == ["dev.dotdir.extension"]' "$mount_dir/DotDir.app/Contents/Info.plist"
           codesign --verify --deep --strict "$mount_dir/DotDir.app"
           # Exercise the copy performed by clients through 2.0.1.
           ditto "$mount_dir/DotDir Native.app" "$RUNNER_TEMP/legacy-copy.app"
@@ -119,6 +120,13 @@ jobs:
           if (Test-Path "$installDir\dotdir-typescript.exe") { throw 'Unexpected installed TypeScript executable' }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash
           if ((Get-FileHash "$installDir\dotdir.exe").Hash -ne $expected) { throw 'Installed executable checksum mismatch' }
+          $association = 'HKCU:\Software\Classes\DotDir.ExtensionPackage\shell\open\command'
+          if ((Get-Item $association).GetValue('') -ne ('"' + $installDir + '\dotdir.exe" "%1"')) {
+            throw 'DotDir package open command is missing or incorrect'
+          }
+          if ((Get-Item 'HKCU:\Software\Classes\.dotdirext').GetValue('') -ne 'DotDir.ExtensionPackage') {
+            throw 'DotDir package association is missing'
+          }
           # Exercise the same installer helper, suppressing only the GUI relaunch.
           $env:DD_PID = '99999999'
           $env:DD_TARGET = "$installDir\dotdir.exe"
@@ -129,6 +137,7 @@ jobs:
           if ((Get-FileHash $env:DD_TARGET).Hash -ne $expected) { throw 'Update failed' }
           $uninstall = Start-Process "$installDir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path "$installDir\dotdir.exe")) { throw 'DotDir uninstall failed' }
+          if (Test-Path $association) { throw 'DotDir package association survived uninstall' }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -150,7 +159,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang cmake pkg-config \
             libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
-            libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libvulkan1 desktop-file-utils
+            libwebkit2gtk-4.1-dev libssl-dev libzstd-dev libvulkan1 desktop-file-utils shared-mime-info
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -177,6 +186,7 @@ jobs:
           chmod +x "$tool"
           desktop-file-validate packaging/linux/dev.dotdir.native.desktop
 
+          install -Dm644 packaging/linux/dev.dotdir.extension.xml "$RUNNER_TEMP/DotDir.AppDir/usr/share/mime/packages/dev.dotdir.extension.xml"
           export LDAI_OUTPUT="$PWD/dist/installers/DotDir-Linux-x86_64.AppImage"
           mkdir -p dist/installers
           install -Dm644 dist/linux/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt"
@@ -188,6 +198,9 @@ jobs:
             --output appimage
 
           python3 scripts/test-desktop-update.py
+          XDG_DATA_HOME="$RUNNER_TEMP/dotdir-association-test" "$LDAI_OUTPUT" --register-file-types
+          grep -q 'application/vnd.dotdir.extension' "$RUNNER_TEMP/dotdir-association-test/mime/globs"
+          desktop-file-validate "$RUNNER_TEMP/dotdir-association-test/applications/dev.dotdir.native.desktop"
           cd "$RUNNER_TEMP"
           "$LDAI_OUTPUT" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/dotdir
@@ -196,6 +209,7 @@ jobs:
           cmp "$GITHUB_WORKSPACE/dist/linux/RUST-STD-NOTICES.html" squashfs-root/usr/share/doc/dotdir/RUST-STD-NOTICES.html
           test -x squashfs-root/AppRun
           test -f squashfs-root/dev.dotdir.native.desktop
+          test -f squashfs-root/usr/share/mime/packages/dev.dotdir.extension.xml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -202,7 +202,7 @@ impl DotDir {
         for pane in &mut self.panes {
             match pane.tabs.get_mut(pane.active).map(|t| &mut t.content) {
                 Some(TabContent::GitDiff(page)) => changed |= page.poll(cx),
-                Some(TabContent::SourceControl(page)) => {
+                Some(TabContent::SourceControl(page)) if !page.has_external_provider() => {
                     let head = self
                         .native_git
                         .repository(&page.root)

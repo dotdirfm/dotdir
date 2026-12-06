@@ -37,14 +37,19 @@ jobs:
         run: python3 scripts/publish-extensions.py
       - name: Verify marketplace delivery
         timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(jq -r .tag signed/extensions.json)
           [[ "$tag" =~ ^extension-([a-z0-9-]+)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
           name=${BASH_REMATCH[1]}
           version=${BASH_REMATCH[2]}
           for file in $(jq -r '.files|keys[]' signed/extensions.json); do
-            target=${file#dotdirfm.$name-$version-}; target=${target%.vsix}
-            url="https://extensions.dotdir.dev/api/files/$name/$target/$version/$name.vsix"
-            until curl -fsSL "$url" -o downloaded; do sleep 20; done
-            echo "$(jq -r --arg f "$file" '.files[$f]' signed/extensions.json)  downloaded" | sha256sum -c -
+            target=${file#dotdirfm.$name-$version-}; target=${target%.*}
+            base="https://extensions.dotdir.dev/api/files/$name/$target/$version/$name"
+            gh release download "$tag" -p "${file%.*}.dotdirext" -O native-package
+            until curl -fsSL "$base.dotdirext" -o downloaded || curl -fsSL "$base.vsix" -o downloaded; do sleep 20; done
+            digest=$(jq -r --arg f "$file" '.files[$f]' signed/extensions.json)
+            printf '%s  %s\n' "$digest" downloaded "$digest" native-package | sha256sum -c -
+            rm native-package
           done

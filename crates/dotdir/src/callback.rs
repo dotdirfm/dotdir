@@ -2,8 +2,11 @@ use std::{
     collections::VecDeque,
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
-    path::Path,
-    sync::Mutex,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 pub struct Callback {
@@ -12,6 +15,35 @@ pub struct Callback {
     pub route: Option<String>,
     created: Instant,
 }
+pub(crate) fn is_dotdir_package(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dotdirext"))
+}
+
+fn package_path(raw: &str) -> Option<PathBuf> {
+    if raw.len() > 65536 || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "file" || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    is_dotdir_package(&path).then_some(path)
+}
+
+pub(crate) fn package_argument(arg: &std::ffi::OsStr) -> Option<String> {
+    if let Some(raw) = arg.to_str().filter(|raw| package_path(raw).is_some()) {
+        return Some(raw.to_owned());
+    }
+    let path = Path::new(arg);
+    if !is_dotdir_package(path) {
+        return None;
+    }
+    let path = std::path::absolute(path).ok()?;
+    url::Url::from_file_path(path).ok().map(Into::into)
+}
+
 fn parse(raw: &str) -> Option<Callback> {
     if raw.len() > 65536 || raw.chars().any(char::is_control) {
         return None;
@@ -59,25 +91,45 @@ fn parse(raw: &str) -> Option<Callback> {
     })
 }
 static QUEUE: Mutex<VecDeque<Callback>> = Mutex::new(VecDeque::new());
+static PACKAGES: Mutex<VecDeque<(PathBuf, Instant)>> = Mutex::new(VecDeque::new());
+static ACTIVE: AtomicU64 = AtomicU64::new(0);
+
 pub fn enqueue(raw: &str) {
-    if let Some(item) = parse(raw) {
+    if let Some(path) = package_path(raw) {
+        let mut queue = PACKAGES.lock().unwrap();
+        if queue.len() < 32 && !queue.iter().any(|(queued, _)| queued == &path) {
+            queue.push_back((path, Instant::now()));
+        }
+    } else if let Some(item) = parse(raw) {
         let mut q = QUEUE.lock().unwrap();
         if q.len() < 32 {
             q.push_back(item)
         }
     }
 }
+pub fn note_active(window: u64) {
+    ACTIVE.store(window, Ordering::Relaxed);
+}
+
+pub fn take_package(window: u64) -> Option<PathBuf> {
+    let owner = ACTIVE.load(Ordering::Relaxed);
+    if owner != 0 && owner != window {
+        return None;
+    }
+    let mut queue = PACKAGES.lock().unwrap();
+    queue.retain(|(_, created)| created.elapsed() < Duration::from_secs(120));
+    queue.pop_front().map(|(path, _)| path)
+}
+
 pub fn take(window: u64, active: bool) -> Option<Callback> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST: AtomicU64 = AtomicU64::new(0);
     if active {
-        LAST.store(window, Ordering::Relaxed);
+        note_active(window);
     }
     let mut q = QUEUE.lock().unwrap();
     q.retain(|c| c.created.elapsed() < Duration::from_secs(120));
     let i = q.iter().position(|c| match &c.route {
         Some(key) => key.split_once('.').and_then(|(id, _)| id.parse().ok()) == Some(window),
-        None => LAST.load(Ordering::Relaxed) == window,
+        None => ACTIVE.load(Ordering::Relaxed) == window,
     })?;
     q.remove(i)
 }
@@ -100,7 +152,7 @@ fn verify(s: &mut TcpStream, expected: &str) -> io::Result<()> {
     }
     Ok(())
 }
-fn forward(path: &Path, raw: &str) -> Option<()> {
+fn forward(path: &Path, raw: &str, expected_ack: u8) -> Option<()> {
     let data = std::fs::read_to_string(path).ok()?;
     let mut parts = data.lines();
     let port = parts.next()?.parse::<u16>().ok()?;
@@ -111,7 +163,8 @@ fn forward(path: &Path, raw: &str) -> Option<()> {
     s.write_all(&(raw.len() as u32).to_be_bytes()).ok()?;
     s.write_all(raw.as_bytes()).ok()?;
     let mut ack = [0];
-    s.read_exact(&mut ack).ok()
+    s.read_exact(&mut ack).ok()?;
+    (ack == [expected_ack]).then_some(())
 }
 fn receive(mut s: TcpStream, client: &str, server: &str) -> io::Result<()> {
     configure(&s)?;
@@ -125,15 +178,32 @@ fn receive(mut s: TcpStream, client: &str, server: &str) -> io::Result<()> {
     }
     let mut bytes = vec![0; n];
     s.read_exact(&mut bytes)?;
-    if let Ok(raw) = std::str::from_utf8(&bytes) {
-        enqueue(raw)
-    }
-    s.write_all(&[1])
+    let ack = match std::str::from_utf8(&bytes) {
+        Ok(raw) if package_path(raw).is_some() => {
+            enqueue(raw);
+            2
+        }
+        Ok(raw) if parse(raw).is_some() => {
+            enqueue(raw);
+            1
+        }
+        _ => 0,
+    };
+    s.write_all(&[ack])
 }
 pub fn start(config: &Path, callback: Option<&str>) -> io::Result<bool> {
     let path = config.join("callback.endpoint");
     if let Some(raw) = callback {
-        if parse(raw).is_none() || forward(&path, raw).is_some() {
+        // Older DotDir instances acknowledge every payload with 1 even when
+        // they do not recognize it. Require a package-specific acknowledgment.
+        let expected = if package_path(raw).is_some() {
+            2
+        } else if parse(raw).is_some() {
+            1
+        } else {
+            return Ok(true);
+        };
+        if forward(&path, raw, expected).is_some() {
             return Ok(true);
         }
         enqueue(raw)
@@ -158,6 +228,29 @@ pub fn start(config: &Path, callback: Option<&str>) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn package_paths_are_local_and_round_trip() {
+        let path = std::path::absolute("themes/My theme #1.DOTDIREXT").unwrap();
+        let uri = package_argument(path.as_os_str()).unwrap();
+        assert_eq!(package_path(&uri), Some(path));
+        assert!(uri.contains("%23"));
+        assert!(package_path(&format!("{uri}?install=true")).is_none());
+        assert!(package_path("https://example.com/theme.dotdirext").is_none());
+        assert!(package_argument(std::ffi::OsStr::new("third-party.vsix")).is_none());
+    }
+
+    #[test]
+    fn running_instance_acknowledges_and_queues_a_package() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("queued.dotdirext");
+        let argument = package_argument(package.as_os_str()).unwrap();
+        assert!(!start(directory.path(), None).unwrap());
+        assert!(start(directory.path(), Some(&argument)).unwrap());
+        let mut queue = PACKAGES.lock().unwrap();
+        let queued = queue.iter().position(|(path, _)| path == &package).unwrap();
+        queue.remove(queued);
+    }
+
     #[test]
     fn escaped_callback() {
         let c = parse("dotdir://Test.Ext/a%2Fb?x=a%26b&_dotdirRoute=42.token&y=%23#frag").unwrap();

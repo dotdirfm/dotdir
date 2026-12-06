@@ -607,7 +607,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         id: "source-control",
-        title: "Git: Open Source Control",
+        title: "Source Control: Open",
         key: "",
         context: "DotDir",
         availability: Availability::Always,

@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "astro",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "dotdirNative": {"protocol":1,"capabilities":["projection"]},
   "dotdirDependencies": { "dotdirfm.typescript": "^1.0.0" },
   "displayName": "Astro for .dir",

@@ -529,6 +529,61 @@ impl DotDir {
         );
     }
 
+    pub(super) fn poll_extension_package(
+        &mut self,
+        window_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.is_window_active() {
+            crate::callback::note_active(window_id);
+        }
+        if self.market.installing.is_some()
+            || self.has_dialog() && !matches!(self.modal, Some(Modal::OpenVsx))
+        {
+            return;
+        }
+        if let Some(path) = crate::callback::take_package(window_id) {
+            self.confirm_extension_package(path, window, cx);
+        }
+    }
+
+    pub(super) fn confirm_extension_package(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.market.installing.is_some()
+            || matches!(self.modal, Some(Modal::InstallExtensionPackage(_)))
+        {
+            return;
+        }
+        if let Err(error) = crate::policy::current().check_local() {
+            self.report_error("Installation blocked", &error, cx);
+            return;
+        }
+        if matches!(self.modal, Some(Modal::OpenVsx)) {
+            self.close_market_media(cx);
+        }
+        cx.activate(true);
+        window.activate_window();
+        self.show_modal(Modal::InstallExtensionPackage(path), window, cx);
+    }
+
+    pub(crate) fn install_opened_package(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.market.installing.is_some() || !self.error_messages.is_empty() {
+            return;
+        }
+        let Some(Modal::InstallExtensionPackage(path)) = &self.modal else {
+            return;
+        };
+        let request = InstallRequest::Vsix(path.clone());
+        self.open_marketplace(window, cx);
+        self.market.vsix_result = None;
+        self.start_extension_install(InstallSource::Vsix, request, cx);
+    }
+
     pub(crate) fn choose_vsix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.market.installing.is_some() {
             return;
@@ -543,7 +598,7 @@ impl DotDir {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select a .vsix file".into()),
+            prompt: Some("Select a .dotdirext or .vsix package".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let selection = selection.await;
@@ -726,7 +781,7 @@ impl DotDir {
                             InstallSource::Uninstall(..) => unreachable!(),
                             InstallSource::Vsix => {
                                 self.market.vsix_result = Some(Err(message.clone()));
-                                self.error(format!("VSIX install: {message}"), cx);
+                                self.error(format!("Extension package install: {message}"), cx);
                             }
                         }
                     }

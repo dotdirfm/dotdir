@@ -2,6 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>dotdir</string></array></dict></array>
+<key>CFBundleDocumentTypes</key>
+<array><dict>
+  <key>CFBundleTypeName</key><string>DotDir Extension Package</string>
+  <key>CFBundleTypeRole</key><string>Editor</string>
+  <key>LSHandlerRank</key><string>Owner</string>
+  <key>LSItemContentTypes</key><array><string>dev.dotdir.extension</string></array>
+</dict></array>
+<key>UTExportedTypeDeclarations</key>
+<array><dict>
+  <key>UTTypeIdentifier</key><string>dev.dotdir.extension</string>
+  <key>UTTypeDescription</key><string>DotDir Extension Package</string>
+  <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+  <key>UTTypeTagSpecification</key><dict>
+    <key>public.filename-extension</key><array><string>dotdirext</string></array>
+    <key>public.mime-type</key><string>application/vnd.dotdir.extension</string>
+  </dict>
+</dict></array>
 <key>CFBundleName</key><string>DotDir</string>
 <key>CFBundleDisplayName</key><string>DotDir</string>
 <key>CFBundleExecutable</key><string>dotdir</string>

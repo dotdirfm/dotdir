@@ -25,6 +25,8 @@ mod extension_logs;
 mod extension_progress;
 mod extension_secrets;
 mod extension_window;
+#[cfg(target_os = "linux")]
+mod file_association;
 mod file_decorations;
 mod filesystems;
 mod folder_sizes;
@@ -108,6 +110,15 @@ impl AssetSource for DotDirAssets {
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    #[cfg(target_os = "linux")]
+    if first.as_deref() == Some(std::ffi::OsStr::new("--register-file-types")) {
+        if let Err(error) = file_association::register() {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        println!("Registered DotDir in Open With for .dotdirext files.");
+        return;
+    }
     if first.as_deref() == Some(std::ffi::OsStr::new("--extension-webview")) {
         if let Err(e) = webview::run() {
             eprintln!("{e}");
@@ -144,9 +155,12 @@ fn main() {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true") };
     }
     let config = profile::config();
-    let link = first.as_ref().and_then(|s| s.to_str()).filter(|s| {
-        s.get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("dotdir:"))
+    let package = first.as_deref().and_then(callback::package_argument);
+    let link = package.as_deref().or_else(|| {
+        first.as_deref().and_then(|arg| arg.to_str()).filter(|s| {
+            s.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("dotdir:"))
+        })
     });
     if callback::start(&config, link).unwrap_or(false) {
         return;

@@ -568,15 +568,17 @@ fn install_vsix(
 ) -> Result<Installed> {
     crate::policy::current().check_local()?;
     ensure!(
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("vsix")),
-        "Choose a .vsix file"
+        crate::callback::is_dotdir_package(path)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("vsix")),
+        "Choose a .dotdirext or .vsix file"
     );
-    ensure!(path.is_file(), "Choose a regular .vsix file");
-    let file = File::open(path).context("Could not open the VSIX file")?;
+    ensure!(path.is_file(), "Choose a regular extension package file");
+    let file = File::open(path).context("Could not open the extension package")?;
     ensure!(
         file.metadata()?.len() <= MAX_DOWNLOAD,
-        "VSIX exceeds the size limit"
+        "Extension package exceeds the size limit"
     );
     let staging = stage_install(directory)?;
     install_package_with_dependencies(
@@ -713,6 +715,7 @@ fn install_package_with_dependencies(
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
     if manifest["contributes"]["dotdirViewer"].is_object()
+        || manifest["contributes"]["dotdirSourceControl"].is_object()
         || manifest["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .is_some_and(|rules| rules.iter().any(|r| r["native"] == true))
@@ -1081,6 +1084,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
         icon_theme: has("iconThemes"),
         requires_enablement: manifest["main"].is_string()
             || contributes["dotdirViewer"].is_object()
+            || contributes["dotdirSourceControl"].is_object()
             || contributes["dotdirVirtualDocuments"]
                 .as_array()
                 .is_some_and(|rules| {

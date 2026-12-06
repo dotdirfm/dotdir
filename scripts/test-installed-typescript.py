@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
              "--key", key, "--public", public, "--out", output, target],
             check=True,
         )
-        (archive,) = output.glob("*.vsix")
+        (archive,) = output.glob("*.dotdirext")
         return archive
 
     typescript = package("typescript")

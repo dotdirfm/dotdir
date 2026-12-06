@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "typescript",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "TypeScript and JavaScript for .dir",
   "description": "Native language intelligence for TypeScript, JavaScript, JSX and projected documents. No Node.js required.",
   "engines": { "vscode": "^1.90.0" },
