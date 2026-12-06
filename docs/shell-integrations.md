@@ -1,6 +1,6 @@
 # Shell integrations
 
-DotDir bundles Bash and Zsh startup hooks on Unix. Turn off **Shell Integration**
+DotDir bundles Bash, Zsh and Fish hooks on Unix and a PowerShell hook for pwsh and powershell.exe. Turn off **Shell Integration**
 in F9 for a conventional shell. Reopen the terminal after changing the setting.
 Explicit startup arguments bypass injection. Your profile files stay untouched.
 
@@ -19,7 +19,7 @@ Place this manifest and the script under the profile's extensions directory.
 ```
 
 The executable is matched by basename. The startup adapter selects the launch
-mechanism (Bash rcfile or Zsh startup directory). See the bundled scripts in
+mechanism (Bash rcfile, Zsh startup directory, Fish init command or PowerShell startup script). See the bundled scripts in
 `extensions/embedded/shell-*`. DotDir replaces `@KEY@` with a session token.
 Send OSC 633 records terminated by BEL, with payload `DotDir;@KEY@;start;COMMAND`
 before execution and `DotDir;@KEY@;STATUS;ABSOLUTE_DIRECTORY` at each prompt.
@@ -46,3 +46,8 @@ prompt and integration events together.
 Scripts receive `@MODE@` as `integrated` or `normal`. Only in integrated mode,
 clear the primary prompt and emit `DotDir;@KEY@;ready` after the status record.
 Keep continuation prompts visible.
+
+PowerShell requires PSReadLine for command tracking. DotDir respects the local
+script execution policy. If the hook cannot load, keep using the ordinary
+terminal. PowerShell reports success or failure, with the last native exit code
+when available. A failed cmdlet may leave that code from an earlier process.

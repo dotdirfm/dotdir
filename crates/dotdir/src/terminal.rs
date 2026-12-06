@@ -52,6 +52,7 @@ mod integration;
 pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
+    dialect: String,
     _hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
     pub origin: std::path::PathBuf,
@@ -156,7 +157,12 @@ impl Terminal {
         }
         let mut stream = integration::Stream::default();
         stream.integrated = integrated;
-        let name = shell.rsplit('/').next().unwrap_or("");
+        let name = shell
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
         let provider = (enabled
             && (options["args"].is_null() || options["args"] == serde_json::json!([])))
         .then(|| integration::provider(name, profile))
@@ -164,13 +170,21 @@ impl Terminal {
         let hooks = provider
             .as_ref()
             .and_then(|p| stream.install(&mut cmd, p).ok().flatten());
+        let dialect = provider
+            .as_ref()
+            .map(|p| p.startup.clone())
+            .unwrap_or_else(|| name.into());
         stream.integrated &= hooks.is_some();
         let stream = Arc::new(Mutex::new(stream));
         if let Some(args) = options["args"].as_array() {
             cmd.args(args.iter().filter_map(|a| a.as_str()));
         } else if let Some(arg) = options["args"].as_str() {
             cmd.arg(arg);
-        } else if !cfg!(windows) && options["shell"].is_null() {
+        } else if !cfg!(windows)
+            && options["shell"].is_null()
+            && !matches!(name, "powershell" | "pwsh")
+            && dialect != "powershell"
+        {
             if provider.as_ref().is_some_and(|p| p.startup == "bash") && hooks.is_some() {
                 cmd.env("DOTDIR_LOGIN", "1");
             } else {
@@ -221,6 +235,7 @@ impl Terminal {
             id,
             stream,
             submitted_from: None,
+            dialect,
             _hooks: hooks,
             interacted: false,
             origin: cwd.into(),
@@ -272,6 +287,17 @@ impl Terminal {
     }
 
     fn in_directory(&self, path: &str, command: &str) -> String {
+        if self.dialect == "powershell" {
+            return format!(
+                "try {{ Set-Location -LiteralPath '{}' -ErrorAction Stop }} catch {{ Write-Error $_; return }}; {}",
+                path.replace('\'', "''"),
+                command
+            );
+        }
+        if self.dialect == "fish" {
+            let quote = |s: &str| format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"));
+            return format!("builtin cd -- {}; and eval {}", quote(path), quote(command));
+        }
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         format!(
             "builtin cd -- {} && builtin eval {}",
@@ -452,15 +478,52 @@ mod tests {
         t.submit(&sub, "echo hello").unwrap();
         wait(&t, true);
         assert_eq!(t.prompt_directory().unwrap().canonicalize().unwrap(), sub);
-        t.submit(&sub, "cat").unwrap();
+        let ps = shell.ends_with("pwsh");
+        t.submit(&sub, if ps { "Read-Host" } else { "cat" })
+            .unwrap();
         std::thread::sleep(Duration::from_millis(150));
         assert!(t.prompt_directory().is_none());
         t.write(b"interactive\r").unwrap();
-        t.write(b"\x04").unwrap();
+        if !ps {
+            t.write(b"\x04").unwrap();
+        }
         wait(&t, true);
-        assert!(t.shell_events().1.iter().any(|v| v["code"] == 0));
+        let events = t.shell_events().1;
+        assert!(events.iter().any(|v| v["code"] == 0));
+        assert!(
+            events
+                .iter()
+                .any(|v| v["line"] == if ps { "Read-Host" } else { "cat" })
+        );
+        t.submit(&sub, if ps { "Write-Error failed" } else { "false" })
+            .unwrap();
+        wait(&t, true);
+        assert!(
+            t.shell_events()
+                .1
+                .iter()
+                .any(|v| v["code"].as_i64().is_some_and(|code| code != 0)),
+            "{shell}"
+        );
+
+        let custom = serde_json::json!({"shell":shell,"args":["--version"]});
+        let plain = Terminal::launch(2, &root, &custom, &[], None, true, true).unwrap();
+        assert!(plain._hooks.is_none());
+        assert!(plain.prompt_directory().is_none());
     }
 
+    #[test]
+    fn additional_shell_prompts() {
+        for shell in ["fish", "pwsh"] {
+            if std::process::Command::new(shell)
+                .arg("--version")
+                .output()
+                .is_ok()
+            {
+                check_prompt(shell);
+            }
+        }
+    }
     #[test]
     fn integrated_posix_prompts() {
         for shell in ["/bin/bash", "/bin/zsh"] {
@@ -615,6 +678,7 @@ impl Terminal {
             interacted: false,
             stream: Default::default(),
             submitted_from: None,
+            dialect: String::new(),
             _hooks: None,
             _notifications: mpsc::channel().1,
         }
