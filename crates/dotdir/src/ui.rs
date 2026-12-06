@@ -1,6 +1,6 @@
 use crate::{
     app::*, archive::Location, icon_theme::IconKind, media::VIEWER_TITLE, model::*,
-    operations::OperationKind, quick_actions, selection_inspector, terminal, theme::Palette,
+    operations::OperationKind, quick_actions, terminal, theme::Palette,
     viewer_presentation::Presentation as ViewerPresentation, workspace,
 };
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
@@ -2498,7 +2498,7 @@ impl DotDir {
                 .into(),
                 String::new(),
             ),
-            Modal::Extensions => ("Extensions".into(), String::new()),
+            Modal::ExtensionTools => ("Extension Tools".into(), String::new()),
             Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
             Modal::OpenVsx => ("Extensions".into(), String::new()),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
@@ -3036,9 +3036,7 @@ impl DotDir {
             }
             Modal::OpenVsx => {
                 content = content.child(self.render_marketplace(window, cx));
-            }
-            Modal::Extensions => {
-                self.mnemonics.reserve(".dir extensions…");
+                self.mnemonics.reserve("Extension Tools…");
                 self.mnemonics.reserve("Install from VSIX…");
                 let install_vsix = match self.market.installing.as_ref() {
                     None => self
@@ -3056,27 +3054,32 @@ impl DotDir {
                         .text_color(p.muted)
                         .into_any_element(),
                 };
+                content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
+                    content.child(match result {
+                        Ok(message) => text(message.clone()).text_color(p.accent),
+                        Err(message) => text(message.clone()).text_color(p.error),
+                    })
+                });
+                footer = Some(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(install_vsix)
+                        .child(self.button(
+                            "extension-tools",
+                            "Extension Tools…",
+                            |this, window, cx| this.show_modal(Modal::ExtensionTools, window, cx),
+                            cx,
+                        )),
+                );
+            }
+            Modal::ExtensionTools => {
                 content = content.child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(px(8.))
-                        .child(
-                            self.button(
-                                "browse-open-vsx",
-                                "Browse extensions…",
-                                |this, window, cx| this.open_marketplace(window, cx),
-                                cx,
-                            )
-                            .border_color(p.accent),
-                        )
-                        .child(self.button(
-                            "browse-dotdir",
-                            ".dir extensions…",
-                            |this, window, cx| this.open_dotdir_marketplace(window, cx),
-                            cx,
-                        ))
-                        .child(install_vsix)
                         .child(self.button(
                             "extension-logs",
                             "Extension Logs",
@@ -3105,12 +3108,6 @@ impl DotDir {
                             cx,
                         )),
                 );
-                content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
-                    content.child(match result {
-                        Ok(message) => text(message.clone()).text_color(p.accent),
-                        Err(message) => text(message.clone()).text_color(p.error),
-                    })
-                });
                 content = content.child(self.icon_theme_controls("extension-icons", cx));
                 for format in crate::archive_extensions::BUNDLED.iter() {
                     let suffixes = format
@@ -3149,16 +3146,6 @@ impl DotDir {
                     ),
                     ("Processes", &[("Processes", "processes")][..]),
                     (VIEWER_TITLE, &[("View selected file", "view")][..]),
-                    (
-                        selection_inspector::TITLE,
-                        &[
-                            (selection_inspector::TITLE, selection_inspector::INSPECT),
-                            (
-                                selection_inspector::SUMMARY_TITLE,
-                                selection_inspector::SUMMARY,
-                            ),
-                        ][..],
-                    ),
                 ] {
                     let mut row = div()
                         .flex()
@@ -3270,14 +3257,25 @@ impl DotDir {
                 for error in &self.extension_errors {
                     content = content.child(text(error.clone()).text_color(p.error));
                 }
-                footer = Some(div().child(self.button(
-                    "reload-extensions",
-                    "Reload Extensions",
-                    |this, _, cx| {
-                        this.reload_shared_extensions(cx);
-                    },
-                    cx,
-                )));
+                footer = Some(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "tools-back",
+                            "Back to Extensions",
+                            |this, window, cx| this.open_marketplace(window, cx),
+                            cx,
+                        ))
+                        .child(self.button(
+                            "reload-extensions",
+                            "Reload Extensions",
+                            |this, _, cx| {
+                                this.reload_shared_extensions(cx);
+                            },
+                            cx,
+                        )),
+                );
             }
             Modal::ExtensionLogs => {
                 let log = self.extension_logs.snapshot();
@@ -3308,7 +3306,7 @@ impl DotDir {
                         .child(self.button(
                             "extension-log-back",
                             "Back to Extensions",
-                            |this, window, cx| this.show_modal(Modal::Extensions, window, cx),
+                            |this, window, cx| this.open_marketplace(window, cx),
                             cx,
                         ))
                         .child(self.button(

@@ -41,8 +41,6 @@ Interactive checks used isolated fixtures under `/tmp/dotdir-native-smoke`:
 - PTY shell startup and interactive `printf` output in the native terminal.
 - Recursive filename and content search, with keyboard reveal of a nested result.
 - Opening a PNG in a native image tab.
-- Loading the bundled Selection Inspector through QuickJS, rendering its native
-  table, and invoking its refresh callback (counter and selection metadata update).
 - Window resizing and comparison against the existing app's CSS/theme tokens.
 - Loading the installed Material Icon Theme 4.31.0 through F11, including its
   814 SVG definitions; native colored file/folder rendering and selection

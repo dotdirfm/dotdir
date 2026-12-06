@@ -96,7 +96,7 @@ the file panes and application chrome are custom GPUI elements.
   before refreshing both panes. Completed filesystem changes are not rolled back.
 - Terminal sessions own real PTYs, Alacritty terminal grids, and parser workers.
   Rendering and keyboard input are native. Closing a terminal kills its child.
-- The archive providers, Image & Video Viewer, and Selection Inspector are
+- The archive providers and Image & Video Viewer are
   compiled into the app. The QuickJS worker starts when a user installs a
   DotDir JavaScript extension in their profile and DotDir loads it. The app only
   receives serializable contributions and UI data from that worker.
@@ -114,7 +114,7 @@ Top-level code calls `dotdir.registerCommand(id, title, callback)` or
 `dotdir.registerPanel(id, title, callback)`. The callback receives a context
 containing the active path, opposite path and selected entry metadata, plus an
 event (`null` when opened, `{id: "button-id"}` for panel buttons). Return an object
-with `message` and/or `panel`. See `examples/selection-info`.
+with `message` and/or `panel`. See `examples/virtual-panel`.
 
 `dotdir.registerVirtualPanel(id, title, {provideRows})` adds an interactive
 table command to F1 and F11. Opening it reuses the existing tab or creates one
@@ -260,7 +260,7 @@ compares its content hash. Providers can signal directory changes through
 access to the mount.
 
 To add a read-only DotDir provider, place a package in the native config directory's
-`extensions/` folder and choose **F11 → Reload Extensions**. Give the package
+`extensions/` folder and choose **F11 → Extension Tools → Reload Extensions**. Give the package
 an `extension.json` manifest with an explicit Node.js runtime and a list of
 lowercase protocols.
 

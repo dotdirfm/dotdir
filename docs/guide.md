@@ -477,7 +477,7 @@ mounting it. The built-in reader supports single-extent ISO 9660 files,
 Joliet names and basic Rock Ridge names. UDF-only images are unsupported.
 
 The bundled **ZIP**, **7-Zip**, and **TAR** providers use DotDir's shared archive
-API and appear under **F11 → Extensions**. TAR browsing includes plain TAR and
+API and appear under **F11 → Extension Tools**. TAR browsing includes plain TAR and
 gzip, bzip2, xz, and Zstandard tarballs.
 
 Select an archive and press **Enter** or **F3** to browse it in the current pane.
@@ -618,7 +618,7 @@ editor and do nothing outside a comparison.
 
 ## Extensions
 
-Open **F11 → Browse Open VSX…** to browse or search the registry by name,
+Open **F11 → Open VSX** to browse or search the registry by name,
 extension ID, or Open VSX page URL. Select a result to read its README and
 install a compatible release. Open **Features** to inspect its declared themes, commands,
 settings and other contributions. Badges identify partial or unsupported contributions
@@ -905,7 +905,7 @@ can remain locked until exit. Restart to finish deferred cleanup.
    into a subdirectory of `<config>/extensions` so that the subdirectory
    contains `extension/package.json`. A package with `package.json` directly
    in the subdirectory also works.
-2. Open **F11 → Reload Extensions**, then enable **Sort lines**.
+2. Open **F11 → Extension Tools → Reload Extensions**, then enable **Sort lines**.
 3. Open a text file with **F4**, select multiple lines, and run **Sort lines
    (ascending, case sensitive)** from **F1**. Use **⌘Z** to undo the edit.
 
@@ -980,13 +980,13 @@ confirms and **Escape** dismisses. A cancelled one-shot prompt returns
 `undefined`.
 Both Node hosts support workspace configuration updates and change notifications.
 
-Open **F11 → Extension Logs** to see recent extension output, startup events,
+Open **F11 → Extension Tools → Extension Logs** to see recent extension output, startup events,
 and errors from this DotDir run. Use **Copy Logs** to copy the log history.
-Open **F11 → Browse Logs**, or enter `ext-logs://` in **⌘L**, to browse the same
+Open **F11 → Extension Tools → Browse Logs**, or enter `ext-logs://` in **⌘L**, to browse the same
 logs in a file panel. Each extension has a folder with a read-only `output.log`
 containing its retained output for this session. Open it with **Enter** or **F3**.
 
-Open **F11 → Open DotDir Log** for persistent app and extension errors.
+Open **F11 → Extension Tools → Open DotDir Log** for persistent app and extension errors.
 DotDir appends these errors to `dotdir.log` next to `settings.json`, including
 VS Code command IDs and JavaScript stack traces when available. The default
 path on macOS is `~/Library/Application Support/dev.dotdir.native/dotdir.log`.
@@ -1062,7 +1062,7 @@ the VS Code HTML language pack enables highlighting for `.html` and `.htm`.
 DotDir includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
 JSX and TSX use TextMate component-tag scopes for syntax colors, including
 when a language server supplies no semantic token for a tag.
-Use **F11 → Reload Extensions** after unpacking a grammar manually. Grammar-only
+Use **F11 → Extension Tools → Reload Extensions** after unpacking a grammar manually. Grammar-only
 extensions work without Node.js. VS Code themes style the grammar’s scope
 names directly, including rules for nested scopes. Installed grammars can reference
 bundled grammars by scope, so Svelte script blocks and template expressions
@@ -1073,7 +1073,7 @@ Show Compiled Code** or **Svelte: Show Compiled CSS** from F1. Both commands
 use the same read-only preview tab in the opposite panel. The preview updates
 as you edit, including before you save.
 
-For file icons, open **F11 → Load icon theme…** (also available in Settings)
+For file icons, open **F11 → Extension Tools → Load icon theme…** (also available in Settings)
 and enter the directory of a VS Code file-icon extension, such as Material Icon
 Theme. Choose a variant if the extension contributes multiple icon themes.
 File panels and tabs can mix images with glyphs from TTF, OTF, WOFF, and WOFF2
@@ -1086,14 +1086,10 @@ appearance. Enable Material Icon Theme in **F11 → Installed** to use its confi
 commands from F1 or change its saturation in F9. DotDir reloads the generated
 theme when the extension rewrites its icon manifest.
 
-Open **F11 → Selection Inspector**, or find it with F1. The built-in inspector
-opens in the opposite pane and can refresh the selection without leaving the
-tab. **Selection: Show Summary** reports the selected item count.
+Use **F1 → Selection: Show Summary** for the selected item count.
 
 DotDir loads JavaScript extensions from
-`<config>/extensions/<extension-name>/extension.json`. Copy
-[`examples/selection-info`](../examples/selection-info) there to try the QuickJS
-version of the inspector. For an interactive table, copy
+`<config>/extensions/<extension-name>/extension.json`. For an interactive table, copy
 [`examples/virtual-panel`](../examples/virtual-panel) into the same extensions
 directory, restart, select files and run **Review selected files** from F1.
 Press Enter to toggle review marks. **Clear review marks** refreshes the open table.

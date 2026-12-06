@@ -746,15 +746,8 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
-        id: crate::selection_inspector::INSPECT,
-        title: crate::selection_inspector::TITLE,
-        key: "",
-        context: "DotDir",
-        availability: Availability::Always,
-    },
-    Command {
-        id: crate::selection_inspector::SUMMARY,
-        title: crate::selection_inspector::SUMMARY_TITLE,
+        id: "selection.summary",
+        title: "Selection: Show Summary",
         key: "",
         context: "DotDir",
         availability: Availability::Always,
@@ -1852,7 +1845,7 @@ mod tests {
             KeyBinding::new(
                 "cmd-alt-f7",
                 RunCommand {
-                    id: "selection.inspect".into(),
+                    id: "selection.summary".into(),
                 },
                 Some("DotDir"),
             ),
@@ -1879,7 +1872,7 @@ mod tests {
                 Keystroke::parse("cmd-alt-f7").unwrap().modifiers
             )
             .as_deref(),
-            Some("selection.inspect")
+            Some("selection.summary")
         );
         let input = [
             KeyContext::parse("DotDir").unwrap(),

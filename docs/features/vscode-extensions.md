@@ -10,7 +10,7 @@ A supported contribution does not guarantee that every runtime API an extension 
 
 ## Recreate the website screenshot
 
-Press **F11**. In builds with the DotDir catalog, choose **.dir extensions…** to open it directly. You can also choose **Browse extensions…** and switch to the **.dir** tab.
+Press **F11** and select **.dir**. The browser also has **Open VSX** and **Installed** tabs.
 
 [![The Extensions dialog with the .dir extensions button beside Browse extensions](images/f11.png)](images/f11.png)
 

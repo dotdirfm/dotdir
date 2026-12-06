@@ -24,7 +24,6 @@ use crate::{
     path_input::{PathInput, PathMode},
     quick_actions::QuickActions,
     remote_connections::ConnectionForm,
-    selection_inspector,
     syntax::language_for,
     terminal::Terminal,
     text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
@@ -5083,7 +5082,7 @@ pub(crate) enum Modal {
         form: Option<Box<ConnectionForm>>,
         busy: bool,
     },
-    Extensions,
+    ExtensionTools,
     OpenVsx,
     ExtensionLogs,
     Search,
@@ -7633,7 +7632,7 @@ impl DotDir {
                         if market {
                             Modal::OpenVsx
                         } else {
-                            Modal::Extensions
+                            Modal::ExtensionTools
                         },
                         window,
                         cx,
@@ -7735,10 +7734,13 @@ impl DotDir {
             "navigate-back" | "navigate-forward" => {
                 self.navigate_history(id == "navigate-back", window, cx)
             }
-            selection_inspector::INSPECT => self.open_selection_inspector(window, cx),
-            selection_inspector::SUMMARY => {
-                let s = self.selection_snapshot();
-                self.status = format!("{} item(s) selected in {}", s.rows.len(), s.path)
+            "selection.summary" => {
+                let (pane, entries) = self.extension_selection();
+                let location = self.pane_location(pane);
+                let path = location
+                    .local()
+                    .map_or_else(|| location.display(), crate::archive::display_local_path);
+                self.status = format!("{} item(s) selected in {}", entries.len(), path);
             }
             "jump-to" => self.open_jump(window, cx),
             "duplicate-panel-tab" => self.duplicate_panel_tab(self.active, window, cx),
@@ -8428,7 +8430,7 @@ Selected entries will be permanently removed from the archive."
             "manage-node-runtimes" => self.manage_node(window, cx),
             "git-auto-fetch" => self.open_auto_fetch_settings(window, cx),
             "settings" => self.open_settings(None, window, cx),
-            "extensions" => self.show_modal(Modal::Extensions, window, cx),
+            "extensions" => self.open_marketplace(window, cx),
             "find-in-files" => {
                 self.show_modal(Modal::Search, window, cx);
                 self.search_content.update(cx, |s, cx| s.focus(window, cx));

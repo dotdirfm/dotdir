@@ -56,7 +56,10 @@ impl DotDir {
     pub(crate) fn check_node_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.node_ui.busy
             || self.node_ui.scanning
-            || !matches!(self.modal, None | Some(Modal::Extensions | Modal::OpenVsx))
+            || !matches!(
+                self.modal,
+                None | Some(Modal::ExtensionTools | Modal::OpenVsx)
+            )
         {
             return;
         }
@@ -85,7 +88,7 @@ impl DotDir {
     ) {
         self.node_ui.previous = match self.modal {
             Some(Modal::OpenVsx) => Some((true, self.dialog_input.read(cx).value().to_string())),
-            Some(Modal::Extensions) => Some((false, String::new())),
+            Some(Modal::ExtensionTools) => Some((false, String::new())),
             _ => None,
         };
         self.scan_runtimes(cx);
