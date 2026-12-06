@@ -2274,25 +2274,31 @@ impl DotDir {
         }
     }
 
-    fn formatter(&self, doc: &Document, selection: bool) -> Option<Rc<lsp::Buffer>> {
+    fn preferred_formatter(&self, doc: &Document) -> Option<String> {
         let primary = doc.services.primary()?;
-        let preferred = self.config_catalog.runtime_value(
-            "editor.defaultFormatter",
-            &self.settings.vscode,
-            Some(primary.workspace_root()),
-            Some(&primary.language),
-            doc.restricted_folder.is_none(),
-        );
-        let preferred = preferred
-            .as_ref()
-            .and_then(|v| v.as_str())
-            .filter(|id| !id.is_empty());
+        self.config_catalog
+            .runtime_value(
+                "editor.defaultFormatter",
+                &self.settings.vscode,
+                Some(primary.workspace_root()),
+                Some(doc.requested_language().unwrap_or(&primary.language)),
+                doc.restricted_folder.is_none(),
+            )?
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn formatter(&self, doc: &Document, selection: bool) -> Option<Rc<lsp::Buffer>> {
+        let preferred = self.preferred_formatter(doc);
         doc.services
             .buffers
             .iter()
             .find(|b| {
                 let p = b.providers.borrow();
-                preferred.is_none_or(|id| b.extension_id().eq_ignore_ascii_case(id))
+                preferred
+                    .as_deref()
+                    .is_none_or(|id| b.extension_id().eq_ignore_ascii_case(id))
                     && if selection {
                         p.range_formatting
                     } else {
@@ -2300,6 +2306,68 @@ impl DotDir {
                     }
             })
             .cloned()
+    }
+
+    pub(crate) fn format_from_menu(
+        &mut self,
+        pane: usize,
+        id: u64,
+        choose: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = &self.panes[pane];
+        if !panel
+            .tabs
+            .get(panel.active)
+            .is_some_and(|t| matches!(t.content,TabContent::Document(d) if d==id))
+        {
+            return;
+        }
+        self.focus_pane(pane, window, cx);
+        if !choose {
+            return self.format_active_document(false, None, window, cx);
+        }
+        let doc = &self.documents[&id];
+        let preferred = self.preferred_formatter(doc);
+        let (sessions, items) = doc
+            .services
+            .buffers
+            .iter()
+            .filter(|b| b.providers.borrow().formatting)
+            .map(|b| {
+                let default = preferred
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(b.extension_id()));
+                (
+                    b.session(),
+                    vscode::QuickPickItem {
+                        label: b.server_name().to_owned(),
+                        description: Some(format!(
+                            "{}{}",
+                            b.extension_id(),
+                            if default { " (default)" } else { "" }
+                        )),
+                        detail: None,
+                        separator: false,
+                    },
+                )
+            })
+            .unzip();
+        self.show_modal(
+            Modal::QuickPick {
+                request: vscode::QuickPick {
+                    title: Some("Format Code With".into()),
+                    place_holder: Some("Choose a formatter for this operation".into()),
+                    items,
+                    match_on_description: true,
+                    match_on_detail: false,
+                },
+                action: QuickPickAction::Formatter(id, sessions),
+            },
+            window,
+            cx,
+        )
     }
 
     fn run_native_source_action(
@@ -2383,13 +2451,23 @@ impl DotDir {
     fn format_active_document(
         &mut self,
         selection_only: bool,
+        session: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(doc) = self
             .active_document()
             .and_then(|id| self.documents.get(&id))
-            && let Some(buffer) = self.formatter(doc, selection_only)
+            && !doc.readonly
+            && !doc.saving
+            && let Some(buffer) = (match session {
+                Some(session) => doc
+                    .services
+                    .session(session)
+                    .filter(|b| b.providers.borrow().formatting)
+                    .cloned(),
+                None => self.formatter(doc, selection_only),
+            })
         {
             let input = doc.input.clone();
             let document = doc.id;
@@ -5283,6 +5361,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Formatter(u64, Vec<u64>),
     FileLanguage(u64, Vec<String>),
     TerminalProfile(Vec<(crate::extension_window::Peer, String)>),
     Transfer,
@@ -7697,6 +7776,13 @@ impl DotDir {
             QuickPickAction::TerminalProfile(items) => {
                 self.select_terminal(index.checked_sub(1).and_then(|i| items.get(i)), window, cx)
             }
+            QuickPickAction::Formatter(id, sessions) => {
+                if self.active_document() == Some(id)
+                    && let Some(&session) = sessions.get(index)
+                {
+                    self.format_active_document(false, Some(session), window, cx)
+                }
+            }
             QuickPickAction::FileLanguage(id, ids) => {
                 let Some(doc) = self.documents.get(&id) else {
                     return;
@@ -8153,7 +8239,7 @@ impl DotDir {
                 self.toggle_comment(id == "editor.action.blockComment", window, cx)
             }
             "format-document" | "format-selection" => {
-                self.format_active_document(id == "format-selection", window, cx)
+                self.format_active_document(id == "format-selection", None, window, cx)
             }
             "color-presentation" | "incoming-calls" | "outgoing-calls" | "supertypes"
             | "subtypes" => {

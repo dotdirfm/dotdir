@@ -502,6 +502,38 @@ mod tests {
     }
 
     #[test]
+    fn workspace_formatter_is_language_specific_and_reloadable() {
+        let root = tempfile::tempdir().unwrap();
+        let path = crate::project_settings::path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let catalog = Catalog::builtin();
+        let mut settings = Settings::default();
+        let key = "editor.defaultFormatter";
+        settings
+            .configuration
+            .insert(key.into(), json!("user.default"));
+        for id in ["demo.first", "demo.second"] {
+            std::fs::write(
+                &path,
+                format!(r#"{{"[typescript]":{{"editor.defaultFormatter":"{id}"}}}}"#),
+            )
+            .unwrap();
+            settings.project_layers.insert(
+                root.path().into(),
+                crate::project_settings::read(root.path()).unwrap(),
+            );
+            assert_eq!(
+                catalog.runtime_value(key, &settings, Some(root.path()), Some("typescript"), true),
+                Some(json!(id))
+            );
+            assert_eq!(
+                catalog.runtime_value(key, &settings, Some(root.path()), Some("javascript"), true),
+                Some(json!("user.default"))
+            );
+        }
+    }
+
+    #[test]
     fn formatting_on_save_requires_opt_in_even_with_a_language_default() {
         let mut catalog = Catalog::builtin();
         catalog.contribute(

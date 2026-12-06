@@ -524,6 +524,7 @@ impl DotDir {
     pub(crate) fn render_directory(
         &mut self,
         pane: usize,
+        menu: Option<crate::viewer_presentation::ViewerMenu>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -828,17 +829,7 @@ impl DotDir {
                     .child(text(focused.map(modified).unwrap_or_default())),
             )
             .child(
-                div()
-                    .h(px(18.))
-                    .flex_shrink_0()
-                    .px(px(12.))
-                    .border_t_1()
-                    .border_color(p.inactive_outline())
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                crate::ui::panel_status(p)
                     .child(text(summary).flex_1().min_w_0().truncate())
                     .when(d.is_restricted(&self.settings), |bar| {
                         bar.child(
@@ -865,7 +856,7 @@ impl DotDir {
                                     this.run("manage-workspace-trust", window, cx);
                                 })),
                         )
-                    }),
+                    }).children(menu),
             )
             .into_any_element()
     }

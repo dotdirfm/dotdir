@@ -2,11 +2,7 @@ use crate::{
     app::DotDir, archive::Location, hex_view::ByteViewMode, media::is_video, theme::Palette,
 };
 use gpui_kit::{
-    component::{
-        Sizable,
-        button::{Button, ButtonVariants},
-        menu::{PopupMenu, PopupMenuItem},
-    },
+    component::menu::{PopupMenu, PopupMenuItem},
     *,
 };
 use serde::{Deserialize, Serialize};
@@ -102,17 +98,21 @@ impl RenderOnce for ViewerMenu {
             None::<Entity<PopupMenu>>
         });
         let open = state.read(cx).clone();
-        let trigger = Button::new(("viewer-presentation", self.tab))
-            .text()
-            .small()
-            .accessibility_label(format!("Viewer presentation, {title}"))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(self.palette.muted)
-                    .child(title),
-            )
+        let trigger = div()
+            .id(("viewer-presentation", self.tab))
+            .role(Role::Button)
+            .aria_label(format!("Viewer presentation, {title}"))
+            .cursor_pointer()
+            .flex_shrink_0()
+            .h(px(crate::ui::STATUS_HEIGHT - 1.))
+            .flex()
+            .items_center()
+            .px_1()
+            .text_size(px(crate::ui::STATUS_FONT_SIZE))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(self.palette.muted)
+            .hover(|s| s.underline())
+            .child(title)
             .on_click(move |_, window, cx| {
                 if state.update(cx, |value, _| value.take()).is_some() {
                     window.refresh();

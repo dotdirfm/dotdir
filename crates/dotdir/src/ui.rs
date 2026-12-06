@@ -23,6 +23,24 @@ use serde_json::json;
 use std::rc::Rc;
 use std::{ffi::OsStr, time::Duration};
 
+pub(crate) const STATUS_FONT_SIZE: f32 = 11.;
+pub(crate) const STATUS_HEIGHT: f32 = 18.;
+
+pub(crate) fn panel_status(p: Palette) -> Div {
+    div()
+        .h(px(STATUS_HEIGHT))
+        .flex_shrink_0()
+        .min_w_0()
+        .px(px(12.))
+        .border_t_1()
+        .border_color(p.inactive_outline())
+        .text_size(px(STATUS_FONT_SIZE))
+        .text_color(p.muted)
+        .flex()
+        .items_center()
+        .gap_2()
+}
+
 const TAB_BORDER_WIDTH: Pixels = px(1.);
 const TAB_BAR_HEIGHT: Pixels = px(28.);
 const PANE_CORNER_RADIUS: Pixels = px(8.);
@@ -1060,19 +1078,7 @@ impl DotDir {
                     .path
                     .archive_source()
                     .map(|p| self.viewer_menu(viewer_tab, p, ViewerPresentation::Archive, cx));
-                let body = self.render_directory(pane, window, cx);
-                if let Some(menu) = menu {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
-                        .child(div().flex().justify_end().child(menu))
-                        .into_any_element()
-                } else {
-                    body
-                }
+                self.render_directory(pane, menu, window, cx)
             }
             TabContent::Pending { path, error, .. } => div()
                 .when(active, |s| s.track_focus(&self.focus))
@@ -1202,6 +1208,11 @@ impl DotDir {
                                     }))
                             })
                             .on_action(cx.listener(
+                                move |this, action: &references::FormatCode, window, cx| {
+                                    this.format_from_menu(pane, id, action.choose, window, cx)
+                                },
+                            ))
+                            .on_action(cx.listener(
                                 move |this, action: &references::FindAt, window, cx| {
                                     this.find_at(
                                         action.declaration,
@@ -1252,20 +1263,7 @@ impl DotDir {
                     .children(self.comparison_bar(id, cx))
                     .children(self.review_panel(id, window, cx))
                     .child(
-                        div()
-                            .h(px(26.))
-                            .flex_shrink_0()
-                            .min_w_0()
-                            .truncate()
-                            .px(px(12.))
-                            .py(px(4.))
-                            .border_t_1()
-                            .border_color(p.inactive_outline())
-                            .text_size(px(12.))
-                            .text_color(p.muted)
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                        panel_status(p)
                             .when_some(
                                 doc.restricted_folder.clone().filter(|_| !retained),
                                 |bar, folder| {
@@ -1307,8 +1305,8 @@ impl DotDir {
                                         .role(Role::Button)
                                         .aria_label("Select file language")
                                         .cursor_pointer()
-                                        .px_2()
-                                        .text_size(px(12.))
+                                        .px_1()
+                                        .flex_shrink_0()
                                         .text_color(p.muted)
                                         .hover(|s| s.underline())
                                         .child(self.language_label(id))
@@ -1493,18 +1491,12 @@ impl DotDir {
                 .key_context("PreviewPane")
                 .child(self.render_breadcrumbs(pane, path, true, cx))
                 .child(view.clone())
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .px(px(12.))
-                        .child(self.viewer_menu(
-                            viewer_tab,
-                            path,
-                            ViewerPresentation::Extension,
-                            cx,
-                        )),
-                )
+                .child(panel_status(p).justify_end().child(self.viewer_menu(
+                    viewer_tab,
+                    path,
+                    ViewerPresentation::Extension,
+                    cx,
+                )))
                 .into_any_element(),
             TabContent::Image { path, image, .. } => div()
                 .flex()
@@ -1526,20 +1518,12 @@ impl DotDir {
                     ),
                 )
                 .when(!retained, |panel| {
-                    panel.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .h(px(26.))
-                            .px(px(12.))
-                            .child(self.viewer_menu(
-                                viewer_tab,
-                                path,
-                                ViewerPresentation::Media,
-                                cx,
-                            )),
-                    )
+                    panel.child(panel_status(p).justify_end().child(self.viewer_menu(
+                        viewer_tab,
+                        path,
+                        ViewerPresentation::Media,
+                        cx,
+                    )))
                 })
                 .into_any_element(),
             TabContent::Listing { id, snapshot } => self.render_listing(pane, *id, snapshot, cx),

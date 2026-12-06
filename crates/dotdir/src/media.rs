@@ -645,15 +645,23 @@ impl Render for MediaViewer {
                     }),
             )
             .child(
-                div()
-                    .h(px(26.))
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .text_size(px(11.))
-                    .gap(px(12.))
-                    .child(div().flex_1().overflow_hidden().child(self.status.clone()))
+                self.viewer_menu
+                    .as_ref()
+                    .map(|menu| crate::ui::panel_status(menu.palette))
+                    .unwrap_or_else(|| {
+                        div()
+                            .h(px(crate::ui::STATUS_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .text_size(px(crate::ui::STATUS_FONT_SIZE))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.status.clone()),
+                    )
                     .when_some(local, |status, path| {
                         status.child(
                             div()

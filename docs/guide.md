@@ -786,7 +786,13 @@ and inlay hints. Completion resolution and actions return to their provider.
 Rename uses one session and semantic highlighting uses one token provider.
 Save listeners run in order. Formatting uses the first capable provider unless
 `editor.defaultFormatter` specifies an extension ID, optionally per language.
-This choice also applies to Format on Save.
+This choice also applies to Format on Save. For example, put
+`"[typescript]": {"editor.defaultFormatter": "esbenp.prettier-vscode"}`
+in `.vscode/settings.json` to prefer Prettier for TypeScript in that workspace.
+
+Right-click an editable document and select **Format Code** to use that default.
+**Format Code With…** chooses an available formatter for one operation without
+changing settings. Both items appear when a document formatter is available.
 
 Native TypeScript adds semantic highlighting for JavaScript and TypeScript,
 including expressions inside JSX and TSX. JSX tag names keep their syntax

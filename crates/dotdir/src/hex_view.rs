@@ -884,35 +884,28 @@ impl Render for HexView {
                         )
                     }),
             )
+            .when(self.len > 0, |view| {
+                view.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(12.))
+                        .py(px(4.))
+                        .border_t_1()
+                        .border_color(p.inactive_outline())
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(self.render_byte_inspector(current_page, &buffer.edits, cx)),
+                )
+            })
             .child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(12.))
-                    .py(px(4.))
-                    .border_t_1()
-                    .border_color(p.border)
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .flex()
-                    .items_end()
-                    .gap(px(8.))
+                crate::ui::panel_status(p)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .text_ellipsis()
-                                    .when(error.is_some(), |status| status.text_color(p.error))
-                                    .child(error.map(str::to_owned).unwrap_or(info)),
-                            )
-                            .when(self.len > 0, |status| {
-                                status.child(self.render_byte_inspector(
-                                    current_page,
-                                    &buffer.edits,
-                                    cx,
-                                ))
-                            }),
+                            .truncate()
+                            .when(error.is_some(), |status| status.text_color(p.error))
+                            .child(error.map(str::to_owned).unwrap_or(info)),
                     )
                     .children(self.viewer_menu.clone()),
             )

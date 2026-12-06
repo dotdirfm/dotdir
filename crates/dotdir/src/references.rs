@@ -15,6 +15,12 @@ pub(crate) struct FindAt {
     pub declaration: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, Action)]
+#[action(namespace=dotdir)]
+pub(crate) struct FormatCode {
+    pub choose: bool,
+}
+
 struct Hit {
     position: lsp_types::Position,
     line: String,
@@ -158,6 +164,20 @@ pub(crate) fn editor_menu(
         let offset = state
             .context_menu_offset()
             .unwrap_or_else(|| state.selected_range().start);
+        let Some(view) = app.upgrade() else {
+            return menu;
+        };
+        let owner = view.read(cx);
+        let format = owner.documents.get(&id).filter(|doc| {
+            !readonly
+                && !doc.readonly
+                && !doc.saving
+                && doc
+                    .services
+                    .buffers
+                    .iter()
+                    .any(|b| b.providers.borrow().formatting)
+        });
         let menu = menu
             .menu_with_disabled(
                 "Go to Definition",
@@ -184,17 +204,26 @@ pub(crate) fn editor_menu(
                 "Show Code Actions",
                 readonly || !caps.has_code_actions(),
                 Box::new(edit::ToggleCodeActions),
-            )
+            );
+        let menu = if let Some(doc) = format {
+            menu.separator()
+                .menu_with_disabled(
+                    "Format Code",
+                    owner.formatter(doc, false).is_none(),
+                    Box::new(FormatCode { choose: false }),
+                )
+                .menu("Format Code With…", Box::new(FormatCode { choose: true }))
+        } else {
+            menu
+        };
+        let menu = menu
             .separator()
             .menu_with_disabled("Cut", readonly || !caps.is_copyable(), Box::new(edit::Cut))
             .menu_with_disabled("Copy", !caps.is_copyable(), Box::new(edit::Copy))
             .menu_with_disabled("Paste", readonly, Box::new(edit::Paste))
             .separator()
             .menu("Select All", Box::new(edit::SelectAll));
-        let Some(view) = app.upgrade() else {
-            return menu;
-        };
-        view.read(cx).editor_resources(menu, pane, id, window, cx)
+        owner.editor_resources(menu, pane, id, window, cx)
     })
 }
 
