@@ -80,7 +80,8 @@ impl ThemeSource {
 }
 
 pub(crate) struct ImportedTheme {
-    pub source: ThemeSource,
+    pub source: Option<ThemeSource>,
+    pub builtin_id: Option<&'static str>,
     pub name: String,
     pub palette: Palette,
     semantic: crate::semantic_theme::ThemeRules,
@@ -98,18 +99,42 @@ impl ImportedTheme {
         crate::open_vsx::check_theme(&source.path, &crate::policy::current())?;
         let mut theme = ThemeData::default();
         theme.read(&source.root, &source.path, &mut Vec::new())?;
+        Self::build(Some(source), theme)
+    }
+
+    pub fn builtin(builtin: crate::theme::Builtin) -> Self {
+        // The embedded file is self-contained and never resolved against the filesystem.
+        let file: ColorThemeFile = serde_json::from_str(builtin.json).expect("bundled color theme");
+        assert!(file.include.is_none() && !matches!(file.token_colors, Some(TokenColors::File(_))));
+        let mut theme = ThemeData::default();
+        theme
+            .merge(file, Path::new(""), Path::new(""), &mut Vec::new())
+            .expect("embedded colors");
+        let mut theme = Self::build(None, theme).expect("valid bundled theme");
+        theme.builtin_id = Some(builtin.id);
+        theme
+    }
+
+    pub fn imported_name(&self) -> Option<String> {
+        self.source.as_ref().map(|_| self.name.clone())
+    }
+
+    fn build(source: Option<ThemeSource>, mut theme: ThemeData) -> Result<Self> {
         let name = source
-            .label
-            .clone()
+            .as_ref()
+            .and_then(|s| s.label.clone())
             .or(theme.name.take())
             .unwrap_or_else(|| {
                 source
-                    .path
-                    .file_stem()
+                    .as_ref()
+                    .and_then(|s| s.path.file_stem())
+                    .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default()
-                    .to_string_lossy()
-                    .into()
             });
+        let mode_name = source
+            .as_ref()
+            .and_then(|s| s.mode.as_deref())
+            .or(theme.mode.as_deref());
         let editor_background = color(&theme.colors, &["editor.background"]).or_else(|| {
             theme
                 .default_settings()
@@ -122,7 +147,7 @@ impl ImportedTheme {
                 .and_then(|rule| rule.foreground.as_deref())
                 .and_then(parse_color)
         });
-        let mode = match source.mode.as_deref().or(theme.mode.as_deref()) {
+        let mode = match mode_name {
             Some("vs" | "hc-light" | "light" | "hcLight") => ThemeMode::Light,
             Some(_) => ThemeMode::Dark,
             None if editor_background.is_some_and(|background| background.l > 0.6) => {
@@ -130,10 +155,30 @@ impl ImportedTheme {
             }
             None => ThemeMode::Dark,
         };
-        let mut palette = Palette::named(if mode.is_dark() { "ayu" } else { "light" });
+        let mut palette = Palette::fallback(!mode.is_dark());
         let imported = |keys: &[&str], fallback| color(&theme.colors, keys).unwrap_or(fallback);
+        for (slot, name) in palette.ansi.iter_mut().zip([
+            "Black",
+            "Red",
+            "Green",
+            "Yellow",
+            "Blue",
+            "Magenta",
+            "Cyan",
+            "White",
+            "BrightBlack",
+            "BrightRed",
+            "BrightGreen",
+            "BrightYellow",
+            "BrightBlue",
+            "BrightMagenta",
+            "BrightCyan",
+            "BrightWhite",
+        ]) {
+            *slot = imported(&[&format!("terminal.ansi{name}")], *slot);
+        }
         palette.high_contrast = matches!(
-            source.mode.as_deref().or(theme.mode.as_deref()),
+            mode_name,
             Some("hc-black" | "hc-light" | "hcDark" | "hcLight")
         );
         palette.bg = imported(
@@ -278,6 +323,7 @@ impl ImportedTheme {
         // load base rules first and allow later rules to override them.
         theme.tokens.reverse();
         Ok(Self {
+            builtin_id: None,
             source,
             name,
             palette,
@@ -469,6 +515,15 @@ impl ThemeData {
             bail!("Expected a JSON, JSONC, or TextMate theme file");
         }
         let file: ColorThemeFile = read_json(path)?;
+        self.merge(file, root, directory, includes)
+    }
+    fn merge(
+        &mut self,
+        file: ColorThemeFile,
+        root: &Path,
+        directory: &Path,
+        includes: &mut Vec<PathBuf>,
+    ) -> Result<()> {
         if let Some(include) = file.include {
             self.read(root, &directory.join(include), includes)?;
         }
@@ -649,6 +704,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn daylight_uses_light_editor_and_panel_colors() {
+        let builtin = crate::theme::builtin("daylight");
+        let theme = ImportedTheme::builtin(builtin);
+        assert_eq!(theme.builtin_id, Some("daylight"));
+        assert_eq!(theme.name, builtin.label);
+        assert!(!theme.palette.mode.is_dark());
+        assert_eq!(Some(theme.palette.bg), parse_color("#f6f9fd"));
+        assert_eq!(theme.editor.style.editor_background, parse_color("#fcfdff"));
+        assert_eq!(Some(theme.palette.accent), parse_color("#a34900"));
+    }
+    #[test]
+    fn midnight_is_self_contained_and_includes_editor_colors() {
+        let theme = ImportedTheme::builtin(crate::theme::builtin("midnight"));
+        assert!(theme.source.is_none());
+        assert_eq!(theme.name, "DotDir Midnight");
+        assert_eq!(Some(theme.palette.bg), parse_color("#141e2c"));
+        assert_eq!(theme.editor.style.editor_background, parse_color("#101722"));
+        assert_eq!(Some(theme.palette.accent), parse_color("#ffb454"));
+    }
+
+    #[test]
     fn imports_localized_theme_variants_and_inherited_token_colors() {
         let extension = tempfile::tempdir().unwrap();
         let root = extension.path();
@@ -674,7 +750,7 @@ mod tests {
         .unwrap();
         fs::create_dir(root.join("themes")).unwrap();
         fs::write(root.join("themes/base.json"), r##"{
-            "colors":{"editor.background":"#123","editor.foreground":"#FFF","sideBar.background":"#202020"},
+            "colors":{"editor.background":"#123","editor.foreground":"#FFF","sideBar.background":"#202020","terminal.ansiBlue":"#123456"},
             "tokenColors":[{"scope":"comment, string","settings":{"foreground":"#FF0000","fontStyle":"italic"}}]
         }"##).unwrap();
         fs::write(root.join("themes/child.jsonc"), r##"{
@@ -691,6 +767,7 @@ mod tests {
         assert_eq!(theme.name, "Thème clair");
         assert!(!theme.palette.mode.is_dark());
         assert_eq!(theme.palette.bg, Hsla::from(rgba(0x202020ff)));
+        assert_eq!(theme.palette.ansi[4], Hsla::from(rgba(0x123456ff)));
         assert_eq!(
             theme.editor.style.editor_background,
             Some(rgba(0xf0e0d0ff).into())

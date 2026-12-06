@@ -527,20 +527,17 @@ impl DotDir {
         }
         if matches("appearance color theme") {
             content = content.child(text("Appearance").font_weight(FontWeight::SEMIBOLD));
-            let mut themes = div().flex().gap(px(8.));
-            for (id, label) in crate::theme::BUILTIN_THEMES {
+            let mut themes = div().flex().flex_wrap().gap(px(8.));
+            for t in crate::theme::BUILTINS {
+                let selected = if self.color_theme_name.is_none() && self.settings.theme == t.id {
+                    "✓ "
+                } else {
+                    ""
+                };
                 themes = themes.child(self.button(
-                    SharedString::from(id),
-                    format!(
-                        "{}{}",
-                        if self.settings.theme == id && self.color_theme_name.is_none() {
-                            "✓ "
-                        } else {
-                            ""
-                        },
-                        label
-                    ),
-                    move |this, _, cx| this.use_builtin_theme(id, cx),
+                    t.id,
+                    format!("{selected}{}", t.label),
+                    move |this, _, cx| this.use_builtin_theme(t, cx),
                     cx,
                 ));
             }
@@ -2009,6 +2006,22 @@ impl DotDir {
         self.remove_terminal(index, window, cx);
     }
 
+    fn terminal_mouse(
+        &mut self,
+        code: u8,
+        release: bool,
+        (x, y): (usize, usize),
+        m: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let code = code | (m.shift as u8) * 4 | (m.alt as u8) * 8 | (m.control as u8) * 16;
+        if let Some(t) = self.terminals.get_mut(self.terminal_active)
+            && let Err(e) = t.report_mouse(code, release, x, y)
+        {
+            self.error(e, cx);
+        }
+        cx.stop_propagation();
+    }
     fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use gpui_kit::component::tooltip::Tooltip;
         let p = self.palette;
@@ -2027,7 +2040,44 @@ impl DotDir {
                 }
         };
         let height = (height - f32::from(TAB_BAR_HEIGHT)).max(0.);
+        let fonts = window.text_system();
+        let cell = f32::from(
+            fonts
+                .advance(fonts.resolve_font(&font("Menlo")), px(13.), 'M')
+                .map_or(px(7.83), |s| s.width.max(px(1.))),
+        );
+        let origin = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
+        let measured = origin.clone();
+        let grid = move |pos: Point<Pixels>| {
+            let d = pos - origin.get();
+            (
+                (f32::from(d.x) - 8.).div_euclid(cell) as usize,
+                (f32::from(d.y) - TERMINAL_PADDING).div_euclid(TERMINAL_ROW_HEIGHT) as usize,
+            )
+        };
+        let grid = Rc::new(grid);
+        let tracking = self
+            .terminals
+            .get(self.terminal_active)
+            .is_some_and(terminal::Terminal::tracks_mouse);
+        let button = |b| match b {
+            MouseButton::Left => Some(0u8),
+            MouseButton::Middle => Some(1),
+            MouseButton::Right => Some(2),
+            _ => None,
+        };
         let mut body = div()
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| measured.set(bounds.origin),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .id("terminal")
             .key_context("TerminalPane")
             .track_focus(&self.terminal_focus)
@@ -2040,21 +2090,67 @@ impl DotDir {
             .line_height(px(TERMINAL_ROW_HEIGHT))
             .px(px(8.))
             .py(px(TERMINAL_PADDING))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.terminal_focus.focus(window, cx)),
-            )
-            .on_key_down(cx.listener(Self::terminal_key))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                if let Some(t) = this.terminals.get_mut(this.terminal_active) {
-                    let delta: f32 = e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y.into();
-                    t.scroll((delta / TERMINAL_ROW_HEIGHT).round() as i32);
+            .on_key_down(cx.listener(Self::terminal_key));
+        for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            let code = button(b).unwrap();
+            let down = grid.clone();
+            let up = grid.clone();
+            body = body
+                .on_mouse_down(
+                    b,
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        this.terminal_focus.focus(w, cx);
+                        if tracking {
+                            this.terminal_mouse(code, false, down(e.position), e.modifiers, cx);
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    b,
+                    cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                        if tracking {
+                            this.terminal_mouse(code, true, up(e.position), e.modifiers, cx);
+                        }
+                    }),
+                );
+        }
+        let motion = grid.clone();
+        body = body
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if tracking {
+                    this.terminal_mouse(
+                        32 + e.pressed_button.and_then(button).unwrap_or(3),
+                        false,
+                        motion(e.position),
+                        e.modifiers,
+                        cx,
+                    );
+                }
+            }))
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                let delta: f32 = e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y.into();
+                let Some(t) = this.terminals.get_mut(this.terminal_active) else {
+                    return;
+                };
+                let lines = t.wheel_lines(delta / TERMINAL_ROW_HEIGHT);
+                if tracking {
+                    for _ in 0..lines.unsigned_abs().min(64) {
+                        this.terminal_mouse(
+                            if lines > 0 { 64 } else { 65 },
+                            false,
+                            grid(e.position),
+                            e.modifiers,
+                            cx,
+                        );
+                    }
+                } else if lines != 0 {
+                    t.scroll(lines);
                     cx.notify();
                 }
             }));
         if let Some(t) = self.terminals.get_mut(self.terminal_active) {
             t.resize(
-                ((width - 16.) / 7.83) as usize,
+                ((width - 16.) / cell) as usize,
                 ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
             );
             let rows = t.snapshot();
@@ -2094,7 +2190,11 @@ impl DotDir {
                         },
                     ));
                 }
-                let links = self.line_links(row, &line);
+                let links = if tracking {
+                    vec![]
+                } else {
+                    self.line_links(row, &line)
+                };
                 if links.is_empty() {
                     body = body.child(
                         div()
@@ -4353,38 +4453,43 @@ impl Render for DotDir {
             }
             root = root.child(self.render_terminal(window, cx));
         }
-        let location = self.pane_location(self.active);
-        let path = if matches!(location, Location::Provider(_)) {
-            location.display()
-        } else {
-            crate::archive::display_local_path(&self.cwd(self.active))
-        };
-        root = root.child(
-            div()
-                .h(px(26.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(6.))
-                .bg(chrome)
-                .font_family("Menlo")
-                .text_size(px(12.))
-                .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .children(self.shell_menu(window, cx))
-                        .child(
-                            Input::new(&self.command_line)
-                                .appearance(false)
-                                .bordered(false)
-                                .h(px(24.)),
-                        ),
-                ),
-        );
+        {
+            let busy = self.shell_busy();
+            let location = self.pane_location(self.active);
+            let path = if matches!(location, Location::Provider(_)) {
+                location.display()
+            } else {
+                crate::archive::display_local_path(&self.cwd(self.active))
+            };
+            root = root.child(
+                div()
+                    .h(px(26.))
+                    .when(busy, |row| row.opacity(0.55))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(6.))
+                    .bg(chrome)
+                    .font_family("Menlo")
+                    .text_size(px(12.))
+                    .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .when(!busy, |row| row.children(self.shell_menu(window, cx)))
+                            .child(
+                                Input::new(&self.command_line)
+                                    .disabled(busy)
+                                    .pl_0()
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(px(24.)),
+                            ),
+                    ),
+            );
+        }
         if let Some((owner, handle, editor)) = &self.output_view {
             let mut tabs = div().flex().min_w_0().flex_1().overflow_hidden();
             for (i, c) in self.output_channels.iter().enumerate() {

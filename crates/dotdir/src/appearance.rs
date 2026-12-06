@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(crate) enum PreferenceChoice {
-    Builtin(&'static str, &'static str),
+    Builtin(crate::theme::Builtin),
     Font(Option<String>),
     Keymap(Option<String>, String),
     WheelSensitivity(u16),
@@ -20,7 +20,7 @@ pub(crate) enum PreferenceChoice {
 impl PreferenceChoice {
     fn label(&self) -> String {
         match self {
-            Self::Builtin(_, name) => (*name).into(),
+            Self::Builtin(t) => format!("{} (Built-in)", t.label),
             Self::Font(None) => "System Default".into(),
             Self::Font(Some(name)) if name == crate::hex_view::MONO_FONT => {
                 format!("Monospace ({name})")
@@ -177,9 +177,9 @@ impl DotDir {
             choices.sort_by_cached_key(|c| c.label().to_lowercase());
             choices.splice(
                 0..0,
-                crate::theme::BUILTIN_THEMES
+                crate::theme::BUILTINS
                     .into_iter()
-                    .map(|(id, label)| PreferenceChoice::Builtin(id, label)),
+                    .map(PreferenceChoice::Builtin),
             );
             choices.push(PreferenceChoice::LoadColor);
         }
@@ -206,8 +206,8 @@ impl DotDir {
             .iter()
             .map(|choice| {
                 let active = match choice {
-                    PreferenceChoice::Builtin(id, _) => {
-                        self.color_theme_name.is_none() && self.settings.theme == *id
+                    PreferenceChoice::Builtin(t) => {
+                        self.color_theme_name.is_none() && self.settings.theme == t.id
                     }
                     PreferenceChoice::Color(source) => self
                         .settings
@@ -288,8 +288,8 @@ impl DotDir {
             let preview = executor
                 .spawn(async move {
                     Ok::<_, anyhow::Error>(match choice {
-                        PreferenceChoice::Builtin(id, _) => {
-                            ThemePreview::Builtin(Palette::named(id))
+                        PreferenceChoice::Builtin(t) => {
+                            ThemePreview::Color(Box::new(ImportedTheme::builtin(t)))
                         }
                         PreferenceChoice::Font(name) => ThemePreview::Font(name),
                         PreferenceChoice::DefaultIcons => ThemePreview::Icons(None),
@@ -343,7 +343,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match choice {
-            PreferenceChoice::Builtin(id, _) => self.use_builtin_theme(id, cx),
+            PreferenceChoice::Builtin(t) => self.use_builtin_theme(t, cx),
             PreferenceChoice::Keymap(id, _) => {
                 if let Err(error) = self.update_shared_settings(|settings| settings.keymap = id, cx)
                 {

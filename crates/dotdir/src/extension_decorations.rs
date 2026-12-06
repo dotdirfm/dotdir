@@ -152,8 +152,8 @@ mod tests {
     fn decoration_theme_overrides_inherit_other_properties() {
         let options =
             json!({"fontWeight":"bold","light":{"color":"#112233"},"dark":{"color":"#445566"}});
-        let dark = style(&options, Palette::named("ayu"));
-        let light = style(&options, Palette::named("light"));
+        let dark = style(&options, Palette::fallback(false));
+        let light = style(&options, Palette::fallback(true));
         assert_ne!(dark.color, light.color);
         assert_eq!(light.font_weight, Some(FontWeight::BOLD));
     }

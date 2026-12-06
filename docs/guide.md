@@ -1201,10 +1201,8 @@ files show an external-open action. See the
 [media viewer notes](../extensions/embedded/image-viewer/README.md).
 
 Open **F1 → Preferences: Color Theme…** or **Preferences: File Icon Theme…**
-to switch between built-in and installed themes. The embedded pack includes
-Ayu Mirage, Catppuccin Mocha and Latte, VS Code Light and Dark Modern, light
-and dark palettes inspired by Visual Studio, JetBrains, and Zed, the classic
-Norton Commander blue, and Solarized Light and Dark. Use the arrow keys to preview
+to switch themes. DotDir Midnight is the default dark theme. Choose DotDir Daylight
+for a light theme. Install additional color themes from Extensions. Use the arrow keys to preview
 the highlighted theme in open windows. **Enter** saves the choice and **Escape**
 restores the saved theme. In the command palette and theme pickers, **Home**
 and **End** jump to the first and last matches, and **Page Up** and **Page Down**

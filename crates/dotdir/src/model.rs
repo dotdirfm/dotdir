@@ -911,7 +911,7 @@ impl Default for Settings {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         Self {
             toolbar: Default::default(),
-            theme: "ayu".into(),
+            theme: crate::theme::DEFAULT_THEME.into(),
             color_theme: None,
             keymap: None,
             vim_mode: false,
@@ -1086,6 +1086,8 @@ impl Settings {
             .ok()
             .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
             .unwrap_or_default();
+        // Retired palette IDs fall back to Midnight. Keep any selected extension theme.
+        s.theme = crate::theme::builtin(&s.theme).id.into();
         s.font_size = s.font_size.clamp(10., 24.);
         s.panel_split = s.panel_split.clamp(0., 1.);
         s.active_pane = s.active_pane.min(1);
@@ -1315,10 +1317,13 @@ mod tests {
         let path = directory.path().join("settings.json");
         std::fs::write(&path, r#"{"theme":"ayu"}"#).unwrap();
         let mut settings = Settings::load(&path);
+        assert_eq!(settings.theme, crate::theme::DEFAULT_THEME);
         assert_eq!(settings.panel_split, 0.5);
+        settings.theme = "daylight".into();
         settings.panel_split = 0.625;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).panel_split, 0.625);
+        assert_eq!(Settings::load(&path).theme, "daylight");
     }
 
     fn numbered_directory(count: usize) -> Directory {

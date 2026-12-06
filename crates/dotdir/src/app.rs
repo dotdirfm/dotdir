@@ -2798,7 +2798,11 @@ impl DotDir {
         }
     }
     fn sync_shell_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.terminal_visible || self.has_dialog() || !self.terminal_focus.is_focused(window) {
+        if !self.terminal_visible
+            || self.has_dialog()
+            || !self.terminal_focus.is_focused(window)
+            || self.shell_busy()
+        {
             return;
         }
         let Some(t) = self.terminals.get_mut(self.terminal_active) else {
@@ -2824,7 +2828,21 @@ impl DotDir {
         cx.notify();
     }
 
+    pub(crate) fn shell_busy(&self) -> bool {
+        self.terminals
+            .get(self.terminal_active)
+            .is_some_and(Terminal::command_running)
+    }
+    fn focus_running_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal_visible = true;
+        self.terminal_focus.focus(window, cx);
+        cx.notify();
+    }
     pub fn execute_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_busy() {
+            self.focus_running_terminal(window, cx);
+            return;
+        }
         let command = self.command_line.read(cx).value().to_string();
         if command.trim().is_empty() {
             return;
@@ -2890,35 +2908,21 @@ impl DotDir {
         if m.platform {
             return;
         }
-        let text = match key.as_str() {
-            "enter" => "\r".into(),
-            "backspace" => "\x7f".into(),
-            "tab" => "\t".into(),
-            "escape" => "\x1b".into(),
-            "up" => "\x1b[A".into(),
-            "down" => "\x1b[B".into(),
-            "right" => "\x1b[C".into(),
-            "left" => "\x1b[D".into(),
-            "home" => "\x1b[H".into(),
-            "end" => "\x1b[F".into(),
-            "delete" => "\x1b[3~".into(),
-            "pageup" => "\x1b[5~".into(),
-            "pagedown" => "\x1b[6~".into(),
-            k if m.control && k.len() == 1 => {
-                String::from_utf8(vec![k.as_bytes()[0].to_ascii_lowercase() & 0x1f])
-                    .unwrap_or_default()
-            }
-            _ => event.keystroke.key_char.clone().unwrap_or_default(),
-        };
-        if !text.is_empty() {
-            if let Some(t) = self.terminals.get_mut(self.terminal_active) {
-                let text = if m.alt { format!("\x1b{text}") } else { text };
-                if let Err(e) = t.write(text.as_bytes()) {
-                    self.error(e, cx);
-                }
-            }
+        if self.send_terminal_key(&event.keystroke, cx) {
             cx.stop_propagation();
         }
+    }
+    fn send_terminal_key(&mut self, stroke: &gpui_kit::Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(t) = self.terminals.get_mut(self.terminal_active) else {
+            return false;
+        };
+        let Some(text) = t.key_sequence(stroke) else {
+            return false;
+        };
+        if let Err(e) = t.write(text.as_bytes()) {
+            self.error(e, cx);
+        }
+        true
     }
     pub fn pane_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.modifiers.modified() {
@@ -3437,7 +3441,7 @@ impl DotDir {
                     match result {
                         Ok(theme) => {
                             self.status = format!("Color theme: {}", theme.name);
-                            if let Err(error) = self.workspace.use_imported_theme(*theme, cx) {
+                            if let Err(error) = self.workspace.use_color_theme(*theme, cx) {
                                 self.report_error("Could Not Set Color Theme", &error, cx);
                             } else {
                                 self.sync_workspace(cx);
@@ -6090,9 +6094,12 @@ impl DotDir {
         cx.notify();
     }
 
-    pub fn use_builtin_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn use_builtin_theme(&mut self, builtin: crate::theme::Builtin, cx: &mut Context<Self>) {
         self.workspace.next_color_request();
-        if let Err(error) = self.workspace.use_builtin_theme(id, cx) {
+        if let Err(error) = self
+            .workspace
+            .use_color_theme(ImportedTheme::builtin(builtin), cx)
+        {
             self.report_error("Could Not Set Color Theme", &error, cx);
             return;
         }
@@ -8895,6 +8902,7 @@ Selected entries will be permanently removed from the archive."
                 }
                 self.persist(cx);
             }
+            "command-line" if self.shell_busy() => self.focus_running_terminal(window, cx),
             "command-line" => self.command_line.update(cx, |s, cx| s.focus(window, cx)),
             "escape" => {
                 if self.close_path_suggestions(cx) {

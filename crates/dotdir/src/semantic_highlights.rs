@@ -282,7 +282,7 @@ impl DotDir {
                     &custom,
                     self.color_theme_name
                         .as_deref()
-                        .unwrap_or(&self.settings.theme),
+                        .unwrap_or(crate::theme::builtin(&self.settings.theme).label),
                 );
             }
             if enabled

@@ -1238,7 +1238,7 @@ impl DotDir {
         let theme = self
             .color_theme_name
             .as_deref()
-            .unwrap_or(self.palette.builtin_name);
+            .unwrap_or(crate::theme::builtin(&self.settings.theme).label);
         let folders = &self.extension_documents.folders;
         self.extension_documents.shown.retain(|id, peers| {
             peers.retain(|p| p.strong_count() > 0);

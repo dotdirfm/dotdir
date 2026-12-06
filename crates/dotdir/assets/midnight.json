@@ -1,0 +1,18 @@
+{
+  "name":"DotDir Midnight","type":"dark",
+  "colors":{
+    "editor.background":"#101722","editor.foreground":"#e0e7f1",
+    "sideBar.background":"#141e2c","activityBar.background":"#101722",
+    "editorGroupHeader.tabsBackground":"#111925","tab.activeBackground":"#202d40",
+    "focusBorder":"#ffb454","button.background":"#ffb454","button.foreground":"#101722",
+    "input.background":"#202d40","input.border":"#45556a","foreground":"#e0e7f1",
+    "list.activeSelectionBackground":"#30415b","editor.selectionBackground":"#384b68"
+  },
+  "tokenColors":[
+    {"scope":"comment","settings":{"foreground":"#91a2ba","fontStyle":"italic"}},
+    {"scope":"keyword, storage","settings":{"foreground":"#c6a6ff"}},
+    {"scope":"string","settings":{"foreground":"#92e4bf"}},
+    {"scope":"entity.name.function","settings":{"foreground":"#80ceff"}},
+    {"scope":"constant.numeric, constant.language","settings":{"foreground":"#ffb454"}}
+  ]
+}

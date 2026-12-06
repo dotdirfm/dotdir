@@ -13,10 +13,10 @@ pub struct GitColors {
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {
+    pub ansi: [Hsla; 16],
     pub git: GitColors,
     pub gutter: [Hsla; 3],
     pub mode: ThemeMode,
-    pub builtin_name: &'static str,
     pub high_contrast: bool,
     pub bg: Hsla,
     pub fg: Hsla,
@@ -82,64 +82,18 @@ impl Palette {
         })
     }
 
-    pub fn named(name: &str) -> Self {
-        let colors = match name {
-            "light" => [
-                0xeff1f5, 0x4c4f69, 0xe6e9ef, 0x8c8fa1, 0xccd0da, 0x1e66f5, 0xffffff, 0xccd0da,
-                0xf1dfb4, 0xffffff, 0xdba31c, 0xd20f39,
-            ],
-            "mocha" => [
-                0x1e1e2e, 0xcdd6f4, 0x181825, 0x6c7086, 0x313244, 0x89b4fa, 0x1e1e2e, 0x313244,
-                0x403c3b, 0x181825, 0x89b4fa, 0xf38ba8,
-            ],
-            "vscode-light" => [
+    // Missing colors in sparse extension themes need readable light and dark defaults.
+    pub fn fallback(light: bool) -> Self {
+        let colors = if light {
+            [
                 0xffffff, 0x1f1f1f, 0xf8f8f8, 0x616161, 0xe5e5e5, 0x005fb8, 0xffffff, 0xd4e7fa,
                 0xf5ebca, 0xffffff, 0x005fb8, 0xb91c1c,
-            ],
-            "vscode-dark" => [
-                0x1f1f1f, 0xcccccc, 0x181818, 0x9d9d9d, 0x313131, 0x4daafc, 0x121212, 0x264f78,
-                0x433812, 0x313131, 0x80bfff, 0xf85149,
-            ],
-            "visual-studio-light" => [
-                0xffffff, 0x1e1e1e, 0xf5f5f5, 0x5c5c5c, 0xdddddd, 0x5e2ca5, 0xffffff, 0xdde8fd,
-                0xf6e9be, 0xffffff, 0x6941a5, 0xbb2525,
-            ],
-            "visual-studio-dark" => [
-                0x1e1e1e, 0xd4d4d4, 0x252526, 0xaaaaaa, 0x3f3f46, 0xb59af7, 0x211638, 0x334460,
-                0x483e29, 0x333337, 0xc0adf0, 0xf08383,
-            ],
-            "jetbrains-light" => [
-                0xffffff, 0x23252a, 0xf2f3f5, 0x5e626a, 0xdfe1e5, 0x315fca, 0xffffff, 0xd4e2ff,
-                0xf7ecc9, 0xffffff, 0x4365a8, 0xb72533,
-            ],
-            "jetbrains-dark" => [
-                0x1e1f22, 0xbcbec4, 0x2b2d30, 0x989ba3, 0x393b40, 0x7d9fff, 0x161b29, 0x2e436e,
-                0x494024, 0x2b2d30, 0x9eaecc, 0xf0808b,
-            ],
-            "zed-light" => [
-                0xfdfdfd, 0x303641, 0xf2f3f6, 0x626e80, 0xdde1e7, 0x315da8, 0xffffff, 0xdbe7f8,
-                0xf7ebd8, 0xf7f8fa, 0x336a9e, 0xb32442,
-            ],
-            "zed-dark" => [
-                0x282c33, 0xd4d8e1, 0x21252b, 0xa0a8b7, 0x3b414c, 0x81b3ff, 0x172033, 0x354968,
-                0x514433, 0x303540, 0x9cbde8, 0xf08b90,
-            ],
-            "norton-commander" => [
-                0x000080, 0xffffff, 0x000065, 0xb1c4ff, 0x7488ed, 0x55ffff, 0x000040, 0x14599b,
-                0x473488, 0x111175, 0x55ffff, 0xffa4aa,
-            ],
-            "solarized-light" => [
-                0xfdf6e3, 0x415b64, 0xeee8d5, 0x576f75, 0xd4cbb6, 0x006a95, 0xffffff, 0xd5e6e5,
-                0xf2e5ad, 0xfffaeb, 0x176882, 0xb12b28,
-            ],
-            "solarized-dark" => [
-                0x002b36, 0xa8bec0, 0x073642, 0x8ba7aa, 0x225360, 0x63c7e9, 0x002b36, 0x124b5c,
-                0x4b401e, 0x073642, 0x7ed2dc, 0xf47d77,
-            ],
-            _ => [
-                0x1f2430, 0xcac8be, 0x1f2430, 0x707e91, 0x171b24, 0xffcc66, 0x735923, 0x292f3e,
-                0x3c3832, 0x242936, 0x48505b, 0xff6666,
-            ],
+            ]
+        } else {
+            [
+                0x141e2c, 0xe0e7f1, 0x101722, 0x708199, 0x45556a, 0xffb454, 0x101722, 0x30415b,
+                0x3c3832, 0x202d40, 0x708199, 0xff6666,
+            ]
         };
         let [
             bg,
@@ -155,13 +109,15 @@ impl Palette {
             folder,
             error,
         ] = colors.map(|v| rgb(v).into());
-        let builtin_name = BUILTIN_THEMES
-            .iter()
-            .find(|(id, _)| *id == name)
-            .map_or("ayu", |(id, _)| *id);
-        let light = builtin_name == "light" || builtin_name.ends_with("-light");
         let added = rgb(if light { 0x28763c } else { 0xa6da95 }).into();
         Self {
+            // ANSI applications use the same slots for text and backgrounds.
+            // Keep normal blue dark and reserve pastel colors for bright slots.
+            ansi: [
+                0x101722, 0xc44242, 0x23874b, 0xc28718, 0x174593, 0x9447a0, 0x35adb5, 0xd9e1ec,
+                0x66768b, 0xff7979, 0x81dc95, 0xffdf73, 0x75baff, 0xe6a1ef, 0x83e3e1, 0xffffff,
+            ]
+            .map(|v| rgb(v).into()),
             gutter: [
                 added,
                 rgb(if light { 0x2467ac } else { 0x65a9ef }).into(),
@@ -175,7 +131,6 @@ impl Palette {
                 deleted: error,
                 conflict: error,
             },
-            builtin_name,
             high_contrast: false,
             mode: if light {
                 ThemeMode::Light
@@ -196,16 +151,8 @@ impl Palette {
             input,
             dropdown_fg: fg,
             hover_colors: None,
-            dropdown_bg: match name {
-                "light" => secondary,
-                "mocha" => selected,
-                _ => input,
-            },
-            command_bg: if matches!(builtin_name, "ayu" | "mocha") {
-                rgb(0x171b24).into()
-            } else {
-                input
-            },
+            dropdown_bg: input,
+            command_bg: input,
             folder,
             error,
         }
@@ -238,35 +185,35 @@ impl Palette {
             t.colors.muted = self.secondary;
             t.colors.muted_foreground = self.muted;
             t.colors.selection = self.selected;
-            if !matches!(self.builtin_name, "ayu" | "mocha" | "light") {
-                let editor = std::sync::Arc::make_mut(&mut t.highlight_theme);
-                editor.style.editor_background = Some(self.bg);
-                editor.style.editor_foreground = Some(self.fg);
-                editor.style.editor_gutter_background = Some(self.bg);
-                editor.style.editor_line_number = Some(self.muted);
-                editor.style.editor_active_line_number = Some(self.fg);
-                t.colors.caret = self.fg;
-            }
         });
     }
 }
 
-pub(crate) const BUILTIN_THEMES: [(&str, &str); 14] = [
-    ("ayu", "Ayu Mirage"),
-    ("mocha", "Catppuccin Mocha"),
-    ("light", "Catppuccin Latte"),
-    ("vscode-light", "VS Code Light Modern"),
-    ("vscode-dark", "VS Code Dark Modern"),
-    ("visual-studio-light", "Visual Studio Light"),
-    ("visual-studio-dark", "Visual Studio Dark"),
-    ("jetbrains-light", "JetBrains Light"),
-    ("jetbrains-dark", "JetBrains Dark"),
-    ("zed-light", "Zed Light"),
-    ("zed-dark", "Zed Dark"),
-    ("norton-commander", "Norton Commander"),
-    ("solarized-light", "Solarized Light"),
-    ("solarized-dark", "Solarized Dark"),
+#[derive(Clone, Copy)]
+pub(crate) struct Builtin {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub json: &'static str,
+}
+pub(crate) const BUILTINS: [Builtin; 2] = [
+    Builtin {
+        id: "midnight",
+        label: "DotDir Midnight",
+        json: include_str!("../assets/midnight.json"),
+    },
+    Builtin {
+        id: "daylight",
+        label: "DotDir Daylight",
+        json: include_str!("../assets/daylight.json"),
+    },
 ];
+pub(crate) const DEFAULT_THEME: &str = BUILTINS[0].id;
+pub(crate) fn builtin(id: &str) -> Builtin {
+    BUILTINS
+        .into_iter()
+        .find(|t| t.id == id)
+        .unwrap_or(BUILTINS[0])
+}
 
 #[cfg(test)]
 mod window_tests {
@@ -274,8 +221,8 @@ mod window_tests {
 
     #[test]
     fn window_background_tracks_focus_in_both_theme_modes() {
-        for name in ["light", "ayu"] {
-            let mut palette = Palette::named(name);
+        for light in [true, false] {
+            let mut palette = Palette::fallback(light);
             palette.secondary = palette.secondary.opacity(0.5);
             let active = palette.window_background(true);
             let inactive = palette.window_background(false);

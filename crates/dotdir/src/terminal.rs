@@ -49,7 +49,43 @@ impl Dimensions for Size {
     }
 }
 pub(crate) mod completion;
+mod input;
 mod integration;
+// Replace only the exact line echoed by the shell. Leave unexpected output,
+// continuation prompts and interactive input untouched. Never send the
+// presentation string to the shell or expose it as command output to extensions.
+struct CommandEcho {
+    sent: String,
+    display: String,
+}
+impl CommandEcho {
+    fn replacement(&self, term: &Term<Listener>) -> Option<String> {
+        use alacritty_terminal::index::{Column, Line, Point};
+        let cursor = term.grid().cursor.point;
+        if cursor.column.0 != 0 || cursor.line.0 <= 0 || self.display.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let end = Point::new(Line(cursor.line.0 - 1), term.last_column());
+        let mut start = Point::new(end.line, Column(0));
+        while start.line.0 > 0
+            && term.grid()[Line(start.line.0 - 1)][term.last_column()]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
+            start.line.0 -= 1;
+        }
+        if term.bounds_to_string(start, end).trim_end() != self.sent.trim_end() {
+            return None;
+        }
+        let rows = (cursor.line.0 - start.line.0) as usize;
+        Some(format!(
+            "{}{}\r\n",
+            "\x1b[A\r\x1b[K".repeat(rows),
+            self.display
+        ))
+    }
+}
 pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
@@ -57,6 +93,7 @@ pub struct Terminal {
     dialect: String,
     hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
+    wheel_remainder: f32,
     pub origin: std::path::PathBuf,
     pub id: u64,
     pub shell: String,
@@ -224,8 +261,19 @@ impl Terminal {
                 match reader.read(&mut bytes) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        capture.lock().unwrap().feed(&bytes[..n]);
-                        parser.advance(&mut *grid.lock().unwrap(), &bytes[..n]);
+                        // Process a command-start marker before any output following
+                        // it in the same read. The real PTY still handles all input.
+                        let mut stream = capture.lock().unwrap();
+                        let mut term = grid.lock().unwrap();
+                        for part in bytes[..n].split_inclusive(|b| *b == 7) {
+                            let echo = stream.feed(part);
+                            parser.advance(&mut *term, part);
+                            if let Some(echo) = echo
+                                && let Some(display) = echo.replacement(&term)
+                            {
+                                parser.advance(&mut *term, display.as_bytes());
+                            }
+                        }
                         changed.store(true, Ordering::Relaxed);
                     }
                 }
@@ -241,6 +289,7 @@ impl Terminal {
             prompt: Default::default(),
             hooks,
             interacted: false,
+            wheel_remainder: 0.,
             origin: cwd.into(),
             shell,
             title,
@@ -255,6 +304,19 @@ impl Terminal {
             size,
             _notifications: notifications,
         })
+    }
+    pub fn command_running(&self) -> bool {
+        if self.closed.load(Ordering::Relaxed) {
+            return false;
+        }
+        // Alternate-screen programs also work without shell hooks.
+        self.stream.lock().unwrap().running
+            || self
+                .term
+                .lock()
+                .unwrap()
+                .mode()
+                .contains(TermMode::ALT_SCREEN)
     }
     pub fn prompt_directory(&self) -> Option<std::path::PathBuf> {
         let stream = self.stream.lock().unwrap();
@@ -296,6 +358,10 @@ impl Terminal {
             let submitting = stream.integrated && (stream.ready || stream.cwd.is_none());
             if submitting {
                 // The initial prompt may arrive after the first command was queued.
+                stream.echo = Some(CommandEcho {
+                    sent: line.clone(),
+                    display: format!("{}> {command}", crate::archive::display_local_path(cwd)),
+                });
                 stream.awaiting_start = stream.cwd.is_none();
                 self.submitted_from = Some(cwd.to_owned());
             }
@@ -402,10 +468,17 @@ impl Terminal {
             let cursor = !idle
                 && content.mode.contains(TermMode::SHOW_CURSOR)
                 && content.cursor.point == indexed.point;
+            // Bold intensifies the original foreground only, before reverse video.
+            let ink = match indexed.fg {
+                Color::Named(n) if indexed.flags.contains(Flags::BOLD) && (n as usize) < 8 => {
+                    Color::Named(n.to_bright())
+                }
+                c => c,
+            };
             let (fg, bg) = if indexed.flags.contains(Flags::INVERSE) {
-                (indexed.bg, indexed.fg)
+                (indexed.bg, ink)
             } else {
-                (indexed.fg, indexed.bg)
+                (ink, indexed.bg)
             };
             let mut text = indexed.c.to_string();
             if let Some(extra) = indexed.zerowidth() {
@@ -448,19 +521,12 @@ pub fn color(
     palette: &crate::theme::Palette,
     fallback: gpui_kit::Hsla,
 ) -> gpui_kit::Hsla {
-    const ANSI: [u32; 16] = [
-        0x191e2a, 0xf28779, 0xbae67e, 0xffd580, 0x73d0ff, 0xd4bfff, 0x95e6cb, 0xcac8be, 0x707a8c,
-        0xf28779, 0xbae67e, 0xffd580, 0x73d0ff, 0xd4bfff, 0x95e6cb, 0xffffff,
-    ];
     gpui_kit::rgb(match color {
         Color::Spec(c) => (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b),
         Color::Named(NamedColor::Foreground) => return palette.fg,
         Color::Named(NamedColor::Background) => return palette.bg,
-        Color::Named(n) => match ANSI.get(n as usize) {
-            Some(&color) => color,
-            None => return fallback,
-        },
-        Color::Indexed(i) if i < 16 => ANSI[i as usize],
+        Color::Named(n) => return palette.ansi.get(n as usize).copied().unwrap_or(fallback),
+        Color::Indexed(i) if i < 16 => return palette.ansi[i as usize],
         Color::Indexed(i) if i >= 232 => {
             let c = 8 + 10 * (i as u32 - 232);
             (c << 16) | (c << 8) | c
@@ -514,16 +580,41 @@ mod tests {
         t.submit(&sub, "echo hello").unwrap();
         wait(&t, true);
         assert_eq!(t.prompt_directory().unwrap().canonicalize().unwrap(), sub);
+        {
+            use alacritty_terminal::index::{Column, Line, Point};
+            let term = t.term.lock().unwrap();
+            let screen = term.bounds_to_string(
+                Point::new(Line(0), Column(0)),
+                Point::new(term.bottommost_line(), term.last_column()),
+            );
+            // Both an ordinary command and a directory-switch wrapper should
+            // show the original input, with one space after the displayed path.
+            assert!(
+                screen.contains(&format!("{}> {alias}", root.display())),
+                "{shell} {screen:?}"
+            );
+            assert!(
+                screen.lines().any(|line| line.trim() == "hello"),
+                "{shell} {screen:?}"
+            );
+            let expected = format!("{}> echo hello", sub.display());
+            assert_eq!(screen.matches(&expected).count(), 1, "{shell} {screen:?}");
+            assert!(
+                !screen.contains("builtin eval") && !screen.contains("Set-Location -LiteralPath")
+            );
+        }
         let ps = shell.ends_with("pwsh");
         t.submit(&sub, if ps { "Read-Host" } else { "cat" })
             .unwrap();
         std::thread::sleep(Duration::from_millis(150));
         assert!(t.prompt_directory().is_none());
+        assert!(t.command_running(), "{shell}");
         t.write(b"interactive\r").unwrap();
         if !ps {
             t.write(b"\x04").unwrap();
         }
         wait(&t, true);
+        assert!(!t.command_running(), "{shell}");
         let events = t.shell_events().1;
         assert!(events.iter().any(|v| v["code"] == 0));
         assert!(
@@ -571,8 +662,8 @@ mod tests {
 
     #[test]
     fn terminal_defaults_follow_panel_colors_without_replacing_ansi() {
-        for name in ["light", "ayu"] {
-            let p = crate::theme::Palette::named(name);
+        for light in [true, false] {
+            let p = crate::theme::Palette::fallback(light);
             assert_eq!(color(Color::Named(NamedColor::Background), &p, p.fg), p.bg);
             assert_eq!(color(Color::Named(NamedColor::Foreground), &p, p.bg), p.fg);
             assert_eq!(
@@ -712,6 +803,7 @@ impl Terminal {
             closed: Arc::new(AtomicBool::new(false)),
             exit_code: None,
             interacted: false,
+            wheel_remainder: 0.,
             stream: Default::default(),
             submitted_from: None,
             dialect: String::new(),
@@ -756,4 +848,29 @@ fn virtual_terminal_handles_split_ansi_input_resize_and_exit() {
     assert!(t.pid().is_none());
     t.virtual_finish(7);
     assert_eq!(t.exit_code(), Some(7));
+}
+
+#[test]
+fn full_screen_apps_keep_normal_backgrounds_and_bright_foregrounds() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "mc");
+    assert!(!t.command_running());
+    t.virtual_output("\x1b[?1049h\x1b[1;33;44mName\x1b[0;30;46mMenu");
+    assert!(t.command_running());
+    let rows = t.snapshot();
+    let title = &rows[0][0];
+    let menu = &rows[0][1];
+    assert_eq!(title.fg, Color::Named(NamedColor::BrightYellow));
+    assert_eq!(title.bg, Color::Named(NamedColor::Blue));
+    for light in [true, false] {
+        let p = crate::theme::Palette::fallback(light);
+        assert!(color(title.bg, &p, p.bg).l < 0.4);
+        assert!(color(title.fg, &p, p.fg).l > 0.6);
+        assert!(color(menu.bg, &p, p.bg).l > color(menu.fg, &p, p.fg).l);
+        assert_eq!(
+            color(title.bg, &p, p.bg),
+            color(Color::Indexed(4), &p, p.bg)
+        );
+    }
+    t.virtual_output("\x1b[?1049l");
+    assert!(!t.command_running());
 }

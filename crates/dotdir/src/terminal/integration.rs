@@ -113,7 +113,8 @@ pub(super) fn provider(shell: &str, profile: Option<&Path>) -> Option<Provider> 
 pub(super) struct Stream {
     prefix: Vec<u8>,
     pending: Vec<u8>,
-    running: bool,
+    pub(super) running: bool,
+    pub echo: Option<super::CommandEcho>,
     pub ready: bool,
     pub awaiting_start: bool,
     pub integrated: bool,
@@ -215,9 +216,10 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
         }
         self.pending.drain(..n);
     }
-    pub fn feed(&mut self, input: &[u8]) {
+    pub fn feed(&mut self, input: &[u8]) -> Option<super::CommandEcho> {
+        let mut echo = None;
         if self.prefix.is_empty() {
-            return;
+            return None;
         }
         self.pending.extend_from_slice(input);
         while !self.pending.is_empty() {
@@ -249,11 +251,15 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
             self.pending.drain(..=end);
             if let Some(line) = marker.strip_prefix("start;") {
                 self.ready = false;
+                echo = self.echo.take();
                 self.awaiting_start = false;
                 self.running = true;
                 self.events.push_back(json!({"line":line,"cwd":self.cwd}));
             } else if marker == "ready" {
                 self.ready = self.integrated && !self.awaiting_start;
+                if self.ready {
+                    self.echo = None;
+                }
             } else if let Some((code, cwd)) = marker.split_once(';') {
                 if self.running {
                     self.events
@@ -263,6 +269,7 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 self.cwd = Some(cwd.into());
             }
         }
+        echo
     }
 }
 

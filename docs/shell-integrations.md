@@ -36,8 +36,15 @@ disable external hooks. Workspace settings cannot grant approval.
 ## Integrated prompt
 
 In a supported user terminal, enter commands in DotDir's command line (Ctrl+L).
-The shell echoes each command once and retains interactive input until the next
-prompt. DotDir follows a directory change in the original local panel. When you
+The transcript shows the submitted command with its directory, for example
+`/tmp> ls`. DotDir leaves unexpected or multiline shell echoes intact. The shell
+retains interactive input until the next prompt. The command line stays visible
+and dims while the shell reports a running command. Alternate-screen programs
+such as Midnight Commander also trigger this behavior without shell hooks.
+With terminal focus, use arrows and Tab to navigate, and F1–F12 in alternate
+screen mode. Programs that request mouse input receive clicks and wheel events.
+
+DotDir follows a directory change in the original local panel. When you
 change panels, the next command switches the shell directory first. That switch
 can appear in native shell history. Extension terminals keep their own prompts.
 Turn off **Integrated Shell Prompt** in F9 and reopen the shell to keep the usual

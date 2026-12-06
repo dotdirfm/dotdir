@@ -341,6 +341,40 @@ impl DotDir {
             if window.window_handle() != handle {
                 return;
             }
+            // Global panel bindings run before the terminal's raw key listener.
+            // Give the focused application first refusal on navigation and function keys.
+            if !modifiers.platform
+                && (matches!(
+                    key,
+                    "up" | "down"
+                        | "left"
+                        | "right"
+                        | "tab"
+                        | "home"
+                        | "end"
+                        | "pageup"
+                        | "pagedown"
+                        | "insert"
+                        | "delete"
+                        | "escape"
+                        | "enter"
+                        | "backspace"
+                ) || key.starts_with('f') && key.len() > 1
+                    || modifiers.control)
+                && view
+                    .update(cx, |this, cx| {
+                        this.terminal_visible
+                            && this.terminal_focus.is_focused(window)
+                            && !this.has_dialog()
+                            && (!modifiers.control || this.shell_busy())
+                            && this.send_terminal_key(&event.keystroke, cx)
+                    })
+                    .unwrap_or(false)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             if matches!(
                 key,
                 "up" | "down" | "delete" | "backspace" | "enter" | "tab" | "escape"

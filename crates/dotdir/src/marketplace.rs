@@ -692,8 +692,7 @@ impl DotDir {
                             .as_ref()
                             .is_some_and(|theme| removed(&theme.path))
                         {
-                            let fallback = self.settings.theme.clone();
-                            self.use_builtin_theme(&fallback, cx);
+                            self.use_builtin_theme(crate::theme::builtin(&self.settings.theme), cx);
                         }
                         {
                             let shared = self.workspace.updates();

@@ -308,14 +308,13 @@ pub(crate) struct Workspace(Rc<RefCell<State>>);
 
 pub(crate) enum ThemePreview {
     Font(Option<String>),
-    Builtin(Palette),
     Color(Box<ImportedTheme>),
     Icons(Option<Arc<IconTheme>>),
 }
 
 impl ThemePreview {
     fn is_color(&self) -> bool {
-        matches!(self, Self::Builtin(_) | Self::Color(_))
+        matches!(self, Self::Color(_))
     }
 }
 
@@ -326,7 +325,7 @@ struct State {
     fetches: Rc<RefCell<crate::app::native_git::Schedule>>,
     shared: SharedState,
     appearance_policy: Arc<crate::policy::Snapshot>,
-    committed_color: Option<ImportedTheme>,
+    committed_color: ImportedTheme,
     preview: Option<(u64, ThemePreview)>,
     logs: ExtensionLogs,
     sessions: BTreeMap<u64, WindowSession>,
@@ -397,7 +396,7 @@ impl Workspace {
             shared: SharedState {
                 settings,
                 palette,
-                color_theme_name: committed_color.as_ref().map(|theme| theme.name.clone()),
+                color_theme_name: committed_color.imported_name(),
                 icon_theme,
                 revision: 0,
                 appearance_revision: 0,
@@ -501,24 +500,23 @@ impl Workspace {
         settings: &Settings,
         logs: &ExtensionLogs,
         cx: &mut App,
-    ) -> (Palette, Option<ImportedTheme>, Option<Arc<IconTheme>>) {
-        let mut palette = Palette::named(&settings.theme);
-        let mut committed_color = None;
-        if let Some(source) = settings.color_theme.clone() {
-            match ImportedTheme::load(source) {
-                Ok(theme) => {
-                    theme.apply(cx);
-                    palette = theme.palette;
-                    committed_color = Some(theme);
-                }
-                Err(error) => logs
-                    .source("dotdir", "DotDir")
-                    .error(&format!("Color theme: {error:#}")),
-            }
-        }
-        if committed_color.is_none() {
-            palette.apply(cx);
-        }
+    ) -> (Palette, ImportedTheme, Option<Arc<IconTheme>>) {
+        let committed_color =
+            settings
+                .color_theme
+                .clone()
+                .and_then(|source| match ImportedTheme::load(source) {
+                    Ok(theme) => Some(theme),
+                    Err(error) => {
+                        logs.source("dotdir", "DotDir")
+                            .error(&format!("Color theme: {error:#}"));
+                        None
+                    }
+                });
+        let committed_color = committed_color
+            .unwrap_or_else(|| ImportedTheme::builtin(crate::theme::builtin(&settings.theme)));
+        committed_color.apply(cx);
+        let palette = committed_color.palette;
         let icon_theme = settings.icon_theme.as_ref().and_then(|path| {
             match IconTheme::load(path, settings.icon_theme_id.as_deref()) {
                 Ok(theme) => Some(Arc::new(theme)),
@@ -544,7 +542,7 @@ impl Workspace {
         state.appearance_policy = policy;
         state.preview = None;
         state.shared.palette = palette;
-        state.shared.color_theme_name = color.as_ref().map(|theme| theme.name.clone());
+        state.shared.color_theme_name = color.imported_name();
         state.committed_color = color;
         state.shared.icon_theme = icons;
         state.shared.appearance_revision += 1;
@@ -559,13 +557,12 @@ impl Workspace {
         let state = self.0.borrow();
         let mut shared = state.shared.clone();
         match state.preview.as_ref().map(|(_, preview)| preview) {
-            Some(ThemePreview::Builtin(palette)) => {
-                shared.palette = *palette;
-                shared.color_theme_name = None;
-            }
             Some(ThemePreview::Color(theme)) => {
                 shared.palette = theme.palette;
-                shared.color_theme_name = Some(theme.name.clone());
+                if let Some(id) = theme.builtin_id {
+                    shared.settings.theme = id.into();
+                }
+                shared.color_theme_name = theme.imported_name();
             }
             Some(ThemePreview::Font(name)) => shared.settings.ui_font_family = name.clone(),
             Some(ThemePreview::Icons(icons)) => shared.icon_theme = icons.clone(),
@@ -583,7 +580,6 @@ impl Workspace {
         let mut state = self.0.borrow_mut();
         let had_color = state.preview.as_ref().is_some_and(|(_, p)| p.is_color());
         match &preview {
-            ThemePreview::Builtin(palette) => palette.apply(cx),
             ThemePreview::Color(theme) => theme.apply(cx),
             ThemePreview::Icons(_) | ThemePreview::Font(_) if had_color => state.restore_color(cx),
             ThemePreview::Icons(_) | ThemePreview::Font(_) => {}
@@ -709,31 +705,18 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn use_builtin_theme(&self, id: &str, cx: &mut App) -> anyhow::Result<()> {
+    pub fn use_color_theme(&self, theme: ImportedTheme, cx: &mut App) -> anyhow::Result<()> {
         self.update_settings(|settings| {
-            settings.theme = id.into();
-            settings.color_theme = None;
+            if let Some(id) = theme.builtin_id {
+                settings.theme = id.into();
+            }
+            settings.color_theme = theme.source.clone();
         })?;
-        let palette = Palette::named(id);
-        {
-            let mut state = self.0.borrow_mut();
-            state.committed_color = None;
-            state.clear_color_preview();
-            state.shared.palette = palette;
-            state.shared.color_theme_name = None;
-            state.shared.appearance_revision += 1;
-        }
-        palette.apply(cx);
-        Ok(())
-    }
-
-    pub fn use_imported_theme(&self, theme: ImportedTheme, cx: &mut App) -> anyhow::Result<()> {
-        self.update_settings(|settings| settings.color_theme = Some(theme.source.clone()))?;
         theme.apply(cx);
         let mut state = self.0.borrow_mut();
         state.shared.palette = theme.palette;
-        state.shared.color_theme_name = Some(theme.name.clone());
-        state.committed_color = Some(theme);
+        state.shared.color_theme_name = theme.imported_name();
+        state.committed_color = theme;
         state.clear_color_preview();
         state.shared.appearance_revision += 1;
         Ok(())
@@ -765,7 +748,7 @@ impl Workspace {
                 s.icon_theme_id = Some(t.id.clone());
             }
             if let Some(t) = &color {
-                s.color_theme = Some(t.source.clone());
+                s.color_theme = t.source.clone();
             }
         })?;
         let mut state = self.0.borrow_mut();
@@ -775,8 +758,8 @@ impl Workspace {
         if let Some(t) = color {
             t.apply(cx);
             state.shared.palette = t.palette;
-            state.shared.color_theme_name = Some(t.name.clone());
-            state.committed_color = Some(t);
+            state.shared.color_theme_name = t.imported_name();
+            state.committed_color = t;
             state.clear_color_preview();
             state.shared.appearance_revision += 1;
         }
@@ -844,11 +827,7 @@ impl State {
     }
 
     fn restore_color(&self, cx: &mut App) {
-        if let Some(theme) = &self.committed_color {
-            theme.apply(cx);
-        } else {
-            self.shared.palette.apply(cx);
-        }
+        self.committed_color.apply(cx);
     }
 }
 
