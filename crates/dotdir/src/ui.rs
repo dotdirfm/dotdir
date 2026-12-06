@@ -25,6 +25,8 @@ use std::{ffi::OsStr, time::Duration};
 
 pub(crate) const STATUS_FONT_SIZE: f32 = 11.;
 pub(crate) const STATUS_HEIGHT: f32 = 18.;
+const COMMAND_LINE_HEIGHT: f32 = 26.;
+const WINDOW_STATUS_HEIGHT: f32 = 30.;
 
 pub(crate) fn panel_status(p: Palette) -> Div {
     div()
@@ -2031,7 +2033,8 @@ impl DotDir {
             self.terminal_height_for(window, self.settings.terminal_height)
         } else {
             f32::from(area.height)
-                - 80.
+                - COMMAND_LINE_HEIGHT
+                - WINDOW_STATUS_HEIGHT
                 - self.toolbar_extra_height(window)
                 - if self.output_view.is_some() {
                     OUTPUT_HEIGHT
@@ -4463,7 +4466,7 @@ impl Render for DotDir {
             };
             root = root.child(
                 div()
-                    .h(px(26.))
+                    .h(px(COMMAND_LINE_HEIGHT))
                     .when(busy, |row| row.opacity(0.55))
                     .flex_shrink_0()
                     .flex()
@@ -4544,7 +4547,7 @@ impl Render for DotDir {
         }
         let mut status_bar = div()
             .bg(p.bg)
-            .h(px(30.))
+            .h(px(WINDOW_STATUS_HEIGHT))
             .flex_shrink_0()
             .flex()
             .items_center()
