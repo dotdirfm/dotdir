@@ -58,7 +58,22 @@ impl DotDir {
             .get("dotdir.shellIntegration")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        Terminal::launch(id, cwd, &options, &env, profile, enabled)
+        Terminal::launch(
+            id,
+            cwd,
+            &options,
+            &env,
+            profile,
+            enabled,
+            options["request"].is_null()
+                && self
+                    .settings
+                    .vscode
+                    .configuration
+                    .get("dotdir.integratedPrompt")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+        )
     }
     pub(crate) fn terminal_event(
         &mut self,

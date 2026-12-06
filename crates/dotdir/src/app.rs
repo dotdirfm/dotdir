@@ -1125,7 +1125,8 @@ impl DotDir {
                             self.keymaps.register(manifest.clone())?;
                         }
                         if !manifest["workspaceRootMarkers"].is_null()
-                            || (manifest["keymaps"].is_null() && manifest["shellIntegrations"].is_null())
+                            || (manifest["keymaps"].is_null()
+                                && manifest["shellIntegrations"].is_null())
                         {
                             self.language_servers.workspace_markers.register(manifest)?;
                         }
@@ -2794,12 +2795,44 @@ impl DotDir {
             }
         }
     }
+    fn sync_shell_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.terminal_visible || self.has_dialog() || !self.terminal_focus.is_focused(window) {
+            return;
+        }
+        let Some(t) = self.terminals.get_mut(self.terminal_active) else {
+            return;
+        };
+        let Some(cwd) = t.prompt_directory() else {
+            return;
+        };
+        // Only follow an explicitly submitted command in the original local panel.
+        // Never use a reported path to grant trust or send another command.
+        if let Some(origin) = t.submitted_from.take()
+            && cwd != origin
+            && cwd.is_absolute()
+            && self.directory(self.active).is_some()
+            && self.pane_location(self.active).local() == Some(origin.as_path())
+            && cwd.is_dir()
+            && cwd.canonicalize().ok() != origin.canonicalize().ok()
+        {
+            self.navigate_with_focus(self.active, Location::Local(cwd), false, window, cx);
+        }
+        self.command_line
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
     pub fn execute_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let command = self.command_line.read(cx).value().to_string();
         if command.trim().is_empty() {
             return;
         }
-        if command == "cd" || command.starts_with("cd ") {
+        let integrated = self
+            .terminals
+            .get(self.terminal_active)
+            .and_then(Terminal::prompt_directory)
+            .is_some();
+        if !integrated && (command == "cd" || command.starts_with("cd ")) {
             let path = if command == "cd" {
                 "~"
             } else {
@@ -2822,8 +2855,12 @@ impl DotDir {
             }
             self.terminal_visible = true;
             self.persist(cx);
-            if let Some(t) = self.terminals.get_mut(self.terminal_active) {
-                let _ = t.write(format!("{command}\r").as_bytes());
+            let cwd = self.cwd(self.active);
+            if let Some(t) = self.terminals.get_mut(self.terminal_active)
+                && let Err(error) = t.submit(&cwd, &command)
+            {
+                self.error(error, cx);
+                return;
             }
             self.terminal_focus.focus(window, cx);
         }
@@ -3289,6 +3326,7 @@ impl DotDir {
         self.publish_editors(window.is_window_active(), cx);
         self.sync_custom(window, cx);
         self.poll_webview_tabs(window, cx);
+        self.sync_shell_prompt(window, cx);
         self.publish_terminals();
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
@@ -6535,6 +6573,17 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.navigate_with_focus(pane, path, true, window, cx);
+    }
+
+    fn navigate_with_focus(
+        &mut self,
+        pane: usize,
+        path: Location,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_request[pane] += 1;
         self.active = pane;
         let columns = self.settings.presentation(pane) == Presentation::Columns;
@@ -6590,7 +6639,9 @@ impl DotDir {
             self.reload(id);
         }
         self.reveal_column(pane, false);
-        self.focus_pane(pane, window, cx);
+        if focus {
+            self.focus_pane(pane, window, cx);
+        }
         self.persist(cx);
         cx.notify();
     }
@@ -7161,7 +7212,11 @@ impl DotDir {
             - 164.
             - self.toolbar_extra_height(window)
             - if self.operation.is_some() { 30. } else { 0. }
-            - if self.output_view.is_some() { OUTPUT_HEIGHT } else { 0. }
+            - if self.output_view.is_some() {
+                OUTPUT_HEIGHT
+            } else {
+                0.
+            }
     }
 
     pub(crate) fn terminal_height_for(&self, window: &Window, requested: f32) -> f32 {
