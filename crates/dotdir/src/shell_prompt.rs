@@ -1,8 +1,82 @@
 use super::*;
-use crate::terminal::completion::Menu;
+use crate::terminal::{self, completion::Menu};
 use gpui_kit::prelude::FluentBuilder;
 
 impl DotDir {
+    pub(super) fn insert_prompt_file(
+        &mut self,
+        full: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.shell_busy(), "The current shell is busy");
+        let entry = self
+            .directory(self.active)
+            .and_then(|d| d.focused())
+            .context("Choose a file or folder")?;
+        let local = entry.path.local();
+        anyhow::ensure!(
+            local.is_none_or(|p| p.to_str().is_some()),
+            "The shell requires a Unicode filename"
+        );
+        let name = if full {
+            entry.path.input_path()
+        } else if entry.parent {
+            "..".into()
+        } else {
+            entry
+                .path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context("Missing filename")?
+                .to_owned()
+        };
+        let executable = !entry.directory
+            && local.is_some_and(|p| {
+                p.metadata()
+                    .is_ok_and(|m| terminal::completion::executable_file(&m, p))
+            });
+        let dialect = self
+            .terminals
+            .get(self.terminal_active)
+            .map(|t| t.dialect.clone())
+            .unwrap_or_else(|| {
+                let shell = self
+                    .configured_shell()
+                    .map(str::to_owned)
+                    .unwrap_or_else(terminal::system_shell);
+                Path::new(&shell)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+            });
+        let input = self.command_line.read(cx);
+        let value = input.value();
+        let selection = input.selected_range();
+        let first = value[..selection.start]
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .is_empty();
+        let mut text =
+            terminal::prompt_path(&name, full, executable, first, &dialect, cfg!(windows))?;
+        let reuse_space = value[selection.end..].starts_with(' ');
+        let end = selection.start + text.len() + 1;
+        if !reuse_space {
+            text.push(' ');
+        }
+        self.command_line.update(cx, |s, cx| {
+            s.replace(text, w, cx);
+            if reuse_space {
+                s.set_selected_range(end..end, cx);
+            }
+        });
+        self.run("command-line", w, cx);
+        Ok(())
+    }
+
     pub(crate) fn sync_command_owner(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let id = self.terminals.get(self.terminal_active).map(|t| t.id);
         if id == self.command_owner {
@@ -54,6 +128,15 @@ impl DotDir {
             self.sync_line(w, cx);
             cx.notify();
             return true;
+        }
+        if line.contains('\n') {
+            let cursor = input.cursor();
+            if key == "up" && line[..cursor].contains('\n')
+                || key == "down" && line[cursor..].contains('\n')
+                || key == "tab"
+            {
+                return false;
+            }
         }
         let at_end = input.cursor() == line.len();
         let unselected = input.selected_range().is_empty();
@@ -206,7 +289,7 @@ impl DotDir {
         let p = self.palette;
         let mut list = div()
             .absolute()
-            .bottom(px(26.))
+            .bottom(px(self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT + 8.))
             .left_0()
             .w_full()
             .max_w(px(480.))

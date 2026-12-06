@@ -36,7 +36,15 @@ pub(crate) struct State {
     task: Option<Task<()>>,
     highlights: Vec<CommandHighlight>,
 }
+const MAX_PROMPT_ROWS: usize = 4;
+
 impl State {
+    pub(crate) fn rows(&self) -> usize {
+        self.signature
+            .as_ref()
+            .map_or(1, |d| d.text.split('\n').take(MAX_PROMPT_ROWS).count())
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.dismiss();
         self.signature = None;
@@ -119,7 +127,12 @@ fn tokens(line: &str, custom: Option<&str>) -> Vec<CommandHighlight> {
     static VAR: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\$(?:\{[^}]*\}|[\w:]+)").unwrap());
     let mut command = true;
+    let mut previous = 0;
     for m in TOKEN.find_iter(line) {
+        if line[previous..m.start()].contains('\n') {
+            command = true;
+        }
+        previous = m.end();
         let s = m.as_str();
         let kind = if s.starts_with('#') {
             "comment"
@@ -278,11 +291,10 @@ impl DotDir {
         };
         self.line_state.dismiss();
         self.command_line.update(cx, |s, cx| {
-            let col = value[..end].chars().count() as u32;
             let middle = end != value.len();
             s.set_value(value, w, cx);
             if middle {
-                s.set_cursor_position(lsp_types::Position::new(0, col), w, cx)
+                s.set_selected_range(end..end, cx)
             }
         });
         cx.notify();
@@ -303,6 +315,20 @@ impl DotDir {
         if self.line_state.signature.as_ref() == Some(&signature) {
             return;
         }
+        // A paste can grow the prompt and move the caret in the same frame.
+        // Reveal it against the new height before the text area lays out.
+        if signature.focused && signature.text.split('\n').nth(MAX_PROMPT_ROWS).is_some() {
+            let row = input.cursor_position().line as usize;
+            let height = f64::from(TERMINAL_ROW_HEIGHT);
+            let top = row as f64 * height;
+            let bottom = top + height - MAX_PROMPT_ROWS as f64 * height;
+            let current = input.scroll_y_f64();
+            let target = current.clamp(-top, -bottom);
+            if target != current {
+                self.command_line
+                    .update(cx, |s, cx| s.set_scroll_y_f64(target, cx));
+            }
+        }
         self.refresh_line(&signature, w, cx);
         self.line_state.signature = Some(signature);
     }
@@ -316,7 +342,7 @@ impl DotDir {
             && draft.text.is_char_boundary(draft.cursor);
         // Recalled commands still get syntax highlighting. Keep the arrows
         // available for history until the user edits or requests completion.
-        let suggest = active && !draft.browsing_history;
+        let suggest = active && !draft.browsing_history && !draft.text.contains('\n');
         self.line_state.hint = if suggest {
             self.terminals
                 .get(self.terminal_active)
@@ -559,6 +585,13 @@ mod tests {
     }
     #[test]
     fn unfinished_shell_strings_and_pipelines_are_colored() {
+        assert_eq!(
+            tokens("echo a\necho b", None)
+                .iter()
+                .filter(|h| h.kind == "function")
+                .count(),
+            2
+        );
         let s = "Get-Item -Path '$literal' | echo \"$env:HOME";
         let marks = tokens(s, None);
         let got = marks

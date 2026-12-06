@@ -17,7 +17,7 @@
     "dropdown.listBackground": "#edf2f8",
     "list.activeSelectionBackground": "#d5e5f7",
     "list.activeSelectionForeground": "#162d48",
-    "list.inactiveSelectionBackground": "#ffebc7",
+    "list.inactiveSelectionBackground": "#c5e0ff",
     "editor.selectionBackground": "#c9dff8",
     "editor.lineHighlightBackground": "#eff4fa",
     "editorLineNumber.foreground": "#63748a",

@@ -6,6 +6,7 @@
     "editorGroupHeader.tabsBackground":"#111925","tab.activeBackground":"#202d40",
     "focusBorder":"#ffb454","button.background":"#ffb454","button.foreground":"#101722",
     "input.background":"#202d40","input.border":"#45556a","foreground":"#e0e7f1",
+    "list.inactiveSelectionBackground":"#24486b",
     "list.activeSelectionBackground":"#30415b","editor.selectionBackground":"#384b68"
   },
   "tokenColors":[

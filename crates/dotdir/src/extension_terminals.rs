@@ -18,6 +18,14 @@ impl DotDir {
             .and_then(|(_, c)| c.trusted_root())
             .filter(|root| self.settings.trust_source(root).is_some())
     }
+    pub(super) fn configured_shell(&self) -> Option<&str> {
+        self.settings
+            .vscode
+            .configuration
+            .get("dotdir.shell")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    }
     pub(crate) fn spawn_shell(
         &self,
         id: u64,
@@ -46,13 +54,7 @@ impl DotDir {
         }
         let mut options = options.clone();
         if !options["shell"].is_string()
-            && let Some(shell) = self
-                .settings
-                .vscode
-                .configuration
-                .get("dotdir.shell")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+            && let Some(shell) = self.configured_shell()
         {
             options["shell"] = shell.into();
         }
@@ -468,13 +470,7 @@ impl DotDir {
             });
             choices.push(choice);
         };
-        let configured = self
-            .settings
-            .vscode
-            .configuration
-            .get("dotdir.shell")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        let configured = self.configured_shell();
         let system = crate::terminal::system_shell();
         let choice = if default {
             Choice::Default

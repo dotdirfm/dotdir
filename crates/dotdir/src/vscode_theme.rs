@@ -713,6 +713,7 @@ mod tests {
         assert_eq!(Some(theme.palette.bg), parse_color("#f6f9fd"));
         assert_eq!(theme.editor.style.editor_background, parse_color("#fcfdff"));
         assert_eq!(Some(theme.palette.accent), parse_color("#a34900"));
+        assert_eq!(Some(theme.palette.marked), parse_color("#c5e0ff"));
     }
     #[test]
     fn midnight_is_self_contained_and_includes_editor_colors() {
@@ -722,6 +723,7 @@ mod tests {
         assert_eq!(Some(theme.palette.bg), parse_color("#141e2c"));
         assert_eq!(theme.editor.style.editor_background, parse_color("#101722"));
         assert_eq!(Some(theme.palette.accent), parse_color("#ffb454"));
+        assert_eq!(Some(theme.palette.marked), parse_color("#24486b"));
     }
 
     #[test]

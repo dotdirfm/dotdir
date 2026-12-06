@@ -144,6 +144,7 @@ pub struct Input {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     height: Option<DefiniteLength>,
+    content_padding: bool,
     appearance: bool,
     cleanable: bool,
     mask_toggle: bool,
@@ -260,6 +261,7 @@ impl Input {
             prefix: None,
             suffix: None,
             height: None,
+            content_padding: true,
             appearance: true,
             cleanable: false,
             mask_toggle: false,
@@ -350,6 +352,12 @@ impl Input {
     /// Set height of the input (Multi-line only).
     pub fn h(mut self, height: impl Into<DefiniteLength>) -> Self {
         self.height = Some(height.into());
+        self
+    }
+
+    /// Apply the default inner insets to multiline text.
+    pub fn content_padding(mut self, enabled: bool) -> Self {
+        self.content_padding = enabled;
         self
     }
 
@@ -648,7 +656,7 @@ impl RenderOnce for Input {
             cx,
         );
         state.set_editor_paddings(
-            if state.presentation(cx).is_multi_line() {
+            if self.content_padding && state.presentation(cx).is_multi_line() {
                 Edges {
                     top: self.size.input_py(),
                     right: self.size.input_px(),

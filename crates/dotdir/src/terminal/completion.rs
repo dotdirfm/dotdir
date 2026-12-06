@@ -109,7 +109,7 @@ fn executable(e: &std::fs::DirEntry) -> bool {
     }
     executable_file(&m, &e.path())
 }
-pub(super) fn executable_file(m: &std::fs::Metadata, _path: &Path) -> bool {
+pub(crate) fn executable_file(m: &std::fs::Metadata, _path: &Path) -> bool {
     if !m.is_file() {
         return false;
     }

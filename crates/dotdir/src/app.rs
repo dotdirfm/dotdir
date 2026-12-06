@@ -43,7 +43,7 @@ use dotdir_core::{
 use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
 use gpui_kit::{
     component::input::{
-        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions,
+        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions, TextareaState,
     },
     *,
 };
@@ -2951,7 +2951,7 @@ impl DotDir {
             .get(self.terminal_active)
             .and_then(Terminal::prompt_directory)
             .is_some();
-        if !integrated && (command == "cd" || command.starts_with("cd ")) {
+        if !integrated && !command.contains('\n') && (command == "cd" || command.starts_with("cd ")) {
             let path = if command == "cd" {
                 "~"
             } else {
@@ -5711,7 +5711,7 @@ pub(crate) struct DotDir {
     pub color_theme_name: Option<String>,
     pub icon_theme: Option<Arc<IconTheme>>,
     command_owner: Option<u64>,
-    pub command_line: Entity<InputState>,
+    pub command_line: Entity<TextareaState>,
     pub dialog_input: Entity<InputState>,
     pub jump_input: Entity<InputState>,
     pub search_content: Entity<InputState>,
@@ -5861,7 +5861,11 @@ impl DotDir {
         .ok();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let command_line = cx.new(|cx| InputState::new(window, cx).placeholder(""));
+        let command_line = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .soft_wrap(false)
+                .submit_on_enter(true)
+        });
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let copy_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. *.rs or src/**/*.rs"));
@@ -5873,12 +5877,13 @@ impl DotDir {
             Self::observe_prompt_keys(window,cx),
             Self::observe_vim_keys(window, cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
-                if matches!(event,InputEvent::Change|InputEvent::Blur)
-                    && let Some(t)=this.terminals.get_mut(this.terminal_active) {
-                    t.prompt.edited();
+                if matches!(event, InputEvent::Change | InputEvent::Blur) {
+                    if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                        t.prompt.edited();
+                    }
                     cx.notify();
                 }
-                if matches!(event, InputEvent::PressEnter { .. }) {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                     this.execute_shell(window, cx);
                 }
             }),
@@ -7420,7 +7425,7 @@ impl DotDir {
         } else if self.shell_busy() {
             0.
         } else {
-            COMMAND_LINE_HEIGHT + PANEL_MARGIN
+            self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT + 2. * TERMINAL_PADDING + PANEL_MARGIN
         };
         f32::from(workspace::content_bounds(window).size.height)
             - 138.
@@ -8871,6 +8876,11 @@ impl DotDir {
                         .filter_map(|entry| entry.path.local().map(Path::to_owned))
                         .collect();
                     self.operation = Some(Operation::remove_quarantine(self.id(), paths));
+                }
+            }
+            "insert-file-name" | "insert-file-path" => {
+                if let Err(error) = self.insert_prompt_file(id == "insert-file-path", window, cx) {
+                    self.error(error, cx);
                 }
             }
             "copy-path" => {

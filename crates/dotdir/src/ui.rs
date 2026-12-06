@@ -10,7 +10,7 @@ use gpui_kit::{
     component::{
         Icon, IconName,
         button::{Button, ButtonVariants},
-        input::{Editor, Input, Redo, Undo},
+        input::{Editor, Input, Redo, Textarea, Undo},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         popover::Popover,
         progress::{Progress, ProgressCircle},
@@ -2117,15 +2117,17 @@ impl DotDir {
             crate::archive::display_local_path(&self.cwd(self.active))
         };
 
+        let height = px(self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT);
         div()
-            .h(px(TERMINAL_ROW_HEIGHT))
+            .h(height)
             .flex_shrink_0()
             .flex()
-            .items_center()
+            .items_start()
             .px(px(8.))
             .font_family(crate::hex_view::MONO_FONT)
             .text_size(px(13.))
             .line_height(px(TERMINAL_ROW_HEIGHT))
+            .key_context("ShellPrompt")
             .child(text(format!("{path}> ")))
             .child(
                 div()
@@ -2134,14 +2136,15 @@ impl DotDir {
                     .min_w_0()
                     .children(self.shell_menu(window, cx))
                     .child(
-                        Input::new(&self.command_line)
+                        Textarea::new(&self.command_line)
+                            .content_padding(false)
                             .pl_0()
                             .appearance(false)
                             .bordered(false)
                             .py_0()
                             .text_size(px(13.))
                             .line_height(px(TERMINAL_ROW_HEIGHT))
-                            .h(px(TERMINAL_ROW_HEIGHT)),
+                            .h(height),
                     ),
             )
     }
@@ -2174,10 +2177,12 @@ impl DotDir {
                 )
                 .map_or(px(7.83), |s| s.width.max(px(1.))),
         );
+        let prompt_rows = self.line_state.rows();
         let display = self
             .terminals
             .get_mut(self.terminal_active)
             .map(|t| {
+                t.prompt_rows = prompt_rows;
                 t.resize(
                     ((width - 16.) / cell) as usize,
                     ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
@@ -2200,7 +2205,7 @@ impl DotDir {
                             cx.notify();
                         }
                     }))
-                    .child(Input::new(&self.command_line).appearance(false))
+                    .child(Textarea::new(&self.command_line).appearance(false))
             } else {
                 self.render_command_line(window, cx).on_scroll(cx.listener(
                     |this, e: &ScrollEvent, _, cx| {
@@ -2219,7 +2224,7 @@ impl DotDir {
         let height = height
             - TERMINAL_PADDING
             - if display.reserve_prompt && !display.scrolled {
-                TERMINAL_ROW_HEIGHT
+                prompt_rows as f32 * TERMINAL_ROW_HEIGHT
             } else {
                 0.
             };
@@ -4534,7 +4539,7 @@ impl Render for DotDir {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(p.bg)
+            .bg(chrome)
             .text_color(p.fg)
             .text_size(px(self.settings.font_size))
             .font_family(
@@ -4724,6 +4729,7 @@ impl Render for DotDir {
                     }
                 }
             }));
+        self.sync_line(window, cx);
         if self.panels_visible {
             let [left, right] = self.pane_widths(window);
             let panes = div()
@@ -4737,7 +4743,6 @@ impl Render for DotDir {
                 .child(self.render_pane(1, right, window, cx));
             root = root.child(panes);
         }
-        self.sync_line(window, cx);
         if self.terminal_visible {
             if self.panels_visible {
                 root = root.child(self.render_terminal_splitter(window, cx));
@@ -4827,7 +4832,7 @@ impl Render for DotDir {
             .gap(px(6.))
             .px(px(8.))
             .border_t_1()
-            .border_color(p.border);
+            .border_color(p.inactive_outline());
         let document = self
             .active_document()
             .and_then(|id| self.documents.get(&id));
@@ -5033,7 +5038,7 @@ impl Render for DotDir {
                         .trailing(self.update_button(cx))
                         .h(self.settings.toolbar.height())
                         .bg(chrome)
-                        .border_color(p.border)
+                        .border_b_0()
                         .text_color(if window.is_window_active() {
                             p.fg
                         } else {

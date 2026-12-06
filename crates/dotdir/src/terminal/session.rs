@@ -47,7 +47,10 @@ impl Saved {
     pub(super) fn restore(&self, term: &mut Term<Listener>) -> completion::Prompt {
         let mut prompt = completion::Prompt::default();
         for line in &self.history {
-            if !line.chars().any(char::is_control) {
+            if !line
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
                 prompt.remember(line);
             }
         }
@@ -240,8 +243,8 @@ mod tests {
             t.virtual_output(&format!("row {i}\r\n"));
         }
         t.picked_shell = Some("/opt/bin/fish".into());
-        t.prompt.remember("echo saved");
-        t.prompt.draft = "unfinished".into();
+        t.prompt.remember("echo saved\necho again");
+        t.prompt.draft = "unfinished\nsecond".into();
         t.stream.lock().unwrap().cwd = Some(
             std::env::current_dir()
                 .unwrap()
@@ -267,8 +270,11 @@ mod tests {
         assert_eq!(second.picked_shell, t.picked_shell);
         let mut next = tab();
         next.prompt = second.restore(&mut next.term.lock().unwrap());
-        assert_eq!(next.prompt.draft, "unfinished");
-        assert_eq!(next.prompt.history("", true).as_deref(), Some("echo saved"));
+        assert_eq!(next.prompt.draft, "unfinished\nsecond");
+        assert_eq!(
+            next.prompt.history("", true).as_deref(),
+            Some("echo saved\necho again")
+        );
         let output = next.save_shell().output;
         assert_eq!(output[0].fg, Color::Named(NamedColor::Red));
         assert!(output[0].text.contains("first café 界"));

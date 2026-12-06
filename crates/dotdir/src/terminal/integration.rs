@@ -345,7 +345,8 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 self.progress.current = None;
                 self.completion = None;
                 self.running = true;
-                self.events.push_back(json!({"line":line,"cwd":self.cwd}));
+                self.events
+                    .push_back(json!({"line":self.command,"cwd":self.cwd}));
             } else if marker == "ready" {
                 self.ready = self.integrated && !self.awaiting_start;
                 if self.ready {

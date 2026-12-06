@@ -52,7 +52,43 @@ impl Terminal {
     }
 }
 
-fn command(path: &str, dialect: &str, source: bool, windows: bool) -> Result<String> {
+pub(crate) fn prompt_path(
+    name: &str,
+    full: bool,
+    executable: bool,
+    first: bool,
+    dialect: &str,
+    windows: bool,
+) -> Result<String> {
+    let ps = matches!(dialect, "powershell" | "pwsh");
+    let path = if executable && !full {
+        let prefix = if windows && (ps || dialect == "cmd") {
+            r".\"
+        } else {
+            "./"
+        };
+        format!("{prefix}{name}")
+    } else {
+        name.to_owned()
+    };
+    let simple = path.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || "_-./+".contains(c)
+            || (windows && (ps || dialect == "cmd") && matches!(c, '\\' | ':'))
+    });
+    if simple {
+        return Ok(path);
+    }
+    let quoted = quote_path(&path, dialect, false, windows)?;
+    // PowerShell needs its call operator for a quoted command, never for arguments.
+    Ok(if ps && first && executable {
+        format!("& {quoted}")
+    } else {
+        quoted
+    })
+}
+
+fn quote_path(path: &str, dialect: &str, source: bool, windows: bool) -> Result<String> {
     ensure!(
         !path.chars().any(char::is_control),
         "Control characters cannot be sent to the terminal"
@@ -62,7 +98,7 @@ fn command(path: &str, dialect: &str, source: bool, windows: bool) -> Result<Str
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let ps = matches!(dialect, "powershell" | "pwsh");
+
     if windows && matches!(ext.as_str(), "bat" | "cmd") {
         ensure!(!source, "Batch files cannot be sourced");
         ensure!(
@@ -92,13 +128,19 @@ fn command(path: &str, dialect: &str, source: bool, windows: bool) -> Result<Str
         }
         _ => bail!("Running files is unsupported in {dialect}"),
     };
+    Ok(quoted)
+}
+
+fn command(path: &str, dialect: &str, source: bool, windows: bool) -> Result<String> {
+    let quoted = quote_path(path, dialect, source, windows)?;
+    let ps = matches!(dialect, "powershell" | "pwsh");
     if source {
         return Ok(format!(
             "{} {quoted}",
             if dialect == "fish" { "source" } else { "." }
         ));
     }
-    if windows && ext == "ps1" && !ps {
+    if windows && path.to_ascii_lowercase().ends_with(".ps1") && !ps {
         return Ok(format!("powershell.exe -NoProfile -File {quoted}"));
     }
     Ok(if ps { format!("& {quoted}") } else { quoted })
@@ -107,6 +149,47 @@ fn command(path: &str, dialect: &str, source: bool, windows: bool) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prompt_names_are_shell_words_and_only_commands_get_call_operators() {
+        assert_eq!(
+            prompt_path("run", false, true, true, "zsh", false).unwrap(),
+            "./run"
+        );
+        assert_eq!(
+            prompt_path("my file", false, false, false, "bash", false).unwrap(),
+            "'my file'"
+        );
+        assert_eq!(
+            prompt_path("/tmp/run", true, true, true, "fish", false).unwrap(),
+            "/tmp/run"
+        );
+        assert_eq!(
+            prompt_path("run.exe", false, true, true, "pwsh", true).unwrap(),
+            r".\run.exe"
+        );
+        assert_eq!(
+            prompt_path("my tool.exe", false, true, true, "powershell", true).unwrap(),
+            r"& '.\my tool.exe'"
+        );
+        assert_eq!(
+            prompt_path(
+                r"C:\My Files\tool.exe",
+                true,
+                true,
+                false,
+                "powershell",
+                true
+            )
+            .unwrap(),
+            r"'C:\My Files\tool.exe'"
+        );
+        assert_eq!(
+            prompt_path("my file", false, false, false, "cmd", true).unwrap(),
+            "\"my file\""
+        );
+        assert!(prompt_path("bad\nname", false, false, false, "bash", false).is_err());
+    }
+
     #[test]
     fn paths_are_data_and_sourcing_is_explicit() {
         let p = r"C:\My Files\O'Brien $x.ps1";

@@ -390,6 +390,21 @@ line to return to your draft. While a command runs, the prompt disappears
 and the program can use the full terminal height. The prompt returns when
 the shell is ready.
 
+In a file panel or the command line, **Ctrl+Enter** inserts the focused name
+at the caret. **⌘F** on macOS or **Ctrl+F** elsewhere inserts its full path.
+Both replace selected input and add a space when needed. Executable
+names include a current-directory prefix such as `./` or `.\` in Windows
+PowerShell. Paths with spaces are quoted for the shell.
+
+In the command line, **⌘C** on macOS or **Ctrl+C** elsewhere copies selected
+text. With no input or terminal output selected, it copies the entire draft.
+
+Press **Shift+Enter** to add a line or paste a block. **Enter** runs the
+whole draft in the current Bash, Zsh, Fish or PowerShell session. The input
+grows to four rows and scrolls for longer commands. Up and Down move within
+a block before browsing history at its edges. Multiline submission is
+unavailable in cmd.exe.
+
 Use **Up** and **Down** to browse command history. Suggestions resume when
 you edit a recalled command or press **Tab**. With the command line focused,
 **Esc** clears the draft and its suggestions. If the line is already empty,

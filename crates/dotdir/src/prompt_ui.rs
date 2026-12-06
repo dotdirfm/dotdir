@@ -359,10 +359,15 @@ impl DotDir {
                 && !modifiers.alt
                 && view
                     .update(cx, |this, cx| {
-                        if !this.terminal_visible || this.has_dialog() {
+                        if this.has_dialog() {
                             return false;
                         }
                         let terminal = this.terminal_focus.is_focused(window);
+                        let primary = if cfg!(target_os = "macos") {
+                            modifiers.platform
+                        } else {
+                            modifiers.control
+                        };
                         // An idle integrated shell returns focus to the command line
                         // even while the user is dragging across terminal output.
                         if !terminal {
@@ -372,9 +377,19 @@ impl DotDir {
                             {
                                 return false;
                             }
+                            let draft = input.value();
+                            if this.terminal_visible && this.copy_terminal_selection(cx) {
+                                return true;
+                            }
+                            if primary && !modifiers.shift && !draft.is_empty() {
+                                cx.write_to_clipboard(ClipboardItem::new_string(draft.to_string()));
+                                return true;
+                            }
+                            return false;
                         }
-                        this.copy_terminal_selection(cx)
-                            || (terminal && modifiers.control && modifiers.shift)
+                        this.terminal_visible
+                            && (this.copy_terminal_selection(cx)
+                                || (modifiers.control && modifiers.shift))
                     })
                     .unwrap_or(false)
             {

@@ -19,6 +19,7 @@ pub struct Textarea {
     style: StyleRefinement,
     size: Size,
     height: Option<DefiniteLength>,
+    content_padding: bool,
     appearance: bool,
     bordered: bool,
     disabled: bool,
@@ -73,6 +74,7 @@ impl Textarea {
             style: StyleRefinement::default(),
             size: Size::default(),
             height: None,
+            content_padding: true,
             appearance: true,
             bordered: true,
             disabled: false,
@@ -91,6 +93,12 @@ impl Textarea {
 
     pub fn h(mut self, height: impl Into<DefiniteLength>) -> Self {
         self.height = Some(height.into());
+        self
+    }
+
+    /// Apply the default inner insets to multiline text.
+    pub fn content_padding(mut self, enabled: bool) -> Self {
+        self.content_padding = enabled;
         self
     }
 
@@ -196,6 +204,7 @@ impl Textarea {
             .when_some(self.token_hover_listener, |this, listener| {
                 this.on_token_hover(move |event, window, cx| listener(event, window, cx))
             })
+            .content_padding(self.content_padding)
             .appearance(self.appearance)
             .bordered(self.bordered)
             .disabled(self.disabled)

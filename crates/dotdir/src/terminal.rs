@@ -1,4 +1,5 @@
 mod file;
+pub(crate) use file::prompt_path;
 mod progress;
 pub(crate) use progress::Progress;
 pub(crate) mod session;
@@ -69,7 +70,12 @@ impl CommandEcho {
     fn replacement(&self, term: &Term<Listener>) -> Option<String> {
         use alacritty_terminal::index::{Column, Line, Point};
         let cursor = term.grid().cursor.point;
-        if cursor.column.0 != 0 || cursor.line.0 <= 0 || self.display.chars().any(char::is_control)
+        if cursor.column.0 != 0
+            || cursor.line.0 <= 0
+            || self
+                .display
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
         {
             return None;
         }
@@ -89,7 +95,7 @@ impl CommandEcho {
         Some(format!(
             "{}{}\r\n",
             "\x1b[A\r\x1b[K".repeat(rows),
-            self.display
+            self.display.replace('\n', "\r\n")
         ))
     }
 }
@@ -107,6 +113,7 @@ pub struct Terminal {
     pending_file: Option<(std::time::Instant, std::path::PathBuf, String)>,
     wheel_remainder: f32,
     viewport: Option<usize>,
+    pub(crate) prompt_rows: usize,
     scroll_back: usize,
     pub origin: std::path::PathBuf,
     pub id: u64,
@@ -131,6 +138,55 @@ pub(crate) fn system_shell() -> String {
         } else {
             "/bin/sh".into()
         }
+    })
+}
+
+// Send a single editable shell command to the PTY. Literal line breaks and tabs
+// would otherwise trigger Enter and completion before the block was complete.
+fn submission(command: &str, dialect: &str) -> Result<String> {
+    if !command.contains(['\n', '\t']) {
+        return Ok(command.to_owned());
+    }
+    anyhow::ensure!(
+        !command
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t')),
+        "Unsupported control character in command"
+    );
+    let escaped = command
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t");
+    Ok(match dialect {
+        "bash" | "zsh" | "ksh" => format!("builtin eval $'{}'", escaped.replace('\'', "\\'")),
+        "sh" | "dash" | "ash" => format!(
+            "eval \"$(printf '%b' '{}')\"",
+            escaped.replace('\'', "'\\''")
+        ),
+        "fish" => {
+            let body = command
+                .replace('\\', "\\\\")
+                .replace('\'', "\\'")
+                .replace('\n', "'\\n'")
+                .replace('\t', "'\\t'");
+            format!("eval '{body}'")
+        }
+        "powershell" | "pwsh" => {
+            // Dot-source in the interactive scope so assignments survive Enter.
+            let mut body = String::new();
+            for c in command.chars() {
+                match c {
+                    '\n' => body.push_str("' + [char]10 + '"),
+                    '\t' => body.push_str("' + [char]9 + '"),
+                    '\'' | '‘' | '’' | '‚' | '‛' => {
+                        body.push_str(&format!("' + [char]{} + '", c as u32))
+                    }
+                    _ => body.push(c),
+                }
+            }
+            format!(". ([scriptblock]::Create('{body}'))")
+        }
+        _ => anyhow::bail!("Multiline commands are unavailable in {dialect}"),
     })
 }
 
@@ -341,6 +397,7 @@ impl Terminal {
             background_error: false,
             pending_file: None,
             wheel_remainder: 0.,
+            prompt_rows: 1,
             viewport: None,
             scroll_back: 0,
             origin: cwd.into(),
@@ -391,21 +448,21 @@ impl Terminal {
         })
     }
     pub fn submit(&mut self, cwd: &Path, command: &str) -> Result<()> {
-        let mut line = command.to_owned();
+        let mut line = submission(command, &self.dialect)?;
         if let Some(current) = self.prompt_directory() {
             if current != cwd && current.canonicalize().ok() != cwd.canonicalize().ok() {
                 let path = cwd
                     .to_str()
                     .ok_or_else(|| anyhow::anyhow!("Shell folder is not UTF-8"))?;
                 anyhow::ensure!(
-                    !path.chars().chain(command.chars()).any(char::is_control),
+                    !path.chars().chain(line.chars()).any(char::is_control),
                     "Cannot switch shell folders with control characters"
                 );
                 anyhow::ensure!(
                     self.dialect != "powershell" || !path.contains(['‘', '’', '‚', '‛']),
                     "Unsupported PowerShell quote in directory"
                 );
-                line = self.in_directory(path, command);
+                line = self.in_directory(path, &line);
             }
         }
         let remember = {
@@ -606,7 +663,7 @@ impl Terminal {
         })
     }
     // Size the PTY for the entire panel even before a program starts. The
-    // editable prompt borrows one display row only at the live end.
+    // editable prompt borrows display rows only at the live end.
     fn viewport_rows(&self, t: &Term<Listener>, idle: bool, reserve_prompt: bool) -> ViewportRows {
         let capacity = self.viewport.unwrap_or(self.size.rows) as i32;
         if t.mode()
@@ -630,7 +687,12 @@ impl Terminal {
             .find(|&y| (0..grid.columns()).any(|x| !grid[Line(y)][Column(x)].is_empty()))
             .map_or(minimum, |y| y + 1);
         let oldest = t.topmost_line().0;
-        let live_capacity = (capacity - i32::from(reserve_prompt)).max(1);
+        let reserved = if reserve_prompt {
+            self.prompt_rows as i32
+        } else {
+            0
+        };
+        let live_capacity = (capacity - reserved).max(1);
         let live_first = (end - live_capacity).max(oldest);
         let first = (live_first - (self.scroll_back + grid.display_offset()) as i32).max(oldest);
         let count = (end - first).min(if first < live_first {
@@ -830,11 +892,36 @@ mod tests {
             }
         };
         wait(&t, true);
+        // Submit one block while switching directories, then use its assignment
+        // from the next submission to prove it ran in the interactive shell.
+        let block = if shell.ends_with("pwsh") {
+            "$ddValue = 'one'\n$ddValue += ' two'"
+        } else if shell.ends_with("fish") {
+            "set -g ddValue one\nset -g ddValue \"$ddValue two\""
+        } else {
+            "ddValue='one'\nddValue=\"$ddValue two\""
+        };
+        t.submit(&sub, block).unwrap();
+        wait(&t, true);
+        t.submit(&sub, "echo $ddValue > result").unwrap();
+        wait(&t, true);
+        assert_eq!(
+            std::fs::read_to_string(sub.join("result")).unwrap().trim(),
+            "one two",
+            "{shell}"
+        );
+        assert!(
+            t.shell_events().1.iter().any(|v| v["line"] == block),
+            "{shell}"
+        );
+
         let alias = if shell.ends_with("pwsh") {
             "Set-Alias ddhello Write-Output"
         } else {
             "alias ddhello='echo hello'"
         };
+        t.submit(&root, "echo back").unwrap();
+        wait(&t, true);
         t.submit(&root, alias).unwrap();
         wait(&t, true);
         assert!(
@@ -1114,6 +1201,7 @@ impl Terminal {
             background_error: false,
             pending_file: None,
             wheel_remainder: 0.,
+            prompt_rows: 1,
             viewport: None,
             scroll_back: 0,
             stream: Default::default(),
@@ -1244,6 +1332,9 @@ fn prompt_row_is_available_to_scrollback_without_resizing_the_shell() {
     t.scroll_to_bottom();
     assert!(!t.display().scrolled);
     assert_eq!(t.snapshot().len(), 3);
+    t.prompt_rows = 3;
+    assert_eq!(t.snapshot().len(), 1);
+    t.prompt_rows = 1;
     t.stream.lock().unwrap().running = true;
     let running = t.display();
     assert!(!running.reserve_prompt);

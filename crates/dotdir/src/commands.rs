@@ -523,6 +523,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::RemoveQuarantine,
     },
     Command {
+        id: "insert-file-name",
+        title: "Insert File Name into Command Line",
+        key: "ctrl-enter",
+        context: "FilePane || (ShellPrompt > Input)",
+        availability: Availability::Entry,
+    },
+    Command {
+        id: "insert-file-path",
+        title: "Insert Full Path into Command Line",
+        key: primary!("f"),
+        context: "FilePane || (ShellPrompt > Input)",
+        availability: Availability::Entry,
+    },
+    Command {
         id: "copy-path",
         title: "Copy Path",
         key: primary!("shift-c"),
@@ -1664,6 +1678,37 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
             .available(state)
+    }
+
+    #[test]
+    fn prompt_insertions_are_scoped_to_files_and_the_shell_input() {
+        let map = Keymap::new(
+            COMMANDS
+                .iter()
+                .filter_map(super::Command::binding)
+                .collect(),
+        );
+        for (key, id) in [
+            ("ctrl-enter", "insert-file-name"),
+            (primary!("f"), "insert-file-path"),
+        ] {
+            for (contexts, expected) in [
+                (vec!["DotDir", "FilePane"], true),
+                (vec!["DotDir", "ShellPrompt", "Input"], true),
+                (vec!["DotDir", "Input"], false),
+            ] {
+                let contexts = contexts
+                    .into_iter()
+                    .map(|s| KeyContext::parse(s).unwrap())
+                    .collect::<Vec<_>>();
+                let (bindings, _) =
+                    map.bindings_for_input(&[Keystroke::parse(key).unwrap()], &contexts);
+                assert_eq!(
+                    bindings.first().and_then(super::binding_command) == Some(id),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
