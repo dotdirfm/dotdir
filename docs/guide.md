@@ -397,12 +397,12 @@ equally. The bar animates when no total is available and turns yellow when
 a file operation needs input. A background failure turns the bar red until
 you return to the window. Cancelling a file operation clears its progress.
 
-A running command shows a spinner in its tab. Programs that report
+A steady dot marks a running command in its tab. Programs that report
 [OSC 9;4 progress](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences)
 get a progress ring and a percentage in the tab tooltip. DotDir advertises
 this capability with `TERM_FEATURES=P`. For older Cargo versions that do
 not detect it, set [`term.progress.term-integration`](https://doc.rust-lang.org/cargo/reference/config.html#termprogressterm-integration)
-to `true` in your Cargo configuration. Hover over the ring
+to `true` in your Cargo configuration. Hover over the dot or ring
 to reveal the close button. Closing a terminal or exiting its shell removes
 its saved history from DotDir. An exited tab keeps its output visible until
 you close it.

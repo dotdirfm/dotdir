@@ -2378,15 +2378,21 @@ impl DotDir {
             let marker = progress
                 .map(|status| {
                     let (color, value) = match status {
-                        terminal::Progress::Running(value) => (p.accent, value),
-                        terminal::Progress::Error(n) => (p.error, Some(n)),
-                        terminal::Progress::Warning(n) => (p.ansi[3], Some(n)),
+                        terminal::Progress::Running(None) => {
+                            return div()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(p.accent)
+                                .into_any_element();
+                        }
+                        terminal::Progress::Running(Some(n)) => (p.accent, n),
+                        terminal::Progress::Error(n) => (p.error, n),
+                        terminal::Progress::Warning(n) => (p.ansi[3], n),
                     };
                     ProgressCircle::new(("terminal-progress", t.id as usize))
                         .color(color)
                         .accessibility_label(status.label())
-                        .loading(value.is_none() && !cx.reduce_motion())
-                        .value(value.unwrap_or(35) as f32)
+                        .value(f32::from(value))
                         .size(px(14.))
                         .into_any_element()
                 })
