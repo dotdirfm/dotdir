@@ -102,6 +102,8 @@ mod save_participants;
 pub(crate) mod semantic_highlights;
 #[path = "settings_page.rs"]
 pub(crate) mod settings_page;
+#[path = "shell_prompt.rs"]
+mod shell_prompt;
 #[path = "source_control.rs"]
 pub(crate) mod source_control;
 #[path = "symbol_commands.rs"]
@@ -5528,6 +5530,7 @@ pub(crate) struct DotDir {
     pub palette: Palette,
     pub color_theme_name: Option<String>,
     pub icon_theme: Option<Arc<IconTheme>>,
+    command_owner: Option<u64>,
     pub command_line: Entity<InputState>,
     pub dialog_input: Entity<InputState>,
     pub jump_input: Entity<InputState>,
@@ -5685,6 +5688,11 @@ impl DotDir {
             Self::observe_prompt_keys(window,cx),
             Self::observe_vim_keys(window, cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
+                if matches!(event,InputEvent::Change|InputEvent::Blur)
+                    && let Some(t)=this.terminals.get_mut(this.terminal_active) {
+                    t.prompt.edited();
+                    cx.notify();
+                }
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.execute_shell(window, cx);
                 }
@@ -5818,6 +5826,7 @@ impl DotDir {
             last_window_activity: std::rc::Rc::new(std::cell::Cell::new(Instant::now())),
             color_theme_name: shared.color_theme_name,
             icon_theme: shared.icon_theme,
+            command_owner: None,
             command_line,
             dialog_input,
             jump_input,

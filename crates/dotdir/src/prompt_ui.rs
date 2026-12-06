@@ -346,6 +346,9 @@ impl DotDir {
                 "up" | "down" | "delete" | "backspace" | "enter" | "tab" | "escape"
             ) && view
                 .update(cx, |this, cx| {
+                    if !this.has_dialog() && this.shell_prompt_key(&event.keystroke, window, cx) {
+                        return true;
+                    }
                     matches!(
                         this.modal,
                         Some(Modal::Prompt {
