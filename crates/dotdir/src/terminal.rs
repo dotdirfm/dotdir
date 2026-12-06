@@ -51,6 +51,7 @@ impl Dimensions for Size {
 mod integration;
 pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
+    pub submitted_from: Option<std::path::PathBuf>,
     _hooks: Option<tempfile::TempDir>,
     pub interacted: bool,
     pub origin: std::path::PathBuf,
@@ -95,7 +96,7 @@ impl Terminal {
         options: &serde_json::Value,
         environment: &[(String, u64, String)],
     ) -> Result<Self> {
-        Self::launch(id, cwd, options, environment, None, true)
+        Self::launch(id, cwd, options, environment, None, true, false)
     }
     pub fn launch(
         id: u64,
@@ -104,6 +105,7 @@ impl Terminal {
         environment: &[(String, u64, String)],
         profile: Option<&Path>,
         enabled: bool,
+        integrated: bool,
     ) -> Result<Self> {
         let shell = options["shell"]
             .as_str()
@@ -153,6 +155,7 @@ impl Terminal {
             cmd.env(key, next);
         }
         let mut stream = integration::Stream::default();
+        stream.integrated = integrated;
         let name = shell.rsplit('/').next().unwrap_or("");
         let provider = (enabled
             && (options["args"].is_null() || options["args"] == serde_json::json!([])))
@@ -161,6 +164,7 @@ impl Terminal {
         let hooks = provider
             .as_ref()
             .and_then(|p| stream.install(&mut cmd, p).ok().flatten());
+        stream.integrated &= hooks.is_some();
         let stream = Arc::new(Mutex::new(stream));
         if let Some(args) = options["args"].as_array() {
             cmd.args(args.iter().filter_map(|a| a.as_str()));
@@ -216,6 +220,7 @@ impl Terminal {
         Ok(Self {
             id,
             stream,
+            submitted_from: None,
             _hooks: hooks,
             interacted: false,
             origin: cwd.into(),
@@ -233,6 +238,48 @@ impl Terminal {
             _notifications: notifications,
         })
     }
+    pub fn prompt_directory(&self) -> Option<std::path::PathBuf> {
+        let stream = self.stream.lock().unwrap();
+        if !stream.ready || self.closed.load(Ordering::Relaxed) {
+            return None;
+        }
+        stream.cwd.as_ref().map(Into::into)
+    }
+
+    pub fn submit(&mut self, cwd: &Path, command: &str) -> Result<()> {
+        let mut line = command.to_owned();
+        if let Some(current) = self.prompt_directory() {
+            if current != cwd && current.canonicalize().ok() != cwd.canonicalize().ok() {
+                let path = cwd
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("Shell folder is not UTF-8"))?;
+                anyhow::ensure!(
+                    !path.chars().chain(command.chars()).any(char::is_control),
+                    "Cannot switch shell folders with control characters"
+                );
+                line = self.in_directory(path, command);
+            }
+        }
+        {
+            let mut stream = self.stream.lock().unwrap();
+            if stream.integrated {
+                // The initial prompt may arrive after the first command was queued.
+                stream.awaiting_start = stream.cwd.is_none();
+                self.submitted_from = Some(cwd.to_owned());
+            }
+        }
+        self.write(format!("{line}\r").as_bytes())
+    }
+
+    fn in_directory(&self, path: &str, command: &str) -> String {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        format!(
+            "builtin cd -- {} && builtin eval {}",
+            quote(path),
+            quote(command)
+        )
+    }
+
     pub fn shell_events(&self) -> (Option<String>, Vec<serde_json::Value>) {
         let mut s = self.stream.lock().unwrap();
         (s.cwd.clone(), s.drain())
@@ -242,6 +289,7 @@ impl Terminal {
         self.send(bytes)
     }
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        self.stream.lock().unwrap().ready = false;
         self.term.lock().unwrap().scroll_display(Scroll::Bottom);
         self.writer.lock().unwrap().write_all(bytes)?;
         Ok(())
@@ -293,6 +341,7 @@ impl Terminal {
         Ok(())
     }
     pub fn snapshot(&self) -> Vec<Vec<CellRun>> {
+        let idle = self.prompt_directory().is_some();
         let term = self.term.lock().unwrap();
         let content = term.renderable_content();
         let mut rows = vec![Vec::<CellRun>::new(); self.size.rows];
@@ -302,7 +351,8 @@ impl Terminal {
             {
                 continue;
             }
-            let cursor = content.mode.contains(TermMode::SHOW_CURSOR)
+            let cursor = !idle
+                && content.mode.contains(TermMode::SHOW_CURSOR)
                 && content.cursor.point == indexed.point;
             let (fg, bg) = if indexed.flags.contains(Flags::INVERSE) {
                 (indexed.bg, indexed.fg)
@@ -380,6 +430,46 @@ pub fn color(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    fn check_prompt(shell: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let sub = root.join("a b's");
+        std::fs::create_dir(&sub).unwrap();
+        let options = serde_json::json!({"shell":shell,"env":{"HOME":root,"ZDOTDIR":root,"XDG_CONFIG_HOME":root,"BASH_SILENCE_DEPRECATION_WARNING":"1"}});
+        let mut t = Terminal::launch(1, &root, &options, &[], None, true, true).unwrap();
+        let wait = |t: &Terminal, ready: bool| {
+            let deadline = Instant::now() + Duration::from_secs(12);
+            while t.prompt_directory().is_some() != ready {
+                assert!(
+                    Instant::now() < deadline,
+                    "{shell}: {:?}",
+                    t.prompt_directory()
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(&t, true);
+        t.submit(&sub, "echo hello").unwrap();
+        wait(&t, true);
+        assert_eq!(t.prompt_directory().unwrap().canonicalize().unwrap(), sub);
+        t.submit(&sub, "cat").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(t.prompt_directory().is_none());
+        t.write(b"interactive\r").unwrap();
+        t.write(b"\x04").unwrap();
+        wait(&t, true);
+        assert!(t.shell_events().1.iter().any(|v| v["code"] == 0));
+    }
+
+    #[test]
+    fn integrated_posix_prompts() {
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            if Path::new(shell).exists() {
+                check_prompt(shell);
+            }
+        }
+    }
+
     #[test]
     fn terminal_defaults_follow_panel_colors_without_replacing_ansi() {
         for name in ["light", "ayu"] {
@@ -524,6 +614,7 @@ impl Terminal {
             exit_code: None,
             interacted: false,
             stream: Default::default(),
+            submitted_from: None,
             _hooks: None,
             _notifications: mpsc::channel().1,
         }

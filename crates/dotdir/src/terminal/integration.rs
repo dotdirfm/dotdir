@@ -109,6 +109,9 @@ pub(super) struct Stream {
     prefix: Vec<u8>,
     pending: Vec<u8>,
     running: bool,
+    pub ready: bool,
+    pub awaiting_start: bool,
+    pub integrated: bool,
     pub cwd: Option<String>,
     events: VecDeque<Value>,
     bytes: usize,
@@ -126,7 +129,17 @@ impl Stream {
         let key = crate::callback::token();
         self.prefix = format!("\x1b]633;DotDir;{key};").into_bytes();
         let write = |name: &str, text: &str| {
-            std::fs::write(dir.path().join(name), text.replace("@KEY@", &key))
+            std::fs::write(
+                dir.path().join(name),
+                text.replace("@KEY@", &key).replace(
+                    "@MODE@",
+                    if self.integrated {
+                        "integrated"
+                    } else {
+                        "normal"
+                    },
+                ),
+            )
         };
         if provider.startup == "zsh" {
             if let Some(old) = cmd.get_env("ZDOTDIR").map(|v| v.to_owned()) {
@@ -207,8 +220,12 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 String::from_utf8_lossy(&self.pending[self.prefix.len()..end]).into_owned();
             self.pending.drain(..=end);
             if let Some(line) = marker.strip_prefix("start;") {
+                self.ready = false;
+                self.awaiting_start = false;
                 self.running = true;
                 self.events.push_back(json!({"line":line,"cwd":self.cwd}));
+            } else if marker == "ready" {
+                self.ready = self.integrated && !self.awaiting_start;
             } else if let Some((code, cwd)) = marker.split_once(';') {
                 if self.running {
                     self.events

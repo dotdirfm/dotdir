@@ -32,3 +32,17 @@ digest in `shell-integrations.json` beside DotDir's user settings, for example
 `{"example.mybash":"<digest>"}`. Remove the entry to revoke future launches.
 Changing either file invalidates approval. Enterprise package restrictions
 disable external hooks. Workspace settings cannot grant approval.
+
+## Integrated prompt
+
+In a supported user terminal, enter commands in DotDir's command line (Ctrl+L).
+The shell echoes each command once and retains interactive input until the next
+prompt. DotDir follows a directory change in the original local panel. When you
+change panels, the next command switches the shell directory first. That switch
+can appear in native shell history. Extension terminals keep their own prompts.
+Turn off **Integrated Shell Prompt** in F9 and reopen the shell to keep the usual
+prompt and integration events together.
+
+Scripts receive `@MODE@` as `integrated` or `normal`. Only in integrated mode,
+clear the primary prompt and emit `DotDir;@KEY@;ready` after the status record.
+Keep continuation prompts visible.

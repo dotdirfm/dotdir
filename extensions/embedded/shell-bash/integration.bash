@@ -18,5 +18,11 @@ _dd_after() {
     printf '\033]633;DotDir;@KEY@;%s;%s\007' "$rc" "${PWD//$'\a'/ }"
     return "$rc"
 }
-PROMPT_COMMAND="_dd_after; ${PROMPT_COMMAND:-:}"$'\n''_dd_busy=0'
+_dd_prompt() {
+    if [[ @MODE@ == integrated ]]; then
+        PS1=''
+        printf '\033]633;DotDir;@KEY@;ready\007'
+    fi
+}
+PROMPT_COMMAND="_dd_after; ${PROMPT_COMMAND:-:}"$'\n''_dd_prompt; _dd_busy=0'
 trap '_dd_before "$BASH_COMMAND"' DEBUG
