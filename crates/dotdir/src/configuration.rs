@@ -119,6 +119,7 @@ impl Catalog {
             "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}
         }}));
         catalog.declare("dotdir.environment","Environment",&json!({"properties":{
+          "dotdir.shellIntegration":{"title":"Shell Integration","type":"boolean","scope":"application","default":true,"description":"Load shell integration hooks in new terminals."},
           "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Leave empty for the system default."},
           "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}
         }}));

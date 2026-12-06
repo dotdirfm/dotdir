@@ -2,6 +2,106 @@ use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(serde::Deserialize)]
+struct Manifest {
+    id: String,
+    api_version: u32,
+    runtime: String,
+    #[serde(rename = "shellIntegrations")]
+    providers: Vec<Contribution>,
+}
+#[derive(serde::Deserialize)]
+struct Contribution {
+    executables: Vec<String>,
+    startup: String,
+    script: String,
+}
+pub(super) struct Provider {
+    pub startup: String,
+    script: String,
+}
+
+fn resolve(
+    shell: &str,
+    bytes: &[u8],
+    read: impl Fn(&str, &str) -> Option<String>,
+) -> Option<Provider> {
+    let manifest: Manifest = serde_json::from_slice(bytes).ok()?;
+    if manifest.api_version != 1 || manifest.runtime != "declarative" {
+        return None;
+    }
+    let entry = manifest
+        .providers
+        .into_iter()
+        .find(|p| p.executables.iter().any(|e| e == shell))?;
+    if !matches!(entry.startup.as_str(), "bash" | "zsh") {
+        return None;
+    }
+    Some(Provider {
+        startup: entry.startup,
+        script: read(&manifest.id, &entry.script)?,
+    })
+}
+
+fn custom(shell: &str, profile: &Path) -> Option<Provider> {
+    let approvals: Value =
+        serde_json::from_slice(&std::fs::read(profile.join("shell-integrations.json")).ok()?)
+            .ok()?;
+    let root = profile.join("extensions");
+    let mut paths = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths.into_iter().find_map(|path| {
+        let bytes = std::fs::read(path.join("extension.json")).ok()?;
+        resolve(shell, &bytes, |id, name| {
+            let expected = approvals.get(id)?.as_str()?;
+            let file = path.join(name).canonicalize().ok()?;
+            if !file.starts_with(path.canonicalize().ok()?) || !file.is_file() {
+                return None;
+            }
+            let script = std::fs::read_to_string(file).ok()?;
+            let hash = Sha256::new()
+                .chain_update(&bytes)
+                .chain_update(script.as_bytes())
+                .finalize();
+            (format!("{hash:x}") == expected).then_some(script)
+        })
+    })
+}
+
+pub(super) fn provider(shell: &str, profile: Option<&Path>) -> Option<Provider> {
+    macro_rules! bundled {
+        ($name:literal,$file:literal) => {{
+            const ROOT: &[u8] = include_bytes!(concat!(
+                "../../../../extensions/embedded/shell-",
+                $name,
+                "/extension.json"
+            ));
+            resolve(shell, ROOT, |_, name| {
+                (name == $file).then(|| {
+                    include_str!(concat!(
+                        "../../../../extensions/embedded/shell-",
+                        $name,
+                        "/",
+                        $file
+                    ))
+                    .to_owned()
+                })
+            })
+        }};
+    }
+    profile
+        .and_then(|p| custom(shell, p))
+        .or_else(|| bundled!("bash", "integration.bash"))
+        .or_else(|| bundled!("zsh", "integration.zsh"))
+}
+
 // A per-terminal marker distinguishes our hooks from arbitrary OSC titles.
 // Output is still untrusted, including command lines reported by the shell.
 #[derive(Default)]
@@ -17,9 +117,9 @@ impl Stream {
     pub fn install(
         &mut self,
         cmd: &mut CommandBuilder,
-        shell: &str,
+        provider: &Provider,
     ) -> anyhow::Result<Option<tempfile::TempDir>> {
-        if cfg!(windows) || !matches!(shell, "zsh" | "bash") {
+        if cfg!(windows) {
             return Ok(None);
         }
         let dir = tempfile::tempdir()?;
@@ -28,11 +128,11 @@ impl Stream {
         let write = |name: &str, text: &str| {
             std::fs::write(dir.path().join(name), text.replace("@KEY@", &key))
         };
-        if shell == "zsh" {
+        if provider.startup == "zsh" {
             if let Some(old) = cmd.get_env("ZDOTDIR").map(|v| v.to_owned()) {
                 cmd.env("DOTDIR_OLD_ZDOTDIR", old);
             }
-            cmd.env("ZDOTDIR", dir.path());
+
             for name in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
                 let mut source = format!(
                     r#"
@@ -43,7 +143,7 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
 "#
                 );
                 if name == ".zshrc" {
-                    source.push_str(include_str!("integration.zsh"));
+                    source.push_str(&provider.script);
                 }
                 if name == ".zlogin" {
                     source.push_str("\nunset DOTDIR_OLD_ZDOTDIR _dd_dir\n")
@@ -54,8 +154,9 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 }
                 write(name, &source)?;
             }
+            cmd.env("ZDOTDIR", dir.path());
         } else {
-            write("bashrc", include_str!("integration.bash"))?;
+            write("bashrc", &provider.script)?;
             cmd.arg("--rcfile");
             cmd.arg(dir.path().join("bashrc"));
         }
@@ -138,4 +239,28 @@ fn fragmented_shell_markers_isolate_output() {
         ]
     );
     assert!(s.drain().is_empty());
+}
+
+#[test]
+fn providers_require_matching_approval_and_fall_back_after_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("extensions/test");
+    std::fs::create_dir_all(&root).unwrap();
+    let manifest = r#"{"id":"test","api_version":1,"runtime":"declarative","shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}"#;
+    std::fs::write(root.join("extension.json"), manifest).unwrap();
+    std::fs::write(root.join("hook"), "hello").unwrap();
+    let lookup = || provider("mybash", Some(dir.path()));
+    assert!(lookup().is_none());
+    let digest = Sha256::digest(format!("{manifest}hello"));
+    std::fs::write(
+        dir.path().join("shell-integrations.json"),
+        json!({"test":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(lookup().unwrap().script, "hello");
+    std::fs::write(root.join("hook"), "changed").unwrap();
+    assert!(lookup().is_none());
+    for shell in ["bash", "zsh"] {
+        assert!(provider(shell, None).unwrap().script.contains("@KEY@"));
+    }
 }

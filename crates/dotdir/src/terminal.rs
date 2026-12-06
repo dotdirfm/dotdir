@@ -88,11 +88,22 @@ impl Terminal {
     pub fn pid(&self) -> Option<u32> {
         self.child.as_ref()?.process_id()
     }
+    #[cfg(test)]
     pub fn configured(
         id: u64,
         cwd: &Path,
         options: &serde_json::Value,
         environment: &[(String, u64, String)],
+    ) -> Result<Self> {
+        Self::launch(id, cwd, options, environment, None, true)
+    }
+    pub fn launch(
+        id: u64,
+        cwd: &Path,
+        options: &serde_json::Value,
+        environment: &[(String, u64, String)],
+        profile: Option<&Path>,
+        enabled: bool,
     ) -> Result<Self> {
         let shell = options["shell"]
             .as_str()
@@ -143,18 +154,20 @@ impl Terminal {
         }
         let mut stream = integration::Stream::default();
         let name = shell.rsplit('/').next().unwrap_or("");
-        let hooks = if options["args"].is_null() || options["args"] == serde_json::json!([]) {
-            stream.install(&mut cmd, name)?
-        } else {
-            None
-        };
+        let provider = (enabled
+            && (options["args"].is_null() || options["args"] == serde_json::json!([])))
+        .then(|| integration::provider(name, profile))
+        .flatten();
+        let hooks = provider
+            .as_ref()
+            .and_then(|p| stream.install(&mut cmd, p).ok().flatten());
         let stream = Arc::new(Mutex::new(stream));
         if let Some(args) = options["args"].as_array() {
             cmd.args(args.iter().filter_map(|a| a.as_str()));
         } else if let Some(arg) = options["args"].as_str() {
             cmd.arg(arg);
         } else if !cfg!(windows) && options["shell"].is_null() {
-            if name == "bash" && hooks.is_some() {
+            if provider.as_ref().is_some_and(|p| p.startup == "bash") && hooks.is_some() {
                 cmd.env("DOTDIR_LOGIN", "1");
             } else {
                 cmd.arg("-l");
