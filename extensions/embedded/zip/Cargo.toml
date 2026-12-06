@@ -1,0 +1,10 @@
+[package]
+name = "dotdir-zip"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4"
+dotdir-archive-api = { path = "../../../crates/dotdir-archive-api" }
+zip = { workspace = true, features = ["aes-crypto"] }

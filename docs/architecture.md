@@ -67,7 +67,7 @@ the file panes and application chrome are custom GPUI elements.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- The TypeScript extension starts the installed [native server](../extensions/typescript/README.md).
+- The TypeScript extension starts the installed [native server](../extensions/marketplace/typescript/README.md).
   Only the server links tsrs and embeds the standard declarations. Local projects can
   instead use the Microsoft extension. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
@@ -163,7 +163,7 @@ a declarative file viewer. Patterns match basenames without case sensitivity;
 the highest priority wins. The host validates and owns the renderer, navigation,
 file watching and playback. Viewer registrations are not commands and do not
 expose filesystem, process or media objects to JavaScript. The initial renderer
-is `media`; see `extensions/image-viewer` for the port of the old image/video
+is `media`; see `extensions/embedded/image-viewer` for the port of the old image/video
 extension. The bundled viewer registers its file types in Rust and uses the
 same gallery and playback path as a third-party media viewer contribution.
 This typed boundary can also be used by a future WASM transport.
@@ -235,7 +235,7 @@ Native extensions can declare root markers for any LSP language ID in
 `extension.json` using `"runtime": "declarative"`, `"api_version": 1`, and
 a `workspaceRootMarkers` array. Each rule has a `languages` array and a
 `files` array of literal file names. The closest matching ancestor wins.
-The bundled [JavaScript workspace extension](../extensions/javascript-workspace/extension.json)
+The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.json)
 supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
 
 A window keeps each language session alive for 30 seconds after its last
@@ -253,7 +253,7 @@ keyboard context. Separate keystrokes with spaces to define a chord. Restart
 or reload extensions after changing the manifest, then select the profile in
 **Preferences: Keyboard Shortcut Profile…**.
 
-The embedded [IDE Keymaps extension](../extensions/ide-keymaps/extension.json)
+The embedded [IDE Keymaps extension](../extensions/embedded/ide-keymaps/extension.json)
 shows the complete manifest format. Keymap contributions require no extension host.
 
 ## Filesystem extensions
@@ -349,7 +349,7 @@ separate session partition when initialization options differ within a project
 (as for DotDir profile JSON). The shared connection owns stdio, capability
 negotiation, document synchronization and idle shutdown.
 
-TypeScript launches the native helper. JSON launches a bundled Node script.
+TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
 Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
 `Protocol::ExtensionHost` for their extra messages and per-document capabilities.
 

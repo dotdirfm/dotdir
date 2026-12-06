@@ -32,13 +32,13 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 dotdir-core = { path = "../dotdir-core" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
-dotdir-git = { path = "../../extensions/git" }
-dotdir-processes = { path = "../../extensions/processes" }
-dotdir-remote = { path = "../../extensions/remote" }
-dotdir-sevenz = { path = "../../extensions/sevenz", optional = true }
-dotdir-tar = { path = "../../extensions/tar", optional = true }
-dotdir-iso = { path = "../../extensions/iso" }
-dotdir-zip = { path = "../../extensions/zip", optional = true }
+dotdir-git = { path = "../../extensions/embedded/git" }
+dotdir-processes = { path = "../../extensions/embedded/processes" }
+dotdir-remote = { path = "../../extensions/embedded/remote" }
+dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
+dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
+dotdir-iso = { path = "../../extensions/embedded/iso" }
+dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",
     "tree-sitter-bash",
@@ -100,6 +100,7 @@ irongall = "0.2.1"
 tar = { version = "0.4.46", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 oxc_resolver = "11.25.0"
+jsonschema = { version = "0.64.1", default-features = false }
 
 [build-dependencies]
 cc = "1"

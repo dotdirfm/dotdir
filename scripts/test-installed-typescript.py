@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
         target = output / f"{system}-{arch}"
         shutil.copytree(root / "dist" / name, target)
         subprocess.run(
-            [sys.executable, root / "scripts/package-typescript.py", "--provider", name,
+            [sys.executable, root / "scripts/package-native-extension.py", "--provider", name,
              "--key", key, "--public", public, "--out", output, target],
             check=True,
         )

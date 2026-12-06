@@ -105,7 +105,13 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
     for manifest in manifests {
         let manifest = manifest.canonicalize()?;
         let dir = manifest.parent().context("Missing package directory")?;
-        if dir.starts_with(root.join("crates")) || dir.starts_with(root.join("extensions")) {
+        let extension_source = dir.strip_prefix(root.join("extensions")).ok();
+        let local_extension = extension_source.is_some_and(|path| {
+            !path
+                .components()
+                .any(|component| component.as_os_str() == "vendor")
+        });
+        if dir.starts_with(root.join("crates")) || local_extension {
             continue;
         }
         let doc: toml::Value = toml::from_str(&fs::read_to_string(&manifest)?)?;

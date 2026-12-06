@@ -145,7 +145,7 @@ For those tests, build with `cargo build -p dotdir --features standalone-webview
 and point `DOTDIR_TEST_WEBVIEW_EXE` at the resulting executable.
 
 Install the native TypeScript extension from **F11 → DotDir**. To build the
-standalone server for extension packaging, run `cargo dist typescript`.
+standalone server for extension packaging, run `cargo dist extension typescript`.
 
 Debug packages use GPUI Fast. For the same backend with Cargo, run
 `cargo run -p dotdir --features fast-ui`. Set `DOTDIR_UI_BACKEND=pre` when
@@ -971,10 +971,17 @@ In the editor, **Ctrl+Space** completes setting names and values from the same
 catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
 values as you type. Installed extensions can associate schemas with other files
 through `contributes.jsonValidation`, including extensionless files like
-`.prettierrc`. The bundled JSON language service runs on Node.js and supports
-document `$schema` declarations and relative `$ref` references. In Restricted
+`.prettierrc`. The embedded Rust JSON language service supports JSON and JSONC,
+including document `$schema` declarations and relative `$ref` references. In Restricted
 Mode it uses built-in and packaged schemas. Trusted workspaces can also load
 project schemas and fetch remote schemas over HTTPS.
+
+DotDir provides highlighting for YAML (`.yaml`, `.yml`), TOML (`.toml`),
+and INI-style files (`.ini`, `.conf`). An enabled language extension can still
+provide completion, schema validation, and other editor features. For YAML,
+install Red Hat YAML from **F11 → Open VSX** and configure its `yaml.schemas`
+setting or use a `# yaml-language-server: $schema=…` directive. Red Hat YAML
+uses the VS Code extension host and requires Node.js.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call
@@ -1074,7 +1081,7 @@ system package that provides `libmpv.so.2`. On either platform you can set
 `DOTDIR_LIBMPV` to the library’s absolute path. See [mpv’s installation
 guide](https://mpv.io/installation/) for runtime sources. Unsupported local
 files show an external-open action. See the
-[media viewer notes](../extensions/image-viewer/README.md).
+[media viewer notes](../extensions/embedded/image-viewer/README.md).
 
 Open **F1 → Preferences: Color Theme…** or **Preferences: File Icon Theme…**
 to switch between built-in and installed themes. The embedded pack includes

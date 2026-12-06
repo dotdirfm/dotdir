@@ -5,22 +5,22 @@ members = [
     "crates/dotdir-core",
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
-    "extensions/typescript",
-    "extensions/pdf",
-    "extensions/font",
-    "extensions/sqlite",
-    "extensions/astro",
-    "extensions/iso",
-    "extensions/git",
-    "extensions/processes",
-    "extensions/remote",
-    "extensions/sevenz",
-    "extensions/tar",
-    "extensions/zip",
+    "extensions/marketplace/typescript",
+    "extensions/marketplace/pdf",
+    "extensions/marketplace/font",
+    "extensions/marketplace/sqlite",
+    "extensions/marketplace/astro",
+    "extensions/embedded/iso",
+    "extensions/embedded/git",
+    "extensions/embedded/processes",
+    "extensions/embedded/remote",
+    "extensions/embedded/sevenz",
+    "extensions/embedded/tar",
+    "extensions/embedded/zip",
     "xtask",
 ]
-exclude = ["vendor/astro2tsx", "vendor/gpui-base", "vendor/gpui-component"]
-default-members = ["crates/dotdir", "extensions/typescript"]
+exclude = ["extensions/marketplace/astro/vendor/astro2tsx", "vendor/gpui-base", "vendor/gpui-component"]
+default-members = ["crates/dotdir"]
 resolver = "2"
 
 [workspace.package]

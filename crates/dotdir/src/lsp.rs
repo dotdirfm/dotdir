@@ -256,7 +256,8 @@ pub(crate) struct WorkspaceMarkers(HashMap<String, Vec<String>>);
 impl WorkspaceMarkers {
     pub fn bundled() -> Self {
         let mut markers = Self(HashMap::new());
-        let manifest = include_str!("../../../extensions/javascript-workspace/extension.json");
+        let manifest =
+            include_str!("../../../extensions/embedded/javascript-workspace/extension.json");
         markers
             .register(serde_json::from_str(manifest).expect("bundled workspace manifest"))
             .expect("valid bundled workspace markers");
@@ -641,7 +642,6 @@ impl LanguageServers {
         root: &Path,
         trusted: bool,
         catalog: &crate::configuration::Catalog,
-        settings: &vscode::Settings,
     ) -> Option<Rc<Buffer>> {
         let project = Project {
             root: root.into(),
@@ -660,7 +660,7 @@ impl LanguageServers {
             path,
             text,
             language,
-            || crate::json_language::launch(catalog, settings, trusted, profile),
+            || crate::json_language::launch(catalog, trusted, profile),
         )
     }
 
@@ -3638,7 +3638,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Node.js 22.15 or newer"]
+    #[ignore = "requires a packaged DotDir executable in DOTDIR_TEST_BINARY"]
     fn json_schema_completions_and_diagnostics_follow_unsaved_text() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().canonicalize()?;
@@ -3680,7 +3680,6 @@ mod tests {
                 &root,
                 false,
                 &catalog,
-                &settings,
             )
             .unwrap();
         let list = query(&doc, "textDocument/completion", 3, 15);
@@ -3716,7 +3715,6 @@ mod tests {
                 &root,
                 false,
                 &catalog,
-                &settings,
             )
             .unwrap();
         let completions = query(&native, "textDocument/completion", 1, 9);
@@ -3742,7 +3740,6 @@ mod tests {
                 &root,
                 false,
                 &catalog,
-                &settings,
             )
             .unwrap();
         assert!(check(&unrelated).is_empty());
@@ -3761,7 +3758,6 @@ mod tests {
                 &root,
                 false,
                 &catalog,
-                &settings,
             )
             .unwrap();
         let values = query(&tool, "textDocument/completion", 0, 12);
@@ -3780,7 +3776,6 @@ mod tests {
                 &root,
                 false,
                 &catalog,
-                &settings,
             )
             .unwrap();
         assert!(check(&excluded).is_empty());
@@ -3812,7 +3807,6 @@ mod tests {
                 &root,
                 true,
                 &catalog,
-                &settings,
             )
             .unwrap();
         assert!(

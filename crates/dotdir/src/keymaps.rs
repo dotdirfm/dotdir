@@ -27,7 +27,7 @@ struct Binding {
 impl Keymaps {
     pub fn bundled() -> Self {
         let mut keymaps = Self::default();
-        let manifest = include_str!("../../../extensions/ide-keymaps/extension.json");
+        let manifest = include_str!("../../../extensions/embedded/ide-keymaps/extension.json");
         keymaps
             .register(serde_json::from_str(manifest).expect("bundled keymap manifest"))
             .expect("valid bundled keymaps");

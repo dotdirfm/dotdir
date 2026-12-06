@@ -9,7 +9,7 @@ use std::{
 };
 pub const ID: &str = "dotdirfm.typescript";
 #[cfg(test)]
-const MANIFEST: &str = include_str!("../../../extensions/typescript/package.json");
+const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/package.json");
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {

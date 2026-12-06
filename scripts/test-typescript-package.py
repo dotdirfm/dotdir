@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
             [
                 sys.executable,
-                Path(__file__).with_name("package-typescript.py"),
+                Path(__file__).with_name("package-native-extension.py"),
                 "--out",
                 root,
                 "--key",

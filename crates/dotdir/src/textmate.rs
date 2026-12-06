@@ -34,9 +34,15 @@ impl Grammars {
             .expect("bundled TextMate grammar index")
             .with_grammar(
                 "source.ignore",
-                include_bytes!("../../../extensions/git/syntaxes/ignore.json").to_vec(),
+                include_bytes!("../../../extensions/embedded/git/syntaxes/ignore.json").to_vec(),
             )
-            .expect("bundled Git ignore grammar");
+            .expect("bundled Git ignore grammar")
+            .with_grammar(
+                "source.ini",
+                include_bytes!("../../../extensions/embedded/config-languages/ini.tmLanguage.json")
+                    .to_vec(),
+            )
+            .expect("embedded INI grammar");
         for (_, root, manifest) in packages.into_values() {
             let contributes = &manifest["contributes"];
             Arc::get_mut(&mut result.semantics)
@@ -130,7 +136,11 @@ impl Grammars {
         };
         let grammar = self.registry.as_ref().and_then(|registry| {
             match requested {
-                Some(id) => self.languages.get(id).map(|scope| (id, scope.as_str())),
+                Some(id) => self
+                    .languages
+                    .get(id)
+                    .map(|scope| (id, scope.as_str()))
+                    .or_else(|| (id == "ini").then_some(("ini", "source.ini"))),
                 None => self.lookup(path),
             }
             .map(|(language, scope)| (registry, language, scope))
@@ -160,9 +170,13 @@ impl Grammars {
             editor.clear_highlighter_factory(cx);
             editor.set_highlighter(builtin.to_owned(), cx);
         }
-        // JSX needs its component-tag scopes for color, while the native parser handles folding.
+        // TextMate supplies colors while the native parser keeps its structural features.
         let colors = grammar
-            .filter(|_| requested.is_some() || crate::syntax::bundled_textmate(path).is_some())
+            .filter(|_| {
+                requested.is_some()
+                    || crate::syntax::bundled_textmate(path).is_some()
+                    || crate::syntax::configuration_language(path).is_some()
+            })
             .and_then(|(registry, language, scope)| {
                 TextMate::new(language, scope, registry.clone(), theme)
             })
@@ -438,6 +452,22 @@ mod tests {
                 .all(|(_, style)| Some(*style) == Resolver.style(capture)),
             "{word}: {styles:?}"
         );
+    }
+
+    #[test]
+    fn embedded_ini_colors_ini_and_conf_files() {
+        let root = tempfile::tempdir().unwrap();
+        let grammars = Grammars::discover(root.path(), |error| panic!("{error}"));
+        let source = "[section]\n# explanation\ncolor = \"blue\"\n";
+        for file in ["app.ini", "app.CONF"] {
+            let (language, scope) = grammars.lookup(Path::new(file)).unwrap();
+            assert_eq!(language, "ini");
+            let mut grammar =
+                TextMate::new(language, scope, grammars.registry.clone().unwrap(), None).unwrap();
+            grammar.replace(&Rope::from(source), 0);
+            assert_paint(&grammar, source, "blue", "string");
+            assert_paint(&grammar, source, "explanation", "comment");
+        }
     }
 
     fn installed_grammars() -> Grammars {

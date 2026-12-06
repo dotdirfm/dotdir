@@ -29,7 +29,7 @@ The archive, VSIX, remote-path and atomic-rename code is careful: traversal (`..
 **Where**
 
 - `crates/dotdir/src/panels.rs:159` builds the label as `format!("{}{}", entry.name, …)` and renders it as-is. The status bar does the same at `panels.rs:716`.
-- Names come straight from `read_dir` in `crates/dotdir-core/src/ops.rs:307` with no filtering. Archive member names pass `valid_component` (`crates/dotdir/src/archive.rs:1132`), which only rejects control characters on Windows. Remote names pass `component()` (`extensions/remote/src/lib.rs:83`), which rejects controls but not bidi or zero-width characters.
+- Names come straight from `read_dir` in `crates/dotdir-core/src/ops.rs:307` with no filtering. Archive member names pass `valid_component` (`crates/dotdir/src/archive.rs:1132`), which only rejects control characters on Windows. Remote names pass `component()` (`extensions/embedded/remote/src/lib.rs:83`), which rejects controls but not bidi or zero-width characters.
 - The **Details** "kind" column (`panels.rs:17-31`) shows the real extension, but Brief, Icons and Columns views don't have it.
 - `open` is bound to **Enter** (`crates/dotdir/src/commands.rs:604-606`) and calls `open::that(path)` (`crates/dotdir/src/app.rs:6652`) with no check of the file type. On Windows that runs `.exe/.bat/.cmd/.scr/.lnk/.js/.vbs`, and on macOS `.command` and other executables.
 
@@ -84,7 +84,7 @@ The archive, VSIX, remote-path and atomic-rename code is careful: traversal (`..
 
 ## 6. Low: cleartext credentials over FTP / HTTP
 
-`extensions/remote/src/lib.rs:113-115` accepts `ftp://` and `http://` endpoints, and the password is then sent in clear (FTP `USER/PASS`, WebDAV Basic auth in `webdav.rs:51`). I found no warning in `remote_connections.rs`. **Fix:** default to `ftps`/`https`, and show a confirmation when the user saves a password for a cleartext endpoint.
+`extensions/embedded/remote/src/lib.rs:113-115` accepts `ftp://` and `http://` endpoints, and the password is then sent in clear (FTP `USER/PASS`, WebDAV Basic auth in `webdav.rs:51`). I found no warning in `remote_connections.rs`. **Fix:** default to `ftps`/`https`, and show a confirmation when the user saves a password for a cleartext endpoint.
 
 ## 7. Low: dependencies (RustSec, today)
 

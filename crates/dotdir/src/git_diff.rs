@@ -200,10 +200,16 @@ impl DotDir {
     pub(super) fn poll_git_diffs(&mut self, cx: &Context<Self>) -> bool {
         let mut changed = false;
         for pane in &mut self.panes {
-            if let Some(TabContent::GitDiff(d)) =
-                pane.tabs.get_mut(pane.active).map(|t| &mut t.content)
-            {
-                changed |= d.poll(cx);
+            match pane.tabs.get_mut(pane.active).map(|t| &mut t.content) {
+                Some(TabContent::GitDiff(page)) => changed |= page.poll(cx),
+                Some(TabContent::SourceControl(page)) => {
+                    let head = self
+                        .native_git
+                        .repository(&page.root)
+                        .and_then(|repo| repo.head.as_deref());
+                    changed |= page.poll_history(head, cx);
+                }
+                _ => {}
             }
         }
         changed

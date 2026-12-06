@@ -58,22 +58,27 @@ fn workspace_root(start: &Path) -> Result<&Path> {
 }
 
 fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args().skip(1);
     let mode = args.next();
-    let mode = mode.as_deref().map(|mode| mode.to_string_lossy());
+    let standalone = match mode.as_deref() {
+        None | Some("debug" | "release") => None,
+        Some("extension") => Some(
+            args.next()
+                .context("Provide a Marketplace extension name")?,
+        ),
+        Some(name) => Some(name.to_owned()),
+    };
     ensure!(
-        matches!(
-            mode.as_deref(),
-            None | Some("debug" | "release" | "typescript" | "astro" | "pdf" | "font" | "sqlite")
-        ) && args.next().is_none(),
-        "Usage: cargo dist [debug|release|typescript|astro|pdf|font|sqlite]"
+        args.next().is_none(),
+        "Usage: cargo dist [debug|release|extension <name>]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
     let workspace = workspace_root(&cwd)?;
-    let standalone = mode
-        .as_deref()
-        .filter(|m| matches!(*m, "typescript" | "astro" | "pdf" | "font" | "sqlite"));
+    let standalone = standalone.as_deref();
+    if let Some(name) = standalone {
+        validate_marketplace_extension(workspace, name)?;
+    }
     let (executable, manifests) = build(workspace, mode.as_deref() != Some("debug"), standalone)?;
     if let Some(name) = standalone {
         let out = workspace.join("dist").join(name);
@@ -106,6 +111,29 @@ fn main() -> Result<()> {
     let destination = dist.join(platform.directory());
     publish_package(staging, &destination)?;
     println!("{}", destination.join(platform.artifact()).display());
+    Ok(())
+}
+
+fn validate_marketplace_extension(workspace: &Path, name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+        "Invalid Marketplace extension name"
+    );
+    let root = workspace.join("extensions/marketplace").join(name);
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(root.join("package.json"))
+            .with_context(|| format!("Unknown Marketplace extension {name}"))?,
+    )?;
+    ensure!(
+        manifest["publisher"] == "dotdirfm"
+            && manifest["name"] == name
+            && manifest["dotdirNative"]["protocol"] == 1
+            && root.join("Cargo.toml").is_file(),
+        "{name} does not declare a native Marketplace package"
+    );
     Ok(())
 }
 

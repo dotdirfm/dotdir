@@ -67,7 +67,7 @@ on the language worker after the normal edit debounce or before a query.
 
 ## Native Astro
 
-Install and enable [Astro for .dir 2.x](../extensions/astro) in F11.
+Install and enable [Astro for .dir 2.x](../extensions/marketplace/astro) in F11.
 It requires the TypeScript 1.x provider. If you used the old built-in
 converter or installed only a grammar, upgrade the extension. Grammar files
 alone provide highlighting. Choose External to use Astro for VS Code instead.

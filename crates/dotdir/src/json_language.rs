@@ -1,9 +1,12 @@
 //! Schema associations are declarative contributions, including from packages with no entry point.
 use crate::{configuration::Catalog, lsp::Launch, vscode};
-use anyhow::Context as _;
 use globset::{GlobBuilder, GlobMatcher};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, path::Path};
+
+#[path = "../../../extensions/embedded/json-language/server.rs"]
+mod server;
+pub(crate) use server::serve;
 
 pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
     id: ID,
@@ -176,13 +179,7 @@ fn profile_schema(catalog: &Catalog) -> Value {
     schema
 }
 
-pub fn launch(
-    catalog: &Catalog,
-    settings: &vscode::Settings,
-    trusted: bool,
-    profile: bool,
-) -> Launch {
-    let node = settings.node.clone();
+pub fn launch(catalog: &Catalog, trusted: bool, profile: bool) -> Launch {
     let schemas = if profile {
         vec![
             json!({"uri":"dotdir://schemas/settings","fileMatch":["*"],"schema":profile_schema(catalog)}),
@@ -195,13 +192,17 @@ pub fn launch(
     Launch {
         protocol: crate::lsp::Protocol::Standard,
         name: "JSON Language Service".into(),
-        script: Some(include_str!(
-            "../../../extensions/json-language/server.bundle.mjs"
-        )),
-        command: Box::new(move || {
-            let node = vscode::node_path(node.as_deref())
-                .context("JSON language support requires Node.js 22.15 or newer")?;
-            Ok(vscode::node_command(&node))
+        script: None,
+        command: Box::new(|| {
+            #[cfg(test)]
+            let executable = std::env::var_os("DOTDIR_TEST_BINARY")
+                .map(std::path::PathBuf::from)
+                .unwrap_or(std::env::current_exe()?);
+            #[cfg(not(test))]
+            let executable = std::env::current_exe()?;
+            let mut command = vscode::background_command(&executable);
+            command.args(["--language-server", "json"]);
+            Ok(command)
         }),
         options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
     }

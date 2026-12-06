@@ -9624,6 +9624,9 @@ Selected entries will be permanently removed from the archive."
         });
     }
     fn bundled_json_language(&self, path: &Path) -> Option<&'static str> {
+        if crate::syntax::configuration_language(path).is_some() {
+            return None;
+        }
         let json = &self.config_catalog.json;
         let language = json.language(path)?;
         // Keep explicitly enabled language providers for files without a schema association.
@@ -9683,7 +9686,6 @@ Selected entries will be permanently removed from the archive."
                 root,
                 trusted,
                 &self.config_catalog,
-                &self.settings.vscode,
             );
             self.documents.get_mut(&id).unwrap().restricted_folder =
                 (!trusted).then(|| root.to_owned());

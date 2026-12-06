@@ -1,5 +1,36 @@
 use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
-use std::path::Path;
+use serde::Deserialize;
+use std::{path::Path, sync::OnceLock};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConfigLanguage {
+    pub id: String,
+    pub parser: Option<String>,
+    pub scope_name: Option<String>,
+    extensions: Vec<String>,
+}
+
+pub(crate) fn configuration_language(path: &Path) -> Option<&'static ConfigLanguage> {
+    static LANGUAGES: OnceLock<Vec<ConfigLanguage>> = OnceLock::new();
+    let extension = path.extension()?.to_str()?;
+    LANGUAGES
+        .get_or_init(|| {
+            let manifest: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../extensions/embedded/config-languages/extension.json"
+            ))
+            .expect("embedded configuration language manifest");
+            serde_json::from_value(manifest["languages"].clone())
+                .expect("embedded configuration languages")
+        })
+        .iter()
+        .find(|language| {
+            language
+                .extensions
+                .iter()
+                .any(|suffix| suffix.eq_ignore_ascii_case(extension))
+        })
+}
 
 pub(crate) fn register_perl() {
     LanguageRegistry::singleton().register(
@@ -35,6 +66,11 @@ pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static st
         }
         _ => {}
     }
+    if let Some(language) = configuration_language(path)
+        && let Some(scope) = &language.scope_name
+    {
+        return Some((language.id.as_str(), scope.as_str()));
+    }
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "jsx" => Some(("javascriptreact", "source.js.jsx")),
         "tsx" => Some(("typescriptreact", "source.tsx")),
@@ -44,14 +80,15 @@ pub(crate) fn bundled_textmate(path: &Path) -> Option<(&'static str, &'static st
 }
 
 pub(crate) fn language_for(path: &Path) -> &'static str {
+    if let Some(language) = configuration_language(path) {
+        return language.parser.as_deref().unwrap_or("text");
+    }
     let extension = path.extension().and_then(|extension| extension.to_str());
     match extension.map(str::to_ascii_lowercase).as_deref() {
         Some("rs") => "rust",
         Some("js" | "jsx" | "mjs" | "cjs") => "javascript",
         Some("ts" | "tsx" | "mts" | "cts") => "typescript",
         Some("json" | "jsonc") => "json",
-        Some("toml") => "toml",
-        Some("yaml" | "yml") => "yaml",
         Some("css") => "css",
         Some("md") => "markdown",
         Some("sh" | "zsh" | "bash") => "bash",
@@ -85,6 +122,8 @@ mod tests {
             ),
             ("main.py", "python", "def answer():\n    return 42\n"),
             ("config.yml", "yaml", "replicas: 42\n"),
+            ("config.yaml", "yaml", "replicas: 42\n"),
+            ("Cargo.toml", "toml", "[package]\nversion = \"1.0.0\"\n"),
             ("api.pyi", "python", "def answer() -> int: ...\n"),
             (
                 "main.pl",

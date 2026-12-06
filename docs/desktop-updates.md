@@ -42,10 +42,13 @@ Push a stable desktop tag matching the workspace version, for example
 The server mirrors the latest desktop release, checks its signature and
 hashes, and updates the homepage. The release workflow verifies public delivery.
 
-For a native extension, bump the matching versions in its Cargo.toml and
-package.json and refresh Cargo.lock. Merging to main dispatches only the
-changed packages. To build an existing version for its first publication,
-run **Package native language provider** on main and choose the provider.
+Build embedded extensions from `extensions/embedded` as part of DotDir.
+For a publishable native extension under `extensions/marketplace`, bump the
+matching versions in its Cargo.toml and package.json and refresh Cargo.lock.
+Merging to main dispatches version changes discovered in that directory.
+Build a package locally with `cargo dist extension <name>`. Declare extra
+package files in `dotdirNative.assets` in package.json. To build an existing version for its first publication,
+run **Package Marketplace extension** on main and choose the provider.
 A successful main build triggers **Publish signed extension**. It creates
 a separate GitHub release marked non-latest, with three platform VSIX files
 and a signed index. The server polls every three minutes and imports verified
