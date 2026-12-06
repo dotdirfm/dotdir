@@ -37,7 +37,10 @@ fn resolve(
         .providers
         .into_iter()
         .find(|p| p.executables.iter().any(|e| e == shell))?;
-    if !matches!(entry.startup.as_str(), "bash" | "zsh") {
+    if !matches!(
+        entry.startup.as_str(),
+        "bash" | "zsh" | "fish" | "powershell"
+    ) {
         return None;
     }
     Some(Provider {
@@ -100,6 +103,8 @@ pub(super) fn provider(shell: &str, profile: Option<&Path>) -> Option<Provider> 
         .and_then(|p| custom(shell, p))
         .or_else(|| bundled!("bash", "integration.bash"))
         .or_else(|| bundled!("zsh", "integration.zsh"))
+        .or_else(|| bundled!("fish", "integration.fish"))
+        .or_else(|| bundled!("powershell", "integration.ps1"))
 }
 
 // A per-terminal marker distinguishes our hooks from arbitrary OSC titles.
@@ -122,7 +127,7 @@ impl Stream {
         cmd: &mut CommandBuilder,
         provider: &Provider,
     ) -> anyhow::Result<Option<tempfile::TempDir>> {
-        if cfg!(windows) {
+        if cfg!(windows) && provider.startup != "powershell" {
             return Ok(None);
         }
         let dir = tempfile::tempdir()?;
@@ -168,6 +173,21 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 write(name, &source)?;
             }
             cmd.env("ZDOTDIR", dir.path());
+        } else if provider.startup == "fish" {
+            write("integration.fish", &provider.script)?;
+            cmd.env("DOTDIR_INIT", dir.path().join("integration.fish"));
+            cmd.args([
+                "--init-command",
+                r#"source "$DOTDIR_INIT"; set -e DOTDIR_INIT"#,
+            ]);
+        } else if provider.startup == "powershell" {
+            write("integration.ps1", &provider.script)?;
+            cmd.env("DOTDIR_INIT", dir.path().join("integration.ps1"));
+            cmd.args([
+                "-NoExit",
+                "-Command",
+                ". $env:DOTDIR_INIT; Remove-Item Env:DOTDIR_INIT",
+            ]);
         } else {
             write("bashrc", &provider.script)?;
             cmd.arg("--rcfile");
@@ -277,7 +297,7 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     assert_eq!(lookup().unwrap().script, "hello");
     std::fs::write(root.join("hook"), "changed").unwrap();
     assert!(lookup().is_none());
-    for shell in ["bash", "zsh"] {
+    for shell in ["bash", "zsh", "fish", "powershell", "pwsh"] {
         assert!(provider(shell, None).unwrap().script.contains("@KEY@"));
     }
 }

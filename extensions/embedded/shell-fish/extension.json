@@ -1,0 +1,16 @@
+{
+  "id": "dotdir.shell-fish",
+  "name": "Fish Shell Integration",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "declarative",
+  "shellIntegrations": [
+    {
+      "executables": [
+        "fish"
+      ],
+      "startup": "fish",
+      "script": "integration.fish"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "dotdir.shell-powershell",
+  "name": "PowerShell Shell Integration",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "declarative",
+  "shellIntegrations": [
+    {
+      "executables": [
+        "powershell",
+        "pwsh"
+      ],
+      "startup": "powershell",
+      "script": "integration.ps1"
+    }
+  ]
+}
