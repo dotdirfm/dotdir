@@ -10,7 +10,21 @@
         "bash"
       ],
       "startup": "bash",
-      "script": "integration.bash"
+      "script": "integration.bash",
+      "label": "Bash",
+      "searchDirectories": {
+        "macos": [
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/bin",
+          "/usr/bin"
+        ],
+        "linux": [
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin"
+        ]
+      }
     }
   ]
 }

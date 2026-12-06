@@ -11,7 +11,26 @@
         "pwsh"
       ],
       "startup": "powershell",
-      "script": "integration.ps1"
+      "script": "integration.ps1",
+      "label": "PowerShell",
+      "searchDirectories": {
+        "macos": [
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/bin",
+          "/usr/bin"
+        ],
+        "linux": [
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin",
+          "/opt/microsoft/powershell/7"
+        ],
+        "windows": [
+          "${ProgramFiles}/PowerShell/7",
+          "${SystemRoot}/System32/WindowsPowerShell/v1.0"
+        ]
+      }
     }
   ]
 }

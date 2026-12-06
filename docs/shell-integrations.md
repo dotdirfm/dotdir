@@ -13,10 +13,29 @@ Place this manifest and the script under the profile's extensions directory.
   "api_version": 1,
   "runtime": "declarative",
   "shellIntegrations": [
-    {"executables": ["mybash"], "startup": "bash", "script": "hook.bash"}
+    {
+      "label": "My Bash",
+      "executables": ["mybash"],
+      "searchDirectories": {
+        "macos": ["/opt/homebrew/bin", "${HOME}/.local/bin"],
+        "linux": ["/opt/mybash/bin"]
+      },
+      "startup": "bash",
+      "script": "hook.bash"
+    }
   ]
 }
 ```
+
+**Discovery.** The terminal picker searches absolute directories on `PATH`
+for each executable, followed by optional `searchDirectories` for the current
+platform (`macos`, `linux`, or `windows`). Use absolute paths or start a path
+with an environment variable such as `${ProgramFiles}/PowerShell/7`.
+Give executable basenames without the Windows `.exe` suffix. DotDir adds it
+on Windows, where the PowerShell startup adapter is supported.
+The picker shows each distinct installation with its launch path. The optional
+`label` defaults to the executable name. Discovery never runs a probe command.
+External contributions require the same approval as their startup hooks.
 
 The executable is matched by basename. The startup adapter selects the launch
 mechanism (Bash rcfile, Zsh startup directory, Fish init command or PowerShell startup script). See the bundled scripts in

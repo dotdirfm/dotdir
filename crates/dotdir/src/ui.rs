@@ -25,7 +25,6 @@ use std::{ffi::OsStr, time::Duration};
 
 pub(crate) const STATUS_FONT_SIZE: f32 = 11.;
 pub(crate) const STATUS_HEIGHT: f32 = 18.;
-const COMMAND_LINE_HEIGHT: f32 = 26.;
 const WINDOW_STATUS_HEIGHT: f32 = 30.;
 
 pub(crate) fn panel_status(p: Palette) -> Div {
@@ -45,6 +44,8 @@ pub(crate) fn panel_status(p: Palette) -> Div {
 
 const TAB_BORDER_WIDTH: Pixels = px(1.);
 const TAB_BAR_HEIGHT: Pixels = px(TAB_HEIGHT);
+const PANEL_TAB_INSET: Pixels = px(3.);
+const TAB_RADIUS: Pixels = px(7.);
 const COMMAND_ROW_HEIGHT: Pixels = px(34.);
 const PANE_CORNER_RADIUS: Pixels = px(8.);
 
@@ -120,8 +121,16 @@ fn tab_overlaps_pane_corner(tab_left: Pixels, tab_right: Pixels, pane_left: Pixe
     tab_right > pane_left && tab_left < pane_left + PANE_CORNER_RADIUS
 }
 
+// Both the selected tab and the strip follow the same curve where they meet.
+fn trace_tab_top(path: &mut PathBuilder, left: Pixels, right: Pixels, top: Pixels, radius: Pixels) {
+    path.line_to(point(left, top + radius));
+    path.curve_to(point(left + radius, top), point(left, top));
+    path.line_to(point(right - radius, top));
+    path.curve_to(point(right, top + radius), point(right, top));
+}
+
 fn trace_tab_edge(path: &mut PathBuilder, bounds: Bounds<Pixels>, flush_left: bool) {
-    let radius = px(7.).min(bounds.size.height / 2.);
+    let radius = TAB_RADIUS.min(bounds.size.height / 2.);
     let left = bounds.left();
     let right = bounds.right();
     let top = bounds.top();
@@ -138,13 +147,7 @@ fn trace_tab_edge(path: &mut PathBuilder, bounds: Bounds<Pixels>, flush_left: bo
         );
         left + radius
     };
-    path.line_to(point(left_side, top + radius));
-    path.curve_to(point(left_side + radius, top), point(left_side, top));
-    path.line_to(point(right - radius * 2., top));
-    path.curve_to(
-        point(right - radius, top + radius),
-        point(right - radius, top),
-    );
+    trace_tab_top(path, left_side, right - radius, top, radius);
     path.line_to(point(right - radius, bottom - radius));
     path.curve_to(point(right, bottom), point(right - radius, bottom));
 }
@@ -269,24 +272,43 @@ struct TabStrip<'a> {
 }
 
 impl TabStrip<'_> {
-    fn frame(&self) -> impl IntoElement + use<> {
-        let scroll = self.scroll.clone();
-        let selected_index = self.selected;
+    fn frame(&self, inset: Pixels) -> impl IntoElement + use<> {
         let p = self.palette;
         let outline = self.outline;
+        let scroll = self.scroll.clone();
+        let selected = self.selected;
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
+                let divider = bounds.top() + TAB_BAR_HEIGHT - TAB_BORDER_WIDTH;
+                let half = TAB_BORDER_WIDTH / 2.;
+                let left = bounds.left() + half;
+                let right = bounds.right() - half;
+                let top = bounds.top() + inset + half;
                 let mut corners = Corners::all(PANE_CORNER_RADIUS);
-                let left = scroll.bounds().left();
                 let offset = scroll.offset().x;
-                if scroll.bounds_for_item(selected_index).is_some_and(|tab| {
-                    tab_overlaps_pane_corner(tab.left() + offset, tab.right() + offset, left)
+                if scroll.bounds_for_item(selected).is_some_and(|tab| {
+                    tab_overlaps_pane_corner(
+                        tab.left() + offset,
+                        tab.right() + offset,
+                        bounds.left(),
+                    )
                 }) {
                     corners.top_left = px(0.);
                 }
+
+                // Continue the dim sides down to the tangent of each panel corner.
+                // Paint behind the tabs so the selected outline takes precedence.
+                let mut strip = PathBuilder::stroke(TAB_BORDER_WIDTH);
+                strip.move_to(point(left, divider + corners.top_left));
+                trace_tab_top(&mut strip, left, right, top, TAB_RADIUS);
+                strip.line_to(point(right, divider + corners.top_right));
+                if let Ok(path) = strip.build() {
+                    window.paint_path(path, p.inactive_outline().opacity(0.55));
+                }
+
                 window.paint_quad(quad(
-                    bounds,
+                    Bounds::from_corners(point(bounds.left(), divider), bounds.bottom_right()),
                     corners,
                     p.bg,
                     Edges::all(TAB_BORDER_WIDTH),
@@ -297,7 +319,6 @@ impl TabStrip<'_> {
         )
         .absolute()
         .inset_0()
-        .top(TAB_BAR_HEIGHT - TAB_BORDER_WIDTH)
     }
 
     fn foreground(&self, index: usize) -> Hsla {
@@ -476,6 +497,8 @@ fn tab_surface(color: Hsla, border: Hsla, selected: Option<ScrollHandle>) -> imp
         .inset_0()
         .when(!is_selected, |surface| {
             surface
+                // Leave the strip's top stroke visible through hover changes.
+                .top(TAB_BORDER_WIDTH)
                 .invisible()
                 .group_hover("strip-tab", |s| s.visible())
         })
@@ -1220,7 +1243,7 @@ impl DotDir {
             .items_center()
             .gap(px(3.))
             .pr(px(5.))
-            .pt(px(3.))
+            .pt(PANEL_TAB_INSET)
             .child(
                 tabs.child(
                     div()
@@ -1804,7 +1827,7 @@ impl DotDir {
             .w(px(width))
             .min_w_0()
             .h_full()
-            .child(strip.frame())
+            .child(strip.frame(PANEL_TAB_INSET))
             .child(tab_bar)
             .child(
                 div()
@@ -2086,17 +2109,53 @@ impl DotDir {
         }
         cx.stop_propagation();
     }
+    fn render_command_line(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let location = self.pane_location(self.active);
+        let path = if matches!(location, Location::Provider(_)) {
+            location.display()
+        } else {
+            crate::archive::display_local_path(&self.cwd(self.active))
+        };
+
+        div()
+            .h(px(TERMINAL_ROW_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px(px(8.))
+            .font_family(crate::hex_view::MONO_FONT)
+            .text_size(px(13.))
+            .line_height(px(TERMINAL_ROW_HEIGHT))
+            .child(text(format!("{path}> ")))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .children(self.shell_menu(window, cx))
+                    .child(
+                        Input::new(&self.command_line)
+                            .pl_0()
+                            .appearance(false)
+                            .bordered(false)
+                            .py_0()
+                            .text_size(px(13.))
+                            .line_height(px(TERMINAL_ROW_HEIGHT))
+                            .h(px(TERMINAL_ROW_HEIGHT)),
+                    ),
+            )
+    }
     fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use gpui_kit::component::tooltip::Tooltip;
         let p = self.palette;
         let area = workspace::content_bounds(window).size;
         let width = f32::from(area.width) - 2. * PANEL_MARGIN;
         let height = if self.panels_visible {
-            self.terminal_height_for(window, self.settings.terminal_height)
+            self.terminal_height_for(window, self.settings.terminal_height) + COMMAND_LINE_HEIGHT
         } else {
             f32::from(area.height)
-                - COMMAND_LINE_HEIGHT
                 - WINDOW_STATUS_HEIGHT
+                - PANEL_MARGIN
                 - self.toolbar_extra_height(window)
                 - if self.output_view.is_some() {
                     OUTPUT_HEIGHT
@@ -2115,13 +2174,67 @@ impl DotDir {
                 )
                 .map_or(px(7.83), |s| s.width.max(px(1.))),
         );
+        let display = self
+            .terminals
+            .get_mut(self.terminal_active)
+            .map(|t| {
+                t.resize(
+                    ((width - 16.) / cell) as usize,
+                    ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
+                );
+
+                t.display()
+            })
+            .unwrap_or_default();
+        // Keep the input mounted so scrolling never redirects draft keystrokes
+        // to the raw PTY. The first keystroke brings the prompt back into view.
+        let prompt = display.reserve_prompt.then(|| {
+            if display.scrolled {
+                div()
+                    .h_0()
+                    .overflow_hidden()
+                    .flex_shrink_0()
+                    .capture_key_down(cx.listener(|this, _: &KeyDownEvent, _, cx| {
+                        if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                            t.scroll_to_bottom();
+                            cx.notify();
+                        }
+                    }))
+                    .child(Input::new(&self.command_line).appearance(false))
+            } else {
+                self.render_command_line(window, cx).on_scroll(cx.listener(
+                    |this, e: &ScrollEvent, _, cx| {
+                        if let Some(t) = this.terminals.get_mut(this.terminal_active) {
+                            let delta = f32::from(e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y);
+                            let lines = t.wheel_lines(delta / TERMINAL_ROW_HEIGHT);
+                            if lines != 0 {
+                                t.scroll(lines);
+                                cx.notify();
+                            }
+                        }
+                    },
+                ))
+            }
+        });
+        let height = height
+            - TERMINAL_PADDING
+            - if display.reserve_prompt && !display.scrolled {
+                TERMINAL_ROW_HEIGHT
+            } else {
+                0.
+            };
+        let top = if display.fixed {
+            TERMINAL_PADDING
+        } else {
+            (height - display.rows.len() as f32 * TERMINAL_ROW_HEIGHT).max(0.)
+        };
         let origin = Rc::new(std::cell::Cell::new(Point::<Pixels>::default()));
         let measured = origin.clone();
         let grid = move |pos: Point<Pixels>| {
             let d = pos - origin.get();
             (
                 (f32::from(d.x) - 8.).div_euclid(cell) as usize,
-                (f32::from(d.y) - TERMINAL_PADDING).div_euclid(TERMINAL_ROW_HEIGHT) as usize,
+                (f32::from(d.y) - top).div_euclid(TERMINAL_ROW_HEIGHT) as usize,
             )
         };
         let grid = Rc::new(grid);
@@ -2158,7 +2271,7 @@ impl DotDir {
             .text_size(px(13.))
             .line_height(px(TERMINAL_ROW_HEIGHT))
             .px(px(8.))
-            .py(px(TERMINAL_PADDING))
+            .pt(px(top))
             .on_key_down(cx.listener(Self::terminal_key));
         for b in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             let code = button(b).unwrap();
@@ -2229,13 +2342,9 @@ impl DotDir {
                     cx.notify();
                 }
             }));
-        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
-            t.resize(
-                ((width - 16.) / cell) as usize,
-                ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
-            );
-            let rows = t.snapshot();
+        if let Some(t) = self.terminals.get(self.terminal_active) {
             let id = t.id;
+            let rows = display.rows;
             self.terminal_lines(
                 id,
                 rows.iter()
@@ -2248,25 +2357,31 @@ impl DotDir {
                     })
                     .collect(),
             );
+            let mut readable_colors = std::collections::HashMap::new();
             for (row, runs) in rows.into_iter().enumerate() {
                 let mut line = String::new();
                 let mut highlights = vec![];
                 for run in runs {
                     let start = line.len();
                     line.push_str(&run.text);
+                    let (fg, bg) = if run.cursor || run.selected {
+                        (p.accent_fg, p.accent)
+                    } else {
+                        let mut fg = terminal::color(run.fg, &p, p.fg);
+                        let bg = terminal::color(run.bg, &p, p.bg);
+                        // Identical terminal colors can intentionally conceal text.
+                        if !p.mode.is_dark() && run.fg != run.bg {
+                            fg = *readable_colors
+                                .entry((fg, bg))
+                                .or_insert_with(|| p.terminal_foreground(fg, bg));
+                        }
+                        (fg, bg)
+                    };
                     highlights.push((
                         start..line.len(),
                         HighlightStyle {
-                            color: Some(if run.cursor || run.selected {
-                                p.accent_fg
-                            } else {
-                                terminal::color(run.fg, &p, p.fg)
-                            }),
-                            background_color: Some(if run.cursor || run.selected {
-                                p.accent
-                            } else {
-                                terminal::color(run.bg, &p, p.bg)
-                            }),
+                            color: Some(fg),
+                            background_color: Some(bg),
                             ..Default::default()
                         },
                     ));
@@ -2489,9 +2604,11 @@ impl DotDir {
                     .relative()
                     .flex()
                     .flex_col()
-                    .child(strip.frame())
+                    .child(strip.frame(px(0.)))
                     .child(header)
-                    .child(body),
+                    .child(body)
+                    .children(prompt)
+                    .pb(px(TERMINAL_PADDING)),
             )
             .into_any_element()
     }
@@ -4620,48 +4737,32 @@ impl Render for DotDir {
                 .child(self.render_pane(1, right, window, cx));
             root = root.child(panes);
         }
+        self.sync_line(window, cx);
         if self.terminal_visible {
             if self.panels_visible {
                 root = root.child(self.render_terminal_splitter(window, cx));
             }
             root = root.child(self.render_terminal(window, cx));
-        }
-        {
-            self.sync_line(window, cx);
-            let busy = self.shell_busy();
-            let location = self.pane_location(self.active);
-            let path = if matches!(location, Location::Provider(_)) {
-                location.display()
-            } else {
-                crate::archive::display_local_path(&self.cwd(self.active))
-            };
+        } else if !self.shell_busy() {
+            // Paint the frame behind the row just like the terminal tab frame.
+            // A layout border would shift the prompt by one pixel.
             root = root.child(
                 div()
-                    .h(px(COMMAND_LINE_HEIGHT))
-                    .when(busy, |row| row.opacity(0.55))
+                    .relative()
                     .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px(px(6.))
-                    .bg(chrome)
-                    .font_family(crate::hex_view::MONO_FONT)
-                    .text_size(px(12.))
-                    .child(text(format!("{path}> ")).font_weight(FontWeight::SEMIBOLD))
+                    .mx(px(PANEL_MARGIN))
+                    .mt(px(PANEL_MARGIN))
+                    .py(px(TERMINAL_PADDING))
                     .child(
                         div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .when(!busy, |row| row.children(self.shell_menu(window, cx)))
-                            .child(
-                                Input::new(&self.command_line)
-                                    .disabled(busy)
-                                    .pl_0()
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .h(px(24.)),
-                            ),
-                    ),
+                            .absolute()
+                            .inset_0()
+                            .rounded(PANE_CORNER_RADIUS)
+                            .bg(p.bg)
+                            .border_1()
+                            .border_color(p.inactive_outline()),
+                    )
+                    .child(self.render_command_line(window, cx)),
             );
         }
         if let Some((owner, handle, editor)) = &self.output_view {
@@ -4718,6 +4819,7 @@ impl Render for DotDir {
         }
         let mut status_bar = div()
             .bg(p.bg)
+            .mt(px(PANEL_MARGIN))
             .h(px(WINDOW_STATUS_HEIGHT))
             .flex_shrink_0()
             .flex()
@@ -4974,6 +5076,16 @@ mod tab_outline_tests {
     use super::{px, tab_overlaps_pane_corner};
 
     #[test]
+    fn selected_tab_squares_the_corner_while_it_overlaps_the_left_edge() {
+        let pane_left = px(20.);
+        assert!(tab_overlaps_pane_corner(px(17.), px(95.), pane_left));
+        assert!(tab_overlaps_pane_corner(px(20.), px(98.), pane_left));
+        assert!(tab_overlaps_pane_corner(px(23.), px(101.), pane_left));
+        assert!(!tab_overlaps_pane_corner(px(-60.), px(20.), pane_left));
+        assert!(!tab_overlaps_pane_corner(px(28.), px(106.), pane_left));
+    }
+
+    #[test]
     fn terminal_titles_keep_distinguishing_folders_and_preserve_commands() {
         let titles = [
             "mike@iMac:~/.oh-my-zsh",
@@ -5002,16 +5114,6 @@ mod tab_outline_tests {
             super::terminal_tab_labels(&hosts),
             ["me@one · app", "me@two · app"]
         );
-    }
-
-    #[test]
-    fn selected_tab_squares_the_corner_while_it_overlaps_the_left_edge() {
-        let pane_left = px(20.);
-        assert!(tab_overlaps_pane_corner(px(17.), px(95.), pane_left));
-        assert!(tab_overlaps_pane_corner(px(20.), px(98.), pane_left));
-        assert!(tab_overlaps_pane_corner(px(23.), px(101.), pane_left));
-        assert!(!tab_overlaps_pane_corner(px(-60.), px(20.), pane_left));
-        assert!(!tab_overlaps_pane_corner(px(28.), px(106.), pane_left));
     }
 }
 

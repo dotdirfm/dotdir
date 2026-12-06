@@ -56,10 +56,7 @@ impl DotDir {
         {
             options["shell"] = shell.into();
         }
-        let profile = self
-            .settings_path
-            .parent()
-            .filter(|_| !crate::policy::current().restricts_packages());
+        let profile = self.shell_profile();
         let enabled = self
             .settings
             .vscode
@@ -131,6 +128,7 @@ impl DotDir {
                 return;
             }
         };
+        let mut installed = None;
         for (index, tab) in saved.tabs.into_iter().enumerate() {
             let cwd = if tab.cwd.is_absolute() && tab.cwd.is_dir() {
                 tab.cwd.clone()
@@ -138,8 +136,17 @@ impl DotDir {
                 self.cwd(self.active)
             };
             let id = self.id();
-            match self.spawn_restored_shell(id, &cwd, &Value::Null, Some(&tab)) {
-                Ok(t) => {
+            // Never execute an arbitrary path from a session snapshot.
+            let shell = tab.picked_shell.as_ref().filter(|path| {
+                installed
+                    .get_or_insert_with(|| crate::terminal::installed_shells(self.shell_profile()))
+                    .iter()
+                    .any(|(_, candidate)| candidate == *path)
+            });
+            let options = shell.map(|path| json!({"shell":path})).unwrap_or_default();
+            match self.spawn_restored_shell(id, &cwd, &options, Some(&tab)) {
+                Ok(mut t) => {
+                    t.picked_shell = shell.cloned();
                     if index == saved.active {
                         self.terminal_active = self.terminals.len()
                     }
@@ -428,66 +435,156 @@ fn provider_send(p: &Peer, event: Value) {
         (e.0)(event)
     }
 }
+pub(crate) enum Choice {
+    Launch(Option<String>),
+    Default(Option<String>),
+    Extension(Peer, String),
+}
+
 impl DotDir {
+    fn shell_profile(&self) -> Option<&Path> {
+        self.settings_path
+            .parent()
+            .filter(|_| !crate::policy::current().restricts_packages())
+    }
+
     pub(crate) fn pick_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let mut profiles = vec![];
-        let item = |label: String| vscode::QuickPickItem {
-            label,
-            description: None,
-            detail: None,
-            separator: false,
+        self.pick_shell(false, w, cx)
+    }
+
+    pub(super) fn pick_default_shell(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.pick_shell(true, w, cx)
+    }
+
+    fn pick_shell(&mut self, default: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let mut items = vec![];
+        let mut choices = vec![];
+        let mut add = |label: String, description: Option<String>, choice| {
+            items.push(vscode::QuickPickItem {
+                label,
+                description,
+                detail: None,
+                separator: false,
+            });
+            choices.push(choice);
         };
-        let mut items = vec![item("Default Shell".into())];
-        for (peer, data) in &self.terminal_bridge.providers.peers {
-            if self.terminal_root(peer).is_none() {
-                continue;
-            }
-            for p in data["profiles"].as_array().into_iter().flatten() {
-                let (Some(id), Some(title)) = (p[0].as_str(), p[1].as_str()) else {
-                    continue;
-                };
-                if profiles.iter().any(|(_, other)| other == id) {
+        let configured = self
+            .settings
+            .vscode
+            .configuration
+            .get("dotdir.shell")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let system = crate::terminal::system_shell();
+        let choice = if default {
+            Choice::Default
+        } else {
+            Choice::Launch
+        };
+        let first = if default {
+            "System Default"
+        } else {
+            "Default Shell"
+        };
+        let path = if default {
+            system.as_str()
+        } else {
+            configured.unwrap_or(&system)
+        };
+        add(first.into(), Some(path.into()), choice(None));
+        for (label, path) in crate::terminal::installed_shells(self.shell_profile()) {
+            let description = if default && configured == Some(path.as_str()) {
+                format!("{path} · current default")
+            } else {
+                path.clone()
+            };
+            add(label, Some(description), choice(Some(path)));
+        }
+        if !default {
+            let mut seen = std::collections::HashSet::new();
+            for (peer, data) in &self.terminal_bridge.providers.peers {
+                if self.terminal_root(peer).is_none() {
                     continue;
                 }
-                profiles.push((peer.clone(), id.to_string()));
-                items.push(item(title.into()));
+                for p in data["profiles"].as_array().into_iter().flatten() {
+                    let (Some(id), Some(title)) = (p[0].as_str(), p[1].as_str()) else {
+                        continue;
+                    };
+                    if seen.insert(id) {
+                        add(
+                            title.into(),
+                            None,
+                            Choice::Extension(peer.clone(), id.into()),
+                        );
+                    }
+                }
             }
         }
-        if profiles.is_empty() {
-            self.select_terminal(None, w, cx);
+        if !default && choices.len() == 1 {
+            self.select_terminal(Choice::Launch(None), w, cx);
             return;
         }
         self.show_modal(
             Modal::QuickPick {
                 request: vscode::QuickPick {
-                    title: Some("New Terminal".into()),
-                    place_holder: None,
+                    title: Some(
+                        if default {
+                            "Select Default Shell"
+                        } else {
+                            "New Terminal"
+                        }
+                        .into(),
+                    ),
+                    place_holder: Some("Search shells by name or path".into()),
                     items,
-                    match_on_description: false,
+                    match_on_description: true,
                     match_on_detail: false,
                 },
-                action: QuickPickAction::TerminalProfile(profiles),
+                action: QuickPickAction::TerminalProfile(choices),
             },
             w,
             cx,
         );
     }
-    pub(crate) fn select_terminal(
+
+    pub(super) fn select_terminal(
         &mut self,
-        profile: Option<&(Peer, String)>,
+        choice: Choice,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((peer, id)) = profile {
-            if self.terminal_root(peer).is_some() {
-                provider_send(
-                    peer,
-                    json!({"kind":"terminalProvider","action":"profile","profile":id}),
-                )
+        match choice {
+            Choice::Extension(peer, id) => {
+                if self.terminal_root(&peer).is_some() {
+                    provider_send(
+                        &peer,
+                        json!({"kind":"terminalProvider","action":"profile","profile":id}),
+                    )
+                }
             }
-        } else if self.new_terminal(cx) {
-            self.terminal_visible = true;
-            self.terminal_focus.focus(w, cx);
+            Choice::Launch(shell) => {
+                if self.new_terminal_with(shell, cx) {
+                    self.terminal_visible = true;
+                    self.terminal_focus.focus(w, cx);
+                }
+            }
+            Choice::Default(shell) => {
+                if let Err(e) = self.update_shared_settings(
+                    |settings| {
+                        if let Some(path) = shell {
+                            settings
+                                .vscode
+                                .configuration
+                                .insert("dotdir.shell".into(), Value::String(path));
+                        } else {
+                            settings.vscode.configuration.remove("dotdir.shell");
+                        }
+                    },
+                    cx,
+                ) {
+                    self.error(e, cx)
+                }
+            }
         }
         cx.notify();
     }

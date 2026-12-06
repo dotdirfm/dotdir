@@ -44,8 +44,25 @@ impl DotDir {
             return false;
         }
         let line = input.value().to_string();
+        if key == "escape" && !line.is_empty() {
+            // Discard the draft as well as any recalled entry or completion preview.
+            if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+                t.prompt.edited();
+                t.scroll_to_bottom();
+            }
+            self.command_line.update(cx, |s, cx| s.set_value("", w, cx));
+            self.sync_line(w, cx);
+            cx.notify();
+            return true;
+        }
         let at_end = input.cursor() == line.len();
         let unselected = input.selected_range().is_empty();
+        if key == "tab"
+            && let Some(t) = self.terminals.get_mut(self.terminal_active)
+            && t.prompt.browsing_history()
+        {
+            t.prompt.edited();
+        }
         self.sync_line(w, cx);
         let n = self.line_state.items.len();
         match key {

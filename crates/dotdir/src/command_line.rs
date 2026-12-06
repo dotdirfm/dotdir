@@ -22,6 +22,7 @@ struct Draft {
     cwd: Location,
     terminal: Option<u64>,
     shell_menu: bool,
+    browsing_history: bool,
     accent: Hsla,
 }
 
@@ -296,6 +297,7 @@ impl DotDir {
             cwd: self.pane_location(self.active),
             terminal: t.map(|t| t.id),
             shell_menu: t.is_some_and(|t| t.prompt.menu.is_some()),
+            browsing_history: t.is_some_and(|t| t.prompt.browsing_history()),
             accent: self.palette.accent,
         };
         if self.line_state.signature.as_ref() == Some(&signature) {
@@ -312,7 +314,10 @@ impl DotDir {
             && !draft.text.is_empty()
             && draft.text.len() <= 16384
             && draft.text.is_char_boundary(draft.cursor);
-        self.line_state.hint = if active {
+        // Recalled commands still get syntax highlighting. Keep the arrows
+        // available for history until the user edits or requests completion.
+        let suggest = active && !draft.browsing_history;
+        self.line_state.hint = if suggest {
             self.terminals
                 .get(self.terminal_active)
                 .map(|t| t.prompt.suggestion(&draft.text))
@@ -338,8 +343,10 @@ impl DotDir {
             .flatten()
             .is_some_and(|(owner, p, _)| owner.is_none() && p == "cd:" && cursor >= p.len());
         let mut listing = None;
-        if named
-            || (before[start..].starts_with('@') && !before[..start].contains(['\'', '"', '`']))
+        if suggest
+            && (named
+                || (before[start..].starts_with('@')
+                    && !before[..start].contains(['\'', '"', '`'])))
         {
             let start = if named { 3 } else { start + 1 };
             let fragment = &before[start..];
@@ -400,6 +407,9 @@ impl DotDir {
                 ("complete", &ext.command_line.command_line_completions),
                 ("highlight", &ext.command_line.command_line_highlights),
             ] {
+                if kind == "complete" && !suggest {
+                    continue;
+                }
                 for trigger in triggers.iter().filter(|t| t.matches(&line)) {
                     providers.push((ext.manifest.id.clone(), trigger.command.clone(), kind));
                 }

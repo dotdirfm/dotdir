@@ -10,7 +10,21 @@
         "zsh"
       ],
       "startup": "zsh",
-      "script": "integration.zsh"
+      "script": "integration.zsh",
+      "label": "Zsh",
+      "searchDirectories": {
+        "macos": [
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/bin",
+          "/usr/bin"
+        ],
+        "linux": [
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin"
+        ]
+      }
     }
   ]
 }

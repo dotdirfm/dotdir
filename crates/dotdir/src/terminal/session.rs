@@ -14,6 +14,8 @@ pub(crate) struct Sessions {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Saved {
     pub cwd: PathBuf,
+    #[serde(default)]
+    pub picked_shell: Option<String>,
     pub draft: String,
     history: Vec<String>,
     output: Vec<Run>,
@@ -39,6 +41,8 @@ fn color_code(out: &mut String, color: Color, base: u8) {
     }
 }
 
+const DIVIDER: &str = "--- Previous session ended ---";
+
 impl Saved {
     pub(super) fn restore(&self, term: &mut Term<Listener>) -> completion::Prompt {
         let mut prompt = completion::Prompt::default();
@@ -51,7 +55,7 @@ impl Saved {
         // Generate only SGR and line breaks, even for a modified database.
         let mut parser: Processor = Processor::new();
         let mut out = String::new();
-        for run in &self.output {
+        for (index, run) in self.output.iter().enumerate() {
             out.clear();
             out.push_str("\x1b[0");
             for (flag, code) in [
@@ -69,7 +73,21 @@ impl Saved {
             color_code(&mut out, run.fg, 30);
             color_code(&mut out, run.bg, 40);
             out.push('m');
-            for c in run.text.chars() {
+            // The previous restore wrote its divider into the grid. Replace
+            // trailing copies with one fresh divider, keeping earlier sessions.
+            let mut text = run.text.as_str();
+            if index + 1 == self.output.len() {
+                while let Some(prefix) = text
+                    .strip_suffix('\n')
+                    .and_then(|s| s.strip_suffix(DIVIDER))
+                {
+                    if !prefix.is_empty() && !prefix.ends_with('\n') {
+                        break;
+                    }
+                    text = prefix;
+                }
+            }
+            for c in text.chars() {
                 if c == '\n' {
                     out.push_str("\r\n")
                 } else if !c.is_control() {
@@ -79,7 +97,7 @@ impl Saved {
             parser.advance(term, out.as_bytes());
         }
         if !self.output.is_empty() {
-            parser.advance(term, b"\x1b[0m--- Previous session ended ---\r\n");
+            parser.advance(term, format!("\x1b[0m{DIVIDER}\r\n").as_bytes());
         }
         prompt
     }
@@ -182,6 +200,7 @@ impl Terminal {
             rendered(&term)
         };
         Saved {
+            picked_shell: self.picked_shell.clone(),
             cwd,
             output,
             draft: self.prompt.draft.clone(),
@@ -220,6 +239,7 @@ mod tests {
         for i in 0..40 {
             t.virtual_output(&format!("row {i}\r\n"));
         }
+        t.picked_shell = Some("/opt/bin/fish".into());
         t.prompt.remember("echo saved");
         t.prompt.draft = "unfinished".into();
         t.stream.lock().unwrap().cwd = Some(
@@ -244,6 +264,7 @@ mod tests {
         assert!(db.load_terminals(12).unwrap().tabs.is_empty());
         let second = &saved.tabs[1];
         assert_eq!(second.cwd, std::env::current_dir().unwrap());
+        assert_eq!(second.picked_shell, t.picked_shell);
         let mut next = tab();
         next.prompt = second.restore(&mut next.term.lock().unwrap());
         assert_eq!(next.prompt.draft, "unfinished");
@@ -253,6 +274,32 @@ mod tests {
         assert!(output[0].text.contains("first café 界"));
         assert!(output.iter().any(|r| r.text.contains("row 39")));
         assert!(next.virtual_info().unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn idle_restarts_share_one_divider_until_new_output_arrives() {
+        let restore = |t: &Terminal| {
+            let next = tab();
+            t.save_shell().restore(&mut next.term.lock().unwrap());
+            next
+        };
+        let transcript = |t: &Terminal| {
+            t.save_shell()
+                .output
+                .into_iter()
+                .map(|r| r.text)
+                .collect::<String>()
+        };
+        let mut t = restore(&tab());
+        assert!(transcript(&t).is_empty());
+        t.virtual_output(&format!("first\r\n{DIVIDER}\r\n{DIVIDER}\r\n"));
+        let mut next = restore(&restore(&t));
+        assert_eq!(transcript(&next), format!("first\n{DIVIDER}\n"));
+        next.virtual_output("\x1b[31msecond\x1b[0m\r\n");
+        assert_eq!(
+            transcript(&restore(&restore(&next))),
+            format!("first\n{DIVIDER}\nsecond\n{DIVIDER}\n")
+        );
     }
 
     #[test]

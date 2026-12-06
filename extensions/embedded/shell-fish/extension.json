@@ -10,7 +10,21 @@
         "fish"
       ],
       "startup": "fish",
-      "script": "integration.fish"
+      "script": "integration.fish",
+      "label": "Fish",
+      "searchDirectories": {
+        "macos": [
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/bin",
+          "/usr/bin"
+        ],
+        "linux": [
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin"
+        ]
+      }
     }
   ]
 }

@@ -49,6 +49,10 @@ fn luminance(color: Hsla) -> f32 {
     0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
 
+fn contrast(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// Resolve once per theme, accounting for translucent VS Code border colors.
 pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsla>) -> Hsla {
     let surface = luminance(bg);
@@ -57,12 +61,40 @@ pub(super) fn checkbox_border(bg: Hsla, candidates: impl IntoIterator<Item = Hsl
         .chain([black(), white()])
         .find(|&candidate| {
             let edge = luminance(bg.blend(candidate));
-            (surface.max(edge) + 0.05) / (surface.min(edge) + 0.05) >= 3.0
+            contrast(surface, edge) >= 3.0
         })
         .expect("black or white contrasts with every surface")
 }
 
 impl Palette {
+    // A bright ANSI slot can be text on paper or a full-screen application's
+    // background. Correct only the text, against the actual cell surface.
+    pub fn terminal_foreground(&self, fg: Hsla, bg: Hsla) -> Hsla {
+        let surface = self.bg.blend(bg);
+        let paper = luminance(surface);
+        let ink = surface.blend(fg);
+        if contrast(paper, luminance(ink)) >= 4.5 {
+            return fg;
+        }
+        // Keep hue and saturation. Find the nearest readable lightness,
+        // allowing a small margin for conversion to 8-bit display colors.
+        let mut readable = if contrast(paper, 0.) >= contrast(paper, 1.) {
+            0.
+        } else {
+            1.
+        };
+        let mut faint = ink.l;
+        for _ in 0..12 {
+            let l = (faint + readable) / 2.;
+            if contrast(paper, luminance(Hsla { l, ..ink })) >= 4.55 {
+                readable = l;
+            } else {
+                faint = l;
+            }
+        }
+        Hsla { l: readable, ..ink }
+    }
+
     /// One opaque surface across the title, tab rails and panel gap.
     pub fn window_background(self, active: bool) -> Hsla {
         let surface = self.bg.blend(self.secondary);
@@ -216,8 +248,26 @@ pub(crate) fn builtin(id: &str) -> Builtin {
 }
 
 #[cfg(test)]
-mod window_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn light_terminal_keeps_ansi_text_readable_on_each_surface() {
+        let p = Palette::fallback(true);
+        let paper = rgb(0xf6f9ff).into();
+        for bg in [paper, p.ansi[4], p.ansi[6], p.ansi[8]] {
+            for fg in p.ansi {
+                let ink = p.terminal_foreground(fg, bg);
+                let displayed: Hsla = rgb(u32::from(Rgba::from(ink)) >> 8).into();
+                assert!(contrast(luminance(displayed), luminance(bg)) >= 4.5);
+            }
+        }
+        let cyan = p.terminal_foreground(p.ansi[14], paper);
+        assert!(cyan.l < p.ansi[14].l);
+        assert!((cyan.h - p.ansi[14].h).abs() < 0.001);
+        assert_eq!(p.terminal_foreground(p.ansi[11], p.ansi[4]), p.ansi[11]);
+        assert_eq!(p.terminal_foreground(p.fg, paper), p.fg);
+    }
 
     #[test]
     fn window_background_tracks_focus_in_both_theme_modes() {

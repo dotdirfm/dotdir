@@ -4,7 +4,8 @@ pub(crate) use progress::Progress;
 pub(crate) mod session;
 use alacritty_terminal::{
     event::{Event, EventListener},
-    grid::{Dimensions, Scroll},
+    grid::{Dimensions, GridCell, Scroll},
+    index::{Column, Line, Point},
     term::{Config, Term, TermMode, cell::Flags},
     vte::{
         ansi::Processor,
@@ -55,6 +56,7 @@ impl Dimensions for Size {
 pub(crate) mod completion;
 mod input;
 mod integration;
+pub(crate) use integration::installed_shells;
 // Replace only the exact line echoed by the shell. Leave unexpected output,
 // continuation prompts and interactive input untouched. Never send the
 // presentation string to the shell or expose it as command output to extensions.
@@ -109,6 +111,7 @@ pub struct Terminal {
     pub origin: std::path::PathBuf,
     pub id: u64,
     pub shell: String,
+    pub(crate) picked_shell: Option<String>,
     pub title: Arc<Mutex<String>>,
     pub term: Arc<Mutex<Term<Listener>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -121,6 +124,16 @@ pub struct Terminal {
     size: Size,
     pub _notifications: mpsc::Receiver<()>,
 }
+pub(crate) fn system_shell() -> String {
+    std::env::var("SHELL").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "powershell.exe".into()
+        } else {
+            "/bin/sh".into()
+        }
+    })
+}
+
 impl Terminal {
     #[cfg(test)]
     pub fn spawn(id: u64, cwd: &Path, shell: Option<&str>) -> Result<Self> {
@@ -184,14 +197,7 @@ impl Terminal {
         let shell = options["shell"]
             .as_str()
             .map(String::from)
-            .or_else(|| std::env::var("SHELL").ok())
-            .unwrap_or_else(|| {
-                if cfg!(windows) {
-                    "powershell.exe".into()
-                } else {
-                    "/bin/sh".into()
-                }
-            });
+            .unwrap_or_else(system_shell);
         let size = Size {
             cols: 100,
             rows: 20,
@@ -339,6 +345,7 @@ impl Terminal {
             scroll_back: 0,
             origin: cwd.into(),
             shell,
+            picked_shell: None,
             title,
             term,
             writer,
@@ -481,7 +488,6 @@ impl Terminal {
         let rows = if buffered {
             rows.max(self.size.rows).max(64)
         } else {
-            self.scroll_back = 0;
             rows
         };
         if self.size.cols == cols && self.size.rows == rows {
@@ -508,14 +514,23 @@ impl Terminal {
         parser.advance(&mut *term, b"\x1b[2J\x1b[3J\x1b[H");
         self.dirty.store(true, Ordering::Release);
     }
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll_back = 0;
+        self.term.lock().unwrap().scroll_display(Scroll::Bottom);
+    }
     pub fn scroll(&mut self, lines: i32) {
+        let reserve_prompt = !self.command_running();
+        let idle = self.prompt_directory().is_some();
         let mut t = self.term.lock().unwrap();
-        let top = self.live_top(&t);
-        let current =
-            top.saturating_sub(self.scroll_back) as i32 - t.grid().display_offset() as i32;
-        let target = current.saturating_sub(lines).min(top as i32);
-        self.scroll_back = top - target.max(0) as usize;
-        let delta = target.min(0).saturating_neg() - t.grid().display_offset() as i32;
+        let view = self.viewport_rows(&t, idle, reserve_prompt);
+        let oldest = t.topmost_line().0;
+        let target = view
+            .first
+            .saturating_sub(lines)
+            .clamp(oldest, view.live_first);
+        let offset = (view.live_first - target) as usize;
+        self.scroll_back = offset.min(view.live_first.max(0) as usize);
+        let delta = (offset - self.scroll_back) as i32 - t.grid().display_offset() as i32;
         t.scroll_display(Scroll::Delta(delta));
         self.dirty.store(true, Ordering::Relaxed);
     }
@@ -590,18 +605,61 @@ impl Terminal {
             (t.grid().cursor.point.line.0 as usize + 1).saturating_sub(rows)
         })
     }
-    fn first_line(&self, t: &Term<Listener>) -> i32 {
-        self.live_top(t).saturating_sub(self.scroll_back) as i32 - t.grid().display_offset() as i32
+    // Size the PTY for the entire panel even before a program starts. The
+    // editable prompt borrows one display row only at the live end.
+    fn viewport_rows(&self, t: &Term<Listener>, idle: bool, reserve_prompt: bool) -> ViewportRows {
+        let capacity = self.viewport.unwrap_or(self.size.rows) as i32;
+        if t.mode()
+            .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
+        {
+            return ViewportRows {
+                first: 0,
+                live_first: 0,
+                count: capacity as usize,
+                fixed: true,
+            };
+        }
+        let grid = t.grid();
+        let cursor = grid.cursor.point.line.0;
+        // Keep deliberate blank lines and output below a repositioned cursor.
+        // An idle integrated shell leaves its own empty prompt row behind.
+        let minimum = cursor + i32::from(!idle);
+        let limit = (self.live_top(t) as i32 + capacity).min(t.screen_lines() as i32);
+        let end = (minimum..limit)
+            .rev()
+            .find(|&y| (0..grid.columns()).any(|x| !grid[Line(y)][Column(x)].is_empty()))
+            .map_or(minimum, |y| y + 1);
+        let oldest = t.topmost_line().0;
+        let live_capacity = (capacity - i32::from(reserve_prompt)).max(1);
+        let live_first = (end - live_capacity).max(oldest);
+        let first = (live_first - (self.scroll_back + grid.display_offset()) as i32).max(oldest);
+        let count = (end - first).min(if first < live_first {
+            capacity
+        } else {
+            live_capacity
+        }) as usize;
+        ViewportRows {
+            first,
+            live_first,
+            count,
+            fixed: false,
+        }
     }
     pub fn select(&self, (x, y): (usize, usize), start: bool) {
         use alacritty_terminal::{
-            index::{Column, Line, Point, Side},
+            index::Side,
             selection::{Selection, SelectionType},
         };
+        let reserve_prompt = !self.command_running();
+        let idle = self.prompt_directory().is_some();
         let mut t = self.term.lock().unwrap();
-        let y = y.min(self.viewport.unwrap_or(self.size.rows) - 1);
+        let view = self.viewport_rows(&t, idle, reserve_prompt);
+        if view.count == 0 {
+            return;
+        }
+        let y = y.min(view.count - 1);
         let point = Point::new(
-            Line(self.first_line(&t) + y as i32),
+            Line(view.first + y as i32),
             Column(x.min(self.size.cols - 1)),
         );
         let side = if x >= self.size.cols {
@@ -630,13 +688,22 @@ impl Terminal {
         term.selection = None;
         Some(text)
     }
-    pub fn snapshot(&self) -> Vec<Vec<CellRun>> {
+    #[cfg(test)]
+    fn snapshot(&self) -> Vec<Vec<CellRun>> {
+        self.display().rows
+    }
+
+    pub fn display(&self) -> TerminalDisplay {
+        let reserve_prompt = !self.command_running();
         let idle = self.prompt_directory().is_some();
         let term = self.term.lock().unwrap();
-        let first = self.first_line(&term);
+        let view = self.viewport_rows(&term, idle, reserve_prompt);
+        let first = view.first;
         let content = term.renderable_content();
-        let mut rows = vec![Vec::<CellRun>::new(); self.viewport.unwrap_or(self.size.rows)];
-        for indexed in content.display_iter {
+        let mut rows = vec![Vec::<CellRun>::new(); view.count];
+        let grid = term.grid();
+        let before = Point::new(Line(first - 1), grid.last_column());
+        for indexed in grid.iter_from(before).take(view.count * grid.columns()) {
             let y = indexed.point.line.0 - first;
             if y < 0 || y as usize >= rows.len() || indexed.flags.contains(Flags::WIDE_CHAR_SPACER)
             {
@@ -680,8 +747,26 @@ impl Terminal {
                 });
             }
         }
-        rows
+        TerminalDisplay {
+            rows,
+            scrolled: view.first < view.live_first,
+            reserve_prompt: reserve_prompt && !view.fixed,
+            fixed: view.fixed,
+        }
     }
+}
+struct ViewportRows {
+    first: i32,
+    live_first: i32,
+    count: usize,
+    fixed: bool,
+}
+#[derive(Default)]
+pub struct TerminalDisplay {
+    pub rows: Vec<Vec<CellRun>>,
+    pub scrolled: bool,
+    pub reserve_prompt: bool,
+    pub fixed: bool,
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
@@ -949,7 +1034,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let rows = terminal.snapshot();
-            assert_eq!(rows.len(), 8);
+            assert!((1..=8).contains(&rows.len()));
             let output = rows
                 .iter()
                 .flatten()
@@ -1008,6 +1093,7 @@ impl Terminal {
             id,
             origin: cwd.into(),
             shell: "Extension".into(),
+            picked_shell: None,
             title,
             term,
             writer,
@@ -1135,10 +1221,68 @@ fn copy_joins_wrapped_lines_and_preserves_real_line_breaks() {
 }
 
 #[test]
+fn prompt_row_is_available_to_scrollback_without_resizing_the_shell() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.resize(20, 4);
+    t.virtual_output("one\r\ntwo");
+    t.scroll(1);
+    assert!(!t.display().scrolled);
+    assert_eq!(t.snapshot().len(), 2);
+    t.virtual_output("\r\nthree\r\nfour\r\nfive");
+    assert!(t.snapshot()[0][0].text.starts_with("three"));
+    t.scroll(1);
+    let view = t.display();
+    assert!(view.scrolled);
+    assert_eq!(view.rows.len(), 4);
+    assert!(view.rows[0][0].text.starts_with("two"));
+    assert_eq!(t.size.rows, 4);
+    t.select((0, 3), true);
+    t.select((4, 3), false);
+    assert_eq!(t.take_selection_text().as_deref(), Some("five"));
+    t.scroll(100);
+    assert!(t.snapshot()[0][0].text.starts_with("one"));
+    t.scroll_to_bottom();
+    assert!(!t.display().scrolled);
+    assert_eq!(t.snapshot().len(), 3);
+    t.stream.lock().unwrap().running = true;
+    let running = t.display();
+    assert!(!running.reserve_prompt);
+    assert_eq!(running.rows.len(), 4);
+    t.scroll(1);
+    assert_eq!(t.snapshot().len(), 4);
+    t.scroll_to_bottom();
+    t.stream.lock().unwrap().running = false;
+    assert!(t.display().reserve_prompt);
+    assert_eq!(t.snapshot().len(), 3);
+    assert_eq!(t.size.rows, 4);
+}
+
+#[test]
+fn idle_prompt_replaces_empty_cursor_row_but_preserves_output_and_full_screen_grid() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.resize(20, 5);
+    t.virtual_output("one\r\n\r\n");
+    assert_eq!(
+        t.viewport_rows(&t.term.lock().unwrap(), true, true).count,
+        2
+    );
+    t.virtual_output("three\x1b[H");
+    assert_eq!(
+        t.viewport_rows(&t.term.lock().unwrap(), true, true).count,
+        3
+    );
+    t.virtual_output("\x1b[?1049hmenu");
+    let view = t.display();
+    assert!(view.fixed && !view.scrolled);
+    assert_eq!(view.rows.len(), 5);
+    assert!(view.rows[0][0].text.starts_with("menu"));
+}
+
+#[test]
 fn selection_tracks_visible_rows() {
     let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
     t.virtual_output("first\r\nsecond\r\nthird");
-    t.viewport = Some(2);
+    t.viewport = Some(3);
     for (a, b) in [(0, 6), (6, 0)] {
         t.select((a, 0), true);
         t.select((b, 0), false);

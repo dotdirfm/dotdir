@@ -164,6 +164,8 @@ pub(crate) struct SavedPane {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct WindowPlacement {
+    #[serde(default)]
+    display: Option<SavedDisplay>,
     x: f32,
     y: f32,
     width: f32,
@@ -171,11 +173,28 @@ pub(crate) struct WindowPlacement {
     maximized: bool,
 }
 
+// macOS reports monitor-local coordinates. Other backends can use desktop
+// coordinates, so retain the work area origin to handle rearranged displays.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct SavedDisplay {
+    uuid: [u8; 16],
+    x: f32,
+    y: f32,
+}
+
 impl WindowPlacement {
-    pub fn capture(window: &Window) -> Self {
+    pub fn capture(window: &Window, cx: &App) -> Self {
         let state = window.window_bounds();
         let bounds = state.get_bounds();
         Self {
+            display: window.display(cx).and_then(|display| {
+                let origin = display.visible_bounds().origin;
+                Some(SavedDisplay {
+                    uuid: *display.uuid().ok()?.as_bytes(),
+                    x: origin.x.into(),
+                    y: origin.y.into(),
+                })
+            }),
             x: bounds.origin.x.into(),
             y: bounds.origin.y.into(),
             width: bounds.size.width.into(),
@@ -191,6 +210,14 @@ impl WindowPlacement {
             maximized: false,
             ..self
         }
+    }
+
+    fn on_display(self, origin: Point<Pixels>) -> Bounds<Pixels> {
+        let mut bounds = self.bounds();
+        if let Some(previous) = self.display {
+            bounds.origin += origin - point(px(previous.x), px(previous.y));
+        }
+        bounds
     }
 
     fn bounds(self) -> Bounds<Pixels> {
@@ -889,17 +916,24 @@ pub(crate) fn open_window(
     cx: &mut App,
 ) -> Result<AnyWindowHandle> {
     let stored = session.placement.map(WindowPlacement::bounds);
-    let display = stored
-        .and_then(|bounds| {
-            cx.displays()
+    let displays = cx.displays();
+    let display = if let Some(saved) = session.placement.and_then(|p| p.display) {
+        displays
+            .into_iter()
+            .find(|d| d.uuid().is_ok_and(|id| id.as_bytes() == &saved.uuid))
+    } else {
+        stored.and_then(|bounds| {
+            displays
                 .into_iter()
-                .find(|display| display.visible_bounds().contains(&bounds.center()))
+                .find(|d| d.visible_bounds().contains(&bounds.center()))
         })
-        .or_else(|| cx.primary_display());
+    }
+    .or_else(|| cx.primary_display());
     let preferred = size(px(1200.), px(800.));
     let min = size(px(700.), px(420.));
     let bounds = if let Some(display) = &display {
         let area = display.visible_bounds();
+        let stored = session.placement.map(|p| p.on_display(area.origin));
         let max_size = area.size;
         let min_size = min.min(&max_size);
         let size = stored.map_or(max_size.map(|axis| axis * 0.9).min(&preferred), |bounds| {
@@ -955,7 +989,10 @@ pub(crate) fn open_window(
 
 #[cfg(test)]
 mod directory_tests {
-    use super::{Directory, DirectoryBrowser, SavedTab, restore_browser};
+    use super::{
+        Directory, DirectoryBrowser, SavedDisplay, SavedTab, WindowPlacement, point, px,
+        restore_browser,
+    };
     use crate::model::read_directory;
     use std::fs;
 
@@ -963,6 +1000,29 @@ mod directory_tests {
         column.apply(
             column.generation,
             read_directory(column.path.local().unwrap(), true, column.sort),
+        );
+    }
+
+    #[test]
+    fn placement_tracks_rearranged_displays_and_reads_legacy_sessions() {
+        let mut saved: WindowPlacement = serde_json::from_str(
+            r#"{"x":-1500,"y":60,"width":900,"height":600,"maximized":false}"#,
+        )
+        .unwrap();
+        let origin = point(px(100.), px(40.));
+        assert_eq!(saved.on_display(origin), saved.bounds());
+        saved.display = Some(SavedDisplay {
+            uuid: [7; 16],
+            x: -1600.,
+            y: 20.,
+        });
+        let restored: WindowPlacement =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        assert_eq!(restored.display.unwrap().uuid, [7; 16]);
+        assert_eq!(restored.on_display(origin).origin, point(px(200.), px(80.)));
+        assert_eq!(
+            restored.cascaded().on_display(origin).origin,
+            point(px(228.), px(108.))
         );
     }
 

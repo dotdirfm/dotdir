@@ -16,6 +16,10 @@ struct Manifest {
 #[derive(serde::Deserialize)]
 struct Contribution {
     executables: Vec<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default, rename = "searchDirectories")]
+    directories: std::collections::HashMap<String, Vec<String>>,
     startup: String,
     script: String,
 }
@@ -24,87 +28,163 @@ pub(super) struct Provider {
     script: String,
 }
 
-fn resolve(
-    shell: &str,
-    bytes: &[u8],
-    read: impl Fn(&str, &str) -> Option<String>,
-) -> Option<Provider> {
-    let manifest: Manifest = serde_json::from_slice(bytes).ok()?;
-    if manifest.api_version != 1 || manifest.runtime != "declarative" {
-        return None;
-    }
-    let entry = manifest
-        .providers
-        .into_iter()
-        .find(|p| p.executables.iter().any(|e| e == shell))?;
-    if !matches!(
-        entry.startup.as_str(),
-        "bash" | "zsh" | "fish" | "powershell"
-    ) {
-        return None;
-    }
-    Some(Provider {
-        startup: entry.startup,
-        script: read(&manifest.id, &entry.script)?,
-    })
-}
-
-fn custom(shell: &str, profile: &Path) -> Option<Provider> {
-    let approvals: Value =
-        serde_json::from_slice(&std::fs::read(profile.join("shell-integrations.json")).ok()?)
-            .ok()?;
-    let root = profile.join("extensions");
-    let mut paths = std::fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .collect::<Vec<_>>();
-    paths.sort();
-    paths.into_iter().find_map(|path| {
-        let bytes = std::fs::read(path.join("extension.json")).ok()?;
-        resolve(shell, &bytes, |id, name| {
-            let expected = approvals.get(id)?.as_str()?;
-            let file = path.join(name).canonicalize().ok()?;
-            if !file.starts_with(path.canonicalize().ok()?) || !file.is_file() {
-                return None;
+// Discovery and launch share the same approval checks and precedence.
+fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, Provider)> {
+    let mut result = Vec::new();
+    let mut load = |bytes: &[u8], read: &dyn Fn(&str, &str) -> Option<String>| {
+        let Ok(manifest) = serde_json::from_slice::<Manifest>(bytes) else {
+            return;
+        };
+        if manifest.api_version != 1 || manifest.runtime != "declarative" {
+            return;
+        }
+        for entry in manifest.providers {
+            if !matches!(
+                entry.startup.as_str(),
+                "bash" | "zsh" | "fish" | "powershell"
+            ) || shell.is_some_and(|name| {
+                !entry
+                    .executables
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(name))
+            }) {
+                continue;
             }
-            let script = std::fs::read_to_string(file).ok()?;
-            let hash = Sha256::new()
-                .chain_update(&bytes)
-                .chain_update(script.as_bytes())
-                .finalize();
-            (format!("{hash:x}") == expected).then_some(script)
-        })
-    })
+            if let Some(script) = read(&manifest.id, &entry.script) {
+                let provider = Provider {
+                    startup: entry.startup.clone(),
+                    script,
+                };
+                result.push((entry, provider));
+            }
+        }
+    };
+    if let Some(profile) = profile
+        && let Some(approvals) = std::fs::read(profile.join("shell-integrations.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        && let Ok(entries) = std::fs::read_dir(profile.join("extensions"))
+    {
+        let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            let Ok(bytes) = std::fs::read(path.join("extension.json")) else {
+                continue;
+            };
+            load(&bytes, &|id, name| {
+                let expected = approvals.get(id)?.as_str()?;
+                let file = path.join(name).canonicalize().ok()?;
+                if !file.starts_with(path.canonicalize().ok()?) || !file.is_file() {
+                    return None;
+                }
+                let script = std::fs::read_to_string(file).ok()?;
+                let hash = Sha256::new()
+                    .chain_update(&bytes)
+                    .chain_update(script.as_bytes())
+                    .finalize();
+                (format!("{hash:x}") == expected).then_some(script)
+            });
+        }
+    }
+    macro_rules! bundled {
+        ($name:literal,$file:literal) => {
+            load(
+                include_bytes!(concat!(
+                    "../../../../extensions/embedded/shell-",
+                    $name,
+                    "/extension.json"
+                )),
+                &|_, name| {
+                    (name == $file).then(|| {
+                        include_str!(concat!(
+                            "../../../../extensions/embedded/shell-",
+                            $name,
+                            "/",
+                            $file
+                        ))
+                        .to_owned()
+                    })
+                },
+            )
+        };
+    }
+    bundled!("bash", "integration.bash");
+    bundled!("zsh", "integration.zsh");
+    bundled!("fish", "integration.fish");
+    bundled!("powershell", "integration.ps1");
+    result
 }
 
 pub(super) fn provider(shell: &str, profile: Option<&Path>) -> Option<Provider> {
-    macro_rules! bundled {
-        ($name:literal,$file:literal) => {{
-            const ROOT: &[u8] = include_bytes!(concat!(
-                "../../../../extensions/embedded/shell-",
-                $name,
-                "/extension.json"
-            ));
-            resolve(shell, ROOT, |_, name| {
-                (name == $file).then(|| {
-                    include_str!(concat!(
-                        "../../../../extensions/embedded/shell-",
-                        $name,
-                        "/",
-                        $file
-                    ))
-                    .to_owned()
-                })
-            })
-        }};
+    providers(profile, Some(shell))
+        .into_iter()
+        .next()
+        .map(|(_, p)| p)
+}
+
+fn directory(value: &str) -> Option<std::path::PathBuf> {
+    let path = if let Some(rest) = value.strip_prefix("${") {
+        let (key, tail) = rest.split_once('}')?;
+        let base = std::env::var_os(key)?;
+        Path::new(&base).join(tail.trim_start_matches(['/', '\\']))
+    } else {
+        value.into()
+    };
+    path.is_absolute().then_some(path)
+}
+
+pub(crate) fn installed_shells(profile: Option<&Path>) -> Vec<(String, String)> {
+    let dirs =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
+    discover(profile, &dirs)
+}
+
+fn discover(profile: Option<&Path>, dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (entry, _) in providers(profile, None) {
+        if cfg!(windows) && entry.startup != "powershell" {
+            continue;
+        }
+        let extra = entry
+            .directories
+            .get(std::env::consts::OS)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| directory(s));
+        for dir in dirs
+            .iter()
+            .filter(|p| p.is_absolute())
+            .cloned()
+            .chain(extra)
+        {
+            for name in &entry.executables {
+                if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name.as_str()) {
+                    continue;
+                }
+                let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+                let Some(text) = path.to_str() else { continue };
+                if !path
+                    .metadata()
+                    .is_ok_and(|m| super::completion::executable_file(&m, &path))
+                {
+                    continue;
+                }
+                let Ok(real) = path.canonicalize() else {
+                    continue;
+                };
+                // Keep the launch spelling: symlink names can select a shell dialect.
+                if seen.insert((name.to_ascii_lowercase(), real)) {
+                    found.push((
+                        entry.label.clone().unwrap_or_else(|| name.clone()),
+                        text.to_owned(),
+                    ));
+                }
+            }
+        }
     }
-    profile
-        .and_then(|p| custom(shell, p))
-        .or_else(|| bundled!("bash", "integration.bash"))
-        .or_else(|| bundled!("zsh", "integration.zsh"))
-        .or_else(|| bundled!("fish", "integration.fish"))
-        .or_else(|| bundled!("powershell", "integration.ps1"))
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
 }
 
 // A per-terminal marker distinguishes our hooks from arbitrary OSC titles.
@@ -347,4 +427,71 @@ fn progress_clears_at_the_shell_boundary_even_without_an_explicit_reset() {
     assert_eq!(s.progress.current, Some(super::Progress::Running(Some(60))));
     s.feed(b"\x1b]test;0;/tmp\x07");
     assert_eq!(s.progress.current, None);
+}
+
+#[test]
+fn discovery_requires_approval_and_finds_custom_installations_without_execution() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let ext = root.join("extensions/custom");
+    let bin = root.join("custom tools");
+    fs::create_dir_all(&ext).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join(format!("custom-shell{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&exe, "not a real shell").unwrap();
+    let manifest = json!({
+        "id":"custom","api_version":1,"runtime":"declarative",
+        "shellIntegrations":[{
+            "executables":["custom-shell","missing-shell"],"label":"Custom",
+            "startup":"powershell","script":"hook",
+            "searchDirectories":{(std::env::consts::OS):[bin,bin]}
+        }]
+    })
+    .to_string();
+    fs::write(ext.join("extension.json"), &manifest).unwrap();
+    fs::write(ext.join("hook"), "hook").unwrap();
+    let lookup = |dirs: &[std::path::PathBuf]| {
+        discover(Some(root), dirs)
+            .into_iter()
+            .filter(|(label, _)| label == "Custom")
+            .collect::<Vec<_>>()
+    };
+    assert!(lookup(&[]).is_empty());
+    let digest = Sha256::digest(format!("{manifest}hook"));
+    fs::write(
+        root.join("shell-integrations.json"),
+        json!({"custom":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(lookup(&[]).is_empty());
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let expected = vec![("Custom".to_string(), exe.to_str().unwrap().to_owned())];
+    assert_eq!(lookup(&[]), expected);
+    assert_eq!(lookup(&[bin]), expected);
+    fs::write(ext.join("hook"), "changed").unwrap();
+    assert!(lookup(&[]).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_keeps_the_first_launch_path_and_distinct_installations() {
+    let temp = tempfile::tempdir().unwrap();
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", a.join("bash")).unwrap();
+    std::fs::copy("/bin/sh", b.join("bash")).unwrap();
+    let found = discover(None, &[a.clone(), b.clone()]);
+    for dir in [a, b] {
+        assert!(found.contains(&("Bash".into(), dir.join("bash").to_str().unwrap().to_owned())));
+    }
+    assert!(directory("relative/bin").is_none());
+    assert!(directory("${DOTDIR_MISSING_TEST_DIRECTORY}/bin").is_none());
 }

@@ -2867,9 +2867,17 @@ impl DotDir {
         !self.terminals.is_empty() || self.new_terminal(cx)
     }
     pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        self.new_terminal_with(None, cx)
+    }
+    fn new_terminal_with(&mut self, shell: Option<String>, cx: &mut Context<Self>) -> bool {
         let id = self.id();
-        match self.spawn_shell(id, &self.cwd(self.active), &serde_json::Value::Null) {
-            Ok(t) => {
+        let options = shell
+            .as_ref()
+            .map(|path| json!({"shell":path}))
+            .unwrap_or_default();
+        match self.spawn_shell(id, &self.cwd(self.active), &options) {
+            Ok(mut t) => {
+                t.picked_shell = shell;
                 self.terminals.push(t);
                 self.terminal_active = self.terminals.len() - 1;
                 true
@@ -5605,7 +5613,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
 pub(crate) enum QuickPickAction {
     Formatter(u64, Vec<u64>),
     FileLanguage(u64, Vec<String>),
-    TerminalProfile(Vec<(crate::extension_window::Peer, String)>),
+    TerminalProfile(Vec<extension_terminals::Choice>),
     Transfer,
     Collections(Vec<i64>),
     Symbols(editor_assistance::SymbolSearch),
@@ -5824,7 +5832,7 @@ impl DotDir {
         let shared = workspace.snapshot();
         let mut settings = shared.settings;
         session.apply_layout(&mut settings);
-        let placement = WindowPlacement::capture(window);
+        let placement = WindowPlacement::capture(window, cx);
         let (tx, rx) = mpsc::channel();
         let password_tx = tx.clone();
         let passwords =
@@ -5922,10 +5930,8 @@ impl DotDir {
                 }
                 cx.notify();
             }),
-            cx.observe_window_bounds(window, |this, window, _| {
-                this.placement = WindowPlacement::capture(window);
-                this.session_changed_at = Some(Instant::now());
-            }),
+            cx.observe_window_bounds(window, Self::remember_placement),
+            cx.observe_window_display(window, Self::remember_placement),
             cx.on_release(|this, cx| {
                 #[cfg(target_os = "macos")]
                 crate::taskbar::dock::update(this.window_id, None);
@@ -7409,8 +7415,17 @@ impl DotDir {
         )
     }
     fn panel_content_height(&self, window: &Window) -> f32 {
+        let prompt_height = if self.terminal_visible {
+            COMMAND_LINE_HEIGHT
+        } else if self.shell_busy() {
+            0.
+        } else {
+            COMMAND_LINE_HEIGHT + PANEL_MARGIN
+        };
         f32::from(workspace::content_bounds(window).size.height)
-            - 164.
+            - 138.
+            - PANEL_MARGIN
+            - prompt_height
             - self.toolbar_extra_height(window)
             - if self.operation.is_some() { 30. } else { 0. }
             - if self.output_view.is_some() {
@@ -8154,7 +8169,9 @@ impl DotDir {
         self.dismiss(window, cx);
         match action {
             QuickPickAction::TerminalProfile(items) => {
-                self.select_terminal(index.checked_sub(1).and_then(|i| items.get(i)), window, cx)
+                if let Some(choice) = items.into_iter().nth(index) {
+                    self.select_terminal(choice, window, cx)
+                }
             }
             QuickPickAction::Formatter(id, sessions) => {
                 if self.active_document() == Some(id)
@@ -8454,6 +8471,8 @@ impl DotDir {
                     self.open_directory_tab(pane, path, window, cx);
                 }
             }
+            "new-terminal" => self.pick_terminal(window, cx),
+            "select-default-shell" => self.pick_default_shell(window, cx),
             "run-in-terminal" | "source-in-current-shell" => {
                 if let Some(path) = self.selected_shell_file().map(Path::to_owned) {
                     self.request_shell_file(path, id == "source-in-current-shell", window, cx);
@@ -9129,7 +9148,15 @@ Selected entries will be permanently removed from the archive."
                 self.persist(cx);
             }
             "command-line" if self.shell_busy() => self.focus_running_terminal(window, cx),
-            "command-line" => self.command_line.update(cx, |s, cx| s.focus(window, cx)),
+            "command-line" => {
+                if self.terminal_visible
+                    && let Some(t) = self.terminals.get_mut(self.terminal_active)
+                {
+                    t.scroll_to_bottom();
+                    cx.notify();
+                }
+                self.command_line.update(cx, |s, cx| s.focus(window, cx))
+            }
             "escape" => {
                 if self.close_path_suggestions(cx) {
                     return;
@@ -11742,6 +11769,11 @@ Selected entries will be permanently removed from the archive."
         })
     }
 
+    fn remember_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.placement = WindowPlacement::capture(window, cx);
+        self.session_changed_at = Some(Instant::now());
+    }
+
     fn window_session(&self, cx: &App) -> WindowSession {
         let panes = std::array::from_fn(|index| {
             let pane = &self.panes[index];
@@ -11788,7 +11820,7 @@ Selected entries will be permanently removed from the archive."
     ) {
         let mut session = self.window_session(cx);
         session.id = self.workspace.new_id();
-        session.placement = Some(WindowPlacement::capture(window).cascaded());
+        session.placement = Some(WindowPlacement::capture(window, cx).cascaded());
         session.panels_visible = true;
         session.terminal_visible = false;
         session.panes = std::array::from_fn(|pane| SavedPane {

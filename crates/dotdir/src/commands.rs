@@ -863,6 +863,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Entry,
     },
     Command {
+        id: "new-terminal",
+        title: "Terminal: New Terminal…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "select-default-shell",
+        title: "Terminal: Select Default Shell…",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "run-in-terminal",
         title: "Run in Terminal",
         key: "",

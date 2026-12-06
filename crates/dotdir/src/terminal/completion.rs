@@ -50,6 +50,9 @@ impl Prompt {
             self.history.pop_front();
         }
     }
+    pub fn browsing_history(&self) -> bool {
+        self.browsing.is_some()
+    }
     pub fn history(&mut self, current: &str, up: bool) -> Option<String> {
         let len = self.history.len();
         let (i, draft) = self
@@ -64,6 +67,8 @@ impl Prompt {
         if next == len {
             return (i != len).then_some(draft);
         }
+        // A pending Tab request must not reopen its menu over recalled input.
+        self.revision = self.revision.wrapping_add(1);
         self.browsing = Some((next, draft));
         self.history.get(next).cloned()
     }
@@ -104,7 +109,7 @@ fn executable(e: &std::fs::DirEntry) -> bool {
     }
     executable_file(&m, &e.path())
 }
-fn executable_file(m: &std::fs::Metadata, _path: &Path) -> bool {
+pub(super) fn executable_file(m: &std::fs::Metadata, _path: &Path) -> bool {
     if !m.is_file() {
         return false;
     }
@@ -224,6 +229,32 @@ mod tests {
         assert_eq!(p.suggestion("echo "), "new");
         assert_eq!(p.suggestion(" "), "");
         assert_eq!(p.suggestion(""), "");
+    }
+    #[test]
+    fn recalling_named_folders_stays_in_history_until_the_draft_or_an_edit() {
+        let mut p = Prompt::default();
+        for line in ["ls", "cd::work", "cd:work", "echo hi"] {
+            p.remember(line);
+        }
+        let mut line = "draft".to_owned();
+        for (up, expected) in [
+            (true, "echo hi"),
+            (true, "cd:work"),
+            (true, "cd::work"),
+            (true, "ls"),
+            (false, "cd::work"),
+            (false, "cd:work"),
+            (false, "echo hi"),
+            (false, "draft"),
+        ] {
+            line = p.history(&line, up).unwrap();
+            assert_eq!(line, expected);
+            assert_eq!(p.browsing_history(), expected != "draft");
+        }
+        p.history("draft", true);
+        p.history("echo hi", true);
+        p.edited();
+        assert!(!p.browsing_history());
     }
     #[test]
     fn history_is_private_and_restores_the_draft() {

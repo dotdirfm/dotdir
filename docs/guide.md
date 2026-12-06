@@ -368,12 +368,32 @@ With the terminal and file panels visible, drag the divider above the terminal
 to resize it one text row at a time. DotDir remembers the height. Double-click
 the divider to restore the default height.
 
+Click **+** beside the terminal tabs or run **Terminal: New Terminal** in F1
+to choose a shell for one tab. Search by name or executable path. The list
+includes installed shells recognized by [shell integrations](shell-integrations.md)
+and available extension terminal profiles. Use **Terminal: Select Default Shell**
+in F1 to change the default for future tabs. **System Default** clears the
+override. You can also enter a custom executable under **Default Shell** in F9.
+
 On a normal exit, DotDir remembers each window’s regular shell tabs, active
 tab, last reported folder, scrollback (up to 10,000 history rows), integrated
 command history (up to 500 entries), and unfinished command line. Each tab
-starts a fresh shell using your current shell setting. Previous output stays
+starts a fresh shell. A shell picked explicitly reopens if it is still available.
+Other tabs use your current default. Previous output stays
 above a session divider. Commands are never replayed. Shell variables, jobs,
 and extension-owned terminals do not carry over.
+
+With the terminal open, the command line sits directly below the latest
+output. Short transcripts align to the bottom. Scroll into history to hide
+the prompt and see an extra row. Scroll back to the end or focus the command
+line to return to your draft. While a command runs, the prompt disappears
+and the program can use the full terminal height. The prompt returns when
+the shell is ready.
+
+Use **Up** and **Down** to browse command history. Suggestions resume when
+you edit a recalled command or press **Tab**. With the command line focused,
+**Esc** clears the draft and its suggestions. If the line is already empty,
+**Esc** keeps its usual behavior.
 
 Drag to select terminal output, then press **⌘C** on macOS or **Ctrl+Shift+C**
 on Windows and Linux. **Ctrl+C** also copies a selection and clears it. With

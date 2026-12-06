@@ -15,6 +15,7 @@ pub(crate) const OUTPUT_HEIGHT: f32 = 160.;
 pub(crate) const TAB_HEIGHT: f32 = 28.;
 pub(crate) const TERMINAL_ROW_HEIGHT: f32 = 18.;
 pub(crate) const TERMINAL_PADDING: f32 = 4.;
+pub(crate) const COMMAND_LINE_HEIGHT: f32 = TERMINAL_ROW_HEIGHT + 2. * TERMINAL_PADDING;
 pub(crate) const TERMINAL_CHROME: f32 = TAB_HEIGHT + 2. * TERMINAL_PADDING;
 pub(crate) const DEFAULT_TERMINAL_HEIGHT: f32 = TERMINAL_CHROME + 11. * TERMINAL_ROW_HEIGHT;
 
