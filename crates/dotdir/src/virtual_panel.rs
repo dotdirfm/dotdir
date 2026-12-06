@@ -690,14 +690,52 @@ impl DotDir {
                     cx.notify();
                 }),
             );
-        let Some(style) = style.filter(|s| !s.actions.is_empty()) else {
+        let original = list.original(&target).cloned();
+        let folder = row.folder;
+        let actions = style.map(|s| s.actions.clone()).unwrap_or_default();
+        if original.is_none() && actions.is_empty() {
             return Some(element.into_any_element());
-        };
-        let actions = style.actions.clone();
+        }
         let app = cx.weak_entity();
         Some(
             element
-                .context_menu(move |mut menu, _, _| {
+                .context_menu(move |mut menu, _, cx| {
+                    if let Some(path) = &original {
+                        for (command, label) in
+                            crate::system_open::menu_actions(folder, false, path.local(), cx)
+                        {
+                            let app = app.clone();
+                            let key = target.clone();
+                            let path = path.clone();
+                            menu =
+                                menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        if this.has_dialog()
+                                            || this.panes[pane]
+                                                .tabs
+                                                .get(this.panes[pane].active)
+                                                .is_none_or(|t| t.id() != id)
+                                        {
+                                            return;
+                                        }
+                                        let Some(list) = this.listing_mut(pane) else {
+                                            return;
+                                        };
+                                        if list.original(&key) != Some(&path) {
+                                            return;
+                                        }
+                                        let Some(index) =
+                                            list.rows.iter().position(|r| r.key == key)
+                                        else {
+                                            return;
+                                        };
+                                        list.cursor = index;
+                                        this.focus_pane(pane, w, cx);
+                                        this.run(command, w, cx);
+                                    });
+                                }));
+                        }
+                    }
                     for action in &actions {
                         let app = app.clone();
                         let key = target.clone();
@@ -734,7 +772,8 @@ impl DotDir {
         pane: usize,
         id: u64,
         list: &Listing,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
         let view = cx.entity();
@@ -1077,10 +1116,19 @@ impl DotDir {
                     .flex_1()
                     .min_h_0()
                     .when(self.active == pane, |s| s.track_focus(&self.focus))
-                    .key_context(if list.file_panel() || list.processes() {
-                        "FilePane"
-                    } else {
-                        "ExtensionPane"
+                    .when(list.file_panel() || list.processes(), |s| {
+                        s.key_context(crate::system_open::file_context(
+                            pane,
+                            list.focused_original().is_some()
+                                && list.rows.get(list.cursor).is_some_and(|r| r.folder),
+                            false,
+                            list.focused_original().and_then(|p| p.local()),
+                            window,
+                            cx,
+                        ))
+                    })
+                    .when(!list.file_panel() && !list.processes(), |s| {
+                        s.key_context("ExtensionPane")
                     })
                     .child(
                         uniform_list(

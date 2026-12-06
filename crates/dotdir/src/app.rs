@@ -901,6 +901,7 @@ impl DotDir {
                     .browser(self.active)
                     .is_some_and(|browser| browser.active > 0),
             real_entry: entry.is_some_and(|entry| !entry.parent),
+            folder_entry: self.focused_folder(self.active).is_some(),
             file: entry.is_some_and(|entry| !entry.directory && !entry.parent),
             byte_viewer: self.panels_visible
                 && self
@@ -6862,6 +6863,18 @@ impl DotDir {
         }
     }
 
+    fn focused_folder(&self, pane: usize) -> Option<&Location> {
+        if let Some(d) = self.directory(pane) {
+            let e = d.focused()?;
+            return (e.directory && !e.parent).then_some(&e.path);
+        }
+        let list = self.file_listing(pane)?;
+        if !list.rows.get(list.cursor)?.folder {
+            return None;
+        }
+        list.focused_original()
+    }
+
     fn open_directory_tab(
         &mut self,
         pane: usize,
@@ -8094,6 +8107,16 @@ impl DotDir {
                 let pane = 1 - self.active;
                 let index = self.panes[self.active].opposite_tab(&self.panes[pane]);
                 self.set_tab(pane, index, window, cx);
+            }
+            "open-folder-tab" | "open-folder-opposite-tab" => {
+                if let Some(path) = self.focused_folder(self.active).cloned() {
+                    let pane = if id == "open-folder-opposite-tab" {
+                        1 - self.active
+                    } else {
+                        self.active
+                    };
+                    self.open_directory_tab(pane, path, window, cx);
+                }
             }
             "open-system" => {
                 if let Some((path, current_folder)) = self

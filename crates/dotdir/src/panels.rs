@@ -842,7 +842,7 @@ impl DotDir {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .key_context("FilePane")
+                    .key_context(crate::system_open::file_context(pane,focused.is_some_and(|e|e.directory),focused.is_some_and(|e|e.parent),focused.and_then(|e|e.path.local()),window,cx))
                     .when(active, |s| s.track_focus(&focus))
                     .on_key_down(cx.listener(Self::pane_key))
                     .child(contents),

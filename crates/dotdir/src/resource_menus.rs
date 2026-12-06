@@ -313,12 +313,16 @@ impl DotDir {
         let Some(dir) = browser.columns.get(column) else {
             return false;
         };
-        if (dir.id, dir.generation) != listing || dir.entries.get(index).is_none_or(|e| e.parent) {
+        if (dir.id, dir.generation) != listing || index >= dir.entries.len() {
             return false;
         }
         browser.select_column(column);
         let dir = browser.current_mut();
-        select_context_target(dir, index);
+        if dir.entries[index].parent {
+            dir.cursor = index;
+        } else {
+            select_context_target(dir, index);
+        }
         self.file_press = None;
         self.update_column_preview(pane);
         self.reveal_column(pane, true);
@@ -336,27 +340,64 @@ impl DotDir {
         cx: &App,
     ) -> NativeMenu {
         let target = Target::Explorer(listing.0, listing.1, index);
-        let Some(entry) = self.directory(pane).and_then(Directory::focused) else {
+        let Some(dir) = self.directory(pane) else {
             return NativeMenu::new();
         };
+        let Some(entry) = dir.focused() else {
+            return NativeMenu::new();
+        };
+        let local = if entry.parent {
+            dir.path.local()
+        } else {
+            entry.path.local()
+        };
+        let mut opening = vec![(
+            "open",
+            if entry.parent {
+                "Go to Parent Folder"
+            } else {
+                "Open"
+            }
+            .to_owned(),
+        )];
+        opening.extend(crate::system_open::menu_actions(
+            entry.directory,
+            entry.parent,
+            local,
+            cx,
+        ));
+        if !entry.directory {
+            opening.extend([("view", "View".to_owned()), ("edit", "Edit".to_owned())]);
+        }
         let mut menu = NativeMenu::new();
+        for (command, label) in opening {
+            menu = menu.menu_with_disabled(
+                label,
+                !self.command_available(command, window, cx),
+                Box::new(FileCommand {
+                    pane,
+                    listing,
+                    index,
+                    command: command.into(),
+                }),
+            );
+        }
+        if entry.parent {
+            return menu;
+        }
         for group in [
-            &[("open", "Open"), ("view", "View"), ("edit", "Edit")][..],
             &[
                 ("copy-path", "Copy Path"),
                 ("copy", "Copy…"),
                 ("move", "Move…"),
                 ("rename", "Rename…"),
-            ],
+            ][..],
             &[("mkdir", "New Folder…"), ("trash", "Move to Trash…")],
         ] {
             if !menu.is_empty() {
                 menu = menu.separator();
             }
             for &(id, label) in group {
-                if entry.directory && matches!(id, "view" | "edit") {
-                    continue;
-                }
                 menu = menu.menu_with_disabled(
                     label.to_owned(),
                     !self.command_available(id, window, cx),
@@ -455,7 +496,9 @@ impl DotDir {
             || !self.directory(a.pane).is_some_and(|d| {
                 (d.id, d.generation) == a.listing
                     && d.cursor == a.index
-                    && d.focused().is_some_and(|e| !e.parent)
+                    && d.focused().is_some_and(|e| {
+                        !e.parent || matches!(a.command.as_str(), "open" | "open-system")
+                    })
             })
         {
             return;

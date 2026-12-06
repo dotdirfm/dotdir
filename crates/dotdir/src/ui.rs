@@ -1555,7 +1555,9 @@ impl DotDir {
                     )))
                 })
                 .into_any_element(),
-            TabContent::Listing { id, snapshot } => self.render_listing(pane, *id, snapshot, cx),
+            TabContent::Listing { id, snapshot } => {
+                self.render_listing(pane, *id, snapshot, window, cx)
+            }
             TabContent::Panel {
                 node,
                 extension,

@@ -78,3 +78,106 @@ fn requires_a_real_bundle_executable() {
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(is_application(&app));
 }
+
+pub(crate) fn file_context(
+    pane: usize,
+    folder: bool,
+    parent: bool,
+    path: Option<&Path>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::KeyContext {
+    // Cache only the focused candidate. Launch always validates the bundle again.
+    let candidate = path.filter(|p| {
+        cfg!(target_os = "macos")
+            && folder
+            && !parent
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    });
+    let cache = window.use_keyed_state(("focused-app", pane), cx, |_, _| {
+        (None::<std::path::PathBuf>, false)
+    });
+    if cache.read(cx).0.as_deref() != candidate {
+        cache.update(cx, |state, _| {
+            *state = (
+                candidate.map(ToOwned::to_owned),
+                candidate.is_some_and(is_application),
+            )
+        });
+    }
+    context_for(folder, parent, cache.read(cx).1)
+}
+fn context_for(folder: bool, parent: bool, app: bool) -> gpui_kit::KeyContext {
+    use gpui_kit::KeyContext;
+    let mut context = KeyContext::default();
+    context.add("FilePane");
+    if folder {
+        context.add("isFolder");
+        context.add("explorerResourceIsFolder");
+    }
+    if parent {
+        context.add("isParentEntry");
+    }
+    if app {
+        context.add("isApplicationBundle");
+    }
+    context
+}
+
+pub(crate) fn menu_actions(
+    folder: bool,
+    parent: bool,
+    local: Option<&Path>,
+    cx: &gpui_kit::App,
+) -> Vec<(&'static str, String)> {
+    use gpui_kit::*;
+    let app = folder && !parent && local.is_some_and(is_application);
+    let mut items = Vec::new();
+    if folder && !parent {
+        items.push(("open-folder-tab", "Open in New Tab".to_owned()));
+        items.push((
+            "open-folder-opposite-tab",
+            "Open in New Tab in Opposite Panel".to_owned(),
+        ));
+    }
+    if local.is_some() {
+        let label = if app {
+            "Launch Application".to_owned()
+        } else if folder {
+            let manager = if cfg!(target_os = "macos") {
+                "Finder"
+            } else if cfg!(windows) {
+                "Explorer"
+            } else {
+                "File Manager"
+            };
+            format!(
+                "Open {} in {manager}",
+                if parent { "Current Folder" } else { "Folder" }
+            )
+        } else {
+            "Open with Default Application".to_owned()
+        };
+        items.push(("open-system", label));
+    }
+    // Right-click can change the focused row before the next render.
+    let mut root = KeyContext::default();
+    root.add("DotDir");
+    let bindings = crate::commands::palette_bindings(
+        &cx.key_bindings().borrow(),
+        &[root, context_for(folder, parent, app)],
+    );
+    for (id, label) in &mut items {
+        if let Some(binding) = bindings.get(*id) {
+            label.push_str("    ");
+            for stroke in binding.keystrokes() {
+                label.push(' ');
+                label.push_str(
+                    &crate::keystrokes::keycap_labels(stroke, cx.platform_info().os)
+                        .join(if cfg!(target_os = "macos") { "" } else { "+" }),
+                );
+            }
+        }
+    }
+    items
+}

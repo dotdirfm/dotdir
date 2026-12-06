@@ -343,7 +343,8 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | Tab | Switch file pane |
 | Arrows / Home / End / Page Up / Page Down | Navigate entries and columns |
 | Enter / Backspace | Open entry / parent directory |
-| Shift+Enter | Open a local file with its default app or a folder in the system file manager. On `..`, open the current folder. On macOS, launch valid `.app` bundles. |
+| Shift+Enter | Open a folder in a new tab. On `..`, show the current folder in the system file manager. Open local files with their default app and launch valid macOS `.app` bundles. |
+| ⌘Shift+Enter (macOS) / Alt+Shift+Enter (Windows and Linux) | Open the focused folder in a new tab in the opposite panel. |
 | Space / Insert / Shift+arrows / ⌘A | Mark entries |
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
@@ -375,6 +376,23 @@ Set `DOTDIR_CONFIG_DIR` to use a different profile. Existing profiles under
 `dev.dotdir.native` stay in place. DotDir starts fresh in the new default folder.
 Edit `keybindings.json` to override commands. Restart
 after changing bindings. Hold Option or Alt to see toolbar shortcut badges.
+
+Right-click a folder to open it in a new tab in either panel or in the system
+file manager. Right-click `..` to show the current folder. Local files offer
+**Open with Default Application**.
+
+Use **F1 → Open with System Default** to open an ordinary folder in Finder
+or Explorer. To make that the default for Shift+Enter again, add this entry
+to the array in `keybindings.json`:
+
+```json
+{ "key": "shift-enter", "command": "open-system", "when": "FilePane && isFolder" }
+```
+
+`when` is an alias for DotDir’s `context` expression. File panels expose
+`isFolder` (also `explorerResourceIsFolder`), `isParentEntry`, and
+`isApplicationBundle`. The two tab commands are `open-folder-tab` and
+`open-folder-opposite-tab`.
 
 Open **F1 → Preferences: Keyboard Shortcut Profile…** to select DotDir Default,
 VS Code, Visual Studio, JetBrains, Zed, Norton Commander, or an installed keymap.

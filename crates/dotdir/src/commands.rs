@@ -37,6 +37,7 @@ pub struct CommandState {
     pub entry: bool,
     pub previous_column: bool,
     pub real_entry: bool,
+    pub folder_entry: bool,
     pub file: bool,
     pub byte_viewer: bool,
     pub items: bool,
@@ -250,6 +251,9 @@ pub struct Command {
 }
 impl Command {
     pub fn available(&self, state: &CommandState) -> bool {
+        if matches!(self.id, "open-folder-tab" | "open-folder-opposite-tab") {
+            return state.panels_visible && state.folder_entry;
+        }
         if self.id == "temp-send" {
             return state.collect_results || state.directory && state.real_entry;
         }
@@ -837,10 +841,28 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Entry,
     },
     Command {
+        id: "open-folder-tab",
+        title: "Open Folder in New Tab",
+        key: "shift-enter",
+        context: "FilePane && isFolder && !isParentEntry && !isApplicationBundle",
+        availability: Availability::Entry,
+    },
+    Command {
+        id: "open-folder-opposite-tab",
+        title: "Open Folder in New Tab in Opposite Panel",
+        key: if cfg!(target_os = "macos") {
+            "cmd-shift-enter"
+        } else {
+            "alt-shift-enter"
+        },
+        context: "FilePane && isFolder && !isParentEntry",
+        availability: Availability::Entry,
+    },
+    Command {
         id: "open-system",
         title: "Open with System Default",
         key: "shift-enter",
-        context: "FilePane",
+        context: "FilePane && (!isFolder || isParentEntry || isApplicationBundle)",
         availability: Availability::Entry,
     },
     Command {
@@ -1425,6 +1447,7 @@ pub const COMMANDS: &[Command] = &[
 pub struct UserBinding {
     pub key: String,
     pub command: String,
+    #[serde(alias = "when")]
     pub context: Option<String>,
 }
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
@@ -1609,6 +1632,49 @@ mod tests {
             .find(|c| c.id == id)
             .unwrap()
             .available(state)
+    }
+
+    #[test]
+    fn folder_shortcuts_follow_the_focused_entry() {
+        let mut map = Keymap::default();
+        map.add_bindings(COMMANDS.iter().filter_map(|c| c.binding()));
+        let winner = |key: &'static str, context: &str| {
+            let bindings = map
+                .bindings_for_input(
+                    &[Keystroke::parse(key).unwrap()],
+                    &[
+                        KeyContext::parse("DotDir").unwrap(),
+                        KeyContext::parse(context).unwrap(),
+                    ],
+                )
+                .0;
+            bindings
+                .first()
+                .and_then(|b| b.action().as_any().downcast_ref::<RunCommand>())
+                .map(|a| a.id.clone())
+        };
+        for (context, id) in [
+            ("FilePane", "open-system"),
+            ("FilePane isFolder", "open-folder-tab"),
+            ("FilePane isFolder isParentEntry", "open-system"),
+            ("FilePane isFolder isApplicationBundle", "open-system"),
+        ] {
+            assert_eq!(winner("shift-enter", context).as_deref(), Some(id));
+        }
+        let opposite = if cfg!(target_os = "macos") {
+            "cmd-shift-enter"
+        } else {
+            "alt-shift-enter"
+        };
+        assert_eq!(
+            winner(opposite, "FilePane isFolder").as_deref(),
+            Some("open-folder-opposite-tab")
+        );
+        let binding: super::UserBinding = serde_json::from_str(
+            r#"{"key":"shift-enter","command":"open-system","when":"FilePane && isFolder"}"#,
+        )
+        .unwrap();
+        assert_eq!(binding.context.as_deref(), Some("FilePane && isFolder"));
     }
 
     #[test]
