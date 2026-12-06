@@ -47,7 +47,18 @@ impl DotDir {
         {
             options["shell"] = shell.into();
         }
-        Terminal::configured(id, cwd, &options, &env)
+        let profile = self
+            .settings_path
+            .parent()
+            .filter(|_| !crate::policy::current().restricts_packages());
+        let enabled = self
+            .settings
+            .vscode
+            .configuration
+            .get("dotdir.shellIntegration")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Terminal::launch(id, cwd, &options, &env, profile, enabled)
     }
     pub(crate) fn terminal_event(
         &mut self,

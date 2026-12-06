@@ -1125,7 +1125,7 @@ impl DotDir {
                             self.keymaps.register(manifest.clone())?;
                         }
                         if !manifest["workspaceRootMarkers"].is_null()
-                            || manifest["keymaps"].is_null()
+                            || (manifest["keymaps"].is_null() && manifest["shellIntegrations"].is_null())
                         {
                             self.language_servers.workspace_markers.register(manifest)?;
                         }

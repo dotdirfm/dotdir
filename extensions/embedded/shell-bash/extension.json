@@ -1,0 +1,16 @@
+{
+  "id": "dotdir.shell-bash",
+  "name": "Bash Shell Integration",
+  "version": "1.0.0",
+  "api_version": 1,
+  "runtime": "declarative",
+  "shellIntegrations": [
+    {
+      "executables": [
+        "bash"
+      ],
+      "startup": "bash",
+      "script": "integration.bash"
+    }
+  ]
+}
