@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory() as tmp:
         archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
             raw = z.read("extension/package.json")
+            portable = z.read("extension/extension.json")
+            legacy = json.loads(raw)
+            assert hashlib.sha256(portable).hexdigest() == legacy["dotdirManifestSha256"]
+            assert json.loads(portable)["native"] == legacy["dotdirNative"]
+            assert json.loads(portable)["id"] == "dotdirfm.typescript"
             assert len(z.read("extension/package.sig")) == 64
             assert f'TargetPlatform="{platform}"'.encode() in z.read(
                 "extension.vsixmanifest"

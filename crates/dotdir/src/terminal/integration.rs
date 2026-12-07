@@ -6,14 +6,6 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(serde::Deserialize)]
-struct Manifest {
-    id: String,
-    api_version: u32,
-    runtime: String,
-    #[serde(rename = "shellIntegrations")]
-    providers: Vec<Contribution>,
-}
-#[derive(serde::Deserialize)]
 struct Contribution {
     executables: Vec<String>,
     #[serde(default)]
@@ -34,13 +26,23 @@ pub(super) struct Provider {
 fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, Provider)> {
     let mut result = Vec::new();
     let mut load = |bytes: &[u8], read: &dyn Fn(&str, &str) -> Option<String>| {
-        let Ok(manifest) = serde_json::from_slice::<Manifest>(bytes) else {
+        let Some(manifest) = serde_json::from_slice::<Value>(bytes)
+            .ok()
+            .filter(|raw| raw["runtime"] == "declarative")
+            .and_then(|raw| dotdir_extension_api::ExtensionManifest::dotdir(raw).ok())
+        else {
             return;
         };
-        if manifest.api_version != 1 || manifest.runtime != "declarative" {
+        if manifest.api_version != Some(1) || !manifest.runtimes.is_empty() {
             return;
         }
-        for entry in manifest.providers {
+        let Some(group) = manifest.contributions.get("shellIntegrations") else {
+            return;
+        };
+        let Ok(entries) = serde_json::from_value::<Vec<Contribution>>(group.clone()) else {
+            return;
+        };
+        for entry in entries {
             if !matches!(
                 entry.startup.as_str(),
                 "bash" | "zsh" | "fish" | "powershell"
@@ -52,7 +54,7 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             }) {
                 continue;
             }
-            if let Some(script) = read(&manifest.id, &entry.script) {
+            if let Some(script) = read(&manifest.identity.id(), &entry.script) {
                 let provider = Provider {
                     prompt: entry.prompt.clone(),
                     startup: entry.startup.clone(),
@@ -513,4 +515,31 @@ fn discovery_keeps_the_first_launch_path_and_distinct_installations() {
     }
     assert!(directory("relative/bin").is_none());
     assert!(directory("${DOTDIR_MISSING_TEST_DIRECTORY}/bin").is_none());
+}
+
+#[test]
+fn portable_bash_uses_the_same_contribution_and_requires_local_approval() {
+    use std::fs;
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("extensions/bash");
+    fs::create_dir_all(&root).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.json");
+    fs::write(root.join("extension.json"), bytes).unwrap();
+    fs::write(root.join("integration.bash"), "local script").unwrap();
+    let lookup = || provider("bash", Some(profile.path())).unwrap();
+    let bundled = provider("bash", None).unwrap();
+    assert_eq!(lookup().script, bundled.script);
+    let digest = Sha256::new()
+        .chain_update(bytes)
+        .chain_update(b"local script")
+        .finalize();
+    fs::write(
+        profile.path().join("shell-integrations.json"),
+        json!({"dotdir.shell-bash":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(lookup().script, "local script");
+    assert_eq!(lookup().prompt, bundled.prompt);
+    fs::write(root.join("integration.bash"), "changed").unwrap();
+    assert_eq!(lookup().script, bundled.script);
 }

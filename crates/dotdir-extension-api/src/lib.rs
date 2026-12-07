@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub mod adapter;
+mod format;
 pub mod package;
 
 /// The source syntax is independent of the runtime. Native providers also ship
@@ -92,6 +93,9 @@ fn dotdir_identity(value: &Value) -> Result<Identity> {
 
 impl ExtensionManifest {
     pub fn dotdir(mut value: Value) -> Result<Self> {
+        if value.get("format").is_some() {
+            return format::import(value);
+        }
         let identity = dotdir_identity(&value)?;
         let dependencies = package::dependencies(&value)?;
         let fields = value

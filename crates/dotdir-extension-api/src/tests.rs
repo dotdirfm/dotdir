@@ -62,3 +62,30 @@ fn quickjs_defaults_and_invalid_inputs() {
             .is_err()
     );
 }
+
+#[test]
+fn portable_runtime_is_explicit_and_cannot_claim_linked_code() {
+    let mut m = json!({"format":1,"api_version":1,"id":"example.tools","name":"Tools","version":"1.2.0","runtime":"quickjs","main":"src/main.js","dependencies":{"example.base":"^1.0.0"}});
+    let parsed = ExtensionManifest::dotdir(m.clone()).unwrap();
+    assert!(matches!(
+        parsed.runtimes.as_slice(),
+        [Runtime::QuickJs { .. }]
+    ));
+    assert_eq!(
+        parsed.dependencies["example.base"].as_deref(),
+        Some("^1.0.0")
+    );
+    for (key, value) in [
+        ("format", json!(2)),
+        ("origin", json!("bundled")),
+        ("runtime", json!("linked")),
+        ("main", json!("../escape")),
+        ("dependencies", json!({"example.base":"oops!"})),
+    ] {
+        let mut bad = m.clone();
+        bad[key] = value;
+        assert!(ExtensionManifest::dotdir(bad).is_err(), "{key}");
+    }
+    m["runtime"] = "declarative".into();
+    assert!(ExtensionManifest::dotdir(m).is_err());
+}

@@ -41,7 +41,7 @@ def build(inputs, destination, key, public, name="typescript"):
         source = (SOURCE / path).resolve()
         if path.is_absolute() or ".." in path.parts or not source.is_relative_to(SOURCE.resolve()) or not source.is_file():
             raise ValueError(f"Invalid extension asset {asset}")
-        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig"}:
+        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.json"}:
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
     for folder in inputs:
@@ -65,6 +65,21 @@ def build(inputs, destination, key, public, name="typescript"):
         with (folder / binary).open("rb") as stream:
             platforms[target] = hashlib.file_digest(stream, "sha256").hexdigest()
     manifest["dotdirNative"]["platforms"] = platforms
+    if not platforms:
+        raise ValueError("At least one platform is required")
+    portable = json.dumps({
+        "format": 1,
+        "api_version": 1,
+        "id": f"dotdirfm.{name}",
+        "name": manifest["displayName"],
+        "version": version,
+        "description": manifest.get("description"),
+        "runtime": "native",
+        "native": manifest["dotdirNative"],
+        "dependencies": manifest.get("dotdirDependencies", {}),
+        "contributes": manifest.get("contributes", {}),
+    }, sort_keys=True).encode()
+    manifest["dotdirManifestSha256"] = hashlib.sha256(portable).hexdigest()
     raw = json.dumps(manifest, sort_keys=True).encode()
     with tempfile.TemporaryDirectory() as tmp:
         data, signature = Path(tmp) / "payload", Path(tmp) / "signature"
@@ -142,6 +157,7 @@ def build(inputs, destination, key, public, name="typescript"):
         for name, content in [
             ("extension.vsixmanifest", ET.tostring(xml)),
             ("[Content_Types].xml", ET.tostring(types)),
+            ("extension/extension.json", portable),
             ("extension/package.json", raw),
             ("extension/package.sig", sig),
         ]:
