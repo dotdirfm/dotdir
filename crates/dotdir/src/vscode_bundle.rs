@@ -8,7 +8,7 @@ macro_rules! host {
             include_str!("vscode_memento.mjs"), "\n",
             include_str!("vscode_configuration.mjs"), "\n",
             include_str!("vscode_fs.mjs"), "\n",
-            include_str!("vscode_prompts.mjs"), "\n",
+            include_str!("extension_icons.mjs"), "\n", include_str!("vscode_prompts.mjs"), "\n",
             $(include_str!($extra), "\n",)*
             include_str!("provider_commands.mjs"), "\n",
             include_str!("extension_commands.mjs"), "\n",

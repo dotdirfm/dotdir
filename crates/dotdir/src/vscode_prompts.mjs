@@ -165,11 +165,6 @@ class ExtensionQuickInput {
   }
 }
 
-function quickIcon(icon) {
-  if (!icon) return undefined;
-  const file = uri => typeof uri === 'string' ? uri : uri?.scheme === 'file' ? uri.fsPath : undefined;
-  return {name:icon.id, light:file(icon.light ?? icon), dark:file(icon.dark ?? icon)};
-}
 
 function quickInputResult(input, token, prepare, accept) {
   if (token?.isCancellationRequested) { input.dispose(); return Promise.resolve(undefined); }
