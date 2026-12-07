@@ -1,7 +1,7 @@
 //! A single traversal policy for disk and mounted archive members.
 use super::*;
 use anyhow::{Result, ensure};
-use globset::{GlobBuilder, GlobMatcher};
+
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
@@ -61,56 +61,14 @@ impl Default for Options {
         }
     }
 }
-struct Masks(Vec<(bool, GlobMatcher)>);
-impl Masks {
-    fn new(input: &str, case: bool, literal: bool) -> Result<Self> {
-        let mut quoted = false;
-        let mut part = String::new();
-        let mut patterns = vec![];
-        for c in input.chars().chain(Some(';')) {
-            match c {
-                '"' => quoted = !quoted,
-                ';' | ',' if !quoted => {
-                    let pattern = part.trim().replace('\\', "/");
-                    if !pattern.is_empty() {
-                        let glob = if literal {
-                            globset::escape(&pattern)
-                        } else {
-                            pattern.clone()
-                        };
-                        patterns.push((
-                            pattern.contains('/'),
-                            GlobBuilder::new(&glob)
-                                .literal_separator(true)
-                                .case_insensitive(!case)
-                                .build()?
-                                .compile_matcher(),
-                        ));
-                    }
-                    part.clear();
-                }
-                _ => part.push(c),
-            }
-        }
-        ensure!(!quoted, "Unclosed double quote");
-        Ok(Self(patterns))
-    }
-    fn matches(&self, path: &Path) -> bool {
-        self.0.iter().any(|(full, g)| {
-            g.is_match(if *full {
-                path
-            } else {
-                Path::new(path.file_name().unwrap_or_default())
-            })
-        })
-    }
-}
+use crate::app::file_masks::Masks;
 enum Content {
     Names,
     Text(regex::Regex),
     Bytes(regex::bytes::Regex, usize),
 }
 pub struct Query {
+    pub replacement: Option<String>,
     pub roots: Vec<Location>,
     pub label: String,
     options: Options,
@@ -157,6 +115,8 @@ impl Query {
             }
             Content::Text(
                 regex::RegexBuilder::new(&pattern)
+                    .multi_line(true)
+                    .crlf(true)
                     .case_insensitive(!o.text_case)
                     .build()
                     .context("Containing text")?,
@@ -170,6 +130,7 @@ impl Query {
         .to_owned();
         Ok(Self {
             roots,
+            replacement: None,
             label,
             options: o,
             include,
@@ -203,6 +164,7 @@ struct Worker<'a> {
     count: usize,
     visited: usize,
     members: usize,
+    replacement_budget: Cell<usize>,
     budget: u64,
     seen: HashSet<Location>,
     last: Instant,
@@ -226,6 +188,7 @@ pub fn run(
         count: 0,
         visited: 0,
         members: 0,
+        replacement_budget: Cell::new(64 << 20),
         budget: ARCHIVE_BUDGET,
         seen: HashSet::new(),
         last: Instant::now(),
@@ -362,7 +325,7 @@ impl Worker<'_> {
         self.flush(false);
         let names = matches!(self.q.content, Content::Names);
         let candidate = (!folder || (names && self.q.options.folders))
-            && (self.q.include.0.is_empty() || self.q.include.matches(rel));
+            && (self.q.include.is_empty() || self.q.include.matches(rel));
         let descend = !folder && self.q.options.archives;
         if !candidate && !descend {
             return;
@@ -392,16 +355,19 @@ impl Worker<'_> {
         };
         if candidate && names {
             hits.push(Hit {
+                replacement: None,
                 position: Default::default(),
                 line: path.input_path(),
                 highlight: 0..0,
                 target: Target::Name(folder),
             })
         }
-        if candidate && let Some(text) = live {
-            self.text(&text.to_string(), limit, &mut hits)
-        }
         let read = candidate && !names && live.is_none();
+        if candidate && let Some(text) = live {
+            if let Err(e) = self.text(&text.to_string(), limit, &mut hits) {
+                self.skip(format!("{} · {e}", path.input_path()))
+            }
+        }
         if read || probe {
             let required = if read { size } else { size.min(32774) };
             let result = if required > self.budget || required > FILE_LIMIT {
@@ -529,6 +495,7 @@ impl Worker<'_> {
                     .collect::<Vec<_>>()
                     .join(" ");
                 hits.push(Hit {
+                    replacement: None,
                     position: Default::default(),
                     highlight: 0..line.len(),
                     line,
@@ -574,7 +541,7 @@ impl Worker<'_> {
                     if text.contains('\0') {
                         continue;
                     }
-                    self.text(&text, limit, hits);
+                    self.text(&text, limit, hits)?;
                     if !hits.is_empty() {
                         if *encoding != UTF_8 || bom.is_some() {
                             for hit in hits.iter_mut() {
@@ -592,39 +559,113 @@ impl Worker<'_> {
         }
         Ok(())
     }
-    fn text(&self, text: &str, limit: usize, hits: &mut Vec<Hit>) {
+    fn text(&self, text: &str, limit: usize, hits: &mut Vec<Hit>) -> Result<()> {
         let Content::Text(re) = &self.q.content else {
-            return;
+            return Ok(());
         };
-        for (row, line) in text.lines().enumerate() {
+        use sha2::{Digest, Sha256};
+        let mut digest = None;
+        let mut pos = lsp_types::Position::default();
+        let mut last = 0;
+        let expansion_count = self
+            .q
+            .replacement
+            .as_deref()
+            .filter(|_| self.q.options.mode == 1)
+            .map_or(0, |s| s.matches('$').count());
+        // Only pay for capture groups when the replacement uses them.
+        let matches: Box<dyn Iterator<Item = (_, _)> + '_> = if expansion_count == 0 {
+            Box::new(re.find_iter(text).map(|m| (m, None)))
+        } else {
+            Box::new(re.captures_iter(text).map(|c| (c.get(0).unwrap(), Some(c))))
+        };
+        for (m, caps) in matches.take(limit) {
             if self.cancel.is_cancelled() {
-                return;
+                break;
             }
-            let (mut prev, mut col) = (0, 0);
-            for m in re.find_iter(line) {
-                if self.cancel.is_cancelled() {
-                    return;
+
+            let (a, b) = (m.start(), m.end());
+            advance(&mut pos, &text[last..a]);
+            // LSP cannot address the middle of CRLF. Extend a partial match
+            // to the full line ending and retain the unmatched byte in the edit.
+            let inside_crlf = |i: usize| i > 0 && text.as_bytes().get(i - 1..=i) == Some(b"\r\n");
+            let mut start = pos;
+            if inside_crlf(a) {
+                start.character -= 1;
+            }
+            advance(&mut pos, m.as_str());
+            last = b;
+            let left = &text[text.ceil_char_boundary(a.saturating_sub(64))..a];
+            let prefix = left.rsplit('\n').next().unwrap().trim_start();
+            let tail = &text[b..text.floor_char_boundary((b + 128).min(text.len()))];
+            let suffix = tail.split(['\r', '\n']).next().unwrap();
+            let short = |v: &str| {
+                if v.len() > 512 {
+                    format!("{}…", &v[..v.floor_char_boundary(512)])
+                } else {
+                    v.to_owned()
                 }
-                col += line[prev..m.start()].encode_utf16().count() as u32;
-                prev = m.start();
-                let left = line.ceil_char_boundary(m.start().saturating_sub(64));
-                let right = line.floor_char_boundary((m.start() + 256).min(line.len()));
-                let prefix = line[left..m.start()].trim_start();
-                let label = format!(
-                    "{prefix}{}{}",
-                    &line[m.start()..right],
-                    if right < line.len() { "…" } else { "" }
+            };
+            let matched = short(m.as_str());
+            let label = matched.replace('\r', "").replace('\n', " ↵ ");
+            // Bound expansion before allocating. Every capture lies inside the full match.
+            if let Some(template) = &self.q.replacement {
+                ensure!(
+                    template
+                        .len()
+                        .saturating_add(expansion_count.saturating_mul(b - a))
+                        <= self.replacement_budget.get(),
+                    "Replacement size limit reached. Narrow the search."
                 );
-                hits.push(Hit {
-                    position: lsp_types::Position::new(row as u32, col),
-                    line: label,
-                    highlight: prefix.len()..prefix.len() + m.end().min(right) - m.start(),
-                    target: Target::Text(None),
-                });
-                if hits.len() >= limit {
-                    return;
-                }
             }
+            let replacement = self.q.replacement.as_ref().map(|template| {
+                let new_text = if let Some(caps) = caps {
+                    let mut out = String::new();
+                    caps.expand(template, &mut out);
+                    out
+                } else {
+                    template.clone()
+                };
+                self.replacement_budget
+                    .set(self.replacement_budget.get() - new_text.len());
+                let mut end = pos;
+                let mut edit_text = new_text.clone();
+                if inside_crlf(a) {
+                    edit_text.insert(0, '\r')
+                }
+                if inside_crlf(b) {
+                    end.line += 1;
+                    end.character = 0;
+                    edit_text.push('\n')
+                }
+                Replacement {
+                    digest: *digest.get_or_insert_with(|| Sha256::digest(text.as_bytes()).into()),
+                    before: format!("{prefix}{matched}{suffix}"),
+                    after: format!("{prefix}{}{suffix}", short(&new_text)),
+                    edit: lsp_types::TextEdit {
+                        range: lsp_types::Range::new(start, end),
+                        new_text: edit_text,
+                    },
+                }
+            });
+            hits.push(Hit {
+                replacement,
+                position: start,
+                line: format!("{prefix}{label}{suffix}"),
+                highlight: prefix.len()..prefix.len() + label.len(),
+                target: Target::Text(None),
+            });
+        }
+        Ok(())
+    }
+}
+fn advance(p: &mut lsp_types::Position, s: &str) {
+    for c in s.chars() {
+        if c == '\n' {
+            p.line += 1;
+            p.character = 0
+        } else {
+            p.character += c.len_utf16() as u32
         }
     }
 }
@@ -664,6 +705,90 @@ mod tests {
             CancelToken::new(),
         )
         .0
+    }
+    #[::core::prelude::v1::test]
+    fn multiline_capture_preview_applies_exact_utf16_ranges_and_rejects_stale_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("text.txt");
+        let original = "😀 one\r\ntwo!\n😀 one\ntwo!";
+        fs::write(&path, original).unwrap();
+        let mut q = Query::new(
+            vec![tmp.path().into()],
+            "*",
+            r"(?P<a>one)\r?\n(two)",
+            Options {
+                mode: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        q.replacement = Some("$2 ${a} $$".into());
+        let (g, _) = search(q, Default::default(), CancelToken::new());
+        let hits = &g[0].hits;
+        assert_eq!(hits.len(), 2);
+        let first = hits[0].replacement.as_ref().unwrap();
+        assert_eq!(first.after, "😀 two one $!");
+        assert_eq!(first.edit.range.start, lsp_types::Position::new(0, 3));
+        assert_eq!(hits[1].position, lsp_types::Position::new(2, 3));
+        let edits = crate::vscode::WorkspaceTextEdit {
+            uri: url::Url::from_file_path(&path)
+                .unwrap()
+                .as_str()
+                .parse()
+                .unwrap(),
+            digest: first.digest,
+            edits: hits
+                .iter()
+                .map(|h| h.replacement.as_ref().unwrap().edit.clone())
+                .collect(),
+        };
+        assert!(edits.prepare(&Rope::from("changed")).is_err());
+        let batch = edits.prepare(&Rope::from(original)).unwrap();
+        let mut result = original.to_owned();
+        result.replace_range(batch.range, &batch.text);
+        assert_eq!(result, "😀 two one $!\n😀 two one $!");
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+    #[::core::prelude::v1::test]
+    fn replacing_lf_inside_crlf_preserves_the_unmatched_carriage_return() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.txt");
+        fs::write(&path, "a\r\nb").unwrap();
+        let mut q = Query::new(
+            vec![tmp.path().into()],
+            "*",
+            r"\n",
+            Options {
+                mode: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        q.replacement = Some("!".into());
+        let (g, _) = search(q, Default::default(), CancelToken::new());
+        let r = g[0].hits[0].replacement.as_ref().unwrap();
+        assert_eq!(r.edit.range.start, lsp_types::Position::new(0, 1));
+        assert_eq!(r.edit.range.end, lsp_types::Position::new(1, 0));
+        assert_eq!(r.edit.new_text, "\r!");
+    }
+    #[::core::prelude::v1::test]
+    fn zero_width_and_multiline_in_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.zip"), zip(&[("a.txt", b"one\ntwo")])).unwrap();
+        for (pattern, count) in [("(?s)one.two", 1), ("^", 2)] {
+            let groups = find(
+                tmp.path().into(),
+                "*.txt",
+                pattern,
+                Options {
+                    archives: true,
+                    mode: 1,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(groups[0].hits.len(), count);
+            assert!(groups[0].path.local().is_none());
+        }
     }
     #[::core::prelude::v1::test]
     fn disk_nested_and_open_archive_roots() {

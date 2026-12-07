@@ -739,7 +739,7 @@ impl DotDir {
         cx.notify();
     }
 
-    fn apply_workspace_text(
+    pub(super) fn apply_workspace_text(
         &mut self,
         files: Vec<WorkspaceTextEdit>,
         window: &mut Window,

@@ -166,6 +166,8 @@ impl Catalog {
             "editor.insertSpaces":{"type":"boolean","scope":"language-overridable","default":true,"description":"Insert spaces when indenting."},
             "editor.lineNumbers":{"type":"string","enum":["off","on"],"scope":"language-overridable","default":"off","description":"Show line numbers in the editor."},
             "editor.formatOnSave":{"type":"boolean","scope":"language-overridable","disallowConfigurationDefault":true,"default":false,"description":"Format the document using its active formatter when saving."},
+            "dotdir.files.numericSort":{"type":"boolean","default":true,"description":"Compare numbers in file names by value (file2 before file11)."},
+            "dotdir.files.sortGroups":{"type":"array","default":[],"description":"Ordered file groups and selection presets. First matching top or bottom group wins. Use preset for selection only. Example: [{\"name\":\"Sources\",\"masks\":\"*.rs;*.ts\",\"position\":\"top\"}]","items":(crate::app::file_rules::schema())},
             "editor.codeLens":{"type":"boolean","default":true,"description":"Show CodeLens actions beside lines of code."},
             "editor.inlayHints.enabled":{"enum":["on","off"],"default":"on","description":"Show inline hints from the language server."},
             "js/ts.inlayHints.variableTypes.enabled":{"type":"boolean","default":false,"description":"Show inferred variable types."},

@@ -56,10 +56,23 @@ fn display_menu(mut menu: PopupMenu, current: Display, owner: &WeakEntity<DotDir
     menu
 }
 
+fn action_picker(
+    button: Button,
+    enabled: bool,
+    menu: impl Fn(PopupMenu) -> PopupMenu + 'static,
+) -> Div {
+    let wrap = div().flex_1();
+    if enabled {
+        wrap.child(button.dropdown_menu(move |m, _, _| menu(m)))
+    } else {
+        wrap.child(button.disabled(true))
+    }
+}
 fn view_width(display: Display) -> f32 {
-    match display {
-        Display::LabelsBelow | Display::Text => 216.,
-        _ => 140.,
+    if matches!(display, Display::IconsAndText) {
+        184.
+    } else {
+        96.
     }
 }
 
@@ -99,62 +112,85 @@ impl DotDir {
         let enabled = !self.has_dialog();
         let display = self.settings.toolbar.display;
         let stacked = display == Display::LabelsBelow;
+        let sort = self.directory(pane).map(|d| d.sort);
         let mut group = div()
             .flex()
-            .flex_none()
             .occlude()
-            .items_center()
+            .flex_none()
             .w(px(view_width(display)))
-            .h(px(if stacked { 44. } else { 28. }))
-            .p(px(2.))
-            .rounded(px(14.))
-            .border_1()
-            .border_color(p.fg.opacity(0.19))
-            .when(!enabled, |s| s.opacity(0.38));
-        for (index, mode) in Presentation::ALL.into_iter().enumerate() {
-            let active = mode == selected;
-            let label = if mode == Presentation::Icons {
-                "Icons"
-            } else {
-                mode.label()
-            };
-            group = group.child(
+            .items_center();
+        for is_view in [true, false] {
+            let label = if is_view { "View" } else { "Sort" };
+            let owner = cx.weak_entity();
+            let content = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(display != Display::Text, |v| {
+                    v.child(if is_view {
+                        view_symbol(selected, p.fg)
+                    } else {
+                        glyph("sort-name")
+                    })
+                })
+                .when(
+                    matches!(display, Display::Text | Display::IconsAndText),
+                    |v| v.child(label),
+                )
+                .child(prompt_ui::glyph("chevron-down").unwrap().text_size(px(12.)));
+            let content = if stacked {
                 div()
-                    .id(("toolbar-view", index))
-                    .role(Role::Button)
-                    .aria_label(mode.label())
-                    .aria_selected(active)
                     .flex()
-                    .flex_1()
-                    .h_full()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(11.))
-                    .when(active, |s| s.bg(p.fg.opacity(0.17)))
-                    .when(enabled, |s| {
-                        s.cursor_pointer()
-                            .when(!active, |s| s.hover(move |s| s.bg(p.fg.opacity(0.09))))
-                    })
                     .flex_col()
-                    .when(display != Display::Text, |s| {
-                        s.child(view_symbol(mode, p.fg))
-                    })
-                    .when(stacked || display == Display::Text, |s| {
-                        s.child(div().text_size(px(11.)).line_height(px(14.)).child(label))
-                    })
-                    .tooltip(move |w, cx| {
-                        Tooltip::new(format!("{} view", mode.label())).build(w, cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, w, cx| {
-                        w.prevent_default();
-                        cx.stop_propagation()
-                    })
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        if !this.has_dialog() {
-                            this.set_presentation(pane, mode, w, cx)
-                        }
-                    })),
-            );
+                    .items_center()
+                    .child(content)
+                    .child(div().text_size(px(11.)).child(label))
+            } else {
+                content
+            };
+            let button = Button::new(if is_view {
+                "toolbar-view"
+            } else {
+                "toolbar-sort"
+            })
+            .ghost()
+            .w_full()
+            .h(px(if stacked { 44. } else { 28. }))
+            .tooltip(label)
+            .child(content);
+            group = group.child(action_picker(button, enabled, move |mut m| {
+                if is_view {
+                    for mode in Presentation::ALL {
+                        let owner = owner.clone();
+                        m = m.item(
+                            PopupMenuItem::new(mode.label())
+                                .checked(mode == selected)
+                                .on_click(move |_, w, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        this.set_presentation(pane, mode, w, cx)
+                                    });
+                                }),
+                        );
+                    }
+                } else {
+                    for (label, id, order) in [
+                        ("Name", "sort-name", SortOrder::Name),
+                        ("Extension", "sort-extension", SortOrder::Extension),
+                        ("Size", "sort-size", SortOrder::Size),
+                        ("Modified", "sort-date", SortOrder::Modified),
+                    ] {
+                        let owner = owner.clone();
+                        m = m.item(
+                            PopupMenuItem::new(label)
+                                .checked(sort == Some(order))
+                                .on_click(move |_, w, cx| {
+                                    let _ = owner.update(cx, |this, cx| this.run(id, w, cx));
+                                }),
+                        );
+                    }
+                }
+                m
+            }));
         }
         group
     }
