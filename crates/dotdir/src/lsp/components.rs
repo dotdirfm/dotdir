@@ -11,6 +11,21 @@ fn native_svelte_component() {
     );
 }
 
+#[test]
+#[ignore = "requires DOTDIR_TEST_BINARY and DOTDIR_TEST_VUE"]
+fn native_vue_component() {
+    check_component(
+        "vue",
+        r#"<script setup lang="ts">defineProps<{title:string}>()</script><template>{{title}}</template>"#,
+        r#"<script setup lang="ts">
+import Child from '@ui/Child'
+let greeting: string = 'hello'
+const emit = defineEmits<{select:[name:string]}>()
+</script>
+<template><Child :title="greeting"/>{{greeting.toUpperCase()}}<button @click="emit('select', greeting)">Go</button></template>"#,
+    );
+}
+
 fn check_component(ext: &str, child_source: &str, source: &str) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -79,12 +94,17 @@ fn check_component(ext: &str, child_source: &str, source: &str) {
     }
     let hover = ask("textDocument/hover", "greeting.to", 2);
     assert!(hover.to_string().contains("string"), "{hover}");
+    let start = wire_position(&Rope::from(source), source.rfind("greeting.to").unwrap());
+    assert_eq!(hover["range"]["start"], json!(start), "{hover}");
     let completion = ask("textDocument/completion", "toUpperCase", 2);
     assert!(
         completion.to_string().contains("toUpperCase"),
         "{completion}"
     );
-    let changed = source.replace("={greeting}", "={123}");
+    let changed = source
+        .replace("={greeting}", "={123}")
+        .replace("=\"greeting\"", "=\"123\"")
+        .replace("emit('select', greeting)", "emit('select', false)");
     buffer.change(Rope::from(changed.as_str()));
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -101,6 +121,24 @@ fn check_component(ext: &str, child_source: &str, source: &str) {
                         && d.message.contains("string")),
                     "{items:?}"
                 );
+                let title = wire_position(
+                    &Rope::from(changed.as_str()),
+                    changed.rfind("title=").unwrap(),
+                );
+                assert!(
+                    items
+                        .iter()
+                        .any(|d| d.range.start == title && d.message.contains("number")),
+                    "{items:?}"
+                );
+                if ext == "vue" {
+                    assert!(
+                        items
+                            .iter()
+                            .any(|d| d.message.contains("boolean") && d.message.contains("string")),
+                        "{items:?}"
+                    );
+                }
                 assert!(
                     items.iter().all(|d| !d.message.contains("__DotDir")),
                     "{items:?}"
