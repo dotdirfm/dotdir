@@ -678,7 +678,7 @@ impl DotDir {
             .collect();
         let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
         let mut inspect = |view: &Self| {
-            for (&id, doc) in &view.documents {
+            for (&id, doc) in view.documents.iter() {
                 if let Some(path) = doc.path.local()
                     && let Some(relative) = path
                         .strip_prefix(source)
