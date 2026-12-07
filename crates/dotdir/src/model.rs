@@ -92,7 +92,7 @@ fn parent_entry(path: &Location) -> Option<Entry> {
 pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Result<Vec<Entry>> {
     read_sorted(path, hidden, sort, &Sorting::default())
 }
-use crate::app::file_rules::Sorting;
+use crate::sorting::Sorting;
 fn read_sorted(
     path: &Path,
     hidden: bool,
