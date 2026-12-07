@@ -84,6 +84,8 @@ mod floating;
 pub(crate) mod git_diff;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
+#[path = "code_lenses.rs"]
+mod code_lenses;
 #[path = "language_editing.rs"]
 mod language_editing;
 #[path = "language_interactions.rs"]
@@ -4957,6 +4959,7 @@ impl DotDir {
         }
         self.update_semantic_highlights(window, cx);
         self.update_inlay_hints(window, cx);
+        self.update_lenses(window, cx);
         changed |= self.update_signature(false, window, cx);
         changed |= self.update_quick_actions(window, cx);
         if changed || logs_changed {
@@ -5998,6 +6001,7 @@ pub(crate) struct DotDir {
     pub(crate) keystrokes: PresentationKeystrokes,
     signature: editor_assistance::SignatureState,
     semantic_views: HashMap<EntityId, semantic_highlights::View>,
+    lens_views: HashMap<EntityId, code_lenses::View>,
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
     pending_navigation: [Option<(u64, navigation::NavigationHistory)>; 2],
@@ -6309,6 +6313,7 @@ impl DotDir {
             keystrokes: PresentationKeystrokes::default(),
             signature: Default::default(),
             semantic_views: HashMap::new(),
+            lens_views: HashMap::new(),
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
             pending_navigation: Default::default(),

@@ -66,6 +66,10 @@ const providerTypes = {
   DiagnosticRelatedInformation: class DiagnosticRelatedInformation { constructor(location, message) { Object.assign(this, { location, message }); } },
   CodeAction: class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } },
   CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
+  CodeLens: class CodeLens {
+    constructor(range, command) { this.range = range; this.command = command; }
+    get isResolved() { return this.command !== undefined; }
+  },
   InlayHint: class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } },
   InlayHintLabelPart: class InlayHintLabelPart { constructor(value) { this.value = value; } },
   InlayHintKind: enumValues(['Type', 'Parameter'], 1),

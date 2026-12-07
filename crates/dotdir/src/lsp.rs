@@ -68,6 +68,10 @@ pub struct EditorProviders {
     pub semantic_legend: Option<Arc<lsp_types::SemanticTokensLegend>>,
     #[serde(default)]
     pub semantic_generation: u64,
+    #[serde(default)]
+    pub code_lens: bool,
+    #[serde(default)]
+    pub lens_generation: u64,
     pub inlay_hints: bool,
     pub inlay_generation: u64,
     pub signature_help: bool,
