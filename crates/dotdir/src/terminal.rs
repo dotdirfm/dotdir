@@ -1052,6 +1052,9 @@ mod tests {
     fn check_prompt(shell: &str) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
+        // An empty profile keeps zsh/newuser from opening its interactive
+        // setup wizard in the isolated test home on Linux.
+        std::fs::write(root.join(".zshrc"), "").unwrap();
         let sub = root.join("a b's");
         std::fs::create_dir(&sub).unwrap();
         let options = serde_json::json!({"shell":shell,"env":{"HOME":root,"ZDOTDIR":root,"XDG_CONFIG_HOME":root,"BASH_SILENCE_DEPRECATION_WARNING":"1"}});
