@@ -806,23 +806,20 @@ fn save_with(
     if Some(current) != expected {
         return Err(ExternalChange(Some(current)).into());
     }
-    // Follow symlinks, including relative chains, and replace only their target.
-    let target = path.canonicalize()?;
-    stamp.check(&target)?;
-    let mut staged =
-        tempfile::NamedTempFile::new_in(target.parent().context("Missing destination folder")?)?;
-    write(staged.as_file_mut())?;
-    dotdir_core::replacement::prepare(&file, staged.as_file())?;
-    file.rewind()?;
-    let latest = ContentHash::from_file(&mut file)?;
-    if latest != current {
-        return Err(ExternalChange(Some(latest)).into());
-    }
-    stamp.check(path)?;
-    stamp.check(&target)?;
-    anyhow::ensure!(path.canonicalize()? == target, "Save target changed");
-    dotdir_core::replacement::publish(staged.into_temp_path(), &target)?;
-    Ok(())
+    dotdir_core::replacement::replace_existing(
+        path,
+        &file.try_clone()?,
+        |out| Ok(write(out)?),
+        |_| {
+            file.rewind()?;
+            let latest = ContentHash::from_file(&mut file)?;
+            if latest != current {
+                return Err(ExternalChange(Some(latest)).into());
+            }
+            stamp.check(path)?;
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

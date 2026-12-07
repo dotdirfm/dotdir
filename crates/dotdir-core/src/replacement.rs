@@ -7,7 +7,36 @@ use std::{
 };
 use tempfile::TempPath;
 
-pub fn prepare(original: &File, staged: &File) -> io::Result<()> {
+/// Replace the resolved target of an open document. The caller owns its
+/// lock and supplies content-specific validation (digest, cancellation, etc.).
+/// Only return the staged identity/result after publication succeeds.
+pub fn replace_existing<T, E: From<io::Error>>(
+    path: &Path,
+    original: &File,
+    write: impl FnOnce(&mut File) -> Result<(), E>,
+    validate: impl FnOnce(&File) -> Result<T, E>,
+) -> Result<T, E> {
+    let target = path.canonicalize()?;
+    let previous = original.metadata()?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    write(staged.as_file_mut())?;
+    prepare(original, staged.as_file())?;
+    let result = validate(staged.as_file())?;
+    if path.canonicalize()? != target
+        || same_file::Handle::from_file(original.try_clone()?)?
+            != same_file::Handle::from_path(&target)?
+    {
+        return Err(io::Error::other("Save target changed").into());
+    }
+    Expected::Existing(&previous).check(&target)?;
+    publish(staged.into_temp_path(), &target)?;
+    Ok(result)
+}
+
+fn prepare(original: &File, staged: &File) -> io::Result<()> {
     let meta = original.metadata()?;
     if !meta.is_file() || meta.permissions().readonly() {
         return Err(io::Error::new(
@@ -78,7 +107,7 @@ fn preserve_metadata(original: &File, staged: &File) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-pub fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
+fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
     staged.persist(target).map_err(|e| e.error)
 }
 
@@ -99,7 +128,7 @@ fn preserve_metadata(_: &File, _: &File) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
+fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
@@ -218,6 +247,33 @@ mod tests {
         symlink("different", &target).unwrap();
         assert!(Expected::Existing(&old).publish(&stage, &target).is_err());
         assert_eq!(target.read_link().unwrap(), Path::new("different"));
+    }
+
+    #[test]
+    fn failed_write_or_validation_never_publishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc");
+        fs::write(&path, "old").unwrap();
+        let original = File::open(&path).unwrap();
+        let failed: io::Result<()> = replace_existing(
+            &path,
+            &original,
+            |out| {
+                out.write_all(b"partial")?;
+                Err(io::ErrorKind::StorageFull.into())
+            },
+            |_| panic!("validation after failed write"),
+        );
+        assert!(failed.is_err());
+        let cancelled: io::Result<()> = replace_existing(
+            &path,
+            &original,
+            |out| out.write_all(b"complete"),
+            |_| Err(io::ErrorKind::Interrupted.into()),
+        );
+        assert!(cancelled.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]
