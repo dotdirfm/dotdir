@@ -214,8 +214,8 @@ impl DotDir {
             .get(id)
             .cloned()
             .unwrap_or_else(|| defaults(id));
-        for (peer, _, language, value) in &self.comment_rules {
-            if language == id && peer.strong_count() > 0 {
+        for (_, _, (language, value)) in self.comment_rules.iter() {
+            if language == id {
                 rules = value.clone()
             }
         }

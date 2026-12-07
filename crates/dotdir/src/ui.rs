@@ -4963,9 +4963,9 @@ impl Render for DotDir {
         }
         if let Some((owner, handle, editor)) = &self.output_view {
             let mut tabs = div().flex().min_w_0().flex_1().overflow_hidden();
-            for (i, c) in self.output_channels.iter().enumerate() {
-                let id = c.handle;
-                let peer = c.peer.clone();
+            for (i, (peer, id, c)) in self.output_channels.iter().enumerate() {
+                let id = *id;
+                let peer = peer.clone();
                 let selected = peer.ptr_eq(owner) && id == *handle;
                 tabs = tabs.child(
                     self.button(
