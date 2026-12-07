@@ -3542,7 +3542,7 @@ impl DotDir {
             .flex_col()
             .w(px(if matches!(modal, Modal::Toolbar(_)) {
                 760.
-            } else if matches!(modal, Modal::WorkspaceTrust { .. }) {
+            } else if matches!(modal, Modal::WorkspaceTrust { .. } | Modal::Search) {
                 800.
             } else {
                 620.
@@ -4271,6 +4271,8 @@ impl DotDir {
                 footer = Some(
                     div()
                         .flex()
+                        .w_full()
+                        .items_center()
                         .gap_2()
                         .child(self.compact_action(
                             "reset-find",
@@ -4279,6 +4281,7 @@ impl DotDir {
                             Self::reset_find,
                             cx,
                         ))
+                        .child(div().flex_1())
                         .child(self.button("cancel-find", "Cancel", Self::dismiss, cx))
                         .child(self.primary_button(
                             "search",

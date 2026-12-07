@@ -284,8 +284,12 @@ impl DotDir {
             |icon: &'static str, label: &'static str, active: bool, change: fn(&mut Form)| {
                 self.compact_icon(label, icon, label)
                     .aria_selected(active)
+                    .size(px(20.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(p.accent.opacity(if active { 0.30 } else { 0. }))
                     .text_color(if active { p.accent } else { p.muted })
-                    .when(active, |v| v.bg(p.accent.opacity(0.16)))
+                    .when(active, |v| v.bg(p.accent.opacity(0.11)))
                     .on_mouse_down(MouseButton::Left, |_, w, cx| {
                         w.prevent_default();
                         cx.stop_propagation()
@@ -312,12 +316,13 @@ impl DotDir {
             };
         }
         let col = || div().flex().flex_col().flex_1().min_w_0().gap_2();
+        // Leave four pixels between the last toggle and the input edge.
+        let toggles = || div().flex().items_center().gap(px(2.)).mr(px(-6.));
         let names = col()
             .child(hint("mask-help", "File masks", MASK_HELP))
             .child(
                 Input::new(&self.find.mask).suffix(
-                    div()
-                        .flex()
+                    toggles()
                         .child(toggle(
                             "case-sensitive",
                             "Match case in names",
@@ -340,7 +345,7 @@ impl DotDir {
             .child(check!(hidden, "Skip hidden entries"))
             .child(check!(ignores, "Respect ignore files"));
         let empty = self.search_content.read(cx).value().is_empty();
-        let mut actions = div().flex().items_center();
+        let mut actions = toggles();
         if o.mode != 2 {
             actions = actions
                 .child(toggle(
@@ -394,12 +399,14 @@ impl DotDir {
         if self.find.replace {
             body = body
                 .child(hint("replacement-help", "Replace with", REPLACEMENT_HELP))
-                .child(Input::new(&self.find.replacement).suffix(toggle(
-                    "preserve-case",
-                    "Preserve case",
-                    o.preserve_case,
-                    |f| f.options.preserve_case ^= true,
-                )));
+                .child(
+                    Input::new(&self.find.replacement).suffix(toggles().child(toggle(
+                        "preserve-case",
+                        "Preserve case",
+                        o.preserve_case,
+                        |f| f.options.preserve_case ^= true,
+                    ))),
+                );
         }
         if empty {
             body = body.child(check!(folders, "Include matching folders"))
