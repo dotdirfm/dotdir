@@ -1,0 +1,32 @@
+name: Core checks
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests and formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test extension host JavaScript
+        run: node --test crates/dotdir/tests/*.test.mjs
+      - name: Test portable Rust crates
+        env:
+          DOTDIR_TEST_SECOND_VOLUME: /dev/shm
+        run: |
+          cargo test --locked -p dotdir-core -p dotdir-extension-host \
+            -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol

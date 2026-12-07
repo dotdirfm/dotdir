@@ -107,7 +107,7 @@ function panelHost(send, transport, commands) {
     'extensions',
     'api',
     'Uri',
-    'windowEvent', 'Disposable', 'CancellationTokenSource',
+    'windowEvent', 'Disposable', 'CancellationTokenSource', 'quickIcon',
     code + ';return {register:registerWebviewViewProvider, create:createWebviewPanel, receive:(host,event)=>webviewPanels.get(host)?.(event)}',
   )(
     randomUUID,
@@ -121,6 +121,7 @@ function panelHost(send, transport, commands) {
     send,
     class { constructor(dispose) { this.dispose = dispose; } },
     class { cancel() {} dispose() {} },
+    Function(readFileSync(new URL('../src/vscode_prompts.mjs', import.meta.url), 'utf8') + '\nreturn quickIcon;')(),
   );
   return { create, receive, register };
 }

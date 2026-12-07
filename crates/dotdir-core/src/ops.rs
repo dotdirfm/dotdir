@@ -600,7 +600,7 @@ mod tests {
         let fdt = FdTable::new();
         let fd = open(file_path.to_str().unwrap(), &fdt).unwrap();
         assert!(fd >= 0);
-        assert!(fdt.contains(fd));
+        assert!(fdt.contains(RawFd::from(fd)));
 
         let data = pread(fd, 0, 5, &fdt).unwrap();
         assert_eq!(&data, b"hello");
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(&data2, b"world");
 
         close(fd, &fdt);
-        assert!(!fdt.contains(fd));
+        assert!(!fdt.contains(RawFd::from(fd)));
     }
 
     #[test]

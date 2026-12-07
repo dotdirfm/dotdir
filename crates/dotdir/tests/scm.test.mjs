@@ -23,6 +23,7 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
     dispose() {}
   }
   const [create, progress, clicks] = Function(
+    'extensions',
     'api',
     'EventEmitter',
     'commandLog',
@@ -32,6 +33,7 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
     'showInputBox',
     source + ';return [createSourceControl,repositoryProgress,statusClicks]',
   )(
+    new Map(),
     api,
     Event,
     { getStore: () => 'fixture', run: (_, fn) => fn() },
