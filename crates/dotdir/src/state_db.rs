@@ -76,6 +76,7 @@ impl StateDb {
                 location TEXT PRIMARY KEY, position TEXT NOT NULL, recent INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS cursors_recent ON cursors(recent);
+            CREATE TABLE IF NOT EXISTS find_options (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS path_history (id INTEGER PRIMARY KEY CHECK(id=1), entries TEXT NOT NULL);
         ")?;
         Ok(Self(db))
@@ -156,6 +157,17 @@ impl StateDb {
         Ok(())
     }
 
+    pub fn find_options(&self) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row("SELECT data FROM find_options WHERE id=1", [], |r| r.get(0))
+            .optional()?)
+    }
+    pub fn save_find_options(&self, data: &str) -> Result<()> {
+        self.0
+            .execute("INSERT OR REPLACE INTO find_options VALUES (1,?1)", [data])?;
+        Ok(())
+    }
     pub fn updates(&self) -> anyhow::Result<crate::updates::Cache> {
         let raw: Option<String> = self
             .0

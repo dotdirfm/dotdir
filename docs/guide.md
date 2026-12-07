@@ -520,13 +520,52 @@ In **Settings → DotDir**, use **File Panel Wheel Sensitivity** to adjust how f
 vertical scrolling moves through file entries. The default is 100%. For a wheel
 that usually moves three or four entries at a time, try 25% or 50%.
 
-Use **Find in Files** (Cmd+Shift+F on macOS or Ctrl+Shift+F elsewhere) to
-search local text. The dialog shows the search root and accepts a filename
-pattern such as `*.rs`. Matches open in a preview across from the source,
-grouped by file. Click a match to jump to it or double-click the results tab
-to keep it. Search uses ripgrep’s Rust libraries, respects ignore files,
-and reads open buffers including unsaved edits. Results are a snapshot
-limited to 10,000 matches. Leave the text empty for filename-only search.
+### Find files and search their contents
+
+Press **Alt+F7** to start with file names or **Cmd+Shift+F** on macOS
+(**Ctrl+Shift+F** elsewhere) to start with content. Both open the same dialog.
+**Start in** offers the current folder, the panel root and selected folders.
+You can also type a path or browse for a local folder.
+
+- Leave **Containing** empty to find names, optionally including folders.
+  An empty mask matches everything. Try `*.rs;*.toml`, `src/**/*.ts` or
+  `"sales,2026.csv"`. Double quotes protect commas and semicolons.
+  Bare masks match the name. Masks with slashes match the relative path,
+  including archive names. Use **Literal names** to turn off wildcards.
+- **Exclude paths** takes the same glob syntax and skips entire matching
+  folders. Hidden entries, recursion and symbolic links have separate switches.
+  Ignore files apply on disk. Inside archives, use explicit exclusions.
+  Archive links are skipped.
+- Search text literally or with a line-based Rust regular expression. Name and
+  content case sensitivity are independent. **First match per file** still
+  searches every file. Text searches use open buffers, including unsaved edits.
+- Automatic decoding uses a Unicode BOM or UTF-8. Choose UTF-16LE, UTF-16BE,
+  Windows-1251 or Windows-1252 explicitly when needed. **Try common encodings**
+  checks UTF-8 and the two Windows encodings, keeping the first matching
+  interpretation. Text containing NUL is skipped.
+- **Hex bytes** searches stored data, including NUL. For example, `00 FF 41`
+  and `00ff41` match the same bytes. Open a hit to jump to its offset in Dump.
+- Use Up and Down for field history and Shift+Delete to remove an entry.
+  Recent queries and options are saved locally. Reset restores the defaults.
+
+**Search in archives** enters supported containers even if their names do
+not match the mask. For example, `*.rs` can find `release.zip → src/lib.rs`.
+When you start inside an archive, that folder is already the search root.
+Leave the switch off to avoid descending into further archives. With recursion
+off, only direct children of each search root or entered container are searched.
+Password prompts let you unlock, skip a container, skip remaining locked
+containers or cancel. Searching does not write to the archive.
+
+Results appear in a preview tab in the opposite panel. Double-click its tab
+to keep it. Filter by path, use Up and Down to select a result and press Enter
+to visit it. Name hits reveal the file or enter the folder. Text hits jump to
+the matching line. **Refresh** repeats the query. **Stop** or Escape keeps
+partial results. Open **Skipped** for the first 50 reasons.
+
+Search stops at 10,000 hits. Text reads are limited to 64 MiB per file.
+Archive search also limits individual members to 64 MiB, budgets 512 MiB
+of member reads and visits up to 250,000 archive entries per search.
+The normal archive nesting limit applies.
 
 DotDir stores window layouts, editor and viewer cursors, destination history, and
 VS Code extension global and workspace state in `state.sqlite3` in the profile.

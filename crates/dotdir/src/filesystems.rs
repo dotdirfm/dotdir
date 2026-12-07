@@ -286,6 +286,13 @@ impl Filesystems {
         }
     }
 
+    pub(crate) fn archive_search(&self) -> Self {
+        let mut fs = self.clone();
+        let mut scope = PasswordScope::default();
+        scope.1 = Some(Default::default());
+        fs.password_scope = Some(Arc::new(scope));
+        fs
+    }
     pub(crate) fn archive_operation(&self) -> Self {
         let mut filesystems = self.clone();
         filesystems

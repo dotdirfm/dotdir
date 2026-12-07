@@ -1,12 +1,12 @@
 use super::*;
 #[path = "text_search.rs"]
-mod text_search;
+pub(crate) mod text_search;
 use crate::icon_theme::IconKind;
 use gpui_kit::{
     component::input::{Input, Rope},
     prelude::FluentBuilder,
 };
-use std::{cell::OnceCell, collections::HashSet, ops::Range};
+use std::{cell::RefCell, collections::HashSet, ops::Range};
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, schemars::JsonSchema, Action)]
 #[action(namespace=dotdir)]
@@ -21,12 +21,20 @@ pub(crate) struct FormatCode {
     pub choose: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Target {
+    Text(Option<&'static str>),
+    Byte(u64),
+    Name(bool),
+}
 struct Hit {
+    target: Target,
     position: lsp_types::Position,
     line: String,
     highlight: Range<usize>,
 }
 struct Group {
+    revision: Option<crate::archive::ArchiveRevision>,
     path: Location,
     hits: Vec<Hit>,
 }
@@ -41,22 +49,35 @@ pub(crate) struct Page {
     symbol: String,
     text_search: Option<Rc<text_search::Status>>,
     pub search: Entity<InputState>,
-    groups: Rc<OnceCell<Vec<Group>>>,
+    groups: Rc<RefCell<Option<Vec<Group>>>>,
     collapsed: HashSet<usize>,
     selected: Option<(usize, usize)>,
+    scroll: UniformListScrollHandle,
 }
 impl Page {
     pub(crate) fn has_results(&self) -> bool {
-        self.groups.get().is_some_and(|groups| !groups.is_empty())
+        self.groups
+            .borrow()
+            .as_ref()
+            .is_some_and(|groups| !groups.is_empty())
     }
     pub(crate) fn matching_files(&self, cx: &App) -> Vec<(Location, bool)> {
         let query = self.search.read(cx).value().to_lowercase();
         self.groups
-            .get()
+            .borrow()
+            .as_ref()
             .into_iter()
             .flatten()
             .filter(|group| group.matches(&query))
-            .map(|group| (group.path.clone(), false))
+            .map(|group| {
+                (
+                    group.path.clone(),
+                    group
+                        .hits
+                        .first()
+                        .is_some_and(|h| h.target == Target::Name(true)),
+                )
+            })
             .collect()
     }
     pub fn title(&self) -> String {
@@ -74,6 +95,7 @@ impl Page {
         Self {
             id,
             search: Self::filter(id, query.to_string(), window, cx),
+            scroll: Default::default(),
             ..self.clone()
         }
     }
@@ -94,13 +116,24 @@ impl Page {
                     return;
                 };
                 let query = page.search.read(cx).value().to_lowercase();
-                if let Some(i) = page
-                    .groups
-                    .get()
-                    .and_then(|groups| groups.iter().position(|g| g.matches(&query)))
-                {
+                let first = page
+                    .selected
+                    .filter(|(i, _)| {
+                        page.groups
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|gs| gs[*i].matches(&query))
+                    })
+                    .or_else(|| {
+                        page.groups
+                            .borrow()
+                            .as_ref()
+                            .and_then(|groups| groups.iter().position(|g| g.matches(&query)))
+                            .map(|i| (i, 0))
+                    });
+                if let Some((i, j)) = first {
                     page.collapsed.remove(&i);
-                    this.visit_reference(id, i, 0, window, cx);
+                    this.visit_reference(id, i, j, window, cx);
                 }
             }
             cx.notify();
@@ -287,7 +320,7 @@ impl DotDir {
             .map(|d| (d.path.clone(), d.input.read(cx).text().clone()))
             .collect();
         let fs = self.filesystems.clone();
-        let groups = Rc::new(OnceCell::new());
+        let groups = Rc::new(RefCell::new(None));
         let id = self.id();
         let page = Page {
             id,
@@ -297,6 +330,7 @@ impl DotDir {
             groups: groups.clone(),
             collapsed: HashSet::new(),
             selected: None,
+            scroll: Default::default(),
         };
         self.install_results(page, cx);
         let load = cx.background_executor().spawn(async move {
@@ -321,18 +355,24 @@ impl DotDir {
                                     (format!("Column {}", range.start.character + 1), 0..0)
                                 });
                             Hit {
+                                target: Target::Text(None),
                                 position: range.start,
                                 line,
                                 highlight,
                             }
                         })
                         .collect();
-                    Group { path, hits }
+                    Group {
+                        path,
+                        hits,
+                        revision: None,
+                    }
                 })
                 .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
-            let _ = groups.set(load.await);
+            let rows = load.await;
+            *groups.borrow_mut() = Some(rows);
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -363,7 +403,8 @@ impl DotDir {
             .min_h_0()
             .text_color(p.fg)
             .text_size(px(13.));
-        let Some(groups) = page.groups.get() else {
+        let snapshot = page.groups.borrow();
+        let Some(groups) = snapshot.as_ref() else {
             return body
                 .p_3()
                 .child(if page.text_search.is_some() {
@@ -380,19 +421,26 @@ impl DotDir {
             .filter(|(_, g)| g.matches(&query))
             .collect();
         let n: usize = visible.iter().map(|(_, g)| g.hits.len()).sum();
-        let count = format!(
-            "{} result{} in {} file{}",
-            n,
-            if n == 1 { "" } else { "s" },
-            visible.len(),
-            if visible.len() == 1 { "" } else { "s" }
-        );
+        let names = visible
+            .first()
+            .is_some_and(|(_, g)| matches!(g.hits[0].target, Target::Name(_)));
+        let count = if names {
+            format!("{n} item{}", if n == 1 { "" } else { "s" })
+        } else {
+            format!(
+                "{} result{} in {} file{}",
+                n,
+                if n == 1 { "" } else { "s" },
+                visible.len(),
+                if visible.len() == 1 { "" } else { "s" }
+            )
+        };
         let body = body.when_some(page.text_search.as_ref(), |body, status| {
-            body.child(
+            body.child(self.search_controls(id, status, cx)).child(
                 div()
                     .px_3()
                     .pt_2()
-                    .text_color(p.secondary)
+                    .text_color(p.muted)
                     .child(status.summary.borrow().clone()),
             )
         });
@@ -402,21 +450,75 @@ impl DotDir {
         for &(i, g) in &visible {
             headers.push((row_count, i));
             row_count += 1;
-            if !page.collapsed.contains(&i) {
+            if !page.collapsed.contains(&i) && !matches!(g.hits[0].target, Target::Name(_)) {
                 row_count += g.hits.len();
             }
         }
         let collapse = visible.iter().any(|(i, _)| !page.collapsed.contains(i));
         let view = cx.entity();
+        let scroll = page.scroll.clone();
         let page = page.clone();
-        body.child(
+        body.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+            let key = event.keystroke.key.as_str();
+            if !matches!(key, "up" | "down") {
+                return;
+            }
+            let Some(page) = this.reference_page(id) else {
+                return;
+            };
+            let query = page.search.read(cx).value().to_lowercase();
+            let snapshot = page.groups.borrow();
+            let Some(groups) = snapshot.as_ref() else {
+                return;
+            };
+            let rows = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.matches(&query))
+                .flat_map(|(i, g)| (0..g.hits.len()).map(move |j| (i, j)))
+                .collect::<Vec<_>>();
+            if rows.is_empty() {
+                return;
+            }
+            let current = rows.iter().position(|v| Some(*v) == page.selected);
+            let next = if key == "up" {
+                current.map_or(rows.len() - 1, |n| n.saturating_sub(1))
+            } else {
+                current.map_or(0, |n| (n + 1).min(rows.len() - 1))
+            };
+            let (i, j) = rows[next];
+            page.selected = Some((i, j));
+            page.collapsed.remove(&i);
+            let before: usize = groups[..i]
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.matches(&query))
+                .map(|(k, g)| {
+                    1 + if page.collapsed.contains(&k)
+                        || matches!(g.hits[0].target, Target::Name(_))
+                    {
+                        0
+                    } else {
+                        g.hits.len()
+                    }
+                })
+                .sum();
+            page.scroll.scroll_to_item(
+                before + usize::from(!matches!(groups[i].hits[0].target, Target::Name(_))) + j,
+                ScrollStrategy::Nearest,
+            );
+            cx.notify();
+            cx.stop_propagation();
+            w.prevent_default();
+        }))
+        .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .px_3()
                 .py_2()
-                .text_color(p.secondary)
+                .text_color(p.muted)
                 .child(count)
                 .when(n > 0, |bar| {
                     bar.child(
@@ -433,7 +535,7 @@ impl DotDir {
                             })),
                     )
                 })
-                .when(n > 0, |bar| {
+                .when(n > 0 && !names, |bar| {
                     bar.child(
                         div()
                             .id("toggle-references")
@@ -447,7 +549,7 @@ impl DotDir {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(page) = this.reference_page(id) {
                                     page.collapsed = if collapse {
-                                        (0..page.groups.get().unwrap().len()).collect()
+                                        (0..page.groups.borrow().as_ref().unwrap().len()).collect()
                                     } else {
                                         HashSet::new()
                                     };
@@ -463,7 +565,10 @@ impl DotDir {
                     range
                         .map(|index| {
                             let (i, j) = reference_row(&headers, index);
-                            let g = &page.groups.get().unwrap()[i];
+                            let snapshot = page.groups.borrow();
+                            let g = &snapshot.as_ref().unwrap()[i];
+                            let name_only = matches!(g.hits[0].target, Target::Name(_));
+                            let reveal = g.path.clone();
                             let row = div()
                                 .id(("reference", index))
                                 .flex()
@@ -475,7 +580,7 @@ impl DotDir {
                                 .overflow_hidden()
                                 .hover(|s| s.bg(p.selected))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(j) = j {
+                                    if let Some(j) = j.or(name_only.then_some(0)) {
                                         this.visit_reference(id, i, j, window, cx);
                                     } else if let Some(page) = this.reference_page(id)
                                         && !page.collapsed.remove(&i)
@@ -492,11 +597,11 @@ impl DotDir {
                                 };
                                 row.pl(px(32.))
                                     .when(page.selected == Some((i, j)), |s| s.bg(p.selected))
-                                    .child(
-                                        div()
-                                            .text_color(p.muted)
-                                            .child((hit.position.line + 1).to_string()),
-                                    )
+                                    .child(div().text_color(p.muted).child(match hit.target {
+                                        Target::Byte(n) => format!("0x{n:X}"),
+                                        Target::Name(_) => String::new(),
+                                        Target::Text(_) => (hit.position.line + 1).to_string(),
+                                    }))
                                     .child(
                                         div().truncate().child(
                                             StyledText::new(hit.line.clone())
@@ -510,12 +615,25 @@ impl DotDir {
                                     .unwrap_or_default()
                                     .to_string_lossy()
                                     .into_owned();
-                                row.child(if page.collapsed.contains(&i) {
+                                row.when(name_only && page.selected == Some((i, 0)), |s| {
+                                    s.bg(p.selected)
+                                })
+                                .child(if name_only {
+                                    ""
+                                } else if page.collapsed.contains(&i) {
                                     "›"
                                 } else {
                                     "⌄"
                                 })
-                                .child(this.entry_icon(&name, IconKind::File, 16.))
+                                .child(this.entry_icon(
+                                    &name,
+                                    if g.hits[0].target == Target::Name(true) {
+                                        IconKind::Folder
+                                    } else {
+                                        IconKind::File
+                                    },
+                                    16.,
+                                ))
                                 .child(div().text_color(p.accent).truncate().child(name))
                                 .child(
                                     div()
@@ -526,16 +644,41 @@ impl DotDir {
                                         .child(
                                             g.path
                                                 .parent()
-                                                .map(|p| p.display())
+                                                .map(|p| text_search::breadcrumb(&p))
                                                 .unwrap_or_default(),
                                         ),
                                 )
-                                .child(g.hits.len().to_string())
+                                .when(!name_only, |row| row.child(g.hits.len().to_string()))
+                                .when(
+                                    page.text_search.is_some(),
+                                    |row| {
+                                        row.child(
+                                            div()
+                                                .id(("reveal-match", i))
+                                                .text_color(p.accent)
+                                                .cursor_pointer()
+                                                .child("Reveal")
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    cx.stop_propagation();
+                                                    if let Some((pane, _)) = this.tab_position(id) {
+                                                        this.reveal_match(
+                                                            1 - pane,
+                                                            reveal.clone(),
+                                                            false,
+                                                            w,
+                                                            cx,
+                                                        )
+                                                    }
+                                                })),
+                                        )
+                                    },
+                                )
                             }
                         })
                         .collect()
                 })
             })
+            .track_scroll(&scroll)
             .flex_1()
             .min_h_0(),
         )
@@ -556,9 +699,40 @@ impl DotDir {
             return;
         };
         page.selected = Some((i, j));
-        let group = &page.groups.get().unwrap()[i];
+        let snapshot = page.groups.borrow();
+        let group = &snapshot.as_ref().unwrap()[i];
         let (path, pos) = (group.path.clone(), group.hits[j].position);
-        self.open_definition_preview(1 - pane, path, Some(pos), window, cx);
+        let target = group.hits[j].target;
+        let revision = group.revision;
+        drop(snapshot);
+        if let Some(revision) = revision
+            && path
+                .host_path()
+                .and_then(|p| p.metadata().ok())
+                .map(crate::archive::ArchiveRevision::from)
+                != Some(revision)
+        {
+            self.error(
+                "The archive changed or disappeared. Refresh the search results.",
+                cx,
+            );
+            return;
+        }
+        match target {
+            Target::Text(encoding) => {
+                self.open_position_preview(1 - pane, path, Some(pos), encoding, window, cx)
+            }
+            Target::Byte(offset) => self.open_file_into(
+                1 - pane,
+                path,
+                true,
+                FileTab::ByteMatch(offset),
+                Some(ByteViewMode::Dump),
+                window,
+                cx,
+            ),
+            Target::Name(folder) => self.reveal_match(1 - pane, path, folder, window, cx),
+        }
     }
     fn reference_page(&mut self, id: u64) -> Option<&mut Page> {
         let (pane, index) = self.tab_position(id)?;

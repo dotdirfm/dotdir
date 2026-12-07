@@ -164,7 +164,7 @@ pub fn open_with(
     if force_bytes {
         return Ok(OpenedFile::Hex(file));
     }
-    if path.local().is_some() && len <= PREVIEW_LIMIT {
+    if (path.local().is_some() || encoding.is_some()) && len <= PREVIEW_LIMIT {
         let prefix = file.source.read(0, 3)?;
         let fallback =
             crate::encoding::Codec::named(encoding.unwrap_or("utf8")).unwrap_or_default();
