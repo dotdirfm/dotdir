@@ -884,10 +884,24 @@ impl DotDir {
                 )
             })
             .map(|c| (c.id.to_string(), c.title(&state).to_string(), "", None))
+            .chain(
+                self.script_commands()
+                    .filter(|(_, cmd)| cmd.in_palette(&values))
+                    .map(|(_, cmd)| {
+                        (
+                            cmd.id.clone(),
+                            cmd.title.clone(),
+                            "Extension",
+                            cmd.original_title.as_deref(),
+                        )
+                    }),
+            )
             .chain(self.extensions.iter().flat_map(|e| {
                 e.contributions
                     .iter()
-                    .filter(|c| c.viewer.is_none())
+                    .filter(move |c| {
+                        c.viewer.is_none() && !self.declared_script_command(&e.manifest.id, &c.id)
+                    })
                     .map(|c| (c.id.clone(), c.title.clone(), "Extension", None))
             }))
             .chain(
@@ -1056,6 +1070,12 @@ impl DotDir {
         if let Some(command) = COMMANDS.iter().find(|command| command.id == id) {
             return command.available(&self.command_state(cx));
         }
+        if id.starts_with("quickjs:") {
+            let values = self.vscode_context(window, cx);
+            return self
+                .script_commands()
+                .any(|(_, cmd)| cmd.id == id && cmd.enabled.test(&values));
+        }
         if id.starts_with("vscode:") {
             let values = self.vscode_context(window, cx);
             return self
@@ -1065,10 +1085,11 @@ impl DotDir {
         // API v1 extension commands are global; viewer registrations aren't
         // executable commands. They still obey the shared modal execution gate.
         self.extensions.iter().any(|extension| {
-            extension
-                .contributions
-                .iter()
-                .any(|command| command.id == id && command.viewer.is_none())
+            extension.contributions.iter().any(|command| {
+                command.id == id
+                    && command.viewer.is_none()
+                    && !self.declared_script_command(&extension.manifest.id, id)
+            })
         })
     }
     pub fn search_root(&self) -> PathBuf {
@@ -1206,7 +1227,17 @@ impl DotDir {
 
     fn bind_extension_shortcuts(&self, cx: &mut App) {
         let profile = self.keymaps.bindings(self.settings.keymap.as_deref(), cx);
-        crate::commands::bind_extensions(&self.vscode_extensions, profile, cx);
+        let commands = self
+            .vscode_extensions
+            .iter()
+            .map(|e| e.commands.as_slice())
+            .chain(
+                self.config_catalog
+                    .script_actions
+                    .values()
+                    .map(|a| a.commands.as_slice()),
+            );
+        crate::commands::bind_extensions(commands, profile, cx);
     }
 
     fn report_extension_error(&mut self, error: String) {
@@ -1270,16 +1301,73 @@ impl DotDir {
         );
     }
 
+    fn script_commands(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::extension_actions::ExtensionCommand)> {
+        self.extensions.iter().flat_map(|guest| {
+            let owner = guest.manifest.id.as_str();
+            self.config_catalog
+                .script_actions
+                .get(owner)
+                .into_iter()
+                .flat_map(|a| a.commands.iter())
+                .filter(move |cmd| {
+                    guest
+                        .contributions
+                        .iter()
+                        .any(|c| c.viewer.is_none() && c.id == cmd.command)
+                })
+                .map(move |cmd| (owner, cmd))
+        })
+    }
+
+    fn declared_script_command(&self, owner: &str, command: &str) -> bool {
+        self.config_catalog
+            .script_actions
+            .get(owner)
+            .is_some_and(|a| a.commands.iter().any(|c| c.command == command))
+    }
+
+    fn run_script_action(
+        &mut self,
+        id: &str,
+        args: Option<serde_json::Value>,
+        values: &serde_json::Map<String, serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((owner, command, title)) = self
+            .script_commands()
+            .find(|(_, cmd)| cmd.id == id && cmd.enabled.test(values))
+            .map(|(owner, cmd)| (owner.to_owned(), cmd.command.clone(), cmd.title.clone()))
+        else {
+            return;
+        };
+        let event = args
+            .map(|args| json!({"type":"command","arguments":args}))
+            .unwrap_or_default();
+        self.invoke_extension(owner, command, title, event, cx);
+    }
+
     fn vscode_commands(
         &self,
-    ) -> impl Iterator<Item = (&vscode::Extension, &vscode::ExtensionCommand)> {
+    ) -> impl Iterator<
+        Item = (
+            &vscode::Extension,
+            &crate::extension_actions::ExtensionCommand,
+        ),
+    > {
         self.commands_for_document(self.vscode_document())
     }
 
     fn commands_for_document<'a>(
         &'a self,
         document: Option<&'a Document>,
-    ) -> impl Iterator<Item = (&'a vscode::Extension, &'a vscode::ExtensionCommand)> {
+    ) -> impl Iterator<
+        Item = (
+            &'a vscode::Extension,
+            &'a crate::extension_actions::ExtensionCommand,
+        ),
+    > {
         let idle = self.vscode_host.pending.is_none() && self.vscode_language_command.is_none();
         self.vscode_extensions
             .iter()
@@ -1401,8 +1489,18 @@ impl DotDir {
             .get("resourceLangId")
             .and_then(|v| v.as_str())
             .map(str::to_owned);
-        for ext in &self.vscode_extensions {
-            for key in &ext.configuration_context_keys {
+        for keys in self
+            .vscode_extensions
+            .iter()
+            .map(|e| &e.configuration_context_keys)
+            .chain(
+                self.config_catalog
+                    .script_actions
+                    .values()
+                    .map(|a| &a.configuration_context_keys),
+            )
+        {
+            for key in keys {
                 if let Some(value) = self.config_catalog.runtime_value(
                     key,
                     &self.settings.vscode,
@@ -1422,9 +1520,11 @@ impl DotDir {
         context.add("DotDir");
         if !self.has_dialog() {
             let values = self.vscode_context(window, cx);
-            for (_, cmd) in self
+            for cmd in self
                 .vscode_commands()
-                .filter(|(_, cmd)| !cmd.shortcuts.is_empty() && cmd.enabled.test(&values))
+                .map(|(_, c)| c)
+                .chain(self.script_commands().map(|(_, c)| c))
+                .filter(|cmd| !cmd.shortcuts.is_empty() && cmd.enabled.test(&values))
             {
                 for shortcut in cmd.shortcuts.iter().filter(|s| s.when.test(&values)) {
                     context.add(shortcut.marker.clone());
@@ -1444,15 +1544,21 @@ impl DotDir {
             let values = self.vscode_context(window, cx);
             let binding = self
                 .vscode_commands()
-                .find(|(_, cmd)| cmd.id == action.command && cmd.enabled.test(&values))
-                .and_then(|(_, cmd)| {
+                .map(|(_, c)| c)
+                .chain(self.script_commands().map(|(_, c)| c))
+                .find(|cmd| cmd.id == action.command && cmd.enabled.test(&values))
+                .and_then(|cmd| {
                     cmd.shortcuts
                         .iter()
                         .find(|s| s.marker == action.marker && s.when.test(&values))
                 })
                 .map(|s| s.args.clone());
             if let Some(args) = binding {
-                self.invoke_vscode(&action.command, args, window, cx);
+                if action.command.starts_with("quickjs:") {
+                    self.run_script_action(&action.command, args, &values, cx);
+                } else {
+                    self.invoke_vscode(&action.command, args, window, cx);
+                }
                 return;
             }
         }
@@ -9472,12 +9578,16 @@ Selected entries will be permanently removed from the archive."
             "new-window" => self.open_new_window(None, window, cx),
             "quit" => self.request_close_window(window, cx),
             "quit-app" => self.request_quit_application(false, window, cx),
+            id if id.starts_with("quickjs:") => {
+                let values = self.vscode_context(window, cx);
+                self.run_script_action(id, None, &values, cx);
+            }
             id if id.starts_with("vscode:") => self.invoke_vscode(id, None, window, cx),
             _ => {
                 if let Some((ext, c)) = self.extensions.iter().find_map(|e| {
                     e.contributions
                         .iter()
-                        .find(|c| c.id == id)
+                        .find(|c| c.id == id && !self.declared_script_command(&e.manifest.id, id))
                         .map(|c| (e.manifest.id.clone(), c.clone()))
                 }) {
                     self.invoke_extension(ext, c.id, c.title, json!(null), cx);

@@ -1544,8 +1544,8 @@ const USER_BINDING: gpui_kit::KeyBindingMetaIndex = gpui_kit::KeyBindingMetaInde
 
 /// Refresh extension shortcuts and the selected profile above the defaults.
 /// User bindings retain the last layer.
-pub fn bind_extensions(
-    extensions: &[crate::vscode::Extension],
+pub fn bind_extensions<'a>(
+    extensions: impl Iterator<Item = &'a [crate::extension_actions::ExtensionCommand]>,
     profile: Vec<KeyBinding>,
     cx: &mut App,
 ) {
@@ -1560,9 +1560,8 @@ pub fn bind_extensions(
         .cloned()
         .partition(|b| b.meta() == Some(USER_BINDING) && b.action().as_any().is::<RunCommand>());
     let mut bindings = defaults;
-    for extension in extensions {
-        let mut shortcuts: Vec<_> = extension
-            .commands
+    for commands in extensions {
+        let mut shortcuts: Vec<_> = commands
             .iter()
             .flat_map(|cmd| cmd.shortcuts.iter().map(move |s| (cmd, s)))
             .collect();

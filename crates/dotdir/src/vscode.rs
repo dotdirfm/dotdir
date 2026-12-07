@@ -1,9 +1,9 @@
 use crate::{
+    extension_actions::{ActionManifest, ExtensionCommand, ManifestCommand},
     extension_logs::ExtensionLogs,
     filesystems::vscode_fs::Endpoint,
     notifications::{MessageRequest, MessageRequests, Toast},
     vscode_nls::{ExtensionLocalization, Locale},
-    vscode_when::Rule,
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_kit::{
@@ -220,103 +220,9 @@ struct Manifest {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Contributions {
-    commands: Vec<ManifestCommand>,
-    menus: ManifestMenus,
-    #[serde(deserialize_with = "manifest_bindings")]
-    keybindings: Vec<ManifestBinding>,
+    #[serde(flatten)]
+    actions: ActionManifest,
     languages: Vec<ManifestLanguage>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct ManifestMenus {
-    command_palette: Vec<PaletteItem>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PaletteItem {
-    command: Option<String>,
-    when: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestBinding {
-    command: String,
-    key: Option<String>,
-    mac: Option<String>,
-    win: Option<String>,
-    linux: Option<String>,
-    when: Option<String>,
-    args: Option<Value>,
-}
-
-fn manifest_bindings<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<Vec<ManifestBinding>, D::Error> {
-    let value = Value::deserialize(de)?;
-    let items = match value {
-        Value::Array(items) => items,
-        other => vec![other],
-    };
-    Ok(items
-        .into_iter()
-        .filter_map(|v| serde_json::from_value(v).ok())
-        .collect())
-}
-
-impl ManifestBinding {
-    fn shortcut(&self, namespace: &str, order: usize) -> Option<Shortcut> {
-        let platform = if cfg!(target_os = "macos") {
-            &self.mac
-        } else if cfg!(target_os = "windows") {
-            &self.win
-        } else {
-            &self.linux
-        };
-        Some(Shortcut {
-            key: binding_key(platform.as_ref().or(self.key.as_ref())?)?,
-            marker: format!("VSKey{namespace}_{order}"),
-            order,
-            when: Rule::parse(self.when.as_deref()),
-            args: self.args.clone(),
-        })
-    }
-}
-
-pub(crate) struct Shortcut {
-    pub order: usize,
-    pub key: String,
-    pub marker: String,
-    pub when: Rule,
-    pub args: Option<Value>,
-}
-
-fn binding_key(value: &str) -> Option<String> {
-    let strokes = value
-        .split_whitespace()
-        .map(|stroke| {
-            let stroke = stroke.to_ascii_lowercase();
-            let (modifiers, key) = stroke.rsplit_once('+').unwrap_or(("", &stroke));
-            let mut parts = Vec::new();
-            for modifier in modifiers.split('+').filter(|s| !s.is_empty()) {
-                parts.push(match modifier {
-                    "cmd" | "meta" | "win" => "cmd",
-                    "ctrl" => "ctrl",
-                    "alt" | "option" => "alt",
-                    "shift" => "shift",
-                    _ => return None,
-                });
-            }
-            parts.push(match key {
-                "" => return None,
-                "esc" => "escape",
-                "return" => "enter",
-                k => k,
-            });
-            Some(parts.join("-"))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (!strokes.is_empty()).then(|| strokes.join(" "))
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,14 +232,6 @@ struct ManifestLanguage {
     extensions: Vec<String>,
     #[serde(default)]
     filenames: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestCommand {
-    command: String,
-    title: String,
-    category: Option<String>,
-    enablement: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,23 +284,6 @@ pub(crate) struct Extension {
     activation_events: Vec<String>,
     languages: Vec<ManifestLanguage>,
     localization: ExtensionLocalization,
-}
-
-pub(crate) struct ExtensionCommand {
-    pub id: String,
-    pub title: String,
-    pub original_title: Option<String>,
-    pub enabled: Rule,
-    pub palette_rules: Vec<Rule>,
-    pub shortcuts: Vec<Shortcut>,
-    pub command: String,
-}
-
-impl ExtensionCommand {
-    pub(crate) fn in_palette(&self, values: &Map<String, Value>) -> bool {
-        self.enabled.test(values)
-            && (self.palette_rules.is_empty() || self.palette_rules.iter().any(|r| r.test(values)))
-    }
 }
 
 #[cfg(test)]
@@ -597,6 +478,24 @@ fn discover_permitted(
             && settings.enabled(id)
             && !policy.restricts_packages()
         {
+            let groups = &manifest["contributes"];
+            let actions = if groups.is_null() {
+                ActionManifest::default()
+            } else {
+                match ActionManifest::deserialize(groups) {
+                    Ok(actions) => actions,
+                    Err(error) => {
+                        catalog
+                            .policy_blocks
+                            .insert(id.clone(), format!("Invalid command declarations: {error}"));
+                        continue;
+                    }
+                }
+            };
+            catalog.script_actions.insert(
+                id.clone(),
+                actions.translate("quickjs", id, &locale.manifest(root), groups),
+            );
             catalog.portable_scripts.insert(id.clone(), root.clone());
         }
         let contributions = &manifest["contributes"];
@@ -753,7 +652,7 @@ fn read_extension(
         .flatten()
     {
         if let (Some(id), Some(name)) = (view["id"].as_str(), view["name"].as_str()) {
-            manifest.contributes.commands.push(ManifestCommand {
+            manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.view.{id}"),
                 title: name.into(),
                 category: Some("View".into()),
@@ -771,7 +670,7 @@ fn read_extension(
                 .as_str()
                 .or_else(|| participant["name"].as_str())
                 .unwrap_or(id);
-            manifest.contributes.commands.push(ManifestCommand {
+            manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.chat.{id}"),
                 title: format!("Chat with {label}…"),
                 category: Some("Chat".into()),
@@ -786,7 +685,7 @@ fn read_extension(
     {
         if let Some(id) = provider["id"].as_str() {
             let label = provider["label"].as_str().unwrap_or(id);
-            manifest.contributes.commands.push(ManifestCommand {
+            manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.mcp.{id}"),
                 title: format!("Inspect {label} Definitions…"),
                 category: Some("MCP".into()),
@@ -800,7 +699,7 @@ fn read_extension(
         .flatten()
     {
         if let Some(kind) = definition["type"].as_str() {
-            manifest.contributes.commands.push(ManifestCommand {
+            manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.task.{kind}"),
                 title: format!("Run {kind} Task…"),
                 category: Some("Tasks".into()),
@@ -816,7 +715,7 @@ fn read_extension(
         if let (Some(kind), Some(name)) =
             (editor["viewType"].as_str(), editor["displayName"].as_str())
         {
-            manifest.contributes.commands.push(ManifestCommand {
+            manifest.contributes.actions.commands.push(ManifestCommand {
                 command: format!("dotdir.custom.{kind}"),
                 title: name.into(),
                 category: Some("Open With".into()),
@@ -834,75 +733,12 @@ fn read_extension(
     }
     let messages = locale.manifest(&root);
     let id = format!("{}.{}", manifest.publisher, manifest.name).to_ascii_lowercase();
-    let namespace = id.bytes().map(|b| format!("{b:02x}")).collect::<String>();
-    let mut shortcuts: BTreeMap<String, Vec<Shortcut>> = BTreeMap::new();
-    for (index, binding) in manifest.contributes.keybindings.iter().enumerate() {
-        if let Some(shortcut) = binding.shortcut(&namespace, index) {
-            shortcuts
-                .entry(binding.command.clone())
-                .or_default()
-                .push(shortcut);
-        }
-    }
-    let mut commands: Vec<_> = manifest
-        .contributes
-        .commands
-        .into_iter()
-        .filter(|command| !command.command.is_empty() && !command.title.is_empty())
-        .map(|command| {
-            let title = command_title(
-                command.category.as_deref().map(|s| messages.translate(s)),
-                messages.translate(&command.title),
-            );
-            let original = command_title(
-                command.category.as_deref().map(|s| messages.original(s)),
-                messages.original(&command.title),
-            );
-            ExtensionCommand {
-                id: format!("vscode:{id}:{}", command.command),
-                enabled: Rule::parse(command.enablement.as_deref()),
-                palette_rules: manifest
-                    .contributes
-                    .menus
-                    .command_palette
-                    .iter()
-                    .filter(|item| item.command.as_ref() == Some(&command.command))
-                    .map(|item| Rule::parse(item.when.as_deref()))
-                    .collect(),
-                shortcuts: shortcuts.remove(&command.command).unwrap_or_default(),
-                original_title: (original != title).then_some(original),
-                title,
-                command: command.command,
-            }
-        })
-        .collect();
-    // A private registered command can have a shortcut without an F1 contribution.
-    commands.extend(
-        shortcuts
-            .into_iter()
-            .map(|(command, shortcuts)| ExtensionCommand {
-                id: format!("vscode:{id}:{command}"),
-                title: command.clone(),
-                original_title: None,
-                command,
-                enabled: Rule::Always,
-                palette_rules: vec![Rule::Never],
-                shortcuts,
-            }),
+    let actions = manifest.contributes.actions.translate(
+        "vscode",
+        &id,
+        &messages,
+        &package_json["contributes"],
     );
-    let mut configuration_context_keys = std::collections::BTreeSet::new();
-    for command in &commands {
-        command
-            .enabled
-            .configuration_keys(&mut configuration_context_keys);
-        for rule in command
-            .palette_rules
-            .iter()
-            .chain(command.shortcuts.iter().map(|s| &s.when))
-        {
-            rule.configuration_keys(&mut configuration_context_keys);
-        }
-    }
     messages.localize(&mut package_json);
     let extension = Extension {
         custom_editors,
@@ -915,10 +751,7 @@ fn read_extension(
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_lowercase))
             .collect(),
-        menus: crate::app::resource_menus::Menus::read(
-            &package_json,
-            &mut configuration_context_keys,
-        ),
+        menus: actions.menus,
         trust: TrustDeclaration::from_manifest(&package_json),
         blocked_dependency,
         id,
@@ -926,8 +759,8 @@ fn read_extension(
             .translate(manifest.display_name.as_deref().unwrap_or(&manifest.name))
             .into(),
         version: manifest.version,
-        commands,
-        configuration_context_keys,
+        commands: actions.commands,
+        configuration_context_keys: actions.configuration_context_keys,
         localization: locale.extension(&root, manifest.l10n.as_deref(), package_json),
         root,
         main,
@@ -942,13 +775,6 @@ fn read_extension(
         languages: manifest.contributes.languages,
     };
     Some(extension)
-}
-
-fn command_title(category: Option<&str>, title: &str) -> String {
-    match category {
-        Some(category) => format!("{category}: {title}"),
-        None => title.into(),
-    }
 }
 
 impl Extension {

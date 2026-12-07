@@ -89,3 +89,31 @@ For new native packages, discovery checks the publisher signature and platform
 before version selection. Launch checks the executable hash again. If the
 executable itself is damaged, launch fails closed. Reinstall the package or
 remove the damaged version before retrying.
+
+## Commands, shortcuts and menus
+
+A packaged QuickJS extension can describe a registered command in
+`contributes`. Use the same ID in `dotdir.registerCommand` in the script.
+
+```json
+{
+  "commands": [
+    { "command": "inspect", "title": "Inspect File", "enablement": "isWorkspaceTrusted" }
+  ],
+  "keybindings": [
+    { "command": "inspect", "key": "ctrl+i", "mac": "cmd+i", "when": "editorTextFocus" }
+  ],
+  "menus": {
+    "explorer/context": [
+      { "command": "inspect", "when": "!explorerResourceIsFolder" }
+    ]
+  }
+}
+```
+
+DotDir resolves the callback in the declaring extension. A menu or binding
+with arguments passes them in the callback's second parameter as
+`{ type: "command", arguments: ... }`. Commands without arguments keep their
+existing invocation. Use `package.nls.json` and locale variants for translated
+titles. Enablement controls the UI and dispatch. Workspace security checks
+remain the host's responsibility.
