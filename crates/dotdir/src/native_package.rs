@@ -355,7 +355,8 @@ fn fresh_profiles_and_legacy_descriptors_require_a_marketplace_install() -> Resu
     fs::create_dir_all(&legacy)?;
     fs::write(legacy.join("package.json"), MANIFEST)?;
     assert!(!crate::open_vsx::installed(&dir).contains_key(ID));
-    let (approved, _) = crate::vscode::approved_packages(&dir, None, &crate::policy::current());
+    let (approved, _) =
+        crate::extension_inventory::approved_packages(&dir, None, &crate::policy::current());
     assert!(!approved.contains_key(ID));
     assert!(
         resolve(&dir)

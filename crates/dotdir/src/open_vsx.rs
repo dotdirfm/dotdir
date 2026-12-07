@@ -1740,7 +1740,8 @@ mod discovery_tests {
         fs::create_dir_all(&inner).unwrap();
         fs::write(outer.join("package.json"), manifest("outer")).unwrap();
         let policy = crate::policy::Snapshot::default();
-        let approved = || crate::vscode::approved_packages(dir.path(), None, &policy).0;
+        let approved =
+            || crate::extension_inventory::approved_packages(dir.path(), None, &policy).0;
         assert!(approved().contains_key("example.outer"));
         fs::write(inner.join("package.json"), "{").unwrap();
         assert!(package_in(&outer).is_none() && approved().is_empty());

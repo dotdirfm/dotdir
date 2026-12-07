@@ -125,8 +125,11 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
         if policy.restricts_packages() {
             paths.clear();
         }
-        let (packages, _) =
-            crate::vscode::approved_packages(&profile.join("extensions"), None, &policy);
+        let (packages, _) = crate::extension_inventory::approved_packages(
+            &profile.join("extensions"),
+            None,
+            &policy,
+        );
         for (id, (_, root, manifest)) in packages {
             if approvals.get(&id).is_some()
                 && manifest["dotdirManifestSha256"].is_string()

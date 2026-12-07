@@ -150,6 +150,13 @@ impl IconTheme {
     }
 
     fn package(extension: &Path) -> Result<Package> {
+        if !extension.join("package.json").try_exists()?
+            && extension.join("extension.json").is_file()
+        {
+            return Ok(serde_json::from_value(
+                crate::contributions::portable_theme(extension)?,
+            )?);
+        }
         serde_json::from_slice(&std::fs::read(extension.join("package.json"))?)
             .context("The folder must contain a VS Code icon-theme package.json")
     }

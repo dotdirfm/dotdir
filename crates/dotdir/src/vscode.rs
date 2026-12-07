@@ -423,87 +423,8 @@ pub(crate) fn discover_candidate(
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
     discover_permitted(directory, settings, candidate, &crate::policy::current())
 }
-type Packages = BTreeMap<String, ((Vec<u32>, bool), PathBuf, Value)>;
-
-pub(crate) fn approved_packages(
-    directory: &Path,
-    candidate: Option<(&str, &Path, Value)>,
-    policy: &crate::policy::Snapshot,
-) -> (Packages, BTreeMap<String, String>) {
-    let mut packages = BTreeMap::new();
-    let mut denied = BTreeMap::new();
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if entry.file_name() == crate::native_package::LEGACY_BUILTIN {
-            continue;
-        }
-        let dir = entry.path();
-        if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
-            continue;
-        }
-        let Some((package, manifest)) = crate::open_vsx::discover_package(&dir) else {
-            continue;
-        };
-        let Ok(root) = package.root.canonicalize() else {
-            continue;
-        };
-        let id = package.entry.id();
-        let version = &package.entry.version;
-        if !crate::open_vsx::allowed_manifest(policy, &root, &manifest) {
-            denied.insert(id.clone(), format!("{id} is blocked by extension policy"));
-            continue;
-        }
-        let version = version_key(version);
-        if packages
-            .get(&id)
-            .is_none_or(|(v, p, _)| (&version, &root) > (v, p))
-        {
-            packages.insert(id, (version, root, manifest));
-        }
-    }
-    if let Some((id, root, manifest)) = candidate
-        && candidate_matches(id, &manifest)
-        && crate::open_vsx::allowed_manifest(policy, root, &manifest)
-    {
-        packages.insert(
-            id.to_owned(),
-            (
-                version_key(manifest["version"].as_str().unwrap_or_default()),
-                root.to_owned(),
-                manifest,
-            ),
-        );
-    }
-    // A rejected newer version must not poison an approved installed version.
-    denied.retain(|id, _| {
-        !packages.contains_key(id) && !matches!(id.as_str(), "vscode.git" | "vscode.git-base")
-    });
-    let mut dependency_blocks = BTreeMap::new();
-    // Required dependencies propagate denial. Extension pack members are optional
-    // and are checked individually. Do not remove unrelated cycles or built-ins.
-    loop {
-        let before = packages.len();
-        packages.retain(|id, (_, _, manifest)| {
-            let reason = manifest["extensionDependencies"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .find_map(|dep| denied.get(&dep.to_ascii_lowercase()).cloned());
-            if let Some(reason) = reason {
-                let chain = format!("{id} requires {reason}");
-                dependency_blocks.insert(id.clone(), chain.clone());
-                denied.insert(id.clone(), chain);
-                false
-            } else {
-                true
-            }
-        });
-        if packages.len() == before {
-            break;
-        }
-    }
-    (packages, dependency_blocks)
-}
+pub(crate) use crate::extension_inventory::version_key;
+use crate::extension_inventory::{Packages, approved_packages, candidate_matches};
 
 // Interactive installation resolves required packages before publication.
 // Discovery still checks availability, compatibility and enablement.
@@ -579,12 +500,6 @@ fn dependency_errors(
                 .map(|e| (id.clone(), e.to_string()))
         })
         .collect()
-}
-
-fn candidate_matches(id: &str, manifest: &Value) -> bool {
-    dotdir_extension_host::discovery::importer("package.json")
-        .and_then(|a| a.identify(manifest))
-        .is_ok_and(|identity| identity.id() == id)
 }
 
 pub(crate) fn validate_dependency_update(
@@ -676,7 +591,7 @@ fn discover_permitted(
         packages.remove(&id);
         catalog.policy_blocks.insert(id, error);
     }
-    let mut overrides = Vec::new();
+    let mut declarations = crate::contributions::loose(directory, policy);
     for (id, (_, root, manifest)) in &packages {
         if manifest["dotdirQuickJs"].is_string()
             && settings.enabled(id)
@@ -694,7 +609,6 @@ fn discover_permitted(
                 .declarations
                 .push(crate::bundled::service_groups(id, contributions));
         }
-        catalog.associations.register(id, root, contributions);
         if let Some(v) = contributions.get("dotdirViewer")
             && let (Some(label), Some(exts)) = (v["label"].as_str(), v["extensions"].as_array())
         {
@@ -719,25 +633,11 @@ fn discover_permitted(
             messages.localize(&mut entries);
             catalog.prompts.register(id, &entries);
         }
-        let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
-        catalog
-            .languages
-            .register(root, &manifest["contributes"]["languages"]);
-        catalog.json.register(root, &manifest["contributes"]);
-        let mut schema = manifest["contributes"]["configuration"].clone();
-        messages.localize(&mut schema);
-        catalog
-            .restricted
-            .extend(TrustDeclaration::from_manifest(manifest).restricted_configurations);
-        catalog.declare(manifest["name"].as_str().unwrap_or(id), title, &schema);
-        overrides.push((
-            title.to_string(),
-            &manifest["contributes"]["configurationDefaults"],
-        ));
+        let mut source = crate::contributions::Source::package(id, root, manifest);
+        source.restricted = TrustDeclaration::from_manifest(manifest).restricted_configurations;
+        declarations.insert(id.clone(), source);
     }
-    for (title, values) in overrides {
-        catalog.contribute(&title, values);
-    }
+    crate::contributions::register(&mut catalog, &locale, &declarations);
     // A package cannot offer Restricted Mode if a required executable dependency cannot activate.
     let mut blocked: BTreeMap<_, _> = packages
         .iter()
@@ -1049,17 +949,6 @@ fn command_title(category: Option<&str>, title: &str) -> String {
         Some(category) => format!("{category}: {title}"),
         None => title.into(),
     }
-}
-
-pub(crate) fn version_key(version: &str) -> (Vec<u32>, bool) {
-    let (stable, prerelease) = version.split_once('-').unwrap_or((version, ""));
-    (
-        stable
-            .split('.')
-            .map(|part| part.parse().unwrap_or(0))
-            .collect(),
-        prerelease.is_empty(),
-    )
 }
 
 impl Extension {
