@@ -410,7 +410,10 @@ fn copy_single_file_platform(
                 return Err(FsError::Io(err));
             }
             if n == 0 {
-                break;
+                return Err(FsError::Io(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Source ended before the expected copy length",
+                )));
             }
             copied += n as u64;
             on_progress(n as u64);
@@ -1454,7 +1457,7 @@ pub(crate) fn handle_conflict(
     override_all: &mut Option<ConflictResolution>,
     token: &CancelToken,
 ) -> Result<Option<PathBuf>, FsError> {
-    if !dest.exists() {
+    if existing(dest)?.is_none() {
         return Ok(Some(dest.to_path_buf()));
     }
 
