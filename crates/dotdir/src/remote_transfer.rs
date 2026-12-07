@@ -1,7 +1,6 @@
 use crate::{
     archive::{
-        ArchiveRevision, Location, SourceStamp, WriteMode, ensure_directory, extraction_target,
-        valid_component,
+        Location, SourceStamp, WriteMode, ensure_directory, extraction_target, valid_component,
     },
     archive_ops::TransferContext,
     filesystems::ProviderPath,
@@ -305,6 +304,12 @@ fn write_local(
     let parent = path.parent().context("Invalid destination path")?;
     let relative = parent.strip_prefix(base)?;
     ensure_directory(base, relative)?;
+    // Capture before a potentially long conflict prompt.
+    let observed = match path.symlink_metadata() {
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
     let Some((target, mode)) = extraction_target(
         Path::new(&job.source.display()),
         path.to_path_buf(),
@@ -316,15 +321,17 @@ fn write_local(
     else {
         return Ok(None);
     };
-    let previous = match mode {
-        WriteMode::New => None,
-        WriteMode::Replace => {
-            let metadata = target.symlink_metadata()?;
-            ensure!(metadata.is_file(), "Destination changed");
-            Some(ArchiveRevision::from(metadata))
-        }
+    use dotdir_core::replacement::Expected;
+    let expected = match mode {
+        WriteMode::New => Expected::Missing,
+        WriteMode::Replace => Expected::Existing(
+            observed
+                .as_ref()
+                .context("Destination appeared during conflict resolution")?,
+        ),
         WriteMode::Append => unreachable!("remote copies disallow append"),
     };
+    expected.check(&target)?;
     let mut input = open_source(job, ctx)?;
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
     let mut remaining = job.size;
@@ -343,16 +350,41 @@ fn write_local(
         crate::archive::apply_origin(&job.source, output.path());
     }
     ensure_directory(base, relative)?;
-    if let Some(previous) = previous {
-        ensure!(
-            ArchiveRevision::from(target.symlink_metadata()?) == previous,
-            "Destination changed"
-        );
-        output.persist(&target)?;
-    } else {
-        output.persist_noclobber(&target)?;
-    }
+    publish_download(output, &target, expected, ctx.cancel)?;
     Ok(Some(target))
+}
+
+fn publish_download(
+    output: tempfile::NamedTempFile,
+    target: &Path,
+    expected: dotdir_core::replacement::Expected<'_>,
+    cancel: &dotdir_core::copy::CancelToken,
+) -> Result<()> {
+    output.as_file().sync_all()?;
+    let staged = output.into_temp_path();
+    ensure!(!cancel.is_cancelled(), "Remote operation cancelled");
+    expected.publish(&staged, target)?;
+    Ok(())
+}
+
+#[test]
+fn download_commit_rejects_cancellation_and_destination_races() {
+    use dotdir_core::{copy::CancelToken, replacement::Expected};
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("download");
+    fs::write(&target, "old").unwrap();
+    let previous = target.symlink_metadata().unwrap();
+    let stage = || tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(publish_download(stage(), &target, Expected::Existing(&previous), &cancel).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    fs::write(&target, "external").unwrap();
+    for expected in [Expected::Missing, Expected::Existing(&previous)] {
+        assert!(publish_download(stage(), &target, expected, &CancelToken::new()).is_err());
+    }
+    assert_eq!(fs::read(&target).unwrap(), b"external");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
 
 enum FileTransfer {

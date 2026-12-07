@@ -406,3 +406,15 @@ for a sequence of renames, a consistent snapshot of a changing directory,
 or power-loss durability. Archive members commit with their outer container.
 Remote providers need their own guarantees. Never infer local atomicity from
 a provider exposing a rename operation.
+
+### Remote uploads and local downloads
+
+A remote connection reports its upload publication mechanism. FTP checks
+the version before a separate rename, leaving a race. SMB uses a staged
+rename with a replace flag. WebDAV uses MOVE with overwrite controls and
+destination conditions when an ETag is available. S3 sends conditional
+object writes. Server support determines enforcement. A lost response can
+leave the remote outcome unknown. Refresh before retrying a failed upload.
+
+Downloads stage locally, apply origin metadata, sync, check cancellation,
+then publish against the entry observed before the conflict prompt.

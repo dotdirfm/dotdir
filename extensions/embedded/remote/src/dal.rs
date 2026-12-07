@@ -95,6 +95,10 @@ fn object_version(metadata: &opendal::Metadata) -> ObjectVersion {
 }
 
 impl crate::Backend for Backend {
+    fn upload_publication(&self) -> crate::UploadPublication {
+        crate::UploadPublication::ConditionalObjectWrite
+    }
+
     fn entries(&self, path: &str, cancel: &CancelToken) -> Result<Vec<Entry>> {
         let path = format!("{path}/");
         run(cancel, async {
