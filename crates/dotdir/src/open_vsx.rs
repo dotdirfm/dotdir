@@ -1035,6 +1035,9 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
     use dotdir_extension_host::discovery;
     let importer = discovery::importer("package.json")?;
     let manifest = discovery::read(root, importer)?;
+    if verify_identity {
+        crate::native_package::check_manifest(root, &manifest)?;
+    }
     let Identity::Package(identity) = importer.identify(&manifest)? else {
         anyhow::bail!("Expected a package identity")
     };

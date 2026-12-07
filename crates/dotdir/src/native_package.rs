@@ -41,6 +41,34 @@ pub fn hash(path: &Path) -> Result<String> {
 #[cfg(test)]
 thread_local! { pub(crate) static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }
 
+/// The compatibility manifest is signed over its original bytes. When it
+/// advertises a portable manifest, require both readers to see the same package.
+pub(crate) fn check_manifest(root: &Path, legacy: &serde_json::Value) -> Result<()> {
+    let Some(expected) = legacy.get("dotdirManifestSha256") else {
+        return Ok(());
+    };
+    let raw = bytes(&root.join("extension.json"), 256 * 1024)?;
+    ensure!(
+        expected.as_str() == Some(format!("{:x}", Sha256::digest(&raw)).as_str()),
+        "DotDir manifest digest mismatch"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&raw)?;
+    ensure!(value["format"] == 1, "Missing portable manifest version");
+    let portable = dotdir_extension_api::ExtensionManifest::dotdir(value)?;
+    let compat = dotdir_extension_api::package::import(legacy.clone())?;
+    ensure!(
+        portable.identity.id() == compat.identity.id()
+            && portable.identity.version() == compat.identity.version()
+            && portable.display_name == compat.display_name
+            && portable.description == compat.description
+            && portable.runtimes == compat.runtimes
+            && portable.dependencies == compat.dependencies
+            && portable.contributions == compat.contributions,
+        "Conflicting DotDir and compatibility manifests"
+    );
+    Ok(())
+}
+
 pub fn verify(root: &Path, version: &str) -> Result<Verified> {
     verify_provider(root, version, ID)
 }
@@ -82,6 +110,7 @@ fn verify_with_id(
         .verify(&[DOMAIN, &raw].concat(), &signature)
         .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
     let m: serde_json::Value = serde_json::from_slice(&raw)?;
+    check_manifest(root, &m)?;
     let name = id
         .strip_prefix("dotdirfm.")
         .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
@@ -187,6 +216,23 @@ mod tests {
         fs::write(&path, b"changed")?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
         fs::write(&path, b"fixture")?;
+        let portable = serde_json::json!({"format":1,"api_version":1,"id":ID,"version":version,
+            "name":m["displayName"],"description":m["description"],"runtime":"native",
+            "native":m["dotdirNative"],"contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
+        let file = root.join("extension.json");
+        fs::write(&file, serde_json::to_vec(&portable)?)?;
+        m["dotdirManifestSha256"] = hash(&file)?.into();
+        sign(&m)?;
+        verify_with_id(ID, root, &version, "test", key)?;
+        fs::write(&file, b"{}")?;
+        assert!(verify_with_id(ID, root, &version, "test", key).is_err());
+        fs::remove_file(&file)?;
+        assert!(verify_with_id(ID, root, &version, "test", key).is_err());
+        fs::write(&file, serde_json::to_vec(&portable)?)?;
+        m["displayName"] = "Conflicting name".into();
+        sign(&m)?;
+        assert!(verify_with_id(ID, root, &version, "test", key).is_err());
+        m.as_object_mut().unwrap().remove("dotdirManifestSha256");
         m["dotdirNative"]["protocol"] = 2.into();
         sign(&m)?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
