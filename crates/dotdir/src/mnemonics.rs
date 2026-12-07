@@ -178,7 +178,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.transfer_dropdown_open = None;
+        self.modal_dropdown_open = None;
         action(self, window, cx);
         if !self.shutting_down {
             window.refresh();

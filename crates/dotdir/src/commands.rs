@@ -806,7 +806,7 @@ pub const COMMANDS: &[Command] = &[
         id: "switch",
         title: "Switch Panel",
         key: "tab",
-        context: "FilePane || MediaViewer || PreviewPane || (PreviewPane > Input) || (CleanDocument > Input) || PreviewTab || (PreviewTab > Input)",
+        context: "FilePane || MediaViewer || ResultsPane || (ResultsPane > Input) || PreviewPane || (PreviewPane > Input) || (CleanDocument > Input) || PreviewTab || (PreviewTab > Input)",
         availability: Availability::Panels,
     },
     Command {
@@ -1987,6 +1987,8 @@ mod tests {
             (vec!["DotDir", "FilePane"], "switch"),
             (vec!["DotDir", "MediaViewer"], "switch"),
             (vec!["DotDir", "MediaViewer", "NativeView"], "switch"),
+            (vec!["DotDir", "ResultsPane"], "switch"),
+            (vec!["DotDir", "ResultsPane", "Input"], "switch"),
             (vec!["DotDir", "PreviewPane"], "switch"),
             (vec!["DotDir", "PreviewPane", "Input"], "switch"),
             (

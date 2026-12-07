@@ -33,7 +33,9 @@ pub struct Options {
     pub names_case: bool,
     pub text_case: bool,
     pub words: bool,
+    pub preserve_case: bool,
     pub first: bool,
+    pub count_only: bool,
     pub literal_names: bool,
     pub mode: usize,
     pub encoding: usize,
@@ -52,7 +54,9 @@ impl Default for Options {
             names_case: false,
             text_case: false,
             words: false,
+            preserve_case: false,
             first: false,
+            count_only: false,
             literal_names: false,
             mode: 0,
             encoding: 0,
@@ -77,6 +81,12 @@ pub struct Query {
     content: Content,
 }
 impl Query {
+    pub fn counting(&self) -> bool {
+        self.options.count_only && self.replacement.is_none()
+    }
+    pub fn names_only(&self) -> bool {
+        matches!(self.content, Content::Names)
+    }
     pub fn new(roots: Vec<Location>, mask: &str, text: &str, o: Options) -> Result<Self> {
         ensure!(!roots.is_empty(), "Select one or more folders");
         ensure!(
@@ -146,7 +156,16 @@ impl Query {
             && !self.exclude.matches(path)
     }
 }
+// Count mode keeps one reference per matching entry for Temporary Panel.
+struct Matches<'a> {
+    path: &'a Location,
+    folder: bool,
+    counted: usize,
+    hits: Vec<Hit>,
+}
 pub struct Batch {
+    pub total: usize,
+    pub paths: Vec<(Location, bool)>,
     pub groups: Vec<Group>,
     pub summary: String,
     pub errors: Vec<String>,
@@ -158,16 +177,17 @@ struct Worker<'a> {
     open: HashMap<Location, Rope>,
     cancel: CancelToken,
     send: async_channel::Sender<Batch>,
-    groups: Vec<Group>,
+    groups: RefCell<Vec<Group>>,
+    paths: RefCell<Vec<(Location, bool)>>,
     errors: Vec<String>,
     skipped: usize,
-    count: usize,
+    count: Cell<usize>,
     visited: usize,
     members: usize,
     replacement_budget: Cell<usize>,
     budget: u64,
     seen: HashSet<Location>,
-    last: Instant,
+    last: Cell<Instant>,
 }
 pub fn run(
     q: &Query,
@@ -182,16 +202,17 @@ pub fn run(
         open,
         cancel,
         send,
-        groups: vec![],
+        groups: Default::default(),
+        paths: Default::default(),
         errors: vec![],
         skipped: 0,
-        count: 0,
+        count: Cell::new(0),
         visited: 0,
         members: 0,
         replacement_budget: Cell::new(64 << 20),
         budget: ARCHIVE_BUDGET,
         seen: HashSet::new(),
-        last: Instant::now(),
+        last: Cell::new(Instant::now()),
     };
     for root in &q.roots {
         if w.stop() {
@@ -206,11 +227,29 @@ pub fn run(
             w.skip(format!("{} · {e:#}", root.input_path()))
         }
     }
-    w.flush(true);
+    w.publish(true);
 }
 impl Worker<'_> {
+    fn at_limit(&self) -> bool {
+        !self.q.counting() && self.count.get() >= LIMIT
+    }
+    fn tally(&self, found: &mut Matches) {
+        if found.counted == 0 {
+            self.paths
+                .borrow_mut()
+                .push((found.path.clone(), found.folder));
+        }
+        found.counted += 1;
+        self.count.set(self.count.get() + 1);
+        // Also report progress while scanning a single large file.
+        if self.count.get() == 1 {
+            self.publish(false);
+        } else if found.counted % 1024 == 0 {
+            self.flush_if_due();
+        }
+    }
     fn stop(&self) -> bool {
-        self.count >= LIMIT || self.cancel.is_cancelled() || self.send.is_closed()
+        self.at_limit() || self.cancel.is_cancelled() || self.send.is_closed()
     }
     fn skip(&mut self, reason: String) {
         self.skipped += 1;
@@ -218,13 +257,18 @@ impl Worker<'_> {
             self.errors.push(reason)
         }
     }
-    fn flush(&mut self, done: bool) {
-        if !done && self.groups.len() < 100 && self.last.elapsed() < Duration::from_millis(100) {
-            return;
+    fn flush_if_due(&self) {
+        if self.groups.borrow().len() >= 100
+            || self.paths.borrow().len() >= 512
+            || self.last.get().elapsed() >= Duration::from_millis(100)
+        {
+            self.publish(false);
         }
+    }
+    fn publish(&self, done: bool) {
         let state = if self.cancel.is_cancelled() {
             "Stopped"
-        } else if self.count >= LIMIT {
+        } else if self.at_limit() {
             "First 10,000 matches"
         } else if done {
             "Complete"
@@ -236,12 +280,14 @@ impl Worker<'_> {
             self.visited, self.skipped
         );
         let _ = self.send.send_blocking(Batch {
-            groups: std::mem::take(&mut self.groups),
+            groups: self.groups.take(),
+            total: self.count.get(),
+            paths: self.paths.take(),
             summary,
             errors: self.errors.clone(),
             done,
         });
-        self.last = Instant::now();
+        self.last.set(Instant::now());
     }
     fn disk(&mut self, root: &Path) -> Result<()> {
         ensure!(root.is_dir(), "Folder unavailable");
@@ -322,7 +368,7 @@ impl Worker<'_> {
     }
     fn item(&mut self, path: Location, rel: &Path, folder: bool, size: u64) {
         self.visited += 1;
-        self.flush(false);
+        self.flush_if_due();
         let names = matches!(self.q.content, Content::Names);
         let candidate = (!folder || (names && self.q.options.folders))
             && (self.q.include.is_empty() || self.q.include.matches(rel));
@@ -347,14 +393,21 @@ impl Worker<'_> {
         let live = matches!(self.q.content, Content::Text(_))
             .then(|| self.open.get(&key))
             .flatten();
-        let mut hits = vec![];
+        let mut found = Matches {
+            path: &path,
+            folder,
+            counted: 0,
+            hits: vec![],
+        };
         let limit = if self.q.options.first {
             1
         } else {
-            LIMIT - self.count
+            LIMIT.saturating_sub(self.count.get())
         };
-        if candidate && names {
-            hits.push(Hit {
+        if candidate && names && self.q.counting() {
+            self.tally(&mut found);
+        } else if candidate && names {
+            found.hits.push(Hit {
                 replacement: None,
                 position: Default::default(),
                 line: path.input_path(),
@@ -364,7 +417,7 @@ impl Worker<'_> {
         }
         let read = candidate && !names && live.is_none();
         if candidate && let Some(text) = live {
-            if let Err(e) = self.text(&text.to_string(), limit, &mut hits) {
+            if let Err(e) = self.text(&text.to_string(), limit, &mut found) {
                 self.skip(format!("{} · {e}", path.input_path()))
             }
         }
@@ -374,21 +427,22 @@ impl Worker<'_> {
                 Err(anyhow::anyhow!("Archive read limit exceeded"))
             } else {
                 self.budget -= required;
-                self.read_candidate(&path, size, read, probe, limit, &mut hits)
+                self.read_candidate(&path, size, read, probe, limit, &mut found)
                     .map(|detected| format = format.or(detected))
             };
             if let Err(e) = result {
                 self.skip(format!("{} · {e:#}", path.input_path()))
             }
         }
+        let hits = found.hits;
         if !hits.is_empty() {
-            self.count += hits.len();
+            self.count.set(self.count.get() + hits.len());
             let revision = path
                 .archive_source()
                 .and_then(Location::host_path)
                 .and_then(|p| p.metadata().ok())
                 .map(Into::into);
-            self.groups.push(Group {
+            self.groups.borrow_mut().push(Group {
                 path: path.clone(),
                 hits,
                 revision,
@@ -416,7 +470,7 @@ impl Worker<'_> {
         read: bool,
         probe: bool,
         limit: usize,
-        hits: &mut Vec<Hit>,
+        found: &mut Matches,
     ) -> Result<Option<&'static dyn ArchiveFormat>> {
         let mut detected = None;
         let mut consume = |reader: &mut dyn Read| -> Result<()> {
@@ -430,7 +484,7 @@ impl Worker<'_> {
             }
             let mut input = prefix.as_slice().chain(reader);
             if let Content::Bytes(re, width) = &self.q.content {
-                return self.hex(&mut input, re, *width, limit, hits);
+                return self.hex(&mut input, re, *width, limit, found);
             }
             let mut bytes = Vec::new();
             let mut chunk = [0; 65536];
@@ -448,7 +502,7 @@ impl Worker<'_> {
                 );
                 bytes.extend_from_slice(&chunk[..n]);
             }
-            self.bytes(&bytes, limit, hits)
+            self.bytes(&bytes, limit, found)
         };
         match path {
             Location::Local(p) => {
@@ -476,7 +530,7 @@ impl Worker<'_> {
         re: &regex::bytes::Regex,
         width: usize,
         limit: usize,
-        hits: &mut Vec<Hit>,
+        found: &mut Matches,
     ) -> Result<()> {
         let mut chunk = [0; 65536];
         let mut pending = vec![];
@@ -489,6 +543,15 @@ impl Worker<'_> {
             pending.extend_from_slice(&chunk[..n]);
             let mut discard = pending.len().saturating_sub(width - 1);
             for m in re.find_iter(&pending) {
+                if self.q.counting() {
+                    self.tally(found);
+                    if self.q.options.first || self.cancel.is_cancelled() || self.send.is_closed() {
+                        return Ok(());
+                    }
+                    discard = discard.max(m.end());
+                    continue;
+                }
+                let hits = &mut found.hits;
                 let line = pending[m.start()..m.end().min(m.start() + 40)]
                     .iter()
                     .map(|v| format!("{v:02X}"))
@@ -511,7 +574,7 @@ impl Worker<'_> {
         }
         Ok(())
     }
-    fn bytes(&self, b: &[u8], limit: usize, hits: &mut Vec<Hit>) -> Result<()> {
+    fn bytes(&self, b: &[u8], limit: usize, found: &mut Matches) -> Result<()> {
         use encoding_rs::*;
         match &self.q.content {
             Content::Names | Content::Bytes(..) => (),
@@ -541,7 +604,11 @@ impl Worker<'_> {
                     if text.contains('\0') {
                         continue;
                     }
-                    self.text(&text, limit, hits)?;
+                    self.text(&text, limit, found)?;
+                    if found.counted > 0 {
+                        break;
+                    }
+                    let hits = &mut found.hits;
                     if !hits.is_empty() {
                         if *encoding != UTF_8 || bom.is_some() {
                             for hit in hits.iter_mut() {
@@ -559,10 +626,23 @@ impl Worker<'_> {
         }
         Ok(())
     }
-    fn text(&self, text: &str, limit: usize, hits: &mut Vec<Hit>) -> Result<()> {
+    fn text(&self, text: &str, limit: usize, found: &mut Matches) -> Result<()> {
         let Content::Text(re) = &self.q.content else {
             return Ok(());
         };
+        if self.q.counting() {
+            for _ in re.find_iter(text) {
+                if self.cancel.is_cancelled() || self.send.is_closed() {
+                    break;
+                }
+                self.tally(found);
+                if self.q.options.first {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        let hits = &mut found.hits;
         use sha2::{Digest, Sha256};
         let mut digest = None;
         let mut pos = lsp_types::Position::default();
@@ -626,8 +706,13 @@ impl Worker<'_> {
                 } else {
                     template.clone()
                 };
+                let new_text = if self.q.options.preserve_case {
+                    preserve_case(m.as_str(), new_text)
+                } else {
+                    new_text
+                };
                 self.replacement_budget
-                    .set(self.replacement_budget.get() - new_text.len());
+                    .set(self.replacement_budget.get().saturating_sub(new_text.len()));
                 let mut end = pos;
                 let mut edit_text = new_text.clone();
                 if inside_crlf(a) {
@@ -657,6 +742,47 @@ impl Worker<'_> {
             });
         }
         Ok(())
+    }
+}
+fn preserve_case(source: &str, replacement: String) -> String {
+    let mut letters = source
+        .chars()
+        .filter(|c| c.is_uppercase() || c.is_lowercase());
+    let Some(first) = letters.next() else {
+        return replacement;
+    };
+    if first.is_uppercase() && letters.clone().all(char::is_uppercase) {
+        return replacement.to_uppercase();
+    }
+    if letters.all(char::is_lowercase) {
+        if first.is_lowercase() {
+            return replacement.to_lowercase();
+        }
+        if let Some((i, c)) = replacement
+            .char_indices()
+            .find(|(_, c)| c.is_uppercase() || c.is_lowercase())
+        {
+            return format!(
+                "{}{}{}",
+                &replacement[..i],
+                c.to_uppercase(),
+                replacement[i + c.len_utf8()..].to_lowercase()
+            );
+        }
+    }
+    replacement
+}
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn replacement_case_patterns() {
+    for (src, expected) in [
+        ("NAME", "ÉCOLE"),
+        ("Name", "École"),
+        ("name", "école"),
+        ("nAme", "éCole"),
+        ("123", "éCole"),
+    ] {
+        assert_eq!(preserve_case(src, "éCole".into()), expected)
     }
 }
 fn advance(p: &mut lsp_types::Position, s: &str) {
@@ -943,6 +1069,92 @@ mod tests {
                 .is_err()
             )
         }
+    }
+    fn counts(q: Query) -> (usize, Vec<(Location, bool)>) {
+        let (tx, rx) = async_channel::unbounded();
+        run(
+            &q,
+            Filesystems::new(Default::default()),
+            Default::default(),
+            CancelToken::new(),
+            tx,
+        );
+        let mut paths = vec![];
+        let mut previous = 0;
+        loop {
+            let b = rx.recv_blocking().unwrap();
+            assert!(b.groups.is_empty());
+            assert!(b.total >= previous);
+            paths.extend(b.paths);
+            if b.done {
+                assert!(b.summary.starts_with("Complete"));
+                assert!(previous > 0, "expected a live update before completion");
+                return (b.total, paths);
+            }
+            previous = b.total;
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn count_streams_beyond_display_limit_and_replace_still_previews() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("many.txt");
+        fs::write(&path, "ab\n".repeat(LIMIT + 17)).unwrap();
+        let query = |first| {
+            Query::new(
+                vec![tmp.path().into()],
+                "*",
+                r"ab\n",
+                Options {
+                    count_only: true,
+                    mode: 1,
+                    encoding: 6,
+                    first,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            counts(query(false)),
+            (LIMIT + 17, vec![(Location::Local(path), false)])
+        );
+        assert_eq!(counts(query(true)).0, 1);
+        let mut q = query(true);
+        q.replacement = Some("new".into());
+        let (groups, _) = search(q, Default::default(), CancelToken::new());
+        assert!(groups[0].hits[0].replacement.is_some());
+    }
+    #[::core::prelude::v1::test]
+    fn count_exports_archive_folders_and_hex_matches_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bytes = vec![0; 65535];
+        bytes.extend([0xab, 0xcd, 0xab, 0xcd]);
+        fs::write(
+            tmp.path().join("data.zip"),
+            zip(&[("inner/sample.bin", &bytes)]),
+        )
+        .unwrap();
+        let query = |mask, text| {
+            Query::new(
+                vec![tmp.path().into()],
+                mask,
+                text,
+                Options {
+                    count_only: true,
+                    mode: 2,
+                    archives: true,
+                    folders: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let (n, paths) = counts(query("inner", ""));
+        assert_eq!(n, 1);
+        assert!(matches!(&paths[..], [(Location::Archive { .. }, true)]));
+        let (n, paths) = counts(query("*.bin", "AB CD"));
+        assert_eq!(n, 2);
+        assert!(matches!(&paths[..], [(Location::Archive { .. }, false)]));
     }
     #[::core::prelude::v1::test]
     fn folders_limits_and_cancel() {

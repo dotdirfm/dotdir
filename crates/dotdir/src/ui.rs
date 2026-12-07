@@ -1697,7 +1697,12 @@ impl DotDir {
             }
             TabContent::GitDiff(page) => self.render_git_diff(page, cx),
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
-            TabContent::References(page) => self.render_references(page, cx),
+            TabContent::References(page) => div()
+                .size_full()
+                .key_context("ResultsPane")
+                .when(active && page.counting(), |v| v.track_focus(&self.focus))
+                .child(self.render_references(page, cx))
+                .into_any_element(),
             TabContent::Marketplace(_) => self.market_page(cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual {
@@ -1895,11 +1900,18 @@ impl DotDir {
                     .min_h_0()
                     .px(TAB_BORDER_WIDTH)
                     .pb(TAB_BORDER_WIDTH)
-                    .capture_any_mouse_down(cx.listener(
-                        move |this, event: &MouseDownEvent, window, cx| {
+                    .map(|v| {
+                        let focus = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.focus_pane_from_click(pane, event, window, cx);
-                        },
-                    ))
+                        });
+                        // Result links open in the other pane. Let them consume the
+                        // press before activating the results filter.
+                        if matches!(tab.content, TabContent::References(_)) {
+                            v.on_mouse_down(MouseButton::Left, focus)
+                        } else {
+                            v.capture_any_mouse_down(focus)
+                        }
+                    })
                     .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
                         if this.panes[pane].tabs.iter().all(|tab| tab.id() != drag.id) {
                             this.drop_tab(drag.id, pane, end, window.modifiers().alt, window, cx);
@@ -2812,7 +2824,7 @@ impl DotDir {
             id.into(),
             label,
             Rc::new(move |this, _, cx| {
-                this.transfer_dropdown_open = Some(id);
+                this.modal_dropdown_open = Some(id);
                 cx.notify();
             }),
             cx,
@@ -2820,7 +2832,7 @@ impl DotDir {
         let popup_view = view.clone();
         let popup = Popover::new(id)
             .appearance(false)
-            .open(self.transfer_dropdown_open == Some(id))
+            .open(self.modal_dropdown_open == Some(id))
             .trigger(
                 self.dropdown_button(id, cx)
                     .accessibility_label(format!("{label}, {title}"))
@@ -2829,9 +2841,9 @@ impl DotDir {
             .on_open_change(move |open, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     if *open {
-                        this.transfer_dropdown_open = Some(id);
-                    } else if this.transfer_dropdown_open == Some(id) {
-                        this.transfer_dropdown_open = None;
+                        this.modal_dropdown_open = Some(id);
+                    } else if this.modal_dropdown_open == Some(id) {
+                        this.modal_dropdown_open = None;
                     }
                     cx.notify();
                 });
@@ -2858,8 +2870,8 @@ impl DotDir {
                     window
                         .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
                             let _ = view.update(cx, |this, cx| {
-                                if this.transfer_dropdown_open == Some(id) {
-                                    this.transfer_dropdown_open = None;
+                                if this.modal_dropdown_open == Some(id) {
+                                    this.modal_dropdown_open = None;
                                     this.focus_modal(window, cx);
                                     cx.notify();
                                 }
@@ -3542,7 +3554,7 @@ impl DotDir {
             .flex_col()
             .w(px(if matches!(modal, Modal::Toolbar(_)) {
                 760.
-            } else if matches!(modal, Modal::WorkspaceTrust { .. }) {
+            } else if matches!(modal, Modal::WorkspaceTrust { .. } | Modal::Search) {
                 800.
             } else {
                 620.
@@ -4271,6 +4283,8 @@ impl DotDir {
                 footer = Some(
                     div()
                         .flex()
+                        .w_full()
+                        .items_center()
                         .gap_2()
                         .child(self.compact_action(
                             "reset-find",
@@ -4279,6 +4293,7 @@ impl DotDir {
                             Self::reset_find,
                             cx,
                         ))
+                        .child(div().flex_1())
                         .child(self.button("cancel-find", "Cancel", Self::dismiss, cx))
                         .child(self.primary_button(
                             "search",
@@ -4845,8 +4860,8 @@ impl Render for DotDir {
                             ..
                         })
                     );
-                    if transfer
-                        && (this.transfer_dropdown_open.is_some() || window.default_prevented())
+                    if this.modal_dropdown_open.is_some()
+                        || (transfer && window.default_prevented())
                     {
                         return;
                     }
