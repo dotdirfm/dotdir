@@ -268,6 +268,65 @@ async function linkedDefinition(document,position,token) {
 class LanguageSession {
   symbolsToResolve = new Map();
   nextSymbol = 0;
+  lensGeneration = 0;
+  lenses = new Map();
+  invalidateLenses() {
+    this.lenses.clear();
+    this.lensGeneration++;
+  }
+
+  // Keep provider objects and command arguments here. They can contain URIs,
+  // methods or circular references that cannot round-trip through JSON.
+  async visibleLenses({textDocument: {uri}, version, generation, rows}, token) {
+    const doc = this.documents.get(uri);
+    if (!doc || doc.version !== version || generation !== this.lensGeneration) return [];
+    let cache = this.lenses.get(uri);
+    if (cache?.version !== version) {
+      const providers = [...(this.providers.get('CodeLens') ?? [])]
+        .filter(p => documentMatches(p.selector, doc));
+      cache = {version, entries: Promise.all(providers.map(async ({provider}) => {
+        try {
+          const lenses = await provider.provideCodeLenses(doc, token);
+          return (lenses ?? []).filter(lens => lens?.range?.start).map(lens => ({provider, lens}));
+        } catch (error) { console.error(error); return []; }
+      })).then(groups => groups.flat())};
+      this.lenses.set(uri, cache);
+    }
+    const current = () => this.lenses.get(uri) === cache && doc.version === version && !token.isCancellationRequested;
+    const entries = await cache.entries;
+    if (!current()) {
+      if (this.lenses.get(uri) === cache) this.lenses.delete(uri);
+      return [];
+    }
+    const visible = new Set(rows);
+    const actions = await Promise.all(entries.map(async (entry, index) => {
+      const line = entry.lens.range.start.line;
+      if (!visible.has(line)) return;
+      try {
+        if (!entry.lens.command && entry.provider.resolveCodeLens) {
+          entry.pending ??= Promise.resolve(entry.provider.resolveCodeLens(entry.lens, token))
+            .then(lens => { if (lens) entry.lens = lens; })
+            .finally(() => { entry.pending = undefined; });
+          await entry.pending;
+        }
+        const command = entry.lens.command;
+        if (command?.title) return {line, title:command.title, tooltip:command.tooltip,
+          clickable:!!command.command, index, version, generation};
+      } catch (error) { console.error(error); }
+    }));
+    return current() ? actions.filter(Boolean) : [];
+  }
+
+  async runLens(doc, {version, generation, index}) {
+    const uri = doc.uri.toString();
+    const cache = this.lenses.get(uri);
+    const command = (await cache?.entries)?.[index]?.lens.command;
+    if (!command?.command || this.lenses.get(uri) !== cache || doc.version !== version ||
+        cache.version !== version || this.lensGeneration !== generation)
+      throw Error('This CodeLens is no longer available');
+    await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
+  }
+
   inlayGeneration = 0;
   semanticGeneration = 0;
   semanticCache = new WeakMap();
@@ -494,7 +553,7 @@ class LanguageSession {
     api.CallHierarchyIncomingCall = class { constructor(from,fromRanges){Object.assign(this,{from,fromRanges});} };
     api.CallHierarchyOutgoingCall = class { constructor(to,fromRanges){Object.assign(this,{to,fromRanges});} };
     api.TypeHierarchyItem = class extends HierarchyItem {};
-    api.CodeLens = class {};
+
   }
 
   context(request) {
@@ -590,6 +649,7 @@ class LanguageSession {
         this.configurationOverrides, this.request.excludedWorkspaceKeys,
         global ? (this.request.workspaceOverrides ?? {}) : undefined)) return;
     // Refresh cached editor decorations even for providers without a change event.
+    this.invalidateLenses();
     this.inlayGeneration++;
     this.semanticGeneration++;
     this.publishEditorProviders();
@@ -645,12 +705,14 @@ class LanguageSession {
     providers.add(item);
     const refreshTokens = () => { this.semanticGeneration++; this.publishEditorProviders(); };
     const refreshHints = () => { this.inlayGeneration++; this.publishEditorProviders(); };
-    const subscription = kind === 'FoldingRange' ? provider.onDidChangeFoldingRanges?.(()=>refreshInteractions(true)) : semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
+    const refreshLenses = () => { this.invalidateLenses(); this.publishEditorProviders(); };
+    const subscription = kind === 'CodeLens' ? provider.onDidChangeCodeLenses?.(refreshLenses) : kind === 'FoldingRange' ? provider.onDidChangeFoldingRanges?.(()=>refreshInteractions(true)) : semantic ? provider.onDidChangeSemanticTokens?.(refreshTokens) : kind === 'InlayHints' ? provider.onDidChangeInlayHints?.(refreshHints) : undefined;
+    if (kind === 'CodeLens') this.invalidateLenses();
     if (kind === 'InlayHints') this.inlayGeneration++;
     if (semantic) this.semanticGeneration++;
     const editing = ['OnTypeFormattingEdit','LinkedEditingRange'].includes(kind);
     if (editing) this.editingGeneration++;
-    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['Color','DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'Declaration', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
+    const affectsCommands = kind.endsWith("Hierarchy") || editing || semantic || ['CodeLens','Color','DocumentHighlight','DocumentLink','FoldingRange','SelectionRange','Hover', 'Definition', 'InlineCompletionItem', 'CompletionItem', 'CodeActions', 'InlayHints', 'SignatureHelp', 'DocumentSymbol', 'WorkspaceSymbol', 'Reference', 'Rename', 'Implementation', 'Declaration', 'TypeDefinition', 'DocumentFormattingEdit', 'DocumentRangeFormattingEdit'].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
     if (["Color","DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
     return new Disposable(() => {
@@ -658,6 +720,7 @@ class LanguageSession {
       providers.delete(item);
       if (editing) this.editingGeneration++;
       if (semantic) this.semanticGeneration++;
+      if (kind === 'CodeLens') this.invalidateLenses();
       if (kind === 'InlayHints') this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
       if (["Color","DocumentHighlight","DocumentLink","FoldingRange"].includes(kind)) refreshInteractions(true);
@@ -676,6 +739,7 @@ class LanguageSession {
       const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter(p => documentMatches(p.selector, document));
       this.send({ method: 'dotdir/editorProviders', params: { uri, hover: supports('Hover'), definition: supports('Definition') || supports('DocumentLink'), selectionRanges:supports('SelectionRange'), inlineCompletion:supports('InlineCompletionItem'), completion: supports('CompletionItem'), supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])].filter(p => documentMatches(p.selector, document)).flatMap(p => p.codeActionKinds ?? []).map(kind => kind.value).join(' '), references: supports('Reference'), rename: supports('Rename'),
         semanticTokens: this.semanticProvider(document)?.mode, semanticGeneration: this.semanticGeneration,
+        codeLens: supports('CodeLens'), lensGeneration: this.lensGeneration,
         inlayHints: supports('InlayHints'), inlayGeneration: this.inlayGeneration,
         signatureHelp: signatures.length > 0, signatureTriggers: [...new Set(signatures.flatMap(p => p.triggerCharacters))],
         signatureRetriggers: [...new Set(signatures.flatMap(p => p.retriggerCharacters))],
@@ -1251,6 +1315,7 @@ class LanguageSession {
       const tab = this.tabs.get(uri);
       if (!document || !tab) return;
       this.documents.delete(uri);
+      this.lenses.delete(uri);
       publishCommandCatalog();
       this.tabs.delete(uri);
       this.codeActions.delete(uri);
@@ -1279,6 +1344,7 @@ class LanguageSession {
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
       if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
+      else if (params.command==='dotdir.runLens') await this.runLens(document, params.lens);
       else if (params.command==='dotdir.colorPresentation') await chooseColor(this.editor,token);
       else if (params.command.startsWith('dotdir.hierarchy.') && Object.hasOwn(hierarchyDirections,params.command.slice(17)))
         await browseHierarchy(this,params.command.slice(17),document,selection.active,token);
@@ -1366,6 +1432,10 @@ class LanguageSession {
         else this.semanticCache.delete(document);
       }
       return {language:document.languageId,legend,data};
+    }
+    if (method === 'dotdir/visibleLenses') {
+      await this.activating;
+      return this.visibleLenses(params, token);
     }
     if (method === 'textDocument/inlayHint') {
       await this.activating;

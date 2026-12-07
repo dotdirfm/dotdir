@@ -18,7 +18,7 @@ ChatResultFeedbackKind	unverified	unverified
 CodeAction	unverified	unverified
 CodeActionKind	unverified	unverified
 CodeActionTriggerKind	unverified	unverified
-CodeLens	missing	unverified
+CodeLens	working (probe)	working (probe)
 Color	working (probe)	working (probe)
 ColorInformation	working (probe)	working (probe)
 ColorPresentation	working (probe)	working (probe)
@@ -259,7 +259,7 @@ languages.match	unverified	unverified
 languages.onDidChangeDiagnostics	unverified	unverified
 languages.registerCallHierarchyProvider	missing	dynamic (unverified)
 languages.registerCodeActionsProvider	placeholder	dynamic (unverified)
-languages.registerCodeLensProvider	placeholder	dynamic (unverified)
+languages.registerCodeLensProvider	placeholder	working (probe)
 languages.registerColorProvider	missing	working (probe)
 languages.registerCompletionItemProvider	placeholder	dynamic (unverified)
 languages.registerDeclarationProvider	missing	working (probe)

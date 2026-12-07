@@ -447,6 +447,46 @@
   verified.add('ColorInformation');
   verified.add('ColorPresentation');
   {
+    const make = line => new v.CodeLens(new v.Range(line,0,line,0));
+    assert.equal(make(0).isResolved,false);
+    verified.add('CodeLens');
+    if (languageSession) {
+      const s=languageSession, send=s.send, uri=doc.uri.toString(), change=new v.EventEmitter();
+      s.send=()=>{}; s.documents.set(uri,doc);
+      let calls=0, received;
+      const resolved=[], opaque={}; opaque.self=opaque;
+      const command=v.commands.registerCommand('fixture.clickLens',(...args)=>{received=args});
+      const reg=v.languages.registerCodeLensProvider(doc.languageId,{
+        onDidChangeCodeLenses:change.event,
+        provideCodeLenses(){calls++;return [make(2),make(300)]},
+        resolveCodeLens(lens){
+          resolved.push(lens.range.start.line);
+          lens.command={title:'Inspect',command:'fixture.clickLens',arguments:[opaque,42]};
+          assert(lens.isResolved);
+          return lens;
+        }
+      });
+      const request=(start,token={})=>s.handle('dotdir/visibleLenses',{
+        textDocument:{uri},version:doc.version,generation:s.lensGeneration,rows:[start,start+2,start+5]
+      },token);
+      const [first]=await request(0);
+      assert.equal(first.title,'Inspect');
+      assert.deepEqual(resolved,[2]);
+      await s.runLens(doc,JSON.parse(JSON.stringify(first)));
+      assert.equal(received[0],opaque); assert.equal(received[1],42);
+      await request(295);await request(0);
+      assert.deepEqual(resolved,[2,300]);assert.equal(calls,1);
+      change.fire();
+      await assert.rejects(s.runLens(doc,first));
+      const [fresh]=await request(0);assert.equal(calls,2);
+      reg.dispose();
+      await assert.rejects(s.runLens(doc,fresh));
+      assert.deepEqual(await request(0),[]);
+      command.dispose();change.dispose();s.documents.delete(uri);s.send=send;
+      verified.add('languages.registerCodeLensProvider');
+    }
+  }
+  {
     const edit=new v.SemanticTokensEdit(3,1,Uint32Array.of(1));
     const delta=new v.SemanticTokensEdits([edit,new v.SemanticTokensEdit(8,1,[1])],'second');
     assert.equal(delta.edits[0].start,3);

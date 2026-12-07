@@ -1503,6 +1503,7 @@ impl DotDir {
                                         .readonly(readonly),
                                 ),
                             )
+                            .children(self.lens_overlay(pane, id, &state, cx))
                             .children(
                                 doc.services
                                     .primary()

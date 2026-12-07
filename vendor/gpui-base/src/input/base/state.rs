@@ -3832,6 +3832,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.last_layout.as_ref().map(|l| l.visible_range.clone())
     }
 
+    /// Buffer rows intersecting the viewport, excluding folds and layout overscan.
+    pub fn visible_buffer_rows(&self) -> Vec<usize> {
+        let (Some(layout), Some(bounds)) = (&self.last_layout, self.last_bounds) else {
+            return Vec::new();
+        };
+        layout.visible_buffer_lines.iter().copied().zip(layout.row_extents())
+            .filter_map(|(row, (top, height))| {
+                let y = bounds.top() + top;
+                (y < self.input_bounds.bottom() && y + height > self.input_bounds.top()).then_some(row)
+            }).collect()
+    }
+
     /// Current scroll offset of the editor viewport.
     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
         let mut offset = self.scroll_handle.offset();

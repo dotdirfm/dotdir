@@ -82,3 +82,13 @@ references, command buttons and same-participant follow-ups are clickable.
 Markdown is displayed as text. There is no attachment picker, cross-participant
 handoff or persisted history. Participants that need a model require a registered
 provider. A standalone participant can respond without one.
+
+### CodeLens
+
+The language host displays CodeLens actions after the source text on each
+line. These overlays leave line heights, selection and caret positions unchanged.
+Long lines can leave too little room for an action. Providers supply the document
+list once per revision or refresh. Only visible, unfolded rows are resolved.
+Commands retain their original arguments in the provider host. Set
+`editor.codeLens` to false to hide the actions. The command-only host exposes
+the constructor but does not render providers.
