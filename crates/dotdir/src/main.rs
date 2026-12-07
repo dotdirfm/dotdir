@@ -7,6 +7,7 @@ mod archive_extensions;
 mod archive_ops;
 mod archive_passwords;
 mod archive_typescript;
+mod bundled;
 mod callback;
 mod column_scroll;
 mod commands;

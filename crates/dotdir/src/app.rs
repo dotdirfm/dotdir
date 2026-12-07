@@ -1101,6 +1101,11 @@ impl DotDir {
             self.reset_vscode_host();
             return;
         }
+        for declaration in self.config_catalog.declarations.clone() {
+            if let Err(error) = self.register_declarations(declaration) {
+                self.report_extension_error(error.to_string());
+            }
+        }
         let mut paths = std::fs::read_dir(directory)
             .into_iter()
             .flatten()
@@ -1121,6 +1126,12 @@ impl DotDir {
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             {
                 if let Some(id) = manifest["id"].as_str()
+                    && let Err(error) = crate::bundled::check_external(id)
+                {
+                    self.report_extension_error(error.to_string());
+                    continue;
+                }
+                if let Some(id) = manifest["id"].as_str()
                     && self
                         .config_catalog
                         .packaged_script_ids
@@ -1129,26 +1140,7 @@ impl DotDir {
                     continue;
                 }
                 let result = match manifest["runtime"].as_str() {
-                    Some("declarative") => Some((|| {
-                        if !manifest["locationAliases"].is_null() {
-                            let hooks: dotdir_extension_host::CommandLineContributions =
-                                serde_json::from_value(manifest.clone())?;
-                            hooks.validate()?;
-                            self.declared_aliases.extend(hooks.location_aliases);
-                        }
-                        if !manifest["keymaps"].is_null() {
-                            self.keymaps.register(manifest.clone())?;
-                        }
-                        if !manifest["workspaceRootMarkers"].is_null()
-                            || (manifest["keymaps"].is_null()
-                                && manifest["shellIntegrations"].is_null()
-                                && manifest["shellPrompts"].is_null()
-                                && manifest["locationAliases"].is_null())
-                        {
-                            self.language_servers.workspace_markers.register(manifest)?;
-                        }
-                        Ok(())
-                    })()),
+                    Some("declarative") => Some(self.register_declarations(manifest)),
                     Some("node") => Some(
                         serde_json::from_value(manifest)
                             .map_err(Into::into)
@@ -1193,6 +1185,23 @@ impl DotDir {
         self.filesystems = filesystems;
         self.bind_extension_shortcuts(cx);
         self.reset_vscode_host();
+    }
+
+    fn register_declarations(&mut self, manifest: serde_json::Value) -> anyhow::Result<()> {
+        let manifest = crate::bundled::service_data(manifest)?;
+        if !manifest["locationAliases"].is_null() {
+            let hooks: dotdir_extension_host::CommandLineContributions =
+                serde_json::from_value(manifest.clone())?;
+            hooks.validate()?;
+            self.declared_aliases.extend(hooks.location_aliases);
+        }
+        if !manifest["keymaps"].is_null() {
+            self.keymaps.register(manifest.clone())?;
+        }
+        if !manifest["workspaceRootMarkers"].is_null() {
+            self.language_servers.workspace_markers.register(manifest)?;
+        }
+        Ok(())
     }
 
     fn bind_extension_shortcuts(&self, cx: &mut App) {

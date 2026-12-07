@@ -685,6 +685,15 @@ fn discover_permitted(
             catalog.portable_scripts.insert(id.clone(), root.clone());
         }
         let contributions = &manifest["contributes"];
+        if manifest["dotdirManifestSha256"].is_string()
+            && ["locationAliases", "keymaps", "workspaceRootMarkers"]
+                .iter()
+                .any(|key| contributions.get(*key).is_some())
+        {
+            catalog
+                .declarations
+                .push(crate::bundled::service_groups(id, contributions));
+        }
         catalog.associations.register(id, root, contributions);
         if let Some(v) = contributions.get("dotdirViewer")
             && let (Some(label), Some(exts)) = (v["label"].as_str(), v["extensions"].as_array())

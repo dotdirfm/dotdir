@@ -287,7 +287,7 @@ impl WorkspaceMarkers {
             #[serde(rename = "workspaceRootMarkers")]
             workspace_root_markers: Vec<Rule>,
         }
-        let manifest: Manifest = serde_json::from_value(manifest)?;
+        let manifest: Manifest = serde_json::from_value(crate::bundled::service_data(manifest)?)?;
         ensure!(
             manifest.api_version == dotdir_extension_host::API_VERSION,
             "Unsupported extension API version"

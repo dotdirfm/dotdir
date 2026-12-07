@@ -16,11 +16,10 @@ pub(crate) fn configuration_language(path: &Path) -> Option<&'static ConfigLangu
     let extension = path.extension()?.to_str()?;
     LANGUAGES
         .get_or_init(|| {
-            let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            let manifest = crate::bundled::declaration(include_str!(
                 "../../../extensions/embedded/config-languages/extension.json"
-            ))
-            .expect("embedded configuration language manifest");
-            serde_json::from_value(manifest["languages"].clone())
+            ));
+            serde_json::from_value(manifest.contributions["languages"].clone())
                 .expect("embedded configuration languages")
         })
         .iter()

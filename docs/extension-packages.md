@@ -69,3 +69,23 @@ eligible version active. Remove newer versions to downgrade. A damaged portable
 manifest is excluded during discovery, allowing an intact earlier version to
 be selected. Dependency or activation errors after selection are reported
 separately. The registry currently accepts stable releases from dotdirfm only.
+
+## Bundled providers and conflicts
+
+The executable owns the bindings to linked Rust code. For example, the archive
+table binds a package ID to a compiled provider. The disk image provider keeps
+the historical session format ID `iso`. External packages cannot acquire these
+bindings by reusing a reserved ID, changing its case or requesting a linked
+runtime. Move such a provider to a signed external protocol before allowing
+independent replacement.
+
+The bundled shell hooks demonstrate independent replacement. A local hook with
+the same ID must have a compatible API, a version at least as recent as the
+bundled copy, and matching approval. Equal versions allow an explicitly approved
+local customization. Removing it or changing its bytes restores the bundled
+hook. Other built-in services retain their existing contribution precedence.
+
+For new native packages, discovery checks the publisher signature and platform
+before version selection. Launch checks the executable hash again. If the
+executable itself is damaged, launch fails closed. Reinstall the package or
+remove the damaged version before retrying.

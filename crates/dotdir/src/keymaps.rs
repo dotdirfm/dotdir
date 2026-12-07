@@ -41,7 +41,7 @@ impl Keymaps {
             api_version: u32,
             keymaps: Vec<Profile>,
         }
-        let manifest: Manifest = serde_json::from_value(manifest)?;
+        let manifest: Manifest = serde_json::from_value(crate::bundled::service_data(manifest)?)?;
         ensure!(
             manifest.api_version == dotdir_extension_host::API_VERSION,
             "Unsupported extension API version"
