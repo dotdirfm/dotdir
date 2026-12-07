@@ -41,7 +41,8 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 [patch.crates-io]
 # crates.io 0.11.0 with the popup ring mapped to the theme border in src/styled.rs.
 gpui-component = { path = "vendor/gpui-component" }
-# Based on longbridge/gpui-kit c770887, with display-only inlay text.
+# Based on longbridge/gpui-kit c770887. DotDir uses local editor hooks for
+# inlays, decorations, snippets, visible ranges and the command-line caret.
 gpui-base = { path = "vendor/gpui-base" }
 
 # Temporary until smb releases with the RSA 0.10 fix (RUSTSEC-2023-0071).

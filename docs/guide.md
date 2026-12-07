@@ -360,6 +360,7 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | F1 / ⌘⇧P | Command palette |
 | F2 / ⌘S | Rename entry / save editor |
 | F3 / F4 | View / edit a file in the current pane’s preview tab |
+| F3 on a folder | Calculate its recursive size. On `..`, measure the current folder. The status line shows progress. Press Escape to cancel. |
 | ⌘F3 / ⌘F4 (also Option on macOS or Alt on Windows) | Live preview / edit in opposite pane |
 | ⌘← / ⌘→ on macOS, Alt+← / Alt+→ on Windows and Linux | Go back or forward through folders in the current tab or follow a code navigation trail |
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
@@ -907,8 +908,9 @@ password only for the operation in progress. Passwords are never stored on disk.
 **Enter** runs local Unix executables in the active terminal. On Windows,
 DotDir reads the executable's PE subsystem and sends console programs,
 `.bat`, `.cmd` and `.ps1` scripts to the terminal. GUI applications and
-unrecognized executables use the system launcher. On macOS, Enter launches
-valid `.app` bundles. Archives still open as folders.
+unrecognized executables use the system launcher. **Enter** browses `.app` folders on
+every platform. On macOS, use **Shift+Enter** to launch a valid application
+bundle. Archives still open as folders.
 
 **Shift+Enter** on a file always requests its system application. To choose
 the terminal explicitly, use **Run in Terminal** in F1 or the file menu.

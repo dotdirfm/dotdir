@@ -816,12 +816,14 @@ impl DotDir {
         let focused = d.focused();
         let status = focused
             .map(|e| {
-                if e.parent {
-                    "Up".into()
-                } else if e.directory {
-                    self.folder_sizes
-                        .readout(&e.path)
-                        .unwrap_or_else(|| "<DIR>".into())
+                if e.directory {
+                    let size = self.folder_sizes.readout(e.path_or_current(&d.path));
+                    if e.parent {
+                        size.map(|s| format!("Current folder · {s}"))
+                            .unwrap_or_else(|| "Up".into())
+                    } else {
+                        size.unwrap_or_else(|| "<DIR>".into())
+                    }
                 } else {
                     human_size(e.size)
                 }

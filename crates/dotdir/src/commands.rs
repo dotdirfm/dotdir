@@ -304,7 +304,10 @@ impl Command {
             "open" if state.processes => "Reveal Executable",
             "trash" | "delete-permanently" if state.temp => "Remove references",
             "copy" if state.temp_destination => "Add to Temporary Panel",
-            "view" if state.directory && state.real_entry && !state.file => "Calculate Folder Size",
+            "view" if state.directory && state.entry && !state.real_entry => {
+                "Calculate Current Folder Size"
+            }
+            "view" if state.directory && state.entry && !state.file => "Calculate Folder Size",
             "copy" if state.archive && !state.opposite_archive_writable => "Extract Archive",
             "copy" if state.remote_download => "Copy Remote Entries",
             "trash" if state.remote_download => "Delete Remote Entries",
@@ -477,7 +480,7 @@ pub const COMMANDS: &[Command] = &[
         title: "View File",
         key: "f3",
         context: "DotDir",
-        availability: Availability::RealEntry,
+        availability: Availability::Entry,
     },
     Command {
         id: "edit",
@@ -2209,7 +2212,8 @@ mod tests {
         };
         assert!(available("open", &state));
         assert!(available("mkdir", &state));
-        for id in ["rename", "view", "edit", "copy", "move", "trash", "parent"] {
+        assert!(available("view", &state));
+        for id in ["rename", "edit", "copy", "move", "trash", "parent"] {
             assert!(!available(id, &state), "{id}");
         }
         state.real_entry = true; // a directory can be renamed/transferred, not edited
@@ -2416,6 +2420,7 @@ mod tests {
                     expected,
                     &CommandState {
                         directory: true,
+                        entry: true,
                         real_entry: true,
                         file: true,
                         ..Default::default()

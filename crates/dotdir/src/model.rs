@@ -66,6 +66,14 @@ pub struct Entry {
     pub mode: u32,
 }
 
+impl Entry {
+    // Size and system-open actions operate on the current folder for "..".
+    // Navigation still follows the entry's actual parent path.
+    pub fn path_or_current<'a>(&'a self, current: &'a Location) -> &'a Location {
+        if self.parent { current } else { &self.path }
+    }
+}
+
 fn parent_entry(path: &Location) -> Option<Entry> {
     Some(Entry {
         name: "..".into(),
@@ -493,11 +501,7 @@ impl Directory {
     }
     pub fn system_open_target(&self) -> Option<(Location, bool)> {
         let entry = self.focused()?;
-        Some(if entry.parent {
-            (self.path.clone(), true)
-        } else {
-            (entry.path.clone(), false)
-        })
+        Some((entry.path_or_current(&self.path).clone(), entry.parent))
     }
     pub fn selected(&self) -> Vec<Entry> {
         if self.marked.is_empty() {
@@ -1706,6 +1710,9 @@ mod tests {
         d.generation = 1;
         d.apply(1, read_directory(&child, true, SortOrder::Name));
         assert_eq!(d.system_open_target(), Some((child.clone().into(), true)));
+        let up = d.focused().unwrap();
+        assert_eq!(up.path_or_current(&d.path), &d.path);
+        assert_eq!(up.path, Location::Local(temp.path().into()));
         d.toggle_mark();
         assert!(d.selected().is_empty());
         d.navigate(temp.path().into());

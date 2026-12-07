@@ -8990,17 +8990,16 @@ impl DotDir {
                 }
             }
             "view" | "edit" | "quick-view" | "quick-edit" => {
-                if let Some(e) = self
-                    .directory(self.active)
-                    .and_then(Directory::focused)
-                    .cloned()
+                if let Some(dir) = self.directory(self.active)
+                    && let Some(e) = dir.focused()
                 {
                     if e.directory {
-                        if id == "view" && !e.parent {
+                        if id == "view" {
+                            let path = e.path_or_current(&dir.path).clone();
                             let request = self.id();
                             self.folder_sizes.start(
                                 request,
-                                e.path,
+                                path,
                                 self.filesystems.archive_operation(),
                                 self.tx.clone(),
                             );
@@ -9008,6 +9007,7 @@ impl DotDir {
                         cx.notify();
                         return;
                     }
+                    let e = e.clone();
                     let pane = if id.starts_with("quick-") {
                         1 - self.active
                     } else {
@@ -9393,8 +9393,7 @@ Selected entries will be permanently removed from the archive."
                     self.dismiss(window, cx);
                 } else if let Some(path) = self
                     .directory(self.active)
-                    .and_then(Directory::focused)
-                    .map(|entry| entry.path.clone())
+                    .and_then(|dir| Some(dir.focused()?.path_or_current(&dir.path).clone()))
                     && self.folder_sizes.cancel_for(&path)
                 {
                     cx.notify();
@@ -10155,16 +10154,7 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if external
-            && entry.directory
-            && !entry.parent
-            && entry
-                .path
-                .local()
-                .is_some_and(crate::system_open::is_application)
-        {
-            self.open_system_location(&entry.path, false, window, cx);
-        } else if entry.directory {
+        if entry.directory {
             self.navigate(pane, entry.path, window, cx);
         } else if let Some(path) = entry
             .path
