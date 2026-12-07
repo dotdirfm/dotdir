@@ -410,6 +410,12 @@ both committed and skipped items. Report only committed moves as moved.
 - **Cancel** before publication discards staging. Once publication starts,
   finish the commit or recovery before honoring cancellation on the next item.
 - **Move** removes a cross-volume source only after publication. Directory
+  moves across volumes record each source revision before copying it and
+  recheck the tree before publication and again before cleanup. Cleanup
+  checks individual leaves and removes only recorded entries and empty
+  directories. Concurrent writes between a final check and unlink remain
+  possible. A late cleanup failure can leave a partially removed source
+  alongside the complete published or retained copy. Directory
   conflicts and cross-volume overwrites use reversible sibling backups.
   These multi-rename operations can briefly leave a name absent. If cleanup
   or rollback fails, retain recoverable data and report its location.

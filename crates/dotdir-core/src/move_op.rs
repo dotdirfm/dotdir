@@ -279,6 +279,7 @@ pub fn move_to(
             .tempdir_in(dest_dir)
             .map_err(FsError::from_io)?;
         let staged = stage.path().join("data");
+        let mut copied = CopiedSources(vec![(source.clone(), meta.clone())]);
         // Keep provisional progress separate from committed totals.
         let bytes = Cell::new(bytes_moved.get());
         let files = Cell::new(files_done.get());
@@ -299,6 +300,7 @@ pub fn move_to(
                 pre.total_bytes,
                 on_progress,
                 &mut visited,
+                &mut copied,
             )?;
         } else {
             copy::copy_single_file(source, &staged, options, token, &|delta| {
@@ -316,19 +318,13 @@ pub fn move_to(
         if token.is_cancelled() {
             break;
         }
-        if Expected::Existing(&meta).check(source).is_err() {
-            return Err(FsError::Io(std::io::Error::other(format!(
-                "Source changed during move: {}",
-                source.display()
-            ))));
+        copied.validate().map_err(FsError::from_io)?;
+        if token.is_cancelled() {
+            break;
         }
         approval.check(&actual_dest).map_err(FsError::from_io)?;
         publish_with_backup(&staged, &actual_dest, expected.is_some(), || {
-            if meta.is_dir() {
-                fs::remove_dir_all(source)
-            } else {
-                fs::remove_file(source)
-            }
+            copied.cleanup()
         })
         .map_err(FsError::from_io)?;
         bytes_moved.set(bytes.get());
@@ -356,6 +352,89 @@ pub fn move_to(
     Ok(result)
 }
 
+// Captured before each read, parents first. Editing a child need not change
+// any ancestor's metadata. Never rediscover entries for destructive cleanup.
+struct CopiedSources(Vec<(PathBuf, fs::Metadata)>);
+
+impl CopiedSources {
+    fn check(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+        Expected::Existing(meta)
+            .check(path)
+            .map(|_| ())
+            .map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!(
+                        "Source changed or became inaccessible during move: {}",
+                        path.display()
+                    ),
+                )
+            })
+    }
+
+    fn validate(&self) -> std::io::Result<()> {
+        for (path, meta) in &self.0 {
+            Self::check(path, meta)?;
+        }
+        Ok(())
+    }
+
+    fn cleanup(&self) -> std::io::Result<()> {
+        // Publication may have taken time. Check the entire tree again before
+        // deleting even one entry, then narrow the race for each leaf.
+        self.validate()?;
+        #[cfg(unix)]
+        let mut unlinked = std::collections::HashMap::<(u64, u64), u64>::new();
+        for (path, meta) in self.0.iter().rev() {
+            if meta.is_dir() {
+                // Removing children changes directory revisions. Only rmdir
+                // can safely refuse newly arrived, unrecorded children.
+                fs::remove_dir(path)?;
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if meta.nlink() > 1 {
+                        // Unlinking an earlier alias changes ctime and link count.
+                        // Accept only the expected count change on the same inode.
+                        let removed = unlinked.entry((meta.dev(), meta.ino())).or_default();
+                        if *removed > 0 {
+                            let now = path.symlink_metadata()?;
+                            if now.dev() != meta.dev()
+                                || now.ino() != meta.ino()
+                                || now.nlink().checked_add(*removed) != Some(meta.nlink())
+                                || now.mode() != meta.mode()
+                                || now.len() != meta.len()
+                                || now.modified()? != meta.modified()?
+                            {
+                                return Err(std::io::Error::other(format!(
+                                    "Source changed during move: {}",
+                                    path.display()
+                                )));
+                            }
+                            fs::remove_file(path)?;
+                            *removed += 1;
+                            continue;
+                        }
+                        *removed = 1;
+                    }
+                }
+                Self::check(path, meta)?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::FileTypeExt;
+                    if meta.file_type().is_symlink_dir() {
+                        fs::remove_dir(path)?;
+                        continue;
+                    }
+                }
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Copy a directory recursively for cross-device move (no conflict handling — already resolved).
 fn copy_dir_for_move(
     src_dir: &Path,
@@ -368,6 +447,7 @@ fn copy_dir_for_move(
     bytes_total: u64,
     on_progress: &dyn Fn(CopyEvent),
     visited_dirs: &mut HashSet<PathBuf>,
+    copied: &mut CopiedSources,
 ) -> Result<(), FsError> {
     if token.is_cancelled() {
         return Ok(());
@@ -388,6 +468,7 @@ fn copy_dir_for_move(
 
         let meta = fs::symlink_metadata(&src_path).map_err(FsError::from_io)?;
 
+        copied.0.push((src_path.clone(), meta.clone()));
         if meta.file_type().is_symlink() {
             copy::copy_symlink(&src_path, &dest_path)?;
             let _ = crate::provenance::inherit(&src_path, &dest_path);
@@ -408,6 +489,7 @@ fn copy_dir_for_move(
                 bytes_total,
                 on_progress,
                 visited_dirs,
+                copied,
             )?;
         } else {
             on_progress(CopyEvent::Progress(CopyProgress {
@@ -638,20 +720,106 @@ mod tests {
         assert_eq!(fs::read(dest).unwrap(), b"old");
     }
 
+    #[test]
+    fn cleanup_checks_all_children_before_removing_any() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_owned();
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        let copied = CopiedSources(
+            [&root, &a, &b]
+                .into_iter()
+                .map(|p| (p.clone(), p.symlink_metadata().unwrap()))
+                .collect(),
+        );
+        copied.validate().unwrap();
+        fs::write(&a, "changed after validation").unwrap();
+        assert!(copied.cleanup().is_err());
+        assert_eq!(fs::read(a).unwrap(), b"changed after validation");
+        assert_eq!(fs::read(b).unwrap(), b"b");
+    }
+
     #[cfg(unix)]
     #[test]
-    fn cross_volume_cancel_and_overwrite() {
+    fn cleanup_handles_multiple_names_for_one_inode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fs::write(&a, "data").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        let copied = CopiedSources(
+            [&a, &b]
+                .into_iter()
+                .map(|p| (p.clone(), p.symlink_metadata().unwrap()))
+                .collect(),
+        );
+        copied.cleanup().unwrap();
+        assert!(!a.exists() && !b.exists());
+    }
+
+    #[cfg(unix)]
+    fn volumes() -> (tempfile::TempDir, tempfile::TempDir) {
         use std::os::unix::fs::MetadataExt;
         let tmp = tempfile::tempdir().unwrap();
-        let other = std::env::var_os("DOTDIR_TEST_SECOND_VOLUME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "/dev/shm".into());
-        if !other.is_dir()
-            || other.metadata().unwrap().dev() == tmp.path().metadata().unwrap().dev()
-        {
-            return;
+        let other =
+            std::env::var_os("DOTDIR_TEST_SECOND_VOLUME").unwrap_or_else(|| "/dev/shm".into());
+        let out = tempfile::tempdir_in(other)
+            .expect("set DOTDIR_TEST_SECOND_VOLUME to a writable second volume");
+        assert_ne!(
+            tmp.path().metadata().unwrap().dev(),
+            out.path().metadata().unwrap().dev(),
+            "test requires distinct filesystems"
+        );
+        (tmp, out)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_SECOND_VOLUME or /dev/shm"]
+    fn cross_volume_preserves_edit_after_child_copy() {
+        let (tmp, out) = volumes();
+        let tree = tmp.path().join("tree");
+        let nested = tree.join("nested");
+        let dest = out.path().join("tree");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("old"), "original").unwrap();
+        for name in ["a", "b"] {
+            fs::write(nested.join(name), "initial").unwrap();
         }
-        let out = tempfile::tempdir_in(other).unwrap();
+        let edited = Cell::new(None);
+        let moved = Cell::new(false);
+        let result = overwrite(
+            &tree,
+            out.path(),
+            &CancelToken::new(),
+            &|event| match event {
+                CopyEvent::Progress(p) if p.files_done == 1 && edited.get().is_none() => {
+                    // Directory enumeration order is unspecified. The other file is complete.
+                    let first = if p.current_file == "a" { "b" } else { "a" };
+                    fs::write(nested.join(first), "new edit").unwrap();
+                    edited.set(Some(first));
+                }
+                CopyEvent::Moved { .. } => moved.set(true),
+                _ => {}
+            },
+        );
+        let first = edited.get().expect("edited a previously copied child");
+        assert!(result.is_err());
+        assert!(!moved.get());
+        assert_eq!(fs::read(nested.join(first)).unwrap(), b"new edit");
+        assert_eq!(nested.read_dir().unwrap().count(), 2);
+        assert_eq!(fs::read(dest.join("old")).unwrap(), b"original");
+        assert_eq!(out.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_SECOND_VOLUME or /dev/shm"]
+    fn cross_volume_cancel_and_overwrite() {
+        let (tmp, out) = volumes();
         let src = tmp.path().join("file");
         let dest = out.path().join("file");
         fs::write(&src, "new").unwrap();
