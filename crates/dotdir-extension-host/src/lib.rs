@@ -395,8 +395,11 @@ fn private_directory(path: &Path) -> Result<()> {
 impl Guest {
     fn load(directory: &Path, cache: &Path) -> Result<(Self, LoadedExtension)> {
         let bytes = fs::read(directory.join("extension.json"))?;
-        let manifest: Manifest = serde_json::from_slice(&bytes)?;
-        let command_line: CommandLineContributions = serde_json::from_slice(&bytes)?;
+        let raw: Value = serde_json::from_slice(&bytes)?;
+        let manifest = Manifest::deserialize(&raw)?;
+        let imported = dotdir_extension_api::ExtensionManifest::dotdir(raw)?;
+        let command_line: CommandLineContributions =
+            serde_json::from_value(Value::Object(imported.contributions))?;
         command_line.validate()?;
         if manifest.api_version != API_VERSION {
             bail!("Unsupported extension API {}", manifest.api_version);

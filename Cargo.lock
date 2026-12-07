@@ -2457,6 +2457,7 @@ dependencies = [
  "dotdir-archive-api",
  "dotdir-core",
  "dotdir-disk-images",
+ "dotdir-extension-api",
  "dotdir-extension-host",
  "dotdir-git",
  "dotdir-language-protocol",
@@ -2601,10 +2602,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-extension-api"
+version = "2.10.0"
+dependencies = [
+ "anyhow",
+ "node-semver",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dotdir-extension-host"
 version = "2.10.0"
 dependencies = [
  "anyhow",
+ "dotdir-extension-api",
  "globset",
  "rquickjs",
  "serde",

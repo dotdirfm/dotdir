@@ -8,10 +8,12 @@ use dotdir_extension_host::{
 use std::sync::LazyLock;
 
 static NAMED: LazyLock<Hooks> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
+    let raw = serde_json::from_str(include_str!(
         "../../../extensions/embedded/named-folders/extension.json"
     ))
-    .unwrap()
+    .unwrap();
+    let manifest = dotdir_extension_api::ExtensionManifest::dotdir(raw).unwrap();
+    serde_json::from_value(serde_json::Value::Object(manifest.contributions)).unwrap()
 });
 
 #[derive(PartialEq)]

@@ -440,3 +440,41 @@ leave the remote outcome unknown. Refresh before retrying a failed upload.
 
 Downloads stage locally, apply origin metadata, sync, check cancellation,
 then publish against the entry observed before the conflict prompt.
+
+## Extension manifests and distribution
+
+The shared extension API describes an owner, version, executable requirements,
+dependencies and contribution groups. An importer reads data without starting
+the extension. The desktop still verifies packages and applies policy to each
+original extension ID. An adapter cannot lend its own permissions to a guest.
+
+Today, bundled declarations and QuickJS guests use `extension.json`. Marketplace
+packages can carry native providers in the same `package.json` layout used by
+VSIX. The filename alone says nothing about whether Node is needed. For example,
+Astro contributes grammars, depends on TypeScript and ships a native provider.
+
+The proposed [common package format](https://github.com/dotdirfm/dotdir/issues/316)
+would let the same extension ship with DotDir or be installed independently.
+For example, this is a proposed declarative source manifest.
+
+```json
+{
+  "id": "example.night",
+  "name": "Night",
+  "version": "1.0.0",
+  "api_version": 1,
+  "contributes": {
+    "themes": [
+      { "label": "Night", "uiTheme": "vs-dark", "path": "./themes/night.json" }
+    ]
+  }
+}
+```
+
+A packager would put the manifest and relative assets in a `.dotdirext` archive.
+Code-bearing packages would additionally declare a runtime. The packager would
+generate platform hashes and signatures for native executables. The installer
+records origin separately and verifies the selected package. Only the host can
+bind a contribution to code linked into the desktop. Existing signed packages
+must be verified against their original bytes before translation. This proposal
+does not change the public archive format yet.
