@@ -5806,6 +5806,9 @@ impl Drop for ActivationScan {
     }
 }
 
+#[path = "document_store.rs"]
+mod document_store;
+
 pub(crate) struct DotDir {
     pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
@@ -5832,7 +5835,7 @@ pub(crate) struct DotDir {
     extensions_revision: u64,
     pub folder_sizes: FolderSizes,
     pub active: usize,
-    pub documents: HashMap<u64, Document>,
+    pub documents: document_store::DocumentStore<Document>,
     pub settings: Settings,
     pub settings_path: PathBuf,
     pub last_window_activity: std::rc::Rc<std::cell::Cell<Instant>>,
@@ -6153,7 +6156,7 @@ impl DotDir {
             extension_policy: crate::policy::current(),
             extensions_revision: shared.extensions_revision,
             active: settings.active_pane,
-            documents: HashMap::new(),
+            documents: Default::default(),
             palette: shared.palette,
             last_window_activity: std::rc::Rc::new(std::cell::Cell::new(Instant::now())),
             color_theme_name: shared.color_theme_name,
@@ -9914,44 +9917,41 @@ Selected entries will be permanently removed from the archive."
         );
         let mut gutter = vcs_gutter::Gutter::default();
         gutter.attach(&input, cx);
-        self.documents.insert(
+        self.documents.register(Document {
+            gutter_provider: Default::default(),
+            gutter,
+            draft_cache: Default::default(),
             id,
-            Document {
-                gutter_provider: Default::default(),
-                gutter,
-                draft_cache: Default::default(),
-                id,
-                path,
-                input,
-                inactive_view: None,
-                diagnostics: DiagnosticDecorations::default(),
-                vim: Default::default(),
-                settings_draft_root,
-                language_override: None,
-                detected_language,
-                untitled: None,
-                forced_text,
-                codec,
-                saved: hash,
-                remote_edit,
-                version: 1,
-                saved_version: 1,
-                readonly,
-                line_wrap: Some(false),
-                editor_options: Default::default(),
-                line_numbers: false,
-                saving: false,
-                edited: false,
-                last_disk_revision: disk_revision,
-                reload_error: None,
-                services: Default::default(),
-                editing: Default::default(),
-                typescript: None,
-                lsp_status: None,
-                restricted_folder: None,
-                _subscription: subscription,
-            },
-        );
+            path,
+            input,
+            inactive_view: None,
+            diagnostics: DiagnosticDecorations::default(),
+            vim: Default::default(),
+            settings_draft_root,
+            language_override: None,
+            detected_language,
+            untitled: None,
+            forced_text,
+            codec,
+            saved: hash,
+            remote_edit,
+            version: 1,
+            saved_version: 1,
+            readonly,
+            line_wrap: Some(false),
+            editor_options: Default::default(),
+            line_numbers: false,
+            saving: false,
+            edited: false,
+            last_disk_revision: disk_revision,
+            reload_error: None,
+            services: Default::default(),
+            editing: Default::default(),
+            typescript: None,
+            lsp_status: None,
+            restricted_folder: None,
+            _subscription: subscription,
+        });
         id
     }
     fn release_unused_documents(&mut self, cx: &App) {
@@ -9971,20 +9971,18 @@ Selected entries will be permanently removed from the archive."
                 _ => None,
             })
             .collect::<std::collections::HashSet<_>>();
-        self.documents.retain(|id, document| {
-            let retained =
-                used.contains(id) || self.extension_documents.retains(*id) || document.saving;
-            if !retained {
-                self.workspace.remember_cursor(
-                    SavedLocation::from(&document.path),
-                    CursorPosition::capture(document.input.read(cx)),
-                );
-                if !document.readonly || document.services.primary().is_some() {
-                    self.language_servers.virtual_text(&document.path, None);
-                }
+        for document in self
+            .documents
+            .release_unused(&used, |id| self.extension_documents.retains(id))
+        {
+            self.workspace.remember_cursor(
+                SavedLocation::from(&document.path),
+                CursorPosition::capture(document.input.read(cx)),
+            );
+            if !document.readonly || document.services.primary().is_some() {
+                self.language_servers.virtual_text(&document.path, None);
             }
-            retained
-        });
+        }
     }
     fn has_tab_focus(&self, pane: usize, id: u64, window: &Window, cx: &App) -> bool {
         let tab = &self.panes[pane].tabs[self.panes[pane].active];
