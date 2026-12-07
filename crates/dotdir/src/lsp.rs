@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod astro;
+mod bundled;
 #[cfg(test)]
 mod components;
-mod bundled;
 mod external_projection;
 mod market_projections;
 mod native_edits;

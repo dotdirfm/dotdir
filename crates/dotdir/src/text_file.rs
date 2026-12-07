@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq,serde::Serialize,serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ContentHash {
     len: u64,
     digest: [u8; 32],

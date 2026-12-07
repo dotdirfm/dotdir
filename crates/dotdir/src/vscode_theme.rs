@@ -241,7 +241,8 @@ impl ImportedTheme {
         );
         // The closed field and the open list can have different surfaces.
         palette.dropdown_field_bg = imported(&["dropdown.background"], palette.input);
-        palette.dropdown_field_fg = imported(&["dropdown.foreground", "input.foreground"], palette.fg);
+        palette.dropdown_field_fg =
+            imported(&["dropdown.foreground", "input.foreground"], palette.fg);
         palette.dropdown_border = color(&theme.colors, &["dropdown.border"]);
         palette.dropdown_bg = imported(
             &[
@@ -718,7 +719,10 @@ mod tests {
         assert_eq!(theme.editor.style.editor_background, parse_color("#fcfdff"));
         assert_eq!(Some(theme.palette.accent), parse_color("#a34900"));
         assert_eq!(Some(theme.palette.marked), parse_color("#c5e0ff"));
-        assert_eq!(Some(theme.palette.dropdown_field_bg), parse_color("#ffffff"));
+        assert_eq!(
+            Some(theme.palette.dropdown_field_bg),
+            parse_color("#ffffff")
+        );
         assert_eq!(Some(theme.palette.dropdown_bg), parse_color("#edf2f8"));
     }
     #[test]
@@ -730,7 +734,10 @@ mod tests {
         assert_eq!(theme.editor.style.editor_background, parse_color("#101722"));
         assert_eq!(Some(theme.palette.accent), parse_color("#ffb454"));
         assert_eq!(Some(theme.palette.marked), parse_color("#24486b"));
-        assert_eq!(Some(theme.palette.dropdown_field_bg), parse_color("#202d40"));
+        assert_eq!(
+            Some(theme.palette.dropdown_field_bg),
+            parse_color("#202d40")
+        );
         assert_eq!(theme.palette.dropdown_field_fg, theme.palette.fg);
     }
 
