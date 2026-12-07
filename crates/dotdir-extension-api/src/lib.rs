@@ -1,0 +1,162 @@
+//! Data shared by extension importers and host services. Describing an entry
+//! point never authorizes its execution. Policy and verification stay in the host.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+pub mod package;
+
+/// The source syntax is independent of the runtime. Native providers also ship
+/// in marketplace packages, and a theme can have no executable entry at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "format", rename_all = "camelCase")]
+pub enum Identity {
+    DotDir { id: String, version: Option<String> },
+    Package(PackageIdentity),
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageIdentity {
+    pub publisher: String,
+    pub name: String,
+    pub version: String,
+}
+impl Identity {
+    pub fn id(&self) -> String {
+        match self {
+            Self::Package(p) => package_id(&p.publisher, &p.name),
+            Self::DotDir { id, .. } => id.clone(),
+        }
+    }
+    pub fn version(&self) -> Option<&str> {
+        match self {
+            Self::Package(p) => Some(&p.version),
+            Self::DotDir { version, .. } => version.as_deref(),
+        }
+    }
+}
+pub fn package_id(publisher: &str, name: &str) -> String {
+    format!("{publisher}.{name}").to_ascii_lowercase()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Runtime {
+    QuickJs {
+        main: String,
+    },
+    Node {
+        main: String,
+        engine: Option<String>,
+    },
+    Browser {
+        main: String,
+    },
+    Native {
+        declaration: Value,
+    },
+    Other {
+        name: String,
+        main: Option<String>,
+    },
+}
+
+pub type Dependencies = BTreeMap<String, Option<String>>;
+
+/// Keep each contribution group under its original owner. Preserve unknown
+/// payloads until the corresponding service translates them. A group can be
+/// an object (menus), an array (commands), or another provider-defined value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionManifest {
+    pub identity: Identity,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub api_version: Option<u32>,
+    pub runtimes: Vec<Runtime>,
+    pub dependencies: Dependencies,
+    pub contributions: Map<String, Value>,
+}
+
+impl ExtensionManifest {
+    pub fn dotdir(mut value: Value) -> Result<Self> {
+        let dependencies = package::dependencies(&value)?;
+        let fields = value
+            .as_object_mut()
+            .context("Expected extension.json object")?;
+        let name = take_string(fields, "id")
+            .filter(|s| !s.is_empty())
+            .context("Missing extension ID")?;
+        let identity = Identity::DotDir {
+            id: name,
+            version: take_string(fields, "version"),
+        };
+        let display_name = take_string(fields, "name");
+        let description = take_string(fields, "description");
+        let api_version = fields
+            .remove("api_version")
+            .map(serde_json::from_value)
+            .transpose()?;
+        let main = take_string(fields, "main");
+        let runtime = take_string(fields, "runtime");
+        let runtimes = match (runtime.as_deref(), main) {
+            (None, None) | (Some("declarative"), None) => vec![],
+            (None | Some("quickjs"), Some(main)) => vec![Runtime::QuickJs { main }],
+            (Some("quickjs"), None) => anyhow::bail!("Missing QuickJS entry point"),
+            (Some(name), main) => vec![Runtime::Other {
+                name: name.into(),
+                main,
+            }],
+        };
+        let mut contributions = match fields.remove("contributes") {
+            None => Map::new(),
+            Some(Value::Object(groups)) => groups,
+            _ => anyhow::bail!("Expected contribution groups"),
+        };
+        for key in [
+            "locationAliases",
+            "commandLineCommands",
+            "commandLineCompletions",
+            "commandLineHighlights",
+            "shellIntegrations",
+            "keymaps",
+            "workspaceRootMarkers",
+            "languages",
+            "grammars",
+            "themes",
+            "iconThemes",
+            "configuration",
+            "commands",
+            "menus",
+            "keybindings",
+        ] {
+            let Some(value) = fields.remove(key) else {
+                continue;
+            };
+            let key = key.to_owned();
+            ensure!(
+                contributions.insert(key.clone(), value).is_none(),
+                "Duplicate contribution group {key}"
+            );
+        }
+        Ok(Self {
+            identity,
+            display_name,
+            description,
+            api_version,
+            runtimes,
+            dependencies,
+            contributions,
+        })
+    }
+}
+
+fn take_string(fields: &mut Map<String, Value>, key: &str) -> Option<String> {
+    match fields.remove(key) {
+        Some(Value::String(s)) => Some(s),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

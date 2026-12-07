@@ -62,7 +62,13 @@ impl DependencyInstaller<'_> {
         }
         let manifest: serde_json::Value =
             serde_json::from_reader(File::open(package.root.join("package.json"))?)?;
-        let required = dependencies(&manifest)?;
+        let imported = dotdir_extension_api::package::import(manifest)?;
+        ensure!(
+            imported.identity.id() == id
+                && imported.identity.version() == Some(package.entry.version.as_str()),
+            "Extension identity changed during installation"
+        );
+        let required = imported.dependencies;
         self.stack.push(id.clone());
         let result = required.into_iter().try_for_each(|(dependency, range)| {
             self.ensure_dependency(&dependency, range.as_deref())
@@ -153,46 +159,7 @@ pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
     affected.into_iter().collect()
 }
 
-fn dependencies(manifest: &serde_json::Value) -> Result<BTreeMap<String, Option<String>>> {
-    let normalize = |id: &str| {
-        let (namespace, name) = id
-            .split_once('.')
-            .context("Expected a dependency extension ID")?;
-        ensure!(
-            valid_name(namespace) && valid_name(name),
-            "Invalid dependency extension ID {id}"
-        );
-        Ok(id.to_ascii_lowercase())
-    };
-    let mut dependencies = BTreeMap::new();
-    if let Some(items) = manifest.get("extensionDependencies") {
-        for item in items
-            .as_array()
-            .context("Expected an extensionDependencies array")?
-        {
-            dependencies.insert(
-                normalize(
-                    item.as_str()
-                        .context("Expected a dependency extension ID")?,
-                )?,
-                None,
-            );
-        }
-    }
-    if let Some(items) = manifest.get("dotdirDependencies") {
-        for (id, range) in items
-            .as_object()
-            .context("Expected a dotdirDependencies object")?
-        {
-            let range = range
-                .as_str()
-                .context("Expected a dependency version range")?;
-            node_semver::Range::parse(range)?;
-            dependencies.insert(normalize(id)?, Some(range.to_owned()));
-        }
-    }
-    Ok(dependencies)
-}
+use dotdir_extension_api::package::dependencies;
 
 #[cfg(test)]
 mod tests {

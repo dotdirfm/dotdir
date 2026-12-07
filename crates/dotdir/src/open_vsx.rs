@@ -4,6 +4,7 @@ use crate::{
     vscode_nls::Locale,
 };
 use anyhow::{Context, Result, ensure};
+use dotdir_extension_api::package::{self, valid_name};
 use gpui_kit::ScrollHandle;
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -134,7 +135,7 @@ pub(crate) struct ManifestDetails {
 }
 impl Entry {
     pub fn id(&self) -> String {
-        format!("{}.{}", self.namespace, self.name).to_ascii_lowercase()
+        dotdir_extension_api::package_id(&self.namespace, &self.name)
     }
 
     pub fn icon(&self) -> Option<IconSource> {
@@ -162,15 +163,13 @@ impl Entry {
                     .context("The registry did not provide a feature manifest for this release")?,
             )?
         };
-        let node = manifest["main"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|_| {
-                manifest["engines"]["node"]
-                    .as_str()
-                    .map(String::from)
-                    .into_iter()
-                    .collect()
+        let node = package::runtimes(&manifest)
+            .into_iter()
+            .find_map(|runtime| match runtime {
+                dotdir_extension_api::Runtime::Node { main, engine } if !main.is_empty() => {
+                    Some(engine.into_iter().collect())
+                }
+                _ => None,
             });
         Ok(ManifestDetails {
             groups: features(&manifest),
@@ -413,14 +412,6 @@ fn prefer_release(candidate: &Entry, previous: Option<&Entry>) -> bool {
 
 fn supports_platform(target: Option<&str>) -> bool {
     target.is_none_or(|target| target == "universal" || Some(target) == target_platform())
-}
-
-fn valid_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 pub(crate) fn extension_id(query: &str) -> Option<(String, String)> {
@@ -1040,17 +1031,10 @@ fn read_installed(root: &Path) -> Result<Installed> {
 fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
     let manifest: serde_json::Value =
         serde_json::from_reader(File::open(root.join("package.json"))?)?;
-    let namespace = manifest["publisher"]
-        .as_str()
-        .filter(|name| valid_name(name))
-        .context("Missing VSIX publisher")?;
-    let name = manifest["name"]
-        .as_str()
-        .filter(|name| valid_name(name))
-        .context("Missing VSIX name")?;
-    let version = manifest["version"]
-        .as_str()
-        .context("Missing VSIX version")?;
+    let identity = package::identity(&manifest)?;
+    let namespace = identity.publisher;
+    let name = identity.name;
+    let version = identity.version;
     let contributes = &manifest["contributes"];
     let has = |name| {
         contributes[name]
@@ -1064,9 +1048,9 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
     let mut installed = Installed {
         verification_failed: false,
         entry: Entry {
-            namespace: namespace.into(),
-            name: name.into(),
-            version: version.into(),
+            namespace,
+            name,
+            version,
             display_name: manifest["displayName"].as_str().map(str::to_owned),
             description: manifest["description"].as_str().map(str::to_owned),
             download_count: None,
