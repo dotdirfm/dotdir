@@ -1,6 +1,8 @@
+import { createWebviewService } from '../src/extension_webviews.mjs';
+import { quickIcon } from '../src/extension_icons.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -94,36 +96,21 @@ function panelHost(send, transport, commands) {
     }
     dispose() {}
   }
-  const code = readFileSync(new URL('../src/extension_webviews.mjs', import.meta.url), 'utf8').replace(
-    /^import .*$/m,
-    '',
-  );
-  const { create, receive, register } = Function(
-    'panelUUID',
-    'childProcess',
-    'createInterface',
-    'EventEmitter',
-    'commandLog',
-    'extensions',
-    'api',
-    'Uri',
-    'windowEvent', 'Disposable', 'CancellationTokenSource', 'quickIcon',
-    code + ';return {register:registerWebviewViewProvider, create:createWebviewPanel, receive:(host,event)=>webviewPanels.get(host)?.(event)}',
-  )(
-    randomUUID,
-    transport,
-    createInterface,
-    E,
-    { getStore: () => 1, run: (_, callback) => callback() },
-    new Map([[1, {metadata:{packageJSON:{contributes:{views:{sidebar:[{id:'graph', name:'History'}]}}}}}]]),
-    { commands, workspace: { isTrusted: false }, window: { showErrorMessage: console.error } },
-    { parse: (x) => x },
-    send,
-    class { constructor(dispose) { this.dispose = dispose; } },
-    class { cancel() {} dispose() {} },
-    Function(readFileSync(new URL('../src/vscode_prompts.mjs', import.meta.url), 'utf8') + '\nreturn quickIcon;')(),
-  );
-  return { create, receive, register };
+  const service = createWebviewService({
+    childProcess: transport, createInterface, EventEmitter: E,
+    commandLog: {run: (_, callback) => callback()}, ownerId: () => 1,
+    extensions: new Map([[1, {metadata:{packageJSON:{contributes:{views:{sidebar:[{id:'graph', name:'History'}]}}}}}]]),
+    getApi: () => ({commands, workspace:{isTrusted:false}, window:{showErrorMessage:console.error}}),
+    Uri: {parse: x => x}, windowEvent: send, quickIcon,
+    Disposable: class { constructor(dispose) { this.dispose = dispose; } },
+    CancellationTokenSource: class { cancel() {} dispose() {} },
+    registerOwnedProvider: () => assert.fail('unexpected serializer'),
+  });
+  return {
+    create: service.createWebviewPanel,
+    receive: (host,event) => service.webviewPanels.get(host)?.(event),
+    register: service.registerWebviewViewProvider,
+  };
 }
 
 test('embedded tab queues messages, reveals the existing panel and disposes without a helper', async () => {
@@ -139,9 +126,11 @@ test('embedded tab queues messages, reveals the existing panel and disposes with
   assert.equal(config.html, '<main>Graph</main>');
   receive(host, { event: 'ready' });
   assert.equal(events[1].value, 'queued');
+  panel.iconPath = {light: {scheme: 'file', fsPath: '/light.svg'}, dark: '/dark.svg'};
+  assert.deepEqual(events.at(-1).value, {name: undefined, light: '/light.svg', dark: '/dark.svg'});
   panel.reveal();
   panel.dispose();
-  assert.deepEqual(events.map(e => e.action), ['open', 'post', 'reveal', 'dispose']);
+  assert.deepEqual(events.map(e => e.action), ['open', 'post', 'icon', 'reveal', 'dispose']);
   assert.ok(events.every(e => e.host === host));
   assert.equal(await panel.webview.postMessage('late'), false);
 });

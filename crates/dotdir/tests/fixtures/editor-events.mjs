@@ -258,10 +258,12 @@ if (languageSession) {
   const events=[];
   windowEvent=event=>events.push(event);
   const panel=createWebviewPanel('fixture.graph','Graph',1,{enableScripts:true});
+  panel.iconPath={id:'git-branch'};
   panel.webview.html='<main>History</main>';
   await Promise.resolve();
   const {host,config}=events[0];
   check.equal(config.html,panel.webview.html);
+  check.equal(events[0].icon.name,"git-branch");
   const receive=data=>receiveWindow({kind:'webview',host,data});
   receive({event:'state',column:2,visible:false,active:false});
   check.equal(panel.visible,false);

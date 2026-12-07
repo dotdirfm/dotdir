@@ -1064,6 +1064,14 @@ const marketplaceCommands = new Map([
   ['workbench.extensions.search','search'],
   ['extension.open','open']
 ]);
+const {webviewPanels, webviewSerializers, restorePanel, createWebviewPanel,
+  registerWebviewPanelSerializer, registerWebviewViewProvider} = createWebviewService({
+  childProcess, createInterface, EventEmitter, commandLog, extensions,
+  ownerId: () => commandLog.getStore() ?? current?.extensionId,
+  getApi: () => api, Uri, windowEvent: event => windowEvent(event),
+  Disposable, CancellationTokenSource, registerOwnedProvider, quickIcon,
+});
+
 const api = {
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   // Extensions subscribe during activation even when no debugger is available.
