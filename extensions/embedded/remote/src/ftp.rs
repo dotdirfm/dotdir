@@ -65,6 +65,10 @@ impl Backend {
 }
 
 impl crate::Backend for Backend {
+    fn upload_publication(&self) -> crate::UploadPublication {
+        crate::UploadPublication::VersionCheckThenRename
+    }
+
     fn entries(&self, path: &str, cancel: &CancelToken) -> Result<Vec<Entry>> {
         self.read.entries(path, cancel)
     }

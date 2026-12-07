@@ -156,6 +156,10 @@ impl Drop for Session {
 }
 
 impl crate::Backend for Backend {
+    fn upload_publication(&self) -> crate::UploadPublication {
+        crate::UploadPublication::SmbRename
+    }
+
     fn entries(&self, path: &str, cancel: &CancelToken) -> Result<Vec<Entry>> {
         run(cancel, async {
             let args =

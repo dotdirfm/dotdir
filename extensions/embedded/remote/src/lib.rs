@@ -268,7 +268,19 @@ pub struct Upload<'a> {
     pub progress: &'a mut dyn FnMut(u64),
 }
 
+/// How an upload claims its destination. This describes the request sent
+/// to the server, which may have weaker semantics than a local filesystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadPublication {
+    VersionCheckThenRename,
+    WebDavMove,
+    SmbRename,
+    ConditionalObjectWrite,
+}
+
 trait Backend: Send + Sync {
+    fn upload_publication(&self) -> UploadPublication;
+
     fn entries(&self, path: &str, cancel: &CancelToken) -> Result<Vec<Entry>>;
     fn open(&self, path: &str, cancel: &CancelToken) -> Result<RemoteFile>;
     fn open_snapshot(
@@ -303,6 +315,10 @@ trait Backend: Send + Sync {
 pub struct Connection(Arc<dyn Backend>);
 
 impl Connection {
+    pub fn upload_publication(&self) -> UploadPublication {
+        self.0.upload_publication()
+    }
+
     pub fn entries(&self, path: &[String], cancel: &CancelToken) -> Result<Vec<Entry>> {
         ensure!(
             path.iter().all(|part| component(part)),
