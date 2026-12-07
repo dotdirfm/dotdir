@@ -1279,7 +1279,7 @@ impl CopyJob<'_> {
             }
             fs::rename(path, dest).map_err(FsError::from_io)
         } else {
-            publish_new(&path, dest).map_err(FsError::from_io)
+            crate::rename::publish_new(&path, dest).map_err(FsError::from_io)
         }
     }
 }
@@ -1318,64 +1318,6 @@ pub(crate) fn same_destination(
         (Some(previous), Some(current)) => same_revision(previous, current),
         (None, None) => true,
         _ => false,
-    }
-}
-
-fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        let src = CString::new(source.as_os_str().as_bytes())?;
-        let dest = CString::new(destination.as_os_str().as_bytes())?;
-        if unsafe { libc::renamex_np(src.as_ptr(), dest.as_ptr(), libc::RENAME_EXCL) } == 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
-            return Err(error);
-        }
-    }
-    // A hard link atomically claims the new name without replacing an entry
-    // created by another process. The staging directory removes its old name.
-    #[cfg(unix)]
-    {
-        match fs::hard_link(source, destination) {
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
-            result => return result,
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        let src = source
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<_>>();
-        let dest = destination
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<_>>();
-        if unsafe {
-            windows_sys::Win32::Storage::FileSystem::MoveFileExW(src.as_ptr(), dest.as_ptr(), 0)
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    {
-        // Volumes without exclusive rename or hard links still support copy.
-        if destination.symlink_metadata().is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "Copy destination already exists",
-            ));
-        }
-        fs::rename(source, destination)
     }
 }
 

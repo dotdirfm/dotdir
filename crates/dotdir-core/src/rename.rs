@@ -67,6 +67,23 @@ pub fn rename_no_replace(_source: &Path, _destination: &Path) -> io::Result<()> 
     ))
 }
 
+/// Publish a staged non-directory entry. The caller owns the staging
+/// directory and removes any remaining staging name after publication.
+pub(crate) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+    let result = rename_no_replace(source, destination);
+    #[cfg(unix)]
+    if let Err(error) = &result {
+        if error.kind() == io::ErrorKind::Unsupported
+            || matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS))
+        {
+            // link also claims the name exclusively. Never degrade to a
+            // check followed by overwrite, even on limited filesystems.
+            return std::fs::hard_link(source, destination);
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use crate::move_op::rename_item;
@@ -75,6 +92,18 @@ mod tests {
         sync::{Arc, Barrier},
         thread,
     };
+
+    #[test]
+    fn staged_publication_cannot_overwrite_a_late_arrival() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged");
+        let dest = dir.path().join("late");
+        fs::write(&staged, "incoming").unwrap();
+        fs::write(&dest, "winner").unwrap();
+        assert!(super::publish_new(&staged, &dest).is_err());
+        assert_eq!(fs::read(dest).unwrap(), b"winner");
+        assert_eq!(fs::read(staged).unwrap(), b"incoming");
+    }
 
     #[test]
     fn rename_preserves_existing_destination() {
