@@ -24,101 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const API_VERSION: &str = include_str!("vscode-version.txt").trim_ascii();
-const HOST: &str = concat!(
-    "const compatibilityVersion = `",
-    include_str!("vscode-version.txt"),
-    "`.trim();",
-    include_str!("vscode_memento.mjs"),
-    "\n",
-    include_str!("vscode_configuration.mjs"),
-    "\n",
-    include_str!("vscode_fs.mjs"),
-    "\n",
-    include_str!("vscode_prompts.mjs"),
-    "\n",
-    include_str!("provider_commands.mjs"),
-    "\n",
-    include_str!("extension_commands.mjs"),
-    include_str!("extension_documents.mjs"),
-    "\n",
-    include_str!("extension_trees.mjs"),
-    "\n",
-    include_str!("timeline.mjs"),
-    "\n",
-    include_str!("file_decorations.mjs"),
-    "\n",
-    include_str!("extension_transfers.mjs"),
-    "\n",
-    include_str!("extension_window.mjs"),
-    "\n",
-    include_str!("extension_tasks.mjs"),
-    "\n",
-    include_str!("extension_scm.mjs"),
-    "\n",
-    include_str!("extension_accounts.mjs"),
-    "\n",
-    include_str!("extension_webviews.mjs"),
-    "\n",
-    include_str!("extension_custom.mjs"),
-    "\n",
-    include_str!("vscode_git.mjs"),
-    "\n",
-    include_str!("chat.mjs"),
-    "\n",
-    include_str!("models.mjs"),
-    "\n",
-    include_str!("vscode_host.mjs")
-);
-const LANGUAGE_HOST: &str = concat!(
-    "const compatibilityVersion = `",
-    include_str!("vscode-version.txt"),
-    "`.trim();",
-    include_str!("vscode_configuration.mjs"),
-    "\n",
-    include_str!("vscode_fs.mjs"),
-    "\n",
-    include_str!("vscode_prompts.mjs"),
-    "\n",
-    include_str!("vscode_memento.mjs"),
-    "\n",
-    include_str!("hierarchy.mjs"),
-    "\n",
-    include_str!("vscode_language.mjs"),
-    "\n",
-    include_str!("provider_commands.mjs"),
-    "\n",
-    include_str!("extension_commands.mjs"),
-    include_str!("extension_documents.mjs"),
-    "\n",
-    include_str!("extension_trees.mjs"),
-    "\n",
-    include_str!("timeline.mjs"),
-    "\n",
-    include_str!("file_decorations.mjs"),
-    "\n",
-    include_str!("extension_transfers.mjs"),
-    "\n",
-    include_str!("extension_window.mjs"),
-    "\n",
-    include_str!("extension_tasks.mjs"),
-    "\n",
-    include_str!("extension_scm.mjs"),
-    "\n",
-    include_str!("extension_accounts.mjs"),
-    "\n",
-    include_str!("extension_webviews.mjs"),
-    "\n",
-    include_str!("extension_custom.mjs"),
-    "\n",
-    include_str!("vscode_git.mjs"),
-    "\n",
-    include_str!("chat.mjs"),
-    "\n",
-    include_str!("models.mjs"),
-    "\n",
-    include_str!("vscode_host.mjs")
-);
+#[path = "vscode_bundle.rs"]
+mod bundle;
+pub(crate) use bundle::API_VERSION;
+use bundle::{HOST, LANGUAGE_HOST};
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -3690,9 +3599,7 @@ mod tests {
 fn editor_events_in_both_hosts() {
     let dir = tempfile::tempdir().unwrap();
     for (language, host) in [("0", HOST), ("1", LANGUAGE_HOST)] {
-        let (setup, _) = host
-            .split_once("\nif (languageSession) {\n  languageSession.registeredCommands")
-            .unwrap();
+        let setup = bundle::setup(host);
         let script = dir.path().join("editor-events.mjs");
         std::fs::write(
             &script,
@@ -3720,9 +3627,7 @@ fn editor_events_in_both_hosts() {
 fn audit_extension_hosts() {
     let dir = tempfile::tempdir().unwrap();
     for (name, language, host) in [("command", "0", HOST), ("language", "1", LANGUAGE_HOST)] {
-        let (setup, _) = host
-            .split_once("\nif (languageSession) {\n  languageSession.registeredCommands")
-            .unwrap();
+        let setup = bundle::setup(host);
         let script = dir.path().join("audit.mjs");
         std::fs::write(
             &script,

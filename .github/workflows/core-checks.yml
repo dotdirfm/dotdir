@@ -22,6 +22,14 @@ jobs:
           persist-credentials: false
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Exercise both embedded extension hosts
+        run: |
+          rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"
+          "$RUNNER_TEMP/host-tests"
       - name: Test extension host JavaScript
         run: node --test crates/dotdir/tests/*.test.mjs
       - name: Test portable Rust crates
