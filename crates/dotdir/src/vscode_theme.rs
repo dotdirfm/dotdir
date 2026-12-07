@@ -28,7 +28,11 @@ impl ThemeSource {
         let path = path
             .canonicalize()
             .with_context(|| format!("Cannot open {}", path.display()))?;
-        if path.is_file() && path.file_name().is_some_and(|name| name != "package.json") {
+        if path.is_file()
+            && path
+                .file_name()
+                .is_some_and(|name| name != "package.json" && name != "extension.json")
+        {
             let root = path
                 .parent()
                 .context("Theme file has no parent folder")?
@@ -44,13 +48,19 @@ impl ThemeSource {
             path
         } else if path.join("package.json").is_file() {
             path.join("package.json")
+        } else if path.join("extension.json").is_file() {
+            path.join("extension.json")
         } else {
             path.join("extension/package.json")
         };
         let root = manifest
             .parent()
             .context("Extension manifest has no parent folder")?;
-        let value: serde_json::Value = read_json(&manifest)?;
+        let value: serde_json::Value = if manifest.ends_with("extension.json") {
+            crate::contributions::portable_theme(root)?
+        } else {
+            read_json(&manifest)?
+        };
         let themes = value["contributes"]["themes"]
             .as_array()
             .filter(|themes| !themes.is_empty())

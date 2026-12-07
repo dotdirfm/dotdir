@@ -13,6 +13,7 @@ mod column_scroll;
 mod commands;
 mod completion_popup;
 mod configuration;
+mod contributions;
 mod cursor_history;
 #[cfg(windows)]
 mod delete_lock;
@@ -23,6 +24,7 @@ mod display_name;
 mod downloads;
 mod encoding;
 mod extension_commands;
+mod extension_inventory;
 mod extension_logs;
 mod extension_progress;
 mod extension_secrets;

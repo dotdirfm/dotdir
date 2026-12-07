@@ -24,7 +24,7 @@ pub(crate) struct Grammars {
 impl Grammars {
     pub fn discover(directory: &Path, mut report: impl FnMut(String)) -> Self {
         let policy = crate::policy::current();
-        let (packages, _) = crate::vscode::approved_packages(directory, None, &policy);
+        let (packages, _) = crate::extension_inventory::approved_packages(directory, None, &policy);
         let mut result = Self::default();
         // Extension grammars can include other languages by scope or repository
         // rule (e.g. source.ts#type). Installed contributions override these defaults.
@@ -42,8 +42,14 @@ impl Grammars {
                     .to_vec(),
             )
             .expect("embedded INI grammar");
-        for (_, root, manifest) in packages.into_values() {
-            let contributes = &manifest["contributes"];
+        let mut sources = crate::contributions::loose(directory, &policy);
+        for (id, (_, root, manifest)) in &packages {
+            let source = crate::contributions::Source::package(id, root, manifest);
+            sources.insert(id.clone(), source);
+        }
+        for source in sources.into_values() {
+            let root = source.root;
+            let contributes = &source.groups;
             Arc::get_mut(&mut result.semantics)
                 .unwrap()
                 .register(contributes);
