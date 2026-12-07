@@ -204,9 +204,7 @@ fn sourced_environment_survives_into_executable_in_same_pty() {
         }
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        // An empty profile keeps zsh/newuser from opening its interactive
-        // setup wizard in the isolated test home on Linux.
-        std::fs::write(root.join(".zshrc"), "").unwrap();
+        super::tests::init_home(&root);
         let dir = root.join("a b's $HOME");
         fs::create_dir(&dir).unwrap();
         let script = dir.join("set env.ps1");
@@ -233,7 +231,11 @@ fn sourced_environment_survives_into_executable_in_same_pty() {
         let wait = |t: &Terminal| {
             let end = Instant::now() + Duration::from_secs(12);
             while !t.accepts_command() {
-                assert!(Instant::now() < end, "{shell} did not return to its prompt");
+                assert!(
+                    Instant::now() < end,
+                    "{shell} did not return to its prompt: {:?}",
+                    super::tests::screen(t)
+                );
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
