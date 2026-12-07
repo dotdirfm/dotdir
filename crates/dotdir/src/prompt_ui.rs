@@ -447,6 +447,7 @@ impl DotDir {
                     if !this.has_dialog() && this.shell_prompt_key(&event.keystroke, window, cx) {
                         return true;
                     }
+                    if matches!(this.modal,Some(Modal::Search)){return this.find_key(&event.keystroke,window,cx)||this.handle_path_input_key(&event.keystroke,window,cx)}
                     matches!(
                         this.modal,
                         Some(Modal::Prompt {

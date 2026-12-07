@@ -1024,11 +1024,7 @@ impl DotDir {
         let selected_index = self.panes[pane].active;
         let tab_count = self.panes[pane].tabs.len();
         let tab = self.panes[pane].tabs[selected_index].id();
-        let outline = if active {
-            p.command_bg.blend(p.accent.opacity(0.55))
-        } else {
-            p.inactive_outline()
-        };
+        let outline = p.surface_outline(active && !self.terminal_has_focus(window, cx));
         let scroll = &mut self.tab_strip_scrolls[pane];
         scroll.follow(selected_index, tab, cx.reduce_motion(), window);
         let scroll = scroll.handle.clone();
@@ -2566,7 +2562,7 @@ impl DotDir {
             selected: self.terminal_active,
             count: self.terminals.len(),
             scroll: &self.terminal_scroll.handle,
-            outline: p.inactive_outline(),
+            outline: p.surface_outline(self.terminal_has_focus(window, cx)),
         };
         let mut tabs = div()
             .id("terminal-sessions")
@@ -2906,7 +2902,7 @@ impl DotDir {
             })
     }
 
-    fn render_path_input(&self, field: Input, cx: &Context<Self>) -> Div {
+    pub(crate) fn render_path_input(&self, field: Input, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let mut field = div().relative().flex().flex_col().min_w_0().child(
             div()
@@ -3433,10 +3429,7 @@ impl DotDir {
                 crate::display_name::display_name(&path.to_string_lossy()).into_owned(),
             ),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
-            Modal::Search => (
-                "Find Files".into(),
-                self.search_root().display().to_string(),
-            ),
+            Modal::Search => ("Find in Files".into(), String::new()),
             Modal::ExternalChange {
                 id,
                 target,
@@ -3600,6 +3593,32 @@ impl DotDir {
                         .flex()
                         .justify_end()
                         .gap(px(8.))
+                        .when(request.skip.is_some(), |bar| {
+                            let mut bar = bar;
+                            for (id, label, all) in [
+                                ("skip-password", "Skip archive", false),
+                                ("skip-all-passwords", "Skip all locked", true),
+                            ] {
+                                bar = bar.child(self.button(
+                                    id,
+                                    label,
+                                    move |this, w, cx| {
+                                        if let Some(Modal::ArchivePassword { request, input }) =
+                                            this.modal.take()
+                                        {
+                                            if let Some(skip) = request.skip {
+                                                skip.skip(&request.archive, all)
+                                            }
+                                            input.update(cx, |s, cx| s.set_value("", w, cx));
+                                            this.focus_pane(this.active, w, cx);
+                                            cx.notify();
+                                        }
+                                    },
+                                    cx,
+                                ));
+                            }
+                            bar
+                        })
                         .child(self.button(
                             "password-cancel",
                             "Cancel",
@@ -4180,68 +4199,15 @@ impl DotDir {
                 );
             }
             Modal::Search => {
-                content = content
-                    .child(self.input_label("Filename pattern", &self.dialog_input, cx))
-                    .child(Input::new(&self.dialog_input))
-                    .child(self.input_label("Containing text", &self.search_content, cx))
-                    .child(Input::new(&self.search_content));
+                content = content.child(self.find_form(window, cx));
                 footer = Some(
                     div()
                         .flex()
-                        .gap(px(8.))
-                        .child(self.button(
-                            "search",
-                            "Find",
-                            |this, window, cx| this.begin_search(window, cx),
-                            cx,
-                        ))
-                        .child(self.button(
-                            "stop-search",
-                            "Stop",
-                            |this, _, cx| {
-                                if let Some(s) = &this.search {
-                                    s.token.cancel();
-                                }
-                                cx.notify();
-                            },
-                            cx,
-                        )),
+                        .gap_2()
+                        .child(self.button("reset-find", "Reset", Self::reset_find, cx))
+                        .child(self.button("cancel-find", "Cancel", Self::dismiss, cx))
+                        .child(self.primary_button("search", "Find", Self::begin_search, cx)),
                 );
-                if let Some(s) = &self.search {
-                    content = content.child(
-                        text(s.error.clone().unwrap_or_else(|| {
-                            format!(
-                                "{} matches{}",
-                                s.count,
-                                if s.done { "" } else { " · searching…" }
-                            )
-                        }))
-                        .text_color(p.muted),
-                    );
-                    let mut list = div()
-                        .id("search-results")
-                        .max_h(px(300.))
-                        .overflow_y_scroll();
-                    for (i, path) in s.results.iter().enumerate().take(10000) {
-                        list = list.child(
-                            div()
-                                .id(("result", i))
-                                .role(Role::ListBoxOption)
-                                .aria_label(path.display().to_string())
-                                .aria_selected(i == s.cursor)
-                                .when(i == s.cursor, |v| v.bg(p.selected))
-                                .px(px(6.))
-                                .py(px(4.))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.selected))
-                                .child(text(path.display().to_string()))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_search_result(i, window, cx)
-                                })),
-                        );
-                    }
-                    content = content.child(list);
-                }
             }
             Modal::InstallExtensionPackage(_) => {
                 footer = Some(
@@ -4831,28 +4797,6 @@ impl Render for DotDir {
                         window.refresh();
                         cx.stop_propagation();
                         window.prevent_default();
-                    } else if matches!(this.modal, Some(Modal::Search))
-                        && matches!(key, "up" | "down")
-                    {
-                        if let Some(s) = &mut this.search {
-                            s.cursor = if key == "up" {
-                                s.cursor.saturating_sub(1)
-                            } else {
-                                (s.cursor + 1).min(s.results.len().saturating_sub(1))
-                            };
-                        }
-                        cx.notify();
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    } else if matches!(this.modal, Some(Modal::Search))
-                        && key == "enter"
-                        && event.keystroke.modifiers.platform
-                    {
-                        if let Some(s) = &this.search {
-                            this.open_search_result(s.cursor, window, cx);
-                        }
-                        cx.stop_propagation();
-                        window.prevent_default();
                     } else if key == "enter"
                         && matches!(this.modal, Some(Modal::WorkspaceTrust { .. }))
                         && this.modal_focus.is_focused(window)
@@ -4918,7 +4862,7 @@ impl Render for DotDir {
                             .rounded(PANE_CORNER_RADIUS)
                             .bg(p.bg)
                             .border_1()
-                            .border_color(p.inactive_outline()),
+                            .border_color(p.surface_outline(self.terminal_has_focus(window, cx))),
                     )
                     .child(self.render_command_line(window, cx)),
             );

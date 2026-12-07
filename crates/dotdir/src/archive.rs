@@ -1124,11 +1124,22 @@ impl MountedArchive {
     }
 
     pub(crate) fn index(&self) -> Result<Arc<Index>> {
+        self.checked_index(None, usize::MAX)
+    }
+
+    // Only cache complete indexes. Cancelling a search must never leave a
+    // partial directory listing for the next user of this mount.
+    pub(crate) fn checked_index(
+        &self,
+        cancel: Option<&CancelToken>,
+        limit: usize,
+    ) -> Result<Arc<Index>> {
         let mut cached = self.index.lock().unwrap();
         if let Some(entries) = &*cached {
+            ensure!(entries.len() <= limit, "Archive member limit reached");
             return Ok(entries.clone());
         }
-        let entries = Arc::new(build_index(&*self.reader)?);
+        let entries = Arc::new(build_index(&*self.reader, cancel, limit)?);
         *cached = Some(entries.clone());
         Ok(entries)
     }
@@ -1165,9 +1176,23 @@ impl MountedArchive {
     }
 }
 
-fn build_index(reader: &dyn ArchiveReader) -> Result<Index> {
+fn build_index(
+    reader: &dyn ArchiveReader,
+    cancel: Option<&CancelToken>,
+    limit: usize,
+) -> Result<Index> {
     let mut entries = Index::new();
+    let mut visited = 0usize;
     reader.visit_entries(&mut |file| {
+        visited += 1;
+        ensure!(
+            visited <= limit && entries.len() < limit,
+            "Archive member limit reached"
+        );
+        ensure!(
+            !cancel.is_some_and(CancelToken::is_cancelled),
+            "Archive search cancelled"
+        );
         let clean = file.path.strip_suffix('/').unwrap_or(&file.path);
         if clean.is_empty() || !clean.split('/').all(valid_component) {
             return Ok(());
@@ -1195,6 +1220,10 @@ fn build_index(reader: &dyn ArchiveReader) -> Result<Index> {
             .skip(1)
             .filter(|p| !p.as_os_str().is_empty())
         {
+            ensure!(
+                entries.len() < limit || entries.contains_key(parent),
+                "Archive member limit reached"
+            );
             let entry = entries.entry(parent.into()).or_insert_with(|| Member {
                 name: parent
                     .file_name()

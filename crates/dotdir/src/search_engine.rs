@@ -1,0 +1,932 @@
+//! A single traversal policy for disk and mounted archive members.
+use super::*;
+use anyhow::{Result, ensure};
+use globset::{GlobBuilder, GlobMatcher};
+use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::path::Path;
+
+const FILE_LIMIT: u64 = 64 << 20;
+const ARCHIVE_BUDGET: u64 = 512 << 20;
+const MEMBER_LIMIT: usize = 250_000;
+pub const LIMIT: usize = 10_000;
+pub const MODES: [&str; 3] = ["Text", "Regular expression", "Hex bytes"];
+pub const ENCODINGS: [&str; 7] = [
+    "Automatic",
+    "UTF-8",
+    "UTF-16LE",
+    "UTF-16BE",
+    "Windows-1252",
+    "Windows-1251",
+    "Try common encodings",
+];
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    pub recursive: bool,
+    pub links: bool,
+    pub hidden: bool,
+    pub ignores: bool,
+    pub folders: bool,
+    pub archives: bool,
+    pub names_case: bool,
+    pub text_case: bool,
+    pub words: bool,
+    pub first: bool,
+    pub literal_names: bool,
+    pub mode: usize,
+    pub encoding: usize,
+    pub exclude: String,
+    pub histories: [Vec<String>; 3],
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            recursive: true,
+            links: false,
+            hidden: true,
+            ignores: true,
+            folders: false,
+            archives: false,
+            names_case: false,
+            text_case: false,
+            words: false,
+            first: false,
+            literal_names: false,
+            mode: 0,
+            encoding: 0,
+            exclude: ".git;node_modules;target".into(),
+            histories: Default::default(),
+        }
+    }
+}
+struct Masks(Vec<(bool, GlobMatcher)>);
+impl Masks {
+    fn new(input: &str, case: bool, literal: bool) -> Result<Self> {
+        let mut quoted = false;
+        let mut part = String::new();
+        let mut patterns = vec![];
+        for c in input.chars().chain(Some(';')) {
+            match c {
+                '"' => quoted = !quoted,
+                ';' | ',' if !quoted => {
+                    let pattern = part.trim().replace('\\', "/");
+                    if !pattern.is_empty() {
+                        let glob = if literal {
+                            globset::escape(&pattern)
+                        } else {
+                            pattern.clone()
+                        };
+                        patterns.push((
+                            pattern.contains('/'),
+                            GlobBuilder::new(&glob)
+                                .literal_separator(true)
+                                .case_insensitive(!case)
+                                .build()?
+                                .compile_matcher(),
+                        ));
+                    }
+                    part.clear();
+                }
+                _ => part.push(c),
+            }
+        }
+        ensure!(!quoted, "Unclosed double quote");
+        Ok(Self(patterns))
+    }
+    fn matches(&self, path: &Path) -> bool {
+        self.0.iter().any(|(full, g)| {
+            g.is_match(if *full {
+                path
+            } else {
+                Path::new(path.file_name().unwrap_or_default())
+            })
+        })
+    }
+}
+enum Content {
+    Names,
+    Text(regex::Regex),
+    Bytes(regex::bytes::Regex, usize),
+}
+pub struct Query {
+    pub roots: Vec<Location>,
+    pub label: String,
+    options: Options,
+    include: Masks,
+    exclude: Masks,
+    content: Content,
+}
+impl Query {
+    pub fn new(roots: Vec<Location>, mask: &str, text: &str, o: Options) -> Result<Self> {
+        ensure!(!roots.is_empty(), "Select one or more folders");
+        ensure!(
+            o.mode < MODES.len() && o.encoding < ENCODINGS.len(),
+            "Reset invalid search options"
+        );
+        let include = Masks::new(mask, o.names_case, o.literal_names).context("File masks")?;
+        let exclude = Masks::new(&o.exclude, o.names_case, false).context("Exclude paths")?;
+        let content = if text.is_empty() {
+            Content::Names
+        } else if o.mode == 2 {
+            let hex: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            ensure!(
+                !hex.is_empty() && hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+                "Hex requires pairs of hexadecimal digits, e.g. 00 FF"
+            );
+            let pattern = hex
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|p| format!("\\x{}", std::str::from_utf8(p).unwrap()))
+                .collect::<String>();
+            Content::Bytes(
+                regex::bytes::RegexBuilder::new(&pattern)
+                    .unicode(false)
+                    .build()?,
+                hex.len() / 2,
+            )
+        } else {
+            let mut pattern = if o.mode == 1 {
+                text.into()
+            } else {
+                regex::escape(text)
+            };
+            if o.words {
+                pattern = format!(r"\b(?:{pattern})\b")
+            }
+            Content::Text(
+                regex::RegexBuilder::new(&pattern)
+                    .case_insensitive(!o.text_case)
+                    .build()
+                    .context("Containing text")?,
+            )
+        };
+        let label = if text.is_empty() {
+            if mask.is_empty() { "*" } else { mask }
+        } else {
+            text
+        }
+        .to_owned();
+        Ok(Self {
+            roots,
+            label,
+            options: o,
+            include,
+            exclude,
+            content,
+        })
+    }
+    fn allowed(&self, path: &Path) -> bool {
+        !(self.options.hidden
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.')))
+            && !self.exclude.matches(path)
+    }
+}
+pub struct Batch {
+    pub groups: Vec<Group>,
+    pub summary: String,
+    pub errors: Vec<String>,
+    pub done: bool,
+}
+struct Worker<'a> {
+    q: &'a Query,
+    fs: Filesystems,
+    open: HashMap<Location, Rope>,
+    cancel: CancelToken,
+    send: async_channel::Sender<Batch>,
+    groups: Vec<Group>,
+    errors: Vec<String>,
+    skipped: usize,
+    count: usize,
+    visited: usize,
+    members: usize,
+    budget: u64,
+    seen: HashSet<Location>,
+    last: Instant,
+}
+pub fn run(
+    q: &Query,
+    fs: Filesystems,
+    open: HashMap<Location, Rope>,
+    cancel: CancelToken,
+    send: async_channel::Sender<Batch>,
+) {
+    let mut w = Worker {
+        q,
+        fs: fs.archive_search(),
+        open,
+        cancel,
+        send,
+        groups: vec![],
+        errors: vec![],
+        skipped: 0,
+        count: 0,
+        visited: 0,
+        members: 0,
+        budget: ARCHIVE_BUDGET,
+        seen: HashSet::new(),
+        last: Instant::now(),
+    };
+    for root in &q.roots {
+        if w.stop() {
+            break;
+        }
+        let result = match root {
+            Location::Local(path) => w.disk(path),
+            Location::Archive { .. } => w.archive(root, Path::new("")),
+            _ => Err(anyhow::anyhow!("Choose a local or archive folder")),
+        };
+        if let Err(e) = result {
+            w.skip(format!("{} · {e:#}", root.input_path()))
+        }
+    }
+    w.flush(true);
+}
+impl Worker<'_> {
+    fn stop(&self) -> bool {
+        self.count >= LIMIT || self.cancel.is_cancelled() || self.send.is_closed()
+    }
+    fn skip(&mut self, reason: String) {
+        self.skipped += 1;
+        if self.errors.len() < 50 {
+            self.errors.push(reason)
+        }
+    }
+    fn flush(&mut self, done: bool) {
+        if !done && self.groups.len() < 100 && self.last.elapsed() < Duration::from_millis(100) {
+            return;
+        }
+        let state = if self.cancel.is_cancelled() {
+            "Stopped"
+        } else if self.count >= LIMIT {
+            "First 10,000 matches"
+        } else if done {
+            "Complete"
+        } else {
+            "Searching…"
+        };
+        let summary = format!(
+            "{state} · {} checked · {} skipped",
+            self.visited, self.skipped
+        );
+        let _ = self.send.send_blocking(Batch {
+            groups: std::mem::take(&mut self.groups),
+            summary,
+            errors: self.errors.clone(),
+            done,
+        });
+        self.last = Instant::now();
+    }
+    fn disk(&mut self, root: &Path) -> Result<()> {
+        ensure!(root.is_dir(), "Folder unavailable");
+        let o = &self.q.options;
+        let excludes = Masks::new(&o.exclude, o.names_case, false)?;
+        let base = root.to_owned();
+        let walk = ignore::WalkBuilder::new(root)
+            .standard_filters(o.ignores)
+            .hidden(o.hidden)
+            .require_git(false)
+            .follow_links(o.links)
+            .max_depth((!o.recursive).then_some(1))
+            .filter_entry(move |e| {
+                e.depth() == 0
+                    || !excludes.matches(e.path().strip_prefix(&base).unwrap_or(e.path()))
+            })
+            .build();
+        for entry in walk {
+            if self.stop() {
+                break;
+            }
+            let e = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    self.skip(e.to_string());
+                    continue;
+                }
+            };
+            if e.depth() == 0 {
+                continue;
+            }
+            let Some(t) = e.file_type() else { continue };
+            if !t.is_file() && !t.is_dir() {
+                continue;
+            }
+            let rel = e.path().strip_prefix(root)?;
+            self.item(Location::Local(e.path().into()), rel, t.is_dir(), 0);
+        }
+        Ok(())
+    }
+    fn archive(&mut self, root: &Location, prefix: &Path) -> Result<()> {
+        let Location::Archive { archive, member } = root else {
+            unreachable!()
+        };
+        let mount = archive.mounted(&self.fs, &self.cancel)?;
+        let index = mount.checked_index(Some(&self.cancel), MEMBER_LIMIT)?;
+        ensure!(
+            member.as_os_str().is_empty() || index.get(member).is_some_and(|m| m.directory),
+            "Archive folder unavailable"
+        );
+        let mut prune: Option<PathBuf> = None;
+        for (path, m) in index
+            .range(member.clone()..)
+            .take_while(|(p, _)| p.starts_with(member))
+        {
+            if self.stop() {
+                break;
+            }
+            self.members += 1;
+            ensure!(self.members <= MEMBER_LIMIT, "Archive member limit reached");
+            if path == member || prune.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+                continue;
+            }
+            let inner = path.strip_prefix(member)?;
+            if !self.q.options.recursive && inner.components().count() > 1 {
+                continue;
+            }
+            let rel = prefix.join(inner);
+            if m.symlink || !self.q.allowed(&rel) {
+                if m.directory {
+                    prune = Some(path.clone())
+                }
+                continue;
+            }
+            self.item(archive.location(path.clone()), &rel, m.directory, m.size);
+        }
+        Ok(())
+    }
+    fn item(&mut self, path: Location, rel: &Path, folder: bool, size: u64) {
+        self.visited += 1;
+        self.flush(false);
+        let names = matches!(self.q.content, Content::Names);
+        let candidate = (!folder || (names && self.q.options.folders))
+            && (self.q.include.0.is_empty() || self.q.include.matches(rel));
+        let descend = !folder && self.q.options.archives;
+        if !candidate && !descend {
+            return;
+        }
+        let key = match &path {
+            Location::Local(p) => Location::Local(p.canonicalize().unwrap_or_else(|_| p.clone())),
+            _ => path.clone(),
+        };
+        if (self.q.roots.len() > 1 || self.q.options.links) && !self.seen.insert(key.clone()) {
+            return;
+        }
+        let mut format = descend
+            .then(|| ARCHIVE_FORMATS.for_path(path.name_path()))
+            .flatten();
+        if descend && format.is_none() {
+            format = path.local().and_then(crate::detection::local_archive)
+        }
+        let probe = descend && format.is_none() && path.archive_source().is_some();
+        let live = matches!(self.q.content, Content::Text(_))
+            .then(|| self.open.get(&key))
+            .flatten();
+        let mut hits = vec![];
+        let limit = if self.q.options.first {
+            1
+        } else {
+            LIMIT - self.count
+        };
+        if candidate && names {
+            hits.push(Hit {
+                position: Default::default(),
+                line: path.input_path(),
+                highlight: 0..0,
+                target: Target::Name(folder),
+            })
+        }
+        if candidate && let Some(text) = live {
+            self.text(&text.to_string(), limit, &mut hits)
+        }
+        let read = candidate && !names && live.is_none();
+        if read || probe {
+            let required = if read { size } else { size.min(32774) };
+            let result = if required > self.budget || required > FILE_LIMIT {
+                Err(anyhow::anyhow!("Archive read limit exceeded"))
+            } else {
+                self.budget -= required;
+                self.read_candidate(&path, size, read, probe, limit, &mut hits)
+                    .map(|detected| format = format.or(detected))
+            };
+            if let Err(e) = result {
+                self.skip(format!("{} · {e:#}", path.input_path()))
+            }
+        }
+        if !hits.is_empty() {
+            self.count += hits.len();
+            let revision = path
+                .archive_source()
+                .and_then(Location::host_path)
+                .and_then(|p| p.metadata().ok())
+                .map(Into::into);
+            self.groups.push(Group {
+                path: path.clone(),
+                hits,
+                revision,
+            })
+        }
+        if !self.stop()
+            && let Some(format) = format
+        {
+            if size > self.budget || size > FILE_LIMIT {
+                self.skip(format!("{} · nested archive limit", path.input_path()));
+                return;
+            }
+            self.budget -= size;
+            let result = Archive::mount_location(path.clone(), format)
+                .and_then(|root| self.archive(&root, rel));
+            if let Err(e) = result {
+                self.skip(format!("{} · {e:#}", path.input_path()))
+            }
+        }
+    }
+    fn read_candidate(
+        &self,
+        path: &Location,
+        size: u64,
+        read: bool,
+        probe: bool,
+        limit: usize,
+        hits: &mut Vec<Hit>,
+    ) -> Result<Option<&'static dyn ArchiveFormat>> {
+        let mut detected = None;
+        let mut consume = |reader: &mut dyn Read| -> Result<()> {
+            let mut prefix = vec![];
+            if probe {
+                reader.take(32774).read_to_end(&mut prefix)?;
+                detected = crate::detection::archive_bytes(&prefix);
+            }
+            if !read {
+                return Ok(());
+            }
+            let mut input = prefix.as_slice().chain(reader);
+            if let Content::Bytes(re, width) = &self.q.content {
+                return self.hex(&mut input, re, *width, limit, hits);
+            }
+            let mut bytes = Vec::new();
+            let mut chunk = [0; 65536];
+            loop {
+                if self.cancel.is_cancelled() {
+                    return Ok(());
+                }
+                let n = input.read(&mut chunk)?;
+                if n == 0 {
+                    break;
+                }
+                ensure!(
+                    bytes.len() + n <= FILE_LIMIT as usize,
+                    "Text exceeds 64 MiB"
+                );
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            self.bytes(&bytes, limit, hits)
+        };
+        match path {
+            Location::Local(p) => {
+                let mut file = std::fs::File::open(p)?;
+                ensure!(file.metadata()?.is_file(), "Not a regular file");
+                consume(&mut file)?;
+            }
+            Location::Archive { archive, member } => {
+                archive.mounted(&self.fs, &self.cancel)?.with_member(
+                    member,
+                    &self.fs,
+                    &self.cancel,
+                    &mut |r| consume(&mut r.take(size)),
+                )?;
+            }
+            _ => anyhow::bail!("Unsupported search location"),
+        }
+        Ok(detected)
+    }
+    // Retain only the possible partial match between reads. Offsets refer to
+    // stored bytes even when a text editor has unsaved changes.
+    fn hex(
+        &self,
+        reader: &mut dyn Read,
+        re: &regex::bytes::Regex,
+        width: usize,
+        limit: usize,
+        hits: &mut Vec<Hit>,
+    ) -> Result<()> {
+        let mut chunk = [0; 65536];
+        let mut pending = vec![];
+        let mut base = 0u64;
+        while !self.cancel.is_cancelled() {
+            let n = reader.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&chunk[..n]);
+            let mut discard = pending.len().saturating_sub(width - 1);
+            for m in re.find_iter(&pending) {
+                let line = pending[m.start()..m.end().min(m.start() + 40)]
+                    .iter()
+                    .map(|v| format!("{v:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                hits.push(Hit {
+                    position: Default::default(),
+                    highlight: 0..line.len(),
+                    line,
+                    target: Target::Byte(base + m.start() as u64),
+                });
+                if hits.len() >= limit {
+                    return Ok(());
+                }
+                discard = discard.max(m.end());
+            }
+            pending.drain(..discard);
+            base += discard as u64;
+        }
+        Ok(())
+    }
+    fn bytes(&self, b: &[u8], limit: usize, hits: &mut Vec<Hit>) -> Result<()> {
+        use encoding_rs::*;
+        match &self.q.content {
+            Content::Names | Content::Bytes(..) => (),
+            Content::Text(_) => {
+                let enc = self.q.options.encoding;
+                let bom = Encoding::for_bom(b);
+                let auto = bom.map_or(UTF_8, |p| p.0);
+                let choices: &[&Encoding] = match enc {
+                    1 => &[UTF_8],
+                    2 => &[UTF_16LE],
+                    3 => &[UTF_16BE],
+                    4 => &[WINDOWS_1252],
+                    5 => &[WINDOWS_1251],
+                    6 if bom.is_none() && !b.contains(&0) => &[UTF_8, WINDOWS_1252, WINDOWS_1251],
+                    _ => &[auto],
+                };
+                let mut decoded = false;
+                for encoding in choices {
+                    if *encoding != UTF_16LE && *encoding != UTF_16BE && b.contains(&0) {
+                        continue;
+                    }
+                    let (text, errors) = encoding.decode_with_bom_removal(b);
+                    if errors {
+                        continue;
+                    }
+                    decoded = true;
+                    if text.contains('\0') {
+                        continue;
+                    }
+                    self.text(&text, limit, hits);
+                    if !hits.is_empty() {
+                        if *encoding != UTF_8 || bom.is_some() {
+                            for hit in hits.iter_mut() {
+                                hit.target = Target::Text(Some(encoding.name()));
+                            }
+                        }
+                        break;
+                    }
+                }
+                ensure!(
+                    decoded || b.contains(&0),
+                    "Cannot decode with the selected encoding"
+                );
+            }
+        }
+        Ok(())
+    }
+    fn text(&self, text: &str, limit: usize, hits: &mut Vec<Hit>) {
+        let Content::Text(re) = &self.q.content else {
+            return;
+        };
+        for (row, line) in text.lines().enumerate() {
+            if self.cancel.is_cancelled() {
+                return;
+            }
+            let (mut prev, mut col) = (0, 0);
+            for m in re.find_iter(line) {
+                if self.cancel.is_cancelled() {
+                    return;
+                }
+                col += line[prev..m.start()].encode_utf16().count() as u32;
+                prev = m.start();
+                let left = line.ceil_char_boundary(m.start().saturating_sub(64));
+                let right = line.floor_char_boundary((m.start() + 256).min(line.len()));
+                let prefix = line[left..m.start()].trim_start();
+                let label = format!(
+                    "{prefix}{}{}",
+                    &line[m.start()..right],
+                    if right < line.len() { "…" } else { "" }
+                );
+                hits.push(Hit {
+                    position: lsp_types::Position::new(row as u32, col),
+                    line: label,
+                    highlight: prefix.len()..prefix.len() + m.end().min(right) - m.start(),
+                    target: Target::Text(None),
+                });
+                if hits.len() >= limit {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        io::{Cursor, Write},
+    };
+    fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+        for (name, data) in entries {
+            z.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(data).unwrap()
+        }
+        z.finish().unwrap().into_inner()
+    }
+    fn search(q: Query, open: HashMap<Location, Rope>, cancel: CancelToken) -> (Vec<Group>, Batch) {
+        let (tx, rx) = async_channel::unbounded();
+        run(&q, Filesystems::new(Default::default()), open, cancel, tx);
+        let mut groups = vec![];
+        loop {
+            let mut b = rx.recv_blocking().unwrap();
+            groups.append(&mut b.groups);
+            if b.done {
+                return (groups, b);
+            }
+        }
+    }
+    fn find(root: Location, mask: &str, text: &str, o: Options) -> Vec<Group> {
+        search(
+            Query::new(vec![root], mask, text, o).unwrap(),
+            Default::default(),
+            CancelToken::new(),
+        )
+        .0
+    }
+    #[::core::prelude::v1::test]
+    fn disk_nested_and_open_archive_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let inner = zip(&[
+            ("src/a.RS", b"TODO"),
+            ("sibling.rs", b"TODO"),
+            ("../escape.rs", b"TODO"),
+            ("src/target/b.rs", b"TODO"),
+        ]);
+        let outer = zip(&[("nested.zip", &inner), ("other.rs", b"TODO")]);
+        let file = root.join("container.strange");
+        fs::write(&file, &outer).unwrap();
+        fs::write(root.join("local.rs"), "TODO").unwrap();
+        let groups = find(
+            root.into(),
+            "*.rs;*.go",
+            "todo",
+            Options {
+                archives: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(groups.len(), 4);
+        let hit = groups.iter().find(|g| g.path.label() == "a.RS").unwrap();
+        assert!(breadcrumb(&hit.path).ends_with("container.strange → nested.zip → src/a.RS"));
+        let dir = hit.path.parent().unwrap();
+        let q = Query::new(vec![dir.clone()], "*.rs", "unsaved", Default::default()).unwrap();
+        let (g, _) = search(
+            q,
+            HashMap::from([(hit.path.clone(), Rope::from("unsaved"))]),
+            CancelToken::new(),
+        );
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].path, hit.path);
+        assert_eq!(find(dir, "", "TODO", Default::default()).len(), 1);
+        assert_eq!(fs::read(file).unwrap(), outer);
+    }
+    #[::core::prelude::v1::test]
+    fn tar_and_disk_share_filters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut tar = tar::Builder::new(fs::File::create(root.join("source.tar")).unwrap());
+        for name in ["LICENSE", "hidden/.secret", "target/skip", "dir/test"] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(4);
+            h.set_mode(0o644);
+            h.set_cksum();
+            tar.append_data(&mut h, name, &b"test"[..]).unwrap();
+        }
+        tar.finish().unwrap();
+        drop(tar);
+        let opts = Options {
+            archives: true,
+            recursive: false,
+            ..Default::default()
+        };
+        let g = find(root.into(), "LICENSE;test", "test", opts);
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].path.label(), "LICENSE");
+        assert_eq!(
+            find(
+                root.into(),
+                "*",
+                "test",
+                Options {
+                    archives: true,
+                    ..Default::default()
+                }
+            )
+            .len(),
+            2
+        );
+    }
+    #[::core::prelude::v1::test]
+    fn live_text_utf16_regex_and_first_per_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("open.rs");
+        fs::write(&path, "stale").unwrap();
+        fs::write(
+            root.join("closed.rs"),
+            "\u{feff}x\r\n😀 Needle needle"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        fs::write(root.join(".gitignore"), "ignored.rs").unwrap();
+        fs::write(root.join("ignored.rs"), "needle").unwrap();
+        fs::write(root.join("binary.rs"), b"\0needle").unwrap();
+        let q = Query::new(
+            vec![root.into()],
+            "*.rs",
+            "need(le|ed)",
+            Options {
+                mode: 1,
+                words: true,
+                first: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (g, _) = search(
+            q,
+            HashMap::from([(path.into(), Rope::from("needless\n😀 Needle needle"))]),
+            CancelToken::new(),
+        );
+        assert_eq!(g.len(), 2);
+        for group in g {
+            assert_eq!(group.hits.len(), 1);
+            let h = &group.hits[0];
+            assert_eq!(h.position, lsp_types::Position::new(1, 3));
+            assert_eq!(&h.line[h.highlight.clone()], "Needle")
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn raw_bytes_and_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut b = vec![1; 65535];
+        b.extend([0, 255, 42]);
+        fs::write(root.join("a,b"), b).unwrap();
+        let g = find(
+            root.into(),
+            "\"a,b\"",
+            "00 ff2a",
+            Options {
+                mode: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g[0].hits[0].target, Target::Byte(65535));
+        for (m, t, mode) in [
+            ("[", "", 0),
+            ("\"a", "", 0),
+            ("*", "(", 1),
+            ("*", "FF0", 2),
+            ("*", "gh", 2),
+        ] {
+            assert!(
+                Query::new(
+                    vec![root.into()],
+                    m,
+                    t,
+                    Options {
+                        mode,
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+            )
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn folders_limits_and_cancel() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("abc")).unwrap();
+        fs::write(root.join("data"), "x".repeat(LIMIT + 1)).unwrap();
+        let g = find(
+            root.into(),
+            "a?c",
+            "",
+            Options {
+                folders: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g[0].hits[0].target, Target::Name(true));
+        let q = || Query::new(vec![root.into()], "", "x", Default::default()).unwrap();
+        let (g, b) = search(q(), Default::default(), CancelToken::new());
+        assert_eq!(g[0].hits.len(), LIMIT);
+        assert!(b.summary.contains("10,000"));
+        let token = CancelToken::new();
+        token.cancel();
+        let (g, b) = search(q(), Default::default(), token);
+        assert!(g.is_empty() && b.summary.contains("Stopped"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn corrupt_archive_does_not_hide_good_results_or_duplicate_overlapping_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("broken.zip"), "broken").unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "ok").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root, root.join("src/loop")).unwrap();
+        let q = Query::new(
+            vec![root.into(), root.join("src").into()],
+            "*.rs",
+            "ok",
+            Options {
+                archives: true,
+                links: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (g, b) = search(q, Default::default(), CancelToken::new());
+        assert_eq!(g.len(), 1);
+        assert!(b.errors.iter().any(|s| s.contains("broken.zip")));
+    }
+    #[::core::prelude::v1::test]
+    fn hex_in_archive_and_legacy_decoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("code.zip"),
+            zip(&[
+                ("data", &[0, 255, 0]),
+                ("legacy", &[0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]),
+            ]),
+        )
+        .unwrap();
+        let g = find(
+            root.into(),
+            "data",
+            "ff00",
+            Options {
+                archives: true,
+                mode: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g[0].hits[0].target, Target::Byte(1));
+        let g = find(
+            root.into(),
+            "legacy",
+            "Привет",
+            Options {
+                archives: true,
+                encoding: 6,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g.len(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn interrupted_index_is_never_cached_and_replacement_invalidates_hits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("test.zip");
+        fs::write(&path, zip(&[("src/a", b"first"), ("b", b"second")])).unwrap();
+        let root = Archive::mount_location(
+            path.clone().into(),
+            ARCHIVE_FORMATS.for_path(&path).unwrap(),
+        )
+        .unwrap();
+        let Location::Archive { archive, .. } = &root else {
+            unreachable!()
+        };
+        let fs = Filesystems::new(Default::default());
+        let mount = archive.mounted(&fs, &CancelToken::new()).unwrap();
+        assert!(mount.checked_index(None, 1).is_err());
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert!(mount.checked_index(Some(&cancel), 10).is_err());
+        let groups = find(root, "a", "first", Default::default());
+        assert_eq!(groups.len(), 1);
+        fs::write(&path, zip(&[("c", b"replacement")])).unwrap();
+        assert_ne!(groups[0].revision, Some(fs::metadata(path).unwrap().into()));
+    }
+}

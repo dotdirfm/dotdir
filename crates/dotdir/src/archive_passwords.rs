@@ -35,6 +35,7 @@ pub(crate) struct PasswordRequest {
     pub incorrect: bool,
     pub cancel: CancelToken,
     pub reply: mpsc::Sender<Password>,
+    pub skip: Option<SearchSkip>,
 }
 
 #[derive(Debug)]
@@ -122,7 +123,24 @@ struct Sealed {
 }
 
 #[derive(Default)]
-pub(crate) struct PasswordScope(Mutex<HashMap<ArchiveKey, Arc<Sealed>>>);
+pub(crate) struct PasswordScope(
+    Mutex<HashMap<ArchiveKey, Arc<Sealed>>>,
+    pub Option<SearchSkip>,
+);
+
+#[derive(Clone, Default)]
+pub(crate) struct SearchSkip(Arc<Mutex<(bool, std::collections::HashSet<String>)>>);
+impl SearchSkip {
+    pub fn skip(&self, archive: &str, all: bool) {
+        let mut state = self.0.lock().unwrap();
+        state.0 |= all;
+        state.1.insert(archive.to_owned());
+    }
+    fn contains(&self, archive: &str) -> bool {
+        let state = self.0.lock().unwrap();
+        state.0 || state.1.contains(archive)
+    }
+}
 
 struct Cache {
     lifetime: Duration,
@@ -256,6 +274,12 @@ impl ArchiveAccess<'_> {
         let Some(prompt) = self.service.prompt.as_ref().filter(|_| self.interactive) else {
             return Err(UnlockRequired.into());
         };
+        let skip = self.scope.and_then(|s| s.1.clone());
+        let archive = self.key.source.display();
+        let skipped = || skip.as_ref().is_some_and(|s| s.contains(&archive));
+        if skipped() {
+            return Err(UnlockRequired.into());
+        }
         let (reply, response) = mpsc::channel();
         prompt(PasswordRequest {
             archive: self.key.source.display(),
@@ -263,12 +287,16 @@ impl ArchiveAccess<'_> {
             incorrect,
             cancel: self.cancel.clone(),
             reply,
+            skip: skip.clone(),
         });
         loop {
             self.check_cancelled()?;
             match response.recv_timeout(WAIT_INTERVAL) {
                 Ok(password) => return Ok(password),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) if skipped() => {
+                    return Err(UnlockRequired.into());
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(UnlockCancelled.into()),
             }
         }
@@ -444,5 +472,40 @@ mod tests {
         .unwrap_err();
         assert!(error.is::<UnlockCancelled>());
         assert!(service.cached(&key).is_none());
+    }
+
+    #[test]
+    fn skipping_locked_archives_is_scoped_to_one_search() {
+        use std::sync::atomic::AtomicUsize;
+        let prompts = Arc::new(AtomicUsize::new(0));
+        let count = prompts.clone();
+        let service = ArchivePasswords::new(0, move |request| {
+            let n = count.fetch_add(1, Ordering::Relaxed);
+            request.skip.unwrap().skip(&request.archive, n == 1);
+        });
+        let cancel = CancelToken::new();
+        let scope = PasswordScope(Default::default(), Some(Default::default()));
+        for name in ["one.zip", "one.zip", "two.zip", "three.zip"] {
+            let key = ArchiveKey {
+                source: PathBuf::from(name).into(),
+                format: "zip",
+            };
+            let access = ArchiveAccess {
+                service: &service,
+                scope: Some(&scope),
+                key: &key,
+                cancel: &cancel,
+                interactive: true,
+                requested: Default::default(),
+            };
+            assert!(
+                access
+                    .unlock(Path::new("locked"), &mut |_| unreachable!())
+                    .unwrap_err()
+                    .is::<UnlockRequired>()
+            );
+        }
+        assert_eq!(prompts.load(Ordering::Relaxed), 2);
+        assert!(!cancel.is_cancelled());
     }
 }

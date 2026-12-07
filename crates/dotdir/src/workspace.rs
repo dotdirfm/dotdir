@@ -464,6 +464,12 @@ impl Workspace {
         self.0.borrow().logs.clone()
     }
 
+    pub fn find_options(&self) -> Option<String> {
+        self.0.borrow().db.find_options().ok().flatten()
+    }
+    pub fn save_find_options(&self, data: &str) -> anyhow::Result<()> {
+        self.0.borrow().db.save_find_options(data)
+    }
     pub fn path_history(&self, key: &str) -> Vec<crate::path_input::HistoryEntry> {
         let state = self.0.borrow();
         match state.db.path_history() {

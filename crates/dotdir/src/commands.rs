@@ -90,7 +90,7 @@ pub enum Availability {
     Directory,
     WritableDirectory,
     NewFile,
-    LocalLocation,
+    SearchLocation,
     Entry,
     PreviousColumn,
     RealEntry,
@@ -159,7 +159,7 @@ impl Availability {
                     && (local
                         || state.directory && (state.archive_writable || state.remote_create_file))
             }
-            Self::LocalLocation => local,
+            Self::SearchLocation => !state.provider,
             Self::Entry => state.directory && state.entry,
             Self::PreviousColumn => state.directory && (state.entry || state.previous_column),
             Self::RealEntry => state.directory && state.real_entry,
@@ -1067,14 +1067,14 @@ pub const COMMANDS: &[Command] = &[
         title: "Find in Files",
         key: primary!("shift-f"),
         context: "DotDir",
-        availability: Availability::LocalLocation,
+        availability: Availability::SearchLocation,
     },
     Command {
         id: "find",
         title: "Find Files",
         key: "alt-f7",
         context: "DotDir",
-        availability: Availability::LocalLocation,
+        availability: Availability::SearchLocation,
     },
     Command {
         id: "new-file",
@@ -2404,5 +2404,22 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn search_commands_are_available_inside_archives() {
+    let state = CommandState {
+        archive: true,
+        ..Default::default()
+    };
+    for id in ["find", "find-in-files"] {
+        assert!(
+            COMMANDS
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .available(&state)
+        );
     }
 }

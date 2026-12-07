@@ -37,7 +37,6 @@ use anyhow::Context as _;
 use dotdir_archive_api::{ArchiveFormat, OptionKind, OptionValue, Password};
 use dotdir_core::{
     copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions},
-    search::{FileSearchEvent, FileSearchRequest},
     watch::FsWatcher,
 };
 use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
@@ -64,6 +63,8 @@ mod command_line;
 #[path = "file_launch.rs"]
 mod file_launch;
 use file_launch::LaunchTarget;
+#[path = "code_lenses.rs"]
+mod code_lenses;
 #[path = "comments.rs"]
 pub(crate) mod comments;
 #[path = "custom_editors.rs"]
@@ -84,8 +85,6 @@ mod floating;
 pub(crate) mod git_diff;
 #[path = "inlay_hints.rs"]
 mod inlay_hints;
-#[path = "code_lenses.rs"]
-mod code_lenses;
 #[path = "language_editing.rs"]
 mod language_editing;
 #[path = "language_interactions.rs"]
@@ -162,6 +161,8 @@ fn operation_was_cancelled(error: &anyhow::Error, cancelled: bool) -> bool {
 pub(crate) enum FileTab {
     Permanent,
     Preview { after: Option<u64> },
+    ByteMatch(u64),
+    EncodedPreview(u64, &'static str),
     OppositeEdit { source: u64 },
     Existing(u64),
 }
@@ -169,7 +170,7 @@ pub(crate) enum FileTab {
 impl FileTab {
     fn existing(self) -> Option<u64> {
         match self {
-            Self::Existing(id) => Some(id),
+            Self::Existing(id) | Self::EncodedPreview(id, _) => Some(id),
             _ => None,
         }
     }
@@ -230,7 +231,7 @@ pub(crate) enum Message {
         result: anyhow::Result<Option<RemoteDocument>>,
     },
     HexSaved(anyhow::Result<()>),
-    Search(u64, FileSearchEvent),
+
     Extension(anyhow::Result<LoadedExtension>),
     VsCode(vscode::Event),
     ExtensionReply {
@@ -1056,86 +1057,6 @@ impl DotDir {
             .and_then(|doc| doc.services.primary())
             .map(|buffer| buffer.workspace_root().to_owned())
             .unwrap_or_else(|| self.cwd(self.active))
-    }
-    pub fn begin_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = &self.search {
-            s.token.cancel();
-        }
-        let id = self.id();
-        let token = CancelToken::new();
-        let request = FileSearchRequest {
-            start_path: self.search_root().display().to_string(),
-            ignore_dirs_enabled: true,
-            ignore_dirs: vec![".git".into(), "node_modules".into(), "target".into()],
-            file_pattern: self.dialog_input.read(cx).value().to_string(),
-            content_pattern: self.search_content.read(cx).value().to_string(),
-            recursive: true,
-            follow_symlinks: false,
-            shell_patterns: true,
-            case_sensitive_file_name: false,
-            whole_words: false,
-            regex: false,
-            case_sensitive_content: false,
-            all_charsets: false,
-            first_hit: false,
-            skip_hidden: !self.settings.show_hidden,
-        };
-        if !request.content_pattern.is_empty() {
-            self.search = None;
-            self.show_text_results(request, window, cx);
-            return;
-        }
-        let cancel = token.clone();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let result = dotdir_core::search::search_files(&request, &cancel, |e| {
-                let _ = tx.send(Message::Search(id, e));
-            });
-            if let Err(e) = result {
-                let _ = tx.send(Message::Search(
-                    id,
-                    FileSearchEvent::Error {
-                        message: e.to_string(),
-                        found: 0,
-                    },
-                ));
-            }
-        });
-        self.search = Some(SearchState {
-            id,
-            token,
-            results: vec![],
-            done: false,
-            count: 0,
-            error: None,
-            cursor: 0,
-        });
-        cx.notify();
-        window.refresh();
-    }
-    pub fn open_search_result(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(path) = self
-            .search
-            .as_ref()
-            .and_then(|s| s.results.get(index))
-            .cloned()
-        {
-            self.dismiss(window, cx);
-            if path.is_dir() {
-                self.navigate(self.active, path.into(), window, cx);
-            } else if let Some(parent) = path.parent() {
-                let name = path.file_name().map(|s| s.to_string_lossy().into_owned());
-                self.navigate(self.active, parent.into(), window, cx);
-                if let Some(d) = self.directory_mut(self.active) {
-                    d.restore_name = name;
-                }
-            }
-        }
     }
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         self.line_state.invalidate();
@@ -2981,7 +2902,7 @@ impl DotDir {
             .is_some_and(Terminal::command_running)
     }
     // An idle integrated shell transfers keyboard focus from its output to the prompt.
-    fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.terminal_focus.is_focused(window)
             || self
                 .command_line
@@ -4324,6 +4245,11 @@ impl DotDir {
                             let id = tab.unwrap_or_else(|| self.id());
                             let content =
                                 self.hex_content(id, path, buffer, readonly, byte_mode, window, cx);
+                            if let (FileTab::ByteMatch(offset), TabContent::Hex { view, .. }) =
+                                (target, &content)
+                            {
+                                view.update(cx, |v, cx| v.select(offset, window, cx));
+                            }
                             self.install_content(pane, content, target, window, cx);
                             if tab.is_none() {
                                 self.status.clear();
@@ -4489,34 +4415,6 @@ impl DotDir {
                         }
                     }
                     self.focus_pane(self.active, window, cx);
-                }
-                Message::Search(id, event) => {
-                    if let Some(s) = self.search.as_mut().filter(|s| s.id == id) {
-                        match event {
-                            FileSearchEvent::Match { r#match: m } => {
-                                s.count += 1;
-                                if s.results.len() < 10000 {
-                                    s.results.push(m.path.into());
-                                }
-                            }
-                            FileSearchEvent::Done { found }
-                            | FileSearchEvent::Cancelled { found } => {
-                                s.count = found;
-                                s.done = true;
-                            }
-                            FileSearchEvent::Error { message, .. } => {
-                                s.error = Some(message.clone());
-                                s.done = true;
-                                if matches!(self.modal, Some(Modal::Search)) {
-                                    self.log_error(
-                                        ErrorMessage::new("File Search Failed", message.clone()),
-                                        &message,
-                                        cx,
-                                    );
-                                }
-                            }
-                        }
-                    }
                 }
                 Message::Extension(result) => {
                     if crate::policy::current().restricts_packages() {
@@ -5829,15 +5727,6 @@ pub(crate) enum QuickPickAction {
     Preferences(Vec<appearance::PreferenceChoice>),
     Locations(u64, Vec<lsp_types::Location>),
 }
-pub(crate) struct SearchState {
-    pub id: u64,
-    pub token: CancelToken,
-    pub results: Vec<PathBuf>,
-    pub done: bool,
-    pub count: u32,
-    pub error: Option<String>,
-    pub cursor: usize,
-}
 #[derive(PartialEq, Eq)]
 pub(crate) struct ErrorMessage {
     pub title: String,
@@ -6017,7 +5906,7 @@ pub(crate) struct DotDir {
     extension_log_revision: u64,
     pub(crate) market: open_vsx::Market,
     pub(crate) market_search_task: Option<Task<()>>,
-    pub search: Option<SearchState>,
+    pub find: references::text_search::Form,
     pub status: String,
     pub tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
@@ -6118,7 +6007,7 @@ impl DotDir {
                         if let Some(input) = &mut this.path_input { input.close(); cx.notify(); }
                     }
                     InputEvent::Change => {
-                        if this.path_input.is_some() && matches!(this.modal, Some(Modal::Prompt { kind: PromptKind::Transfer { .. }|PromptKind::Location|PromptKind::Mkdir(_)|PromptKind::NewFile(_), .. })) {
+                        if this.path_input.is_some() && matches!(this.modal, Some(Modal::Search | Modal::Prompt { kind: PromptKind::Transfer { .. }|PromptKind::Location|PromptKind::Mkdir(_)|PromptKind::NewFile(_), .. })) {
                             this.refresh_path_suggestions(false, false, window, cx);
                         }
                         this.palette_cursor = 0;
@@ -6160,9 +6049,6 @@ impl DotDir {
                 #[cfg(target_os = "macos")]
                 crate::taskbar::dock::update(this.window_id, None);
                 this.workspace.end_theme_preview(this.window_id, cx);
-                if let Some(s) = &this.search {
-                    s.token.cancel();
-                }
             }),
         ];
         let mut next_id = 1;
@@ -6220,6 +6106,7 @@ impl DotDir {
             split_unsaved: false,
             window_id: session.id,
             window_handle: window.window_handle(),
+            find: references::text_search::Form::new(&workspace, settings.show_hidden, window, cx),
             workspace,
             placement,
             draft_due: None,
@@ -6334,7 +6221,7 @@ impl DotDir {
             extension_log_revision: 0,
             market: open_vsx::Market::default(),
             market_search_task: None,
-            search: None,
+
             status: String::new(),
             tx,
             rx,
@@ -8388,6 +8275,9 @@ impl DotDir {
                 s.focus(window, cx);
             }
         });
+        if matches!(self.modal, Some(Modal::Search)) {
+            self.init_find(window, cx);
+        }
         if !has_input {
             self.focus_modal(window, cx);
         }
@@ -8539,9 +8429,6 @@ impl DotDir {
                 return;
             }
             _ => {}
-        }
-        if let Some(search) = &self.search {
-            search.token.cancel();
         }
         self.focus_pane(self.active, window, cx);
     }
@@ -9434,6 +9321,9 @@ Selected entries will be permanently removed from the archive."
                 if self.close_path_suggestions(cx) {
                     return;
                 }
+                if !self.has_dialog() && self.stop_visible_search(cx) {
+                    return;
+                }
                 if !self.has_dialog() && self.signature.dismiss() {
                     cx.notify();
                     return;
@@ -10064,7 +9954,7 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let FileTab::Existing(id) = target {
+        if let Some(id) = target.existing() {
             let refocus = self.has_tab_focus(pane, id, window, cx);
             if let Some(tab) = self.panes[pane].tabs.iter_mut().find(|tab| tab.id() == id) {
                 if !matches!(content, TabContent::Media { .. }) {
@@ -10090,7 +9980,9 @@ Selected entries will be permanently removed from the archive."
                     | (TabContent::Media { path: existing, .. }, TabContent::Media { path, .. })
                         if matches!(
                             target,
-                            FileTab::Preview { .. } | FileTab::OppositeEdit { .. }
+                            FileTab::Preview { .. }
+                                | FileTab::ByteMatch(_)
+                                | FileTab::OppositeEdit { .. }
                         ) =>
                     {
                         existing == path
@@ -10115,7 +10007,7 @@ Selected entries will be permanently removed from the archive."
         };
         if matches!(
             target,
-            FileTab::Preview { .. } | FileTab::OppositeEdit { .. }
+            FileTab::Preview { .. } | FileTab::ByteMatch(_) | FileTab::OppositeEdit { .. }
         ) {
             let after = match target {
                 FileTab::Preview { after } => after,
@@ -10742,6 +10634,9 @@ Selected entries will be permanently removed from the archive."
             archive => archive,
         };
         let mode = byte_mode.map(ViewerPresentation::from).unwrap_or_else(|| {
+            if matches!(target, FileTab::EncodedPreview(..)) {
+                return ViewerPresentation::Text;
+            }
             if readonly {
                 self.preferred_viewer(&path)
             } else {
@@ -10797,6 +10692,9 @@ Selected entries will be permanently removed from the archive."
                     })
         {
             view.update(cx, |view, cx| view.set_mode(mode, window, cx));
+            if let FileTab::ByteMatch(offset) = target {
+                view.update(cx, |v, cx| v.select(offset, window, cx));
+            }
             self.set_tab(pane, index, window, cx);
             return;
         }
@@ -10827,7 +10725,10 @@ Selected entries will be permanently removed from the archive."
         if tab.is_none() {
             self.status = format!("Opening {}…", path.display());
         }
-        let encoding = path.local().and_then(|p| self.resource_encoding(p));
+        let encoding = match target {
+            FileTab::EncodedPreview(_, encoding) => Some(encoding.to_owned()),
+            _ => path.local().and_then(|p| self.resource_encoding(p)),
+        };
         let catalog = self.config_catalog.clone();
         let enabled = self.settings.vscode.enabled.clone();
         let media = self.viewer_filter(&path).is_some();
@@ -10950,8 +10851,10 @@ Selected entries will be permanently removed from the archive."
             };
             use crate::typescript::{Mode, Selection};
             let native = match requested.as_deref() {
-                choice if self.language_servers.projected(local)
-                    && choice.is_none_or(|id| local.extension().is_some_and(|ext| ext == id)) =>
+                choice
+                    if self.language_servers.projected(local)
+                        && choice
+                            .is_none_or(|id| local.extension().is_some_and(|ext| ext == id)) =>
                 {
                     local.extension().and_then(|ext| ext.to_str())
                 }
@@ -11347,6 +11250,17 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_position_preview(pane, path, position, None, window, cx);
+    }
+    fn open_position_preview(
+        &mut self,
+        pane: usize,
+        path: Location,
+        position: Option<lsp_types::Position>,
+        encoding: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = match path {
             Location::Local(path) => Location::Local(path.canonicalize().unwrap_or(path)),
             path => path,
@@ -11397,7 +11311,10 @@ Selected entries will be permanently removed from the archive."
         let id = tab.id();
         self.release_unused_documents(cx);
         self.set_tab(pane, index, window, cx);
-        self.open_document_into(pane, path, false, FileTab::Existing(id), window, cx);
+        // Archive rewrites currently encode text as UTF-8. Keep other encodings read-only.
+        let readonly = encoding.is_some() && path.archive_source().is_some();
+        let target = encoding.map_or(FileTab::Existing(id), |e| FileTab::EncodedPreview(id, e));
+        self.open_document_into(pane, path, readonly, target, window, cx);
     }
 
     fn open_source_at(

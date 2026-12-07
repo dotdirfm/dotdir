@@ -20,7 +20,10 @@ pub fn local_archive(path: &Path) -> Option<&'static dyn dotdir_archive_api::Arc
         .take(32774)
         .read_to_end(&mut bytes)
         .ok()?;
-    let (mime, extension) = signature(&bytes)?;
+    archive_bytes(&bytes)
+}
+pub fn archive_bytes(bytes: &[u8]) -> Option<&'static dyn dotdir_archive_api::ArchiveFormat> {
+    let (mime, extension) = signature(bytes)?;
     let hint = Hint {
         mime,
         extension,

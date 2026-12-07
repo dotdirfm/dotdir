@@ -372,7 +372,7 @@ impl HexView {
             .update(cx, |s, cx| s.set_value(value, window, cx));
     }
 
-    fn select(&mut self, offset: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn select(&mut self, offset: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = offset.min(self.len.saturating_sub(1));
         self.low_nibble = false;
         let row = self.cursor / self.row_bytes();

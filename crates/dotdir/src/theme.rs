@@ -108,6 +108,14 @@ impl Palette {
         }
     }
 
+    pub fn surface_outline(self, focused: bool) -> Hsla {
+        if focused {
+            self.command_bg.blend(self.accent.opacity(0.55))
+        } else {
+            self.inactive_outline()
+        }
+    }
+
     /// Shared edge for inactive panels, inputs and secondary buttons.
     pub fn inactive_outline(self) -> Hsla {
         self.bg.blend(if self.mode.is_dark() {
