@@ -816,16 +816,18 @@ impl Archive {
         };
         match &self.source {
             Location::Local(_) => {
-                let parent = outer.parent().context("Missing archive folder")?;
-                let mut output = tempfile::NamedTempFile::new_in(parent)?;
-                rewrite(output.as_file_mut())?;
-                output.as_file().set_permissions(permissions)?;
-                output.as_file().sync_all()?;
-                let written = SourceStamp::from_file(output.as_file())?;
-                stamp.check(outer)?;
-                ensure!(!cancel.is_cancelled(), "Archive operation cancelled");
-                output.persist(outer)?;
-                Ok(written)
+                let original = File::open(outer)?;
+                dotdir_core::replacement::replace_existing(
+                    outer,
+                    &original,
+                    |out| rewrite(out),
+                    |out| {
+                        let written = SourceStamp::from_file(out)?;
+                        stamp.check(outer)?;
+                        ensure!(!cancel.is_cancelled(), "Archive operation cancelled");
+                        Ok(written)
+                    },
+                )
             }
             Location::Archive { archive, member } => {
                 let mut output = NestedArchiveOutput::default();
@@ -1595,6 +1597,20 @@ mod tests {
                 .comment(),
             b"archive comment"
         );
+        // Rewriting an outer container must never silently split a hard link.
+        let alias = temp.path().join("alias.zip");
+        std::fs::hard_link(&path, &alias).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let error = file
+            .save_archive_member(
+                crate::text_file::ContentHash::new(b"const count = 2;"),
+                "new contents",
+                &fs,
+            )
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("hard links"), "{error:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_file(alias).unwrap();
         let saved = std::fs::read(&path).unwrap();
         assert!(
             file.save_archive_member(
