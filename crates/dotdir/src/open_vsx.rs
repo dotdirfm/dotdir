@@ -1624,7 +1624,9 @@ mod tests {
             "dotdir.registerCommand('hello','Hello',c=>({message:'hello'}));",
         )?;
         let pack = |version: &str| -> Result<PathBuf> {
-            let value = serde_json::json!({"format":1,"api_version":1,"id":id,"name":"Tools","version":version,"runtime":"quickjs","main":"main.js"});
+            let value = serde_json::json!({"format":1,"api_version":1,"id":id,"name":"Tools","version":version,"runtime":"quickjs","main":"main.js",
+                "contributes":{"commands":[{"command":"hello","title":"Say hello","enablement":"isWorkspaceTrusted"}],
+                "keybindings":[{"command":"hello","key":"ctrl+h"}]}});
             fs::write(dir.join("extension.json"), value.to_string())?;
             let status = std::process::Command::new("python3")
                 .arg("-B")
@@ -1643,6 +1645,7 @@ mod tests {
         assert!(first.requires_enablement);
         let (_, disabled) = crate::vscode::discover_with_catalog(&extensions, &Default::default());
         assert!(disabled.portable_scripts.is_empty());
+        assert!(disabled.script_actions.is_empty());
         let settings = crate::vscode::Settings {
             enabled: vec![id.into()],
             ..Default::default()
@@ -1654,6 +1657,12 @@ mod tests {
                 .clone()
         };
         assert_eq!(lookup(), first.root.canonicalize()?);
+        let (node, catalog) = crate::vscode::discover_with_catalog(&extensions, &settings);
+        assert!(node.is_empty());
+        let command = &catalog.script_actions[id].commands[0];
+        assert_eq!(command.id, "quickjs:example.tools:hello");
+        assert_eq!(command.shortcuts[0].key, "ctrl-h");
+        assert!(!command.in_palette(&Default::default()));
         let newer = install_from_vsix(&pack("2.0.0")?, &extensions)?;
         install_from_vsix(&pack("1.5.0")?, &extensions)?;
         assert_eq!(lookup(), newer.root.canonicalize()?);

@@ -23,6 +23,7 @@ mod diagnostics;
 mod display_name;
 mod downloads;
 mod encoding;
+mod extension_actions;
 mod extension_commands;
 mod extension_inventory;
 mod extension_logs;

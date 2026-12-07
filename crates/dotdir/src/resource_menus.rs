@@ -478,6 +478,31 @@ impl DotDir {
         } else {
             "explorer/context"
         };
+        // Resolve portable menu entries within their owner. A matching command
+        // ID from another runtime must never redirect a resource action.
+        let mut menu = menu;
+        for (owner, actions) in &self.config_catalog.script_actions {
+            let local = self
+                .script_commands()
+                .filter(|(id, _)| *id == owner)
+                .map(|(_, cmd)| {
+                    (
+                        cmd.command.as_str(),
+                        (
+                            cmd.id.as_str(),
+                            cmd.title.as_str(),
+                            cmd.enabled.test(&values),
+                        ),
+                    )
+                })
+                .collect();
+            menu = append(
+                menu,
+                rows(&[&actions.menus], &local, &values, name, &mut vec![]),
+                pane,
+                target,
+            );
+        }
         append(
             menu,
             rows(&menus, &commands, &values, name, &mut vec![]),
@@ -522,6 +547,11 @@ impl DotDir {
         let Some(args) = r.arguments() else { return };
         self.focus_pane(a.pane, window, cx);
         self.check_extension_workspace(cx);
+        if a.command.starts_with("quickjs:") {
+            let values = self.resource_context(&r, window, cx);
+            self.run_script_action(&a.command, Some(args), &values, cx);
+            return;
+        }
         let Some(ext) = self
             .vscode_extensions
             .iter()
@@ -700,5 +730,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shared_actions_preserve_owner_localization_conditions_and_arguments() -> anyhow::Result<()> {
+        use crate::{extension_actions::ActionManifest, vscode_nls::Locale};
+        use serde_json::Value;
+        let tmp = tempfile::tempdir()?;
+        std::fs::write(
+            tmp.path().join("package.nls.json"),
+            r#"{"title":"Inspect"}"#,
+        )?;
+        std::fs::write(
+            tmp.path().join("package.nls.fr.json"),
+            r#"{"title":"Examiner"}"#,
+        )?;
+        let messages = Locale::detect(Some("fr")).manifest(tmp.path());
+        let groups = json!({
+            "commands":[{"command":"inspect","title":"%title%","enablement":"isWorkspaceTrusted"}],
+            "keybindings":{"command":"inspect","key":"ctrl+i","when":"editorTextFocus","args":{"mode":"short"}},
+            "menus":{"commandPalette":[{"command":"inspect","when":"config.tools.visible"}],
+                     "explorer/context":[{"command":"inspect","when":"resourceExtname == .rs"}]}
+        });
+        for (runtime, owner) in [("quickjs", "one.tools"), ("vscode", "two.tools")] {
+            let actions = serde_json::from_value::<ActionManifest>(groups.clone())?
+                .translate(runtime, owner, &messages, &groups);
+            let cmd = &actions.commands[0];
+            assert_eq!(cmd.id, format!("{runtime}:{owner}:inspect"));
+            assert_eq!(cmd.original_title.as_deref(), Some("Inspect"));
+            assert_eq!(cmd.title, "Examiner");
+            assert_eq!(cmd.shortcuts[0].args.as_ref().unwrap()["mode"], "short");
+            let mut values = Map::new();
+            assert!(!cmd.in_palette(&values));
+            assert!(!cmd.shortcuts[0].when.test(&values));
+            values.insert("config.tools.visible".into(), true.into());
+            values.insert("editorTextFocus".into(), true.into());
+            assert!(cmd.shortcuts[0].when.test(&values));
+            assert!(!cmd.in_palette(&values));
+            values.insert("isWorkspaceTrusted".into(), true.into());
+            assert!(cmd.in_palette(&values));
+            let commands =
+                BTreeMap::from([("inspect", (cmd.id.as_str(), cmd.title.as_str(), true))]);
+            let menu = |values: &Map<String, Value>| {
+                rows(
+                    &[&actions.menus],
+                    &commands,
+                    values,
+                    "explorer/context",
+                    &mut vec![],
+                )
+            };
+            assert!(menu(&values).is_empty());
+            values.insert("resourceExtname".into(), ".rs".into());
+            assert!(matches!(menu(&values)[0].kind,Kind::Command(id,true) if id==cmd.id));
+        }
+        Ok(())
     }
 }
