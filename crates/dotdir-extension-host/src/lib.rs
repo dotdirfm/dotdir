@@ -395,11 +395,32 @@ fn private_directory(path: &Path) -> Result<()> {
 }
 
 impl Guest {
-    fn load(directory: &Path, cache: &Path) -> Result<(Self, LoadedExtension)> {
+    fn load(
+        directory: &Path,
+        cache: &Path,
+        expected: Option<&str>,
+    ) -> Result<(Self, LoadedExtension)> {
         let importer = discovery::importer("extension.json")?;
         let raw = discovery::read(directory, importer)?;
         let manifest = Manifest::deserialize(&raw)?;
         let imported = importer.import(raw)?;
+        if let Some(expected) = expected {
+            anyhow::ensure!(
+                manifest.id == expected
+                    && matches!(
+                        imported.runtimes.as_slice(),
+                        [dotdir_extension_api::Runtime::QuickJs { .. }]
+                    ),
+                "QuickJS extension identity or runtime changed"
+            );
+            let compatibility = discovery::read(directory, discovery::importer("package.json")?)?;
+            discovery::check_manifest(directory, &compatibility)?;
+            anyhow::ensure!(
+                compatibility["dotdirQuickJs"] == manifest.main
+                    && compatibility["version"] == manifest.version,
+                "QuickJS package changed during activation"
+            );
+        }
         let command_line: CommandLineContributions =
             serde_json::from_value(Value::Object(imported.contributions))?;
         command_line.validate()?;
@@ -568,7 +589,11 @@ impl WorkerGuest {
 }
 
 enum Request {
-    Load(PathBuf, mpsc::Sender<Result<LoadedExtension>>),
+    Load(
+        PathBuf,
+        Option<String>,
+        mpsc::Sender<Result<LoadedExtension>>,
+    ),
     Invoke(
         String,
         String,
@@ -603,17 +628,19 @@ impl ExtensionHost {
                         r
                     };
                     match request {
-                        Request::Load(path, reply) => {
-                            let result = Guest::load(&path, &cache).map(|(guest, loaded)| {
-                                guests.insert(
-                                    loaded.manifest.id.clone(),
-                                    WorkerGuest {
-                                        guest,
-                                        calls: Default::default(),
-                                    },
-                                );
-                                loaded
-                            });
+                        Request::Load(path, expected, reply) => {
+                            let result = Guest::load(&path, &cache, expected.as_deref()).map(
+                                |(guest, loaded)| {
+                                    guests.insert(
+                                        loaded.manifest.id.clone(),
+                                        WorkerGuest {
+                                            guest,
+                                            calls: Default::default(),
+                                        },
+                                    );
+                                    loaded
+                                },
+                            );
                             let _ = reply.send(result);
                         }
                         Request::Invoke(extension, command, context, event, reply) => {
@@ -636,8 +663,15 @@ impl ExtensionHost {
         Self { tx }
     }
     pub fn load(&self, path: PathBuf) -> mpsc::Receiver<Result<LoadedExtension>> {
+        self.load_for(path, None)
+    }
+    pub fn load_for(
+        &self,
+        path: PathBuf,
+        expected: Option<String>,
+    ) -> mpsc::Receiver<Result<LoadedExtension>> {
         let (tx, rx) = mpsc::channel();
-        let _ = self.tx.send(Request::Load(path, tx));
+        let _ = self.tx.send(Request::Load(path, expected, tx));
         rx
     }
     pub fn invoke(

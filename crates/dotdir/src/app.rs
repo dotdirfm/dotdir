@@ -240,7 +240,7 @@ pub(crate) enum Message {
     },
     HexSaved(anyhow::Result<()>),
 
-    Extension(anyhow::Result<LoadedExtension>),
+    Extension(u64, anyhow::Result<LoadedExtension>),
     VsCode(vscode::Event),
     ExtensionReply {
         origin: Option<(u64, Location)>,
@@ -1089,12 +1089,14 @@ impl DotDir {
         self.load_vscode_extensions(&directory, cx);
         self.keymaps = crate::keymaps::Keymaps::bundled();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
+        self.extension_generation += 1;
+        let generation = self.extension_generation;
+        self.extensions.clear();
+        self.pending_extensions.clear();
+        self.extension_host = None;
         // Legacy extension.json packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
         if crate::policy::current().restricts_packages() {
-            self.extensions.clear();
-            self.pending_extensions.clear();
-            self.extension_host = None;
             self.filesystems = filesystems;
             self.reset_vscode_host();
             return;
@@ -1106,6 +1108,7 @@ impl DotDir {
             .map(|entry| entry.path())
             .collect::<Vec<_>>();
         paths.sort_unstable();
+        let mut scripts = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for path in paths {
             let manifest_path = path.join("extension.json");
@@ -1117,6 +1120,14 @@ impl DotDir {
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             {
+                if let Some(id) = manifest["id"].as_str()
+                    && self
+                        .config_catalog
+                        .packaged_script_ids
+                        .contains(&id.to_ascii_lowercase())
+                {
+                    continue;
+                }
                 let result = match manifest["runtime"].as_str() {
                     Some("declarative") => Some((|| {
                         if !manifest["locationAliases"].is_null() {
@@ -1159,14 +1170,23 @@ impl DotDir {
                     continue;
                 }
             }
+            scripts.push((path, None));
+        }
+        scripts.extend(
+            self.config_catalog
+                .portable_scripts
+                .iter()
+                .map(|(id, path)| (path.clone(), Some(id.clone()))),
+        );
+        for (path, expected) in scripts {
             let rx = self
                 .extension_host
                 .get_or_insert_with(|| ExtensionHost::new(crate::profile::cache().join("quickjs")))
-                .load(path);
+                .load_for(path, expected);
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 if let Ok(result) = rx.recv() {
-                    let _ = tx.send(Message::Extension(result));
+                    let _ = tx.send(Message::Extension(generation, result));
                 }
             });
         }
@@ -4440,8 +4460,10 @@ impl DotDir {
                     }
                     self.focus_pane(self.active, window, cx);
                 }
-                Message::Extension(result) => {
-                    if crate::policy::current().restricts_packages() {
+                Message::Extension(generation, result) => {
+                    if generation != self.extension_generation
+                        || crate::policy::current().restricts_packages()
+                    {
                         continue;
                     }
                     match result {
@@ -5894,6 +5916,7 @@ pub(crate) struct DotDir {
     pub(crate) terminal_cursor_hidden: bool,
     terminal_cursor_since: Instant,
     pub(crate) line_state: command_line::State,
+    extension_generation: u64,
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
@@ -6209,6 +6232,7 @@ impl DotDir {
             terminal_cursor_hidden: false,
             terminal_cursor_since: Instant::now(),
             line_state: Default::default(),
+            extension_generation: 0,
             extension_host: None,
             grammars: Default::default(),
             viewer_hints: Default::default(),
@@ -6503,6 +6527,11 @@ impl DotDir {
         }
         self.settings.path_aliases = shared.settings.path_aliases;
         self.settings.remote_connections = shared.settings.remote_connections;
+        let script_enablement_changed = self
+            .config_catalog
+            .packaged_script_ids
+            .iter()
+            .any(|id| self.settings.vscode.enabled(id) != shared.settings.vscode.enabled(id));
         let rediscover = self.settings.vscode.locale != shared.settings.vscode.locale
             || self.settings.vscode.enabled != shared.settings.vscode.enabled
             || self.settings.vscode.node != shared.settings.vscode.node;
@@ -6548,7 +6577,7 @@ impl DotDir {
                 .archive_passwords
                 .set_minutes(self.settings.archive_password_cache_minutes);
         }
-        if self.extensions_revision != shared.extensions_revision {
+        if self.extensions_revision != shared.extensions_revision || script_enablement_changed {
             self.extensions_revision = shared.extensions_revision;
             self.extension_errors.clear();
             self.load_extensions(cx);

@@ -1036,7 +1036,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
     let importer = discovery::importer("package.json")?;
     let manifest = discovery::read(root, importer)?;
     if verify_identity {
-        crate::native_package::check_manifest(root, &manifest)?;
+        discovery::check_manifest(root, &manifest)?;
     }
     let Identity::Package(identity) = importer.identify(&manifest)? else {
         anyhow::bail!("Expected a package identity")
@@ -1077,6 +1077,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
         requires_enablement: manifest["main"].is_string()
+            || manifest["dotdirQuickJs"].is_string()
             || contributes["dotdirViewer"].is_object()
             || contributes["dotdirSourceControl"].is_object()
             || contributes["dotdirVirtualDocuments"]
@@ -1600,6 +1601,72 @@ mod tests {
                 .contains("AllowedExtensions")
         );
         assert!(!extensions.join("example.package-1.0.0").exists());
+    }
+
+    #[test]
+    #[ignore = "runs the Python package CLI"]
+    fn portable_offline_upgrade_and_quickjs_activation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let extensions = dir.join("extensions");
+        let id = "example.tools";
+        fs::write(
+            dir.join("main.js"),
+            "dotdir.registerCommand('hello','Hello',c=>({message:'hello'}));",
+        )?;
+        let pack = |version: &str| -> Result<PathBuf> {
+            let value = serde_json::json!({"format":1,"api_version":1,"id":id,"name":"Tools","version":version,"runtime":"quickjs","main":"main.js"});
+            fs::write(dir.join("extension.json"), value.to_string())?;
+            let status = std::process::Command::new("python3")
+                .arg("-B")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../scripts/dotdir_package.py"
+                ))
+                .arg(dir)
+                .arg("--out")
+                .arg(dir)
+                .status()?;
+            ensure!(status.success(), "Packaging failed");
+            Ok(dir.join(format!("{id}-{version}-universal.dotdirext")))
+        };
+        let first = install_from_vsix(&pack("1.0.0")?, &extensions)?;
+        assert!(first.requires_enablement);
+        let (_, disabled) = crate::vscode::discover_with_catalog(&extensions, &Default::default());
+        assert!(disabled.portable_scripts.is_empty());
+        let settings = crate::vscode::Settings {
+            enabled: vec![id.into()],
+            ..Default::default()
+        };
+        let lookup = || {
+            crate::vscode::discover_with_catalog(&extensions, &settings)
+                .1
+                .portable_scripts[id]
+                .clone()
+        };
+        assert_eq!(lookup(), first.root.canonicalize()?);
+        let newer = install_from_vsix(&pack("2.0.0")?, &extensions)?;
+        install_from_vsix(&pack("1.5.0")?, &extensions)?;
+        assert_eq!(lookup(), newer.root.canonicalize()?);
+        let host = dotdir_extension_host::ExtensionHost::new(dir.join("cache"));
+        assert!(
+            host.load_for(lookup(), Some("wrong.owner".into()))
+                .recv()?
+                .is_err()
+        );
+        host.load_for(lookup(), Some(id.into())).recv()??;
+        let reply = host
+            .invoke(
+                id.into(),
+                "hello".into(),
+                serde_json::Value::Null,
+                serde_json::Value::Null,
+            )
+            .recv()??;
+        assert_eq!(reply.message.as_deref(), Some("hello"));
+        fs::write(newer.root.join("extension.json"), "{}")?;
+        assert!(lookup().ends_with("example.tools-1.5.0/extension"));
+        Ok(())
     }
 
     #[test]

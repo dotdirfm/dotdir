@@ -553,6 +553,7 @@ fn dependency_errors(
                 !crate::native_package::disabled(directory)
             } else {
                 (!m["main"].is_string()
+                    && !m["dotdirQuickJs"].is_string()
                     && !m["contributes"]["dotdirVirtualDocuments"]
                         .as_array()
                         .is_some_and(|rules| {
@@ -654,6 +655,9 @@ fn discover_permitted(
     let mut catalog = crate::configuration::Catalog::builtin();
     catalog.policy_blocks = denied;
     for (id, (_, _, manifest)) in &packages {
+        if manifest["dotdirQuickJs"].is_string() {
+            catalog.packaged_script_ids.insert(id.clone());
+        }
         if let Some(deps) = manifest["dotdirDependencies"].as_object() {
             catalog.native_requirements.insert(
                 id.clone(),
@@ -674,6 +678,12 @@ fn discover_permitted(
     }
     let mut overrides = Vec::new();
     for (id, (_, root, manifest)) in &packages {
+        if manifest["dotdirQuickJs"].is_string()
+            && settings.enabled(id)
+            && !policy.restricts_packages()
+        {
+            catalog.portable_scripts.insert(id.clone(), root.clone());
+        }
         let contributions = &manifest["contributes"];
         catalog.associations.register(id, root, contributions);
         if let Some(v) = contributions.get("dotdirViewer")

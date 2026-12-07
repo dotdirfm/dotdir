@@ -8,8 +8,7 @@ import re
 import subprocess
 import tempfile
 import tomllib
-from xml.etree import ElementTree as ET
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from dotdir_package import write_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -117,59 +116,7 @@ def build(inputs, destination, key, public, name="typescript"):
         )
         sig = signature.read_bytes()
     target = next(iter(platforms)) if len(platforms) == 1 else "universal"
-    xml = ET.Element(
-        "PackageManifest",
-        Version="2.0.0",
-        xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011",
-    )
-    meta = ET.SubElement(xml, "Metadata")
-    ET.SubElement(
-        meta,
-        "Identity",
-        Publisher="dotdirfm",
-        Id=name,
-        Version=version,
-        TargetPlatform=target,
-        Language="en-US",
-    )
-    ET.SubElement(meta, "DisplayName").text = manifest["displayName"]
-    ET.SubElement(
-        ET.SubElement(xml, "Installation"),
-        "InstallationTarget",
-        Id="Microsoft.VisualStudio.Code",
-    )
-    ET.SubElement(
-        ET.SubElement(xml, "Assets"),
-        "Asset",
-        Type="Microsoft.VisualStudio.Code.Manifest",
-        Path="extension/package.json",
-    )
-    types = ET.Element(
-        "Types", xmlns="http://schemas.openxmlformats.org/package/2006/content-types"
-    )
-    for ext in ["vsixmanifest", "json", "md", "txt", "html", "sig", "exe"]:
-        ET.SubElement(
-            types, "Default", Extension=ext, ContentType="application/octet-stream"
-        )
-    destination.mkdir(parents=True, exist_ok=True)
-    out = destination / f"dotdirfm.{name}-{version}-{target}.dotdirext"
-    with ZipFile(out, "w", ZIP_DEFLATED) as z:
-        for name, content in [
-            ("extension.vsixmanifest", ET.tostring(xml)),
-            ("[Content_Types].xml", ET.tostring(types)),
-            ("extension/extension.json", portable),
-            ("extension/package.json", raw),
-            ("extension/package.sig", sig),
-        ]:
-            z.writestr(ZipInfo(name), content, ZIP_DEFLATED)
-        for name, path in sorted(files.items()):
-            info = ZipInfo("extension/" + name)
-            info.create_system = 3
-            info.external_attr = (
-                0o100755 if path.name.startswith("dotdir-") else 0o100644
-            ) << 16
-            z.writestr(info, path.read_bytes(), ZIP_DEFLATED)
-    return out
+    return write_archive(destination, target, manifest, portable, raw, files, sig)
 
 
 if __name__ == "__main__":
