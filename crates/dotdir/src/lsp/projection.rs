@@ -486,12 +486,21 @@ fn resolve_imports(
     else {
         return (code.into(), imports, changes);
     };
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     let resolver = Resolver::new(ResolveOptions {
         tsconfig: Some(TsconfigDiscovery::Auto),
-        condition_names: vec!["astro".into(), "import".into(), "node".into()],
-        extensions: [".ts", ".tsx", ".js", ".jsx", ".json", ".astro"]
-            .map(String::from)
-            .to_vec(),
+        condition_names: vec![extension.into(), "import".into(), "node".into()],
+        extensions: vec![
+            ".ts".into(),
+            ".tsx".into(),
+            ".js".into(),
+            ".jsx".into(),
+            ".json".into(),
+            format!(".{extension}"),
+        ],
         ..Default::default()
     });
     let mut last = 0;

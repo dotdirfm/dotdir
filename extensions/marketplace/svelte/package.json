@@ -1,0 +1,17 @@
+{
+  "publisher": "dotdirfm",
+  "name": "svelte",
+  "version": "1.0.0",
+  "displayName": "Svelte for .dir",
+  "description": "Navigate Svelte scripts, runes, components and template expressions with native TypeScript. No Node.js required.",
+  "license": "MIT",
+  "engines": {"vscode": "^1.90.0"},
+  "categories": ["Programming Languages"],
+  "dotdirNative": {"protocol": 1, "capabilities": ["projection"]},
+  "dotdirDependencies": {"dotdirfm.typescript": "^1.0.0"},
+  "contributes": {
+    "languages": [{"id":"svelte","extensions":[".svelte"],"aliases":["Svelte"]}],
+    "grammars": [{"language":"svelte","scopeName":"text.html.svelte","path":"./svelte.tmLanguage.json"}],
+    "dotdirVirtualDocuments": [{"version":1,"extension":"svelte","native":true}]
+  }
+}

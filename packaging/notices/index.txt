@@ -67,3 +67,4 @@ webview2-com-macros 0.8.1 webview2-com.txt https://raw.githubusercontent.com/wra
 webview2-com-sys 0.39.1 webview2-com.txt https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
 xim-ctext 0.3.0 xim-ctext.txt https://raw.githubusercontent.com/Riey/xim-rs/65f77e44524ba487285a63aac4080faf2c05b4ed/LICENSE
 xim-parser 0.2.2 xim-ctext.txt https://raw.githubusercontent.com/Riey/xim-rs/7300de35a111de2df1a694bf70454532a8419685/LICENSE
+tree-sitter-svelte-ng 1.0.2 tree-sitter-svelte.txt https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-svelte/774a65aea563accc35f5d45fafa4d96ec5761f57/LICENSE

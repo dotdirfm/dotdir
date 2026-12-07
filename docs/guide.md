@@ -1427,3 +1427,11 @@ to use a separately installed language extension instead. Syntax grammars
 remain independent. Relative imports of closed Astro components are followed
 inside the project root (up to 128 components and 16 MiB). Package exports and tsconfig aliases are supported. Standalone script and style tooling, formatting and cross-file rename are
 outside the current Astro provider.
+
+### Native Svelte language support
+
+Install **Svelte for .dir** in F11. It uses the native TypeScript extension for
+completion, hover, diagnostics and navigation in scripts and template expressions.
+Open a trusted project. Component imports can point to closed files, including
+through tsconfig aliases. See the [Svelte package guide](../extensions/marketplace/svelte/README.md)
+for rune support, limitations and switching to the VS Code provider.

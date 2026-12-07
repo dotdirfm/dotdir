@@ -10950,12 +10950,10 @@ Selected entries will be permanently removed from the archive."
             };
             use crate::typescript::{Mode, Selection};
             let native = match requested.as_deref() {
-                None | Some("astro") if self.language_servers.projected(local) => {
-                    Some(if local.extension().is_some_and(|x| x == "astro") {
-                        "astro"
-                    } else {
-                        "typescriptreact"
-                    })
+                choice if self.language_servers.projected(local)
+                    && choice.is_none_or(|id| local.extension().is_some_and(|ext| ext == id)) =>
+                {
+                    local.extension().and_then(|ext| ext.to_str())
                 }
                 Some(id) => crate::typescript::by_id(id),
                 None => crate::typescript::language(local),
@@ -11006,13 +11004,10 @@ Selected entries will be permanently removed from the archive."
                 project.trusted = restricted_folder.is_none();
                 Some((extension, language, project, restricted_folder))
             };
-            let preferred = match mode.external(|| {
-                if self.language_servers.projected(local) && mode == Mode::Auto {
-                    None
-                } else {
-                    candidate(false)
-                }
-            }) {
+            let preferred = match mode
+                .for_document(self.language_servers.projected(local))
+                .external(|| candidate(false))
+            {
                 Ok(value) => value,
                 Err(status) => {
                     self.documents.get_mut(&id).unwrap().lsp_status = Some(status.into());

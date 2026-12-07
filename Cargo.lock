@@ -2558,6 +2558,15 @@ name = "dotdir-astro"
 version = "2.0.1"
 dependencies = [
  "astro2tsx",
+ "dotdir-component",
+ "dotdir-core",
+ "serde_json",
+]
+
+[[package]]
+name = "dotdir-component"
+version = "1.0.0"
+dependencies = [
  "dotdir-core",
  "serde_json",
  "tree-sitter",
@@ -2699,6 +2708,17 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "dotdir-svelte"
+version = "1.0.0"
+dependencies = [
+ "dotdir-component",
+ "dotdir-core",
+ "tree-sitter",
+ "tree-sitter-svelte-ng",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
@@ -11769,6 +11789,16 @@ name = "tree-sitter-rust"
 version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-svelte-ng"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef0a71f9cf5e94373cc86c64893630c8a29bb25d3390a248268d08af2165fa37"
 dependencies = [
  "cc",
  "tree-sitter-language",
