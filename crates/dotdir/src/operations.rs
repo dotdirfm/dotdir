@@ -88,6 +88,63 @@ pub enum OperationEvent {
     },
     Settled(anyhow::Result<Option<Location>>),
 }
+/// One foreground filesystem worker per window. The factory is deliberately
+/// lazy: constructing an Operation already starts a worker.
+#[derive(Default)]
+pub(crate) struct TransferManager {
+    active: Option<Operation>,
+}
+
+/// UI projection. Only the manager can consume worker events.
+pub(crate) struct ActiveTransfer<'a> {
+    pub id: u64,
+    pub kind: OperationKind,
+    pub token: &'a CancelToken,
+    pub progress: &'a str,
+    pub fraction: Option<f32>,
+}
+
+impl TransferManager {
+    pub fn active(&self) -> Option<ActiveTransfer<'_>> {
+        self.active.as_ref().map(|op| ActiveTransfer {
+            id: op.id,
+            kind: op.kind,
+            token: &op.token,
+            progress: &op.progress,
+            fraction: op.fraction,
+        })
+    }
+    pub fn start(&mut self, launch: impl FnOnce() -> Operation) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.active.is_none(),
+            "Wait for the current operation to finish"
+        );
+        self.active = Some(launch());
+        Ok(())
+    }
+    pub fn poll(&mut self) -> Option<(u64, OperationEvent)> {
+        let op = self.active.as_mut()?;
+        let event = match op.events.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                OperationEvent::Settled(Err(anyhow::anyhow!("The operation stopped unexpectedly")))
+            }
+        };
+        match &event {
+            OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p.clone()),
+            OperationEvent::Progress(CopyEvent::Error { message }) => {
+                op.progress.clone_from(message)
+            }
+            _ => {}
+        }
+        Some((op.id, event))
+    }
+    pub fn settle(&mut self, id: u64) -> Option<Operation> {
+        self.active.take_if(|op| op.id == id)
+    }
+}
+
 pub struct Operation {
     pub id: u64,
     pub kind: OperationKind,
@@ -825,6 +882,36 @@ fn save_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreground_worker_rejects_overlap_and_stale_settlement() {
+        let mut manager = TransferManager::default();
+        let (tx, events) = mpsc::channel();
+        manager
+            .start(|| Operation {
+                id: 2,
+                kind: OperationKind::Copy,
+                token: CancelToken::new(),
+                events,
+                progress: String::new(),
+                fraction: None,
+            })
+            .unwrap();
+        assert!(
+            manager
+                .start(|| panic!("must not launch a second worker"))
+                .is_err()
+        );
+        assert!(manager.settle(1).is_none());
+        assert!(manager.poll().is_none());
+        drop(tx);
+        assert!(matches!(
+            manager.poll(),
+            Some((2, OperationEvent::Settled(Err(_))))
+        ));
+        assert!(manager.settle(2).is_some());
+        assert!(manager.poll().is_none());
+    }
 
     #[test]
     fn move_events_report_only_committed_paths_after_conflict_resolution() {

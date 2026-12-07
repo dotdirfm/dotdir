@@ -36,7 +36,7 @@ use crate::{
 use anyhow::Context as _;
 use dotdir_archive_api::{ArchiveFormat, OptionKind, OptionValue, Password};
 use dotdir_core::{
-    copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions},
+    copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyOptions},
     watch::FsWatcher,
 };
 use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
@@ -546,23 +546,28 @@ impl DotDir {
                             targets.push(target);
                         }
                     }
-                    self.operation = Some(Operation::create_entry(
-                        self.id(),
-                        directory,
-                        targets,
-                        folder,
-                        self.filesystems.clone(),
-                    ));
+                    let id = self.id();
+                    self.operation.start(|| {
+                        Operation::create_entry(
+                            id,
+                            directory,
+                            targets,
+                            folder,
+                            self.filesystems.clone(),
+                        )
+                    })?;
                 }
                 PromptKind::Rename(source) => {
                     if !valid_name(&value) {
                         anyhow::bail!("Enter one valid file name");
                     }
-                    self.operation = Some(Operation::rename(self.id(), source, value.clone()));
+                    let id = self.id();
+                    self.operation
+                        .start(|| Operation::rename(id, source, value.clone()))?;
                 }
                 PromptKind::Transfer { kind, sources, .. } => {
                     anyhow::ensure!(
-                        self.operation.is_none(),
+                        self.operation.active().is_none(),
                         "Wait for the current operation to finish"
                     );
                     if value.trim().is_empty() {
@@ -654,7 +659,7 @@ impl DotDir {
                             })
                         });
                     let id = self.id();
-                    self.operation = if self.copy_multiple {
+                    if self.copy_multiple {
                         anyhow::ensure!(local_copy, "Multiple destinations require a local copy");
                         let local_destinations = destinations
                             .iter()
@@ -664,7 +669,8 @@ impl DotDir {
                             .into_iter()
                             .map(|s| s.local().unwrap().to_owned())
                             .collect();
-                        Some(Operation::copy(id, sources, local_destinations, options))
+                        self.operation
+                            .start(|| Operation::copy(id, sources, local_destinations, options))?;
                     } else {
                         let destination = destinations[0].clone();
                         if !self.transfer_supports_policy(
@@ -675,16 +681,18 @@ impl DotDir {
                         ) {
                             options.conflict_policy = ConflictPolicy::Ask;
                         }
-                        Some(Operation::transfer(
-                            id,
-                            kind,
-                            sources,
-                            destination,
-                            options,
-                            self.filesystems.clone(),
-                            filename,
-                        ))
-                    };
+                        self.operation.start(|| {
+                            Operation::transfer(
+                                id,
+                                kind,
+                                sources,
+                                destination,
+                                options,
+                                self.filesystems.clone(),
+                                filename,
+                            )
+                        })?;
+                    }
                     self.workspace.update_path_history(|history| {
                         for path in &destinations {
                             history.record(key, path, target_folder);
@@ -694,25 +702,23 @@ impl DotDir {
                 }
                 PromptKind::DeleteArchive(sources) => {
                     anyhow::ensure!(
-                        self.operation.is_none(),
+                        self.operation.active().is_none(),
                         "Wait for the current operation to finish"
                     );
-                    self.operation = Some(Operation::delete_entries(
-                        self.id(),
-                        sources,
-                        self.filesystems.clone(),
-                    ));
+                    let id = self.id();
+                    self.operation.start(|| {
+                        Operation::delete_entries(id, sources, self.filesystems.clone())
+                    })?;
                 }
                 PromptKind::DeleteRemote(sources) => {
                     anyhow::ensure!(
-                        self.operation.is_none(),
+                        self.operation.active().is_none(),
                         "Wait for the current operation to finish"
                     );
-                    self.operation = Some(Operation::delete_remote(
-                        self.id(),
-                        sources,
-                        self.filesystems.clone(),
-                    ));
+                    let id = self.id();
+                    self.operation.start(|| {
+                        Operation::delete_remote(id, sources, self.filesystems.clone())
+                    })?;
                 }
                 PromptKind::CloseTerminal(id) => {
                     if let Some(i) = self.terminals.iter().position(|t| t.id == id) {
@@ -725,17 +731,19 @@ impl DotDir {
                 }
                 PromptKind::RemoveLocal { paths, permanent } => {
                     let id = self.id();
-                    self.operation = Some(Operation::start(
-                        id,
-                        if permanent {
-                            OperationKind::DeletePermanently
-                        } else {
-                            OperationKind::Trash
-                        },
-                        paths,
-                        PathBuf::new(),
-                        CopyOptions::default(),
-                    ));
+                    self.operation.start(|| {
+                        Operation::start(
+                            id,
+                            if permanent {
+                                OperationKind::DeletePermanently
+                            } else {
+                                OperationKind::Trash
+                            },
+                            paths,
+                            PathBuf::new(),
+                            CopyOptions::default(),
+                        )
+                    })?;
                 }
                 PromptKind::CloseTab { pane, id } => self.close_tab(pane, id, window, cx),
                 PromptKind::CloseOtherTabs { pane, keep, ids } => {
@@ -758,7 +766,7 @@ impl DotDir {
                     self.quit_with_update(true, install, window, cx)
                 }
                 PromptKind::Quit => {
-                    if let Some(op) = &self.operation {
+                    if let Some(op) = self.operation.active() {
                         op.token.cancel();
                         self.quit_pending = true;
                         self.status = "Cancelling the operation before closing…".into();
@@ -1035,7 +1043,7 @@ impl DotDir {
             has_tab: self.panels_visible && tab.is_some(),
             multiple_tabs: self.panels_visible && self.panes[self.active].tabs.len() > 1,
             preview: self.preview_target().is_some(),
-            operation_idle: self.operation.is_none() && self.saving_file.is_none(),
+            operation_idle: self.operation.active().is_none() && self.saving_file.is_none(),
             media: match tab {
                 Some(TabContent::Media { view, .. }) if self.panels_visible => {
                     Some(view.read(cx).command_state())
@@ -4672,17 +4680,10 @@ impl DotDir {
         let mut preparation = None;
         let mut changes = vec![];
         let mut prepare_change = None;
-        if self.modal.is_none()
-            && self.error_messages.is_empty()
-            && let Some(op) = &mut self.operation
-        {
+        if self.modal.is_none() && self.error_messages.is_empty() {
             for _ in 0..100 {
-                let event = match op.events.try_recv() {
-                    Ok(event) => event,
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => OperationEvent::Settled(Err(
-                        anyhow::anyhow!("The operation stopped unexpectedly"),
-                    )),
+                let Some((operation_id, event)) = self.operation.poll() else {
+                    break;
                 };
                 changed = true;
                 match event {
@@ -4707,14 +4708,16 @@ impl DotDir {
                         destination,
                         edits,
                     } => moves.push((source, destination, edits)),
-                    OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p),
-                    OperationEvent::Progress(CopyEvent::Error { message }) => op.progress = message,
                     OperationEvent::Conflict {
                         source,
                         destination,
                         reply,
                     } => {
-                        if op.token.is_cancelled() {
+                        if self
+                            .operation
+                            .active()
+                            .is_some_and(|op| op.token.is_cancelled())
+                        {
                             let _ = reply.send(ConflictResolution::Cancel);
                             continue;
                         }
@@ -4734,7 +4737,11 @@ impl DotDir {
                         lockers,
                         reply,
                     } => {
-                        if op.token.is_cancelled() {
+                        if self
+                            .operation
+                            .active()
+                            .is_some_and(|op| op.token.is_cancelled())
+                        {
                             continue;
                         }
                         self.modal = Some(Modal::DeleteLocked {
@@ -4748,7 +4755,7 @@ impl DotDir {
                         break;
                     }
                     OperationEvent::Settled(result) => {
-                        settled = Some(result);
+                        settled = Some((operation_id, result));
                         break;
                     }
                     _ => {}
@@ -4772,8 +4779,8 @@ impl DotDir {
         if focus_conflict {
             self.focus_modal(window, cx);
         }
-        if let Some(result) = settled
-            && let Some(operation) = self.operation.take()
+        if let Some((id, result)) = settled
+            && let Some(operation) = self.operation.settle(id)
         {
             let cancelled = operation.token.is_cancelled();
             match result {
@@ -4812,7 +4819,7 @@ impl DotDir {
             let waiting = waiting || matches!(self.modal, Some(Modal::DeleteLocked { .. }));
             let file = self
                 .operation
-                .as_ref()
+                .active()
                 .filter(|op| !op.token.is_cancelled())
                 .map(|op| crate::taskbar::FileProgress {
                     fraction: op.fraction,
@@ -5865,7 +5872,7 @@ pub(crate) struct DotDir {
     theme_preview_task: Option<Task<()>>,
     pub mounted_roots: Vec<crate::mounts::Drive>,
     pub panel_menu_scroll: ScrollHandle,
-    pub operation: Option<Operation>,
+    pub operation: crate::operations::TransferManager,
     pub saving_file: Option<String>,
     pub copy_options: CopyOptions,
     pub move_options: CopyOptions,
@@ -6180,7 +6187,7 @@ impl DotDir {
             theme_preview_task: None,
             mounted_roots: vec![],
             panel_menu_scroll: ScrollHandle::new(),
-            operation: None,
+            operation: Default::default(),
             saving_file: None,
             copy_options: CopyOptions::default(),
             move_options: CopyOptions {
@@ -7601,7 +7608,11 @@ impl DotDir {
             - PANEL_MARGIN
             - prompt_height
             - self.toolbar_extra_height(window)
-            - if self.operation.is_some() { 30. } else { 0. }
+            - if self.operation.active().is_some() {
+                30.
+            } else {
+                0.
+            }
             - if self.output_view.is_some() {
                 OUTPUT_HEIGHT
             } else {
@@ -8218,7 +8229,7 @@ impl DotDir {
         };
         let result = (|| -> anyhow::Result<_> {
             anyhow::ensure!(
-                self.operation.is_none(),
+                self.operation.active().is_none(),
                 "Wait for the current operation to finish"
             );
             let mut path = self.resolve_path(value.trim());
@@ -8275,14 +8286,19 @@ impl DotDir {
         match result {
             Ok((path, format, sources, options)) => {
                 self.dismiss(window, cx);
-                self.operation = Some(Operation::create_archive(
-                    self.id(),
-                    sources,
-                    path,
-                    format,
-                    options,
-                    self.filesystems.clone(),
-                ));
+                let id = self.id();
+                if let Err(error) = self.operation.start(|| {
+                    Operation::create_archive(
+                        id,
+                        sources,
+                        path,
+                        format,
+                        options,
+                        self.filesystems.clone(),
+                    )
+                }) {
+                    self.report_error("File operation", &error, cx);
+                };
             }
             Err(error) => self.report_error("Create Archive", &error, cx),
         }
@@ -8423,7 +8439,7 @@ impl DotDir {
             return;
         }
         if self.modal.is_none()
-            && let Some(operation) = &self.operation
+            && let Some(operation) = self.operation.active()
         {
             operation.token.cancel();
             cx.notify();
@@ -8460,13 +8476,13 @@ impl DotDir {
 
             #[cfg(windows)]
             Some(Modal::DeleteLocked { .. }) => {
-                if let Some(op) = &self.operation {
+                if let Some(op) = self.operation.active() {
                     op.token.cancel();
                 }
             }
             Some(Modal::Conflict { reply, .. }) => {
                 let _ = reply.send(ConflictResolution::Cancel);
-                if let Some(op) = &self.operation {
+                if let Some(op) = self.operation.active() {
                     op.token.cancel();
                 }
             }
@@ -8512,7 +8528,8 @@ impl DotDir {
     }
     pub(crate) fn overlay_visible(&self) -> bool {
         !self.error_messages.is_empty()
-            || self.modal.is_none() && (self.operation.is_some() || self.saving_file.is_some())
+            || self.modal.is_none()
+                && (self.operation.active().is_some() || self.saving_file.is_some())
     }
     pub(crate) fn has_dialog(&self) -> bool {
         self.modal.is_some() || self.overlay_visible()
@@ -9057,7 +9074,13 @@ impl DotDir {
                         .into_iter()
                         .filter_map(|entry| entry.path.local().map(Path::to_owned))
                         .collect();
-                    self.operation = Some(Operation::remove_quarantine(self.id(), paths));
+                    let id = self.id();
+                    if let Err(error) = self
+                        .operation
+                        .start(|| Operation::remove_quarantine(id, paths))
+                    {
+                        self.report_error("File operation", &error, cx);
+                    };
                 }
             }
             "insert-file-name" | "insert-file-path" => {
@@ -11810,7 +11833,7 @@ Selected entries will be permanently removed from the archive."
             return;
         }
         let keep = self.keep_on_window_close();
-        let dirty = self.has_unprotected_changes(keep, cx) || self.operation.is_some();
+        let dirty = self.has_unprotected_changes(keep, cx) || self.operation.active().is_some();
         let running = self.busy_shell_count();
         if dirty || running > 0 {
             let mut message = String::new();
@@ -11883,7 +11906,7 @@ Selected entries will be permanently removed from the archive."
         let mut running = 0;
         let mut check = |this: &Self, cx: &App| {
             running += this.busy_shell_count();
-            busy |= this.operation.is_some()
+            busy |= this.operation.active().is_some()
                 || this.saving_file.is_some()
                 || this.market.installing.is_some()
                 || matches!(
