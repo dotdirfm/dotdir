@@ -278,3 +278,26 @@ if (languageSession) {
   check.equal(webviewPanels.has(host),false);
   windowEvent=originalWindowEvent;
 }
+
+// Exercise the actual status wiring in both hosts.
+{
+  const owner = 'fixture.optional-status';
+  const events = [];
+  const previous = windowEvent;
+  extensions.set(owner, {optional:true});
+  windowEvent = event => events.push(event);
+  try {
+    const item = commandLog.run(owner, () => api.window.createStatusBarItem('fixture'));
+    item.text = 'ready';
+    item.show();
+    await Promise.resolve();
+    check.equal(events.at(-1).value.extension, owner);
+    check.equal(events.at(-1).value.optional, true);
+    const handle = events.at(-1).handle;
+    item.dispose();
+    check.equal(dispatchStatus({handle}), undefined);
+  } finally {
+    extensions.delete(owner);
+    windowEvent = previous;
+  }
+}

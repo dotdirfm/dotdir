@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const source = ['extension_window', 'extension_scm']
+const source = ['extension_status', 'extension_window', 'extension_scm']
   .map(name => readFileSync(new URL(`../src/${name}.mjs`, import.meta.url), 'utf8'))
   .join('\n');
 test('repositories isolate drafts, resources, progress and disposal', async () => {
@@ -31,7 +31,7 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
     'languageSession',
     'send',
     'showInputBox',
-    source + ';return [createSourceControl,repositoryProgress,statusClicks]',
+    source + ';return [createSourceControl,repositoryProgress,dispatchStatus]',
   )(
     new Map(),
     api,
@@ -87,16 +87,16 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
   assert.equal(branch.value.repositoryRoot, 'a');
   assert.equal(branch.value.tooltip, 'Switch branch');
   assert.equal(branch.value.clickable, true);
-  await clicks.get(branch.handle)({});
+  await clicks({handle:branch.handle});
   assert.deepEqual(calls.at(-1), ['checkout', 'a']);
   repos[0].statusBarCommands = [{ title: '$(git-branch) next', command: '' }];
   await Promise.resolve();
-  assert.equal(clicks.has(sync.handle), false);
+  assert.equal(clicks({handle:sync.handle}), undefined);
   assert.equal(events.at(-1).handle, branch.handle);
   assert.equal(events.at(-1).value.clickable, false);
   assert.equal(events.at(-1).value.text, '$(git-branch) next');
   repos[0].dispose();
-  assert.equal(clicks.has(branch.handle), false);
+  assert.equal(clicks({handle:branch.handle}), undefined);
   assert.ok(views[0].closed);
   await commands.get(submit.command)();
   assert.deepEqual(calls.at(-1), ['commit']);
