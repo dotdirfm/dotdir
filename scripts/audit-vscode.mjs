@@ -12,7 +12,7 @@ const dir = path.join(root, 'target', 'vscode-audit');
 fs.mkdirSync(dir, { recursive: true });
 const ts = createRequire(path.join(dir, 'audit.cjs'))(process.env.TYPESCRIPT_PATH || 'typescript');
 // Advance only after the review in docs/vscode-api-audit.md.
-const reviewed = '1.105.0';
+const reviewed = '1.149.0';
 assert.equal(
   fs.readFileSync(path.join(root, 'crates/dotdir/src/vscode-version.txt'), 'utf8').trim(),
   reviewed,
@@ -99,7 +99,7 @@ function declarations(file) {
   return { signatures, runtime };
 }
 const before = declarations(await pinned('1.105.0'));
-const after = declarations(process.argv[2] ?? (await pinned('1.149.0')));
+const after = declarations(process.argv[2] ?? (await pinned(reviewed)));
 const changes = {};
 for (const key of new Set([...before.signatures.keys(), ...after.signatures.keys()])) {
   const a = before.signatures.get(key) ?? [],
@@ -158,6 +158,11 @@ console.log(
 
 // An exploratory declaration file can have different exports by design.
 if (!process.argv[2]) {
+  // A reviewed snapshot alone can accidentally bless new placeholders.
+  for (const [name, ...hosts] of rows) {
+    if (!before.runtime.has(name))
+      assert(hosts.every(status => status === 'working (probe)'), 'Probe new runtime API ' + name);
+  }
   const baseline = path.join(root, 'docs/vscode-api-hosts.tsv');
   const current = path.join(dir, 'hosts.tsv');
   if (

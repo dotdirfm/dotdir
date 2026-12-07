@@ -85,16 +85,16 @@ InlineValueEvaluatableExpression	missing	missing
 InlineValueText	missing	missing
 InlineValueVariableLookup	missing	missing
 InputBoxValidationSeverity	unverified	unverified
-LanguageModelChatMessage	unverified	unverified
+LanguageModelChatMessage	working (probe)	working (probe)
 LanguageModelChatMessageRole	unverified	unverified
 LanguageModelChatToolMode	unverified	unverified
-LanguageModelDataPart	unverified	unverified
+LanguageModelDataPart	working (probe)	working (probe)
 LanguageModelError	unverified	unverified
 LanguageModelPromptTsxPart	unverified	unverified
 LanguageModelTextPart	unverified	unverified
 LanguageModelToolCallPart	unverified	unverified
-LanguageModelToolResult	unverified	unverified
-LanguageModelToolResultPart	unverified	unverified
+LanguageModelToolResult	working (probe)	working (probe)
+LanguageModelToolResultPart	working (probe)	working (probe)
 LanguageStatusSeverity	unverified	unverified
 LinkedEditingRanges	missing	unverified
 Location	unverified	unverified
@@ -118,7 +118,7 @@ ParameterInformation	unverified	unverified
 Position	unverified	unverified
 ProcessExecution	unverified	unverified
 ProgressLocation	unverified	unverified
-QuickInputButtonLocation	unverified	unverified
+QuickInputButtonLocation	working (probe)	working (probe)
 QuickInputButtons	unverified	unverified
 QuickPickItemKind	unverified	unverified
 Range	unverified	unverified

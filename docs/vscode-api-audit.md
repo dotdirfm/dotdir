@@ -1,6 +1,16 @@
 # VS Code extension compatibility
 
-DotDir advertises **1.105.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
+DotDir advertises **1.149.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
+
+## What the version means
+
+The public 1.148 and 1.149 declarations have the same SHA-256. The audit
+retains 1.105 as its historical comparison point. The advertised version
+identifies the API revision DotDir targets. It does not imply complete VS Code
+parity. Notebook execution, debugging and test runners remain deferred.
+Language providers run in the language host. Some command-host registrations
+are placeholders. Consult the per-host table below before relying on an API.
+Proposed APIs and VS Code workbench commands have separate coverage.
 
 ## Run locally
 
