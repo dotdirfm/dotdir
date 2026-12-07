@@ -17,8 +17,8 @@ Use the current panel category for its own actions. Separators and flexible
 space can be repeated.
 
 Right-click the toolbar to choose **Labels below icons**, labels beside
-icons, icons only, text only, or hide the toolbar. The view buttons before Search
-switch the active file panel between Brief, Large icons, Details and Columns.
+icons, icons only, text only, or hide the toolbar. The View and Sort menus before Search
+control the active panel layout and file order.
 Function keys still work with the toolbar hidden.
 
 ## Floating panels
@@ -520,7 +520,53 @@ In **Settings → DotDir**, use **File Panel Wheel Sensitivity** to adjust how f
 vertical scrolling moves through file entries. The default is 100%. For a wheel
 that usually moves three or four entries at a time, try 25% or 50%.
 
+### Sort and select groups
+
+Use **View** on the toolbar to change the panel layout and **Sort** to order
+by name, extension, size or modification time. **Numeric Sort** in F9 puts
+`abc2.txt` before `abc11.txt`.
+
+Press keypad **+** to select matching entries or **−** to unselect them.
+You can also use **Select Group** and **Unselect Group** in F1. Only listed
+entries are affected. Leave a criterion blank or set it to **any** to ignore it.
+
+For reusable presets, edit **Sort Groups** in F9. For example, put these
+keys in `.vscode/settings.json` for one workspace or under
+`vscode.configuration` in user settings for all folders.
+
+```json
+{
+  "dotdir.files.numericSort": true,
+  "dotdir.files.sortGroups": [
+    { "name": "Sources", "masks": "*.rs;*.ts", "exclude": "*.generated.ts", "kind": "file", "position": "top" },
+    { "name": "Build output", "masks": "target;dist", "kind": "directory", "position": "bottom" },
+    { "name": "Large logs", "masks": "*.log", "minBytes": 1048576, "position": "preset" }
+  ]
+}
+```
+
+Workspace lists replace user lists. The first matching sorting rule wins.
+Groups keep their listed order above or below ordinary entries. Within each
+group, folders come first and the toolbar sort applies. Use `preset` for
+selection only. Other filters include `caseSensitive`, `maxBytes`, `hidden`,
+`readOnly` and `executable`. Permission filters require available metadata.
+Types include file, directory, symlink, device, fifo, socket and other.
+
 ### Find files and search their contents
+
+For multiline regular expressions, try `one\r?\ntwo` or `(?s)start.*?end`.
+The anchors `^` and `$` match line boundaries.
+
+**Replace in Files** (Cmd+Shift+H on macOS, Ctrl+Shift+H elsewhere) opens the
+same dialog with a replacement field. Leave it empty to remove matches.
+Regex replacements support `$1`, `${name}`, `$$`, `\n`, `\r`, `\t` and `\\`.
+Click a result to preview the change. Hover over an icon for its action.
+Replace one match, confirm a file,
+or confirm all listed editable matches. Path filtering, search limits and
+**First match per file** narrow this set. Open editors keep unsaved changes
+and undo history. Closed UTF-8 files are written directly. Refresh if the
+text changed after the search. Archive, BOM and alternate-encoding disk hits
+are read-only.
 
 Press **Alt+F7** to start with file names or **Cmd+Shift+F** on macOS
 (**Ctrl+Shift+F** elsewhere) to start with content. Both open the same dialog.
@@ -536,7 +582,7 @@ You can also type a path or browse for a local folder.
   folders. Hidden entries, recursion and symbolic links have separate switches.
   Ignore files apply on disk. Inside archives, use explicit exclusions.
   Archive links are skipped.
-- Search text literally or with a line-based Rust regular expression. Name and
+- Search text literally or with a Rust regular expression. Name and
   content case sensitivity are independent. **First match per file** still
   searches every file. Text searches use open buffers, including unsaved edits.
 - Automatic decoding uses a Unicode BOM or UTF-8. Choose UTF-16LE, UTF-16BE,

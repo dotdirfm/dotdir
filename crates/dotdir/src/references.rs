@@ -27,7 +27,14 @@ enum Target {
     Byte(u64),
     Name(bool),
 }
+struct Replacement {
+    digest: [u8; 32],
+    edit: lsp_types::TextEdit,
+    before: String,
+    after: String,
+}
 struct Hit {
+    replacement: Option<Replacement>,
     target: Target,
     position: lsp_types::Position,
     line: String,
@@ -51,6 +58,7 @@ pub(crate) struct Page {
     pub search: Entity<InputState>,
     groups: Rc<RefCell<Option<Vec<Group>>>>,
     collapsed: HashSet<usize>,
+    pending: Vec<(usize, usize)>,
     selected: Option<(usize, usize)>,
     scroll: UniformListScrollHandle,
 }
@@ -96,6 +104,7 @@ impl Page {
             id,
             search: Self::filter(id, query.to_string(), window, cx),
             scroll: Default::default(),
+            pending: vec![],
             ..self.clone()
         }
     }
@@ -111,6 +120,11 @@ impl Page {
                 .default_value(query)
         });
         cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(page) = this.reference_page(id)
+            {
+                page.pending.clear();
+            }
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let Some(page) = this.reference_page(id) else {
                     return;
@@ -329,6 +343,7 @@ impl DotDir {
             text_search: None,
             groups: groups.clone(),
             collapsed: HashSet::new(),
+            pending: vec![],
             selected: None,
             scroll: Default::default(),
         };
@@ -355,6 +370,7 @@ impl DotDir {
                                     (format!("Column {}", range.start.character + 1), 0..0)
                                 });
                             Hit {
+                                replacement: None,
                                 target: Target::Text(None),
                                 position: range.start,
                                 line,
@@ -458,6 +474,7 @@ impl DotDir {
         let view = cx.entity();
         let scroll = page.scroll.clone();
         let page = page.clone();
+        let preview = self.replacement_preview(&page, groups, cx);
         body.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
             let key = event.keystroke.key.as_str();
             if !matches!(key, "up" | "down") {
@@ -487,6 +504,7 @@ impl DotDir {
                 current.map_or(0, |n| (n + 1).min(rows.len() - 1))
             };
             let (i, j) = rows[next];
+            page.pending.clear();
             page.selected = Some((i, j));
             page.collapsed.remove(&i);
             let before: usize = groups[..i]
@@ -515,18 +533,14 @@ impl DotDir {
             div()
                 .flex()
                 .items_center()
-                .justify_between()
                 .px_3()
-                .py_2()
+                .py_1()
+                .gap_1()
                 .text_color(p.muted)
-                .child(count)
+                .child(div().flex_1().child(count))
                 .when(n > 0, |bar| {
                     bar.child(
-                        div()
-                            .id("send-results")
-                            .cursor_pointer()
-                            .text_color(p.accent)
-                            .child("Send to Temporary Panel")
+                        self.compact_icon("send-results", "files", "Send to Temporary Panel")
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 if let Some((pane, _)) = this.tab_position(id) {
                                     this.focus_pane(pane, w, cx);
@@ -537,25 +551,29 @@ impl DotDir {
                 })
                 .when(n > 0 && !names, |bar| {
                     bar.child(
-                        div()
-                            .id("toggle-references")
-                            .cursor_pointer()
-                            .text_color(p.accent)
-                            .child(if collapse {
+                        self.compact_icon(
+                            "toggle-references",
+                            if collapse {
+                                "collapse-all"
+                            } else {
+                                "expand-all"
+                            },
+                            if collapse {
                                 "Collapse all"
                             } else {
                                 "Expand all"
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(page) = this.reference_page(id) {
-                                    page.collapsed = if collapse {
-                                        (0..page.groups.borrow().as_ref().unwrap().len()).collect()
-                                    } else {
-                                        HashSet::new()
-                                    };
-                                    cx.notify();
-                                }
-                            })),
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(page) = this.reference_page(id) {
+                                page.collapsed = if collapse {
+                                    (0..page.groups.borrow().as_ref().unwrap().len()).collect()
+                                } else {
+                                    HashSet::new()
+                                };
+                                cx.notify();
+                            }
+                        })),
                     )
                 }),
         )
@@ -653,12 +671,13 @@ impl DotDir {
                                     page.text_search.is_some(),
                                     |row| {
                                         row.child(
-                                            div()
-                                                .id(("reveal-match", i))
-                                                .text_color(p.accent)
-                                                .cursor_pointer()
-                                                .child("Reveal")
-                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                            this.compact_icon(
+                                                ("reveal-match", i),
+                                                "folder-opened",
+                                                "Reveal in opposite panel",
+                                            )
+                                            .on_click(
+                                                cx.listener(move |this, _, w, cx| {
                                                     cx.stop_propagation();
                                                     if let Some((pane, _)) = this.tab_position(id) {
                                                         this.reveal_match(
@@ -669,7 +688,8 @@ impl DotDir {
                                                             cx,
                                                         )
                                                     }
-                                                })),
+                                                }),
+                                            ),
                                         )
                                     },
                                 )
@@ -682,6 +702,7 @@ impl DotDir {
             .flex_1()
             .min_h_0(),
         )
+        .children(preview)
         .into_any_element()
     }
     fn visit_reference(
@@ -698,9 +719,17 @@ impl DotDir {
         let Some(page) = self.reference_page(id) else {
             return;
         };
+        page.pending.clear();
         page.selected = Some((i, j));
         let snapshot = page.groups.borrow();
         let group = &snapshot.as_ref().unwrap()[i];
+        if group.hits[j].replacement.is_some()
+            && group.path.local().is_some()
+            && group.hits[j].target == Target::Text(None)
+        {
+            cx.notify();
+            return;
+        }
         let (path, pos) = (group.path.clone(), group.hits[j].position);
         let target = group.hits[j].target;
         let revision = group.revision;

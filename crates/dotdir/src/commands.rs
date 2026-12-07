@@ -989,6 +989,20 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Entry,
     },
     Command {
+        id: "select-group",
+        title: "Select Group…",
+        key: "+",
+        context: "FilePane",
+        availability: Availability::Items,
+    },
+    Command {
+        id: "unselect-group",
+        title: "Unselect Group…",
+        key: "-",
+        context: "FilePane",
+        availability: Availability::Items,
+    },
+    Command {
         id: "select-all",
         title: "Mark All Entries",
         key: primary!("a"),
@@ -1061,6 +1075,13 @@ pub const COMMANDS: &[Command] = &[
         },
         context: "DotDir",
         availability: Availability::Always,
+    },
+    Command {
+        id: "replace-in-files",
+        title: "Replace in Files",
+        key: primary!("shift-h"),
+        context: "DotDir",
+        availability: Availability::SearchLocation,
     },
     Command {
         id: "find-in-files",
@@ -1643,6 +1664,12 @@ pub fn bind(cx: &mut App, path: &std::path::Path) {
             ("cmd-f2", "right-panel-menu"),
         ]
         .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("DotDir"))),
+    );
+    // XKB reports KP_Add and KP_Subtract. GPUI strips the KP_ prefix.
+    #[cfg(target_os = "linux")]
+    cx.bind_keys(
+        [("add", "select-group"), ("subtract", "unselect-group")]
+            .map(|(key, id)| KeyBinding::new(key, RunCommand { id: id.into() }, Some("FilePane"))),
     );
     cx.bind_keys([switch_panel_binding()]);
     if let Ok(bytes) = std::fs::read(path) {

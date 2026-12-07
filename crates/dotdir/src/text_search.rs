@@ -29,6 +29,8 @@ pub(crate) fn breadcrumb(path: &Location) -> String {
     }
 }
 pub(crate) struct Form {
+    pub(crate) replace: bool,
+    replacement: Entity<InputState>,
     mask: Entity<InputState>,
     exclude: Entity<InputState>,
     options: Options,
@@ -52,6 +54,9 @@ impl Form {
         options.mode = options.mode.min(MODES.len() - 1);
         options.encoding = options.encoding.min(ENCODINGS.len() - 1);
         Self {
+            replace: false,
+            replacement: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Leave empty to delete matches")),
             mask: cx.new(|cx| InputState::new(window, cx).placeholder("*  or  *.rs;src/**/*.toml")),
             exclude: cx
                 .new(|cx| InputState::new(window, cx).default_value(options.exclude.clone())),
@@ -111,6 +116,9 @@ impl DotDir {
     }
     pub(in crate::app) fn init_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let root = self.find_root();
+        if self.find.replace && self.find.options.mode == 2 {
+            self.find.options.mode = 0;
+        }
         self.find.error.clear();
         self.find.selected = false;
         self.path_input = Some(PathInput::new(
@@ -141,6 +149,9 @@ impl DotDir {
         }
     }
     pub(crate) fn reset_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.find
+            .replacement
+            .update(cx, |s, cx| s.set_value("", w, cx));
         let old = std::mem::take(&mut self.find.options);
         self.find.options.histories = old.histories;
         self.find.options.hidden = !self.settings.show_hidden;
@@ -231,7 +242,10 @@ impl DotDir {
                             move |_, _, cx| {
                                 let _ = owner.update(cx, |this, cx| {
                                     if id == "find-mode" {
-                                        this.find.options.mode = i
+                                        this.find.options.mode = i;
+                                        if i == 2 {
+                                            this.find.replace = false
+                                        }
                                     } else {
                                         this.find.options.encoding = i
                                     }
@@ -294,6 +308,26 @@ impl DotDir {
             }
             body = body.child(check!(first, "First match per file"));
         }
+        if o.mode != 2 {
+            body = body.child(self.dialog_checkbox(
+                "replace-toggle",
+                "Replace",
+                self.find.replace,
+                |this, v, _, cx| {
+                    this.find.replace = v;
+                    cx.notify()
+                },
+                cx,
+            ));
+            if self.find.replace {
+                body = body.child(Input::new(&self.find.replacement)).child(
+                    "Preview before applying. Archives, BOM and non-UTF-8 disk matches are read-only.",
+                )
+            }
+            if o.mode == 1 {
+                body=body.child(r"Use \r?\n for line breaks or (?s) for dot across lines. Replace with $1, ${name}, $$ or \n.")
+            }
+        }
         let root = if self.find.selected {
             div().flex_1().child(
                 selected
@@ -337,7 +371,13 @@ impl DotDir {
                     .gap_2()
                     .child(scope)
                     .child(root)
-                    .child(self.button("find-browse", "Browse…", Self::pick_search_root, cx)),
+                    .child(self.compact_action(
+                        "find-browse",
+                        "folder-opened",
+                        "Browse folders",
+                        Self::pick_search_root,
+                        cx,
+                    )),
             )
             .child(fields)
             .when(!self.find.error.is_empty(), |v| {
@@ -373,12 +413,45 @@ impl DotDir {
         let mut o = self.find.options.clone();
         o.exclude = self.find.exclude.read(cx).value().to_string();
         o.histories = Default::default();
-        Query::new(
+        let regex = o.mode == 1;
+        let mut q = Query::new(
             roots,
             &self.find.mask.read(cx).value(),
             &self.search_content.read(cx).value(),
             o,
-        )
+        )?;
+        if self.find.replace {
+            anyhow::ensure!(
+                !self.search_content.read(cx).value().is_empty() && self.find.options.mode != 2,
+                "Replacement requires a text or regular expression search"
+            );
+            let raw = self.find.replacement.read(cx).value().to_string();
+            q.replacement = Some(if regex {
+                let mut out = String::new();
+                let mut chars = raw.chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        match chars.next() {
+                            Some('n') => out.push('\n'),
+                            Some('r') => out.push('\r'),
+                            Some('t') => out.push('\t'),
+                            Some('\\') => out.push('\\'),
+                            Some(c) => {
+                                out.push('\\');
+                                out.push(c)
+                            }
+                            None => out.push('\\'),
+                        }
+                    } else {
+                        out.push(c)
+                    }
+                }
+                out
+            } else {
+                raw
+            });
+        }
+        Ok(q)
     }
     pub(crate) fn begin_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let q = match self.query(cx) {
@@ -411,11 +484,16 @@ impl DotDir {
         let status = Self::search_status(query);
         let page = Page {
             id,
-            symbol: status.query.label.clone(),
+            symbol: if status.query.replacement.is_some() {
+                format!("Replace · {}", status.query.label)
+            } else {
+                status.query.label.clone()
+            },
             text_search: Some(status.clone()),
             search: Page::filter(id, String::new(), w, cx),
             groups: groups.clone(),
             collapsed: HashSet::new(),
+            pending: vec![],
             selected: None,
             scroll: Default::default(),
         };
@@ -495,8 +573,9 @@ impl DotDir {
             ),
         );
         if !s.errors.borrow().is_empty() {
-            bar = bar.child(self.button(
+            bar = bar.child(self.compact_action(
                 "find-details",
+                "warning",
                 "Skipped…",
                 move |this, _, cx| {
                     if let Some(page) = this.reference_page(id)
@@ -509,8 +588,13 @@ impl DotDir {
                 cx,
             ))
         }
-        bar = bar.child(self.button(
+        bar = bar.child(self.compact_action(
             "find-control",
+            if s.done.get() {
+                "refresh"
+            } else {
+                "search-stop"
+            },
             if s.done.get() { "Refresh" } else { "Stop" },
             move |this, _, cx| {
                 let Some(page) = this.reference_page(id) else {
@@ -521,13 +605,7 @@ impl DotDir {
                     old.cancel.cancel();
                     return;
                 }
-                let status = Self::search_status(old.query.clone());
-                page.text_search = Some(status.clone());
-                page.selected = None;
-                page.collapsed.clear();
-                page.groups = Rc::new(RefCell::new(Some(vec![])));
-                let groups = page.groups.clone();
-                this.collect_search(status, groups, cx)
+                this.refresh_search(id, cx)
             },
             cx,
         ));
@@ -540,6 +618,21 @@ impl DotDir {
                     .child(s.errors.borrow().join("\n")),
             )
         })
+    }
+    fn refresh_search(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(page) = self.reference_page(id) else {
+            return;
+        };
+        let old = page.text_search.as_ref().unwrap();
+        let status = Self::search_status(old.query.clone());
+        page.text_search = Some(status.clone());
+        page.pending.clear();
+        page.selected = None;
+        page.collapsed.clear();
+        page.groups = Rc::new(RefCell::new(Some(vec![])));
+        let groups = page.groups.clone();
+        self.collect_search(status, groups, cx);
+        cx.notify();
     }
     pub(super) fn reveal_match(
         &mut self,
@@ -568,6 +661,186 @@ impl DotDir {
             }
             let id = d.id;
             self.reload(id)
+        }
+    }
+}
+
+impl DotDir {
+    pub(super) fn replacement_preview(
+        &self,
+        page: &Page,
+        groups: &[Group],
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let s = page.text_search.as_ref()?;
+        s.query.replacement.as_ref()?;
+        let id = page.id;
+        let p = self.palette;
+        let mut box_ = div()
+            .flex_none()
+            .border_t_1()
+            .border_color(p.muted)
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2();
+        let filter = page.search.read(cx).value().to_lowercase();
+        let editable = |g: &Group, h: &Hit| {
+            g.path.local().is_some() && h.target == Target::Text(None) && h.replacement.is_some()
+        };
+        let selected = page.selected.filter(|(i, _)| groups[*i].matches(&filter));
+        if let Some((i, j)) = selected {
+            let g = &groups[i];
+            let h = &g.hits[j];
+            let r = h.replacement.as_ref()?;
+            box_ = box_
+                .child(format!(
+                    "{} · line {}",
+                    g.path.input_path(),
+                    h.position.line + 1
+                ))
+                .child(
+                    div()
+                        .id("replace-diff")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .child(div().text_color(p.error).child(format!("− {}", r.before)))
+                        .child(
+                            div()
+                                .text_color(p.git.added)
+                                .child(format!("+ {}", r.after)),
+                        ),
+                );
+            if !editable(g, h) {
+                box_ = box_.child("Read-only match")
+            }
+        } else {
+            box_ = box_.child("Select a match to preview the replacement.")
+        }
+        if !s.done.get() {
+            return Some(box_);
+        }
+        let mut buttons = div().flex().items_center().flex_wrap().gap_1();
+        if !page.pending.is_empty() {
+            let n = page.pending.len();
+            buttons = buttons
+                .child(format!(
+                    "Apply {n} replacements? Closed files will be saved."
+                ))
+                .child(self.primary_button(
+                    "apply-replacements",
+                    "Apply",
+                    move |this, w, cx| this.apply_replacements(id, w, cx),
+                    cx,
+                ))
+                .child(self.button(
+                    "cancel-replacements",
+                    "Cancel",
+                    move |this, _, cx| {
+                        if let Some(page) = this.reference_page(id) {
+                            page.pending.clear();
+                            cx.notify()
+                        }
+                    },
+                    cx,
+                ));
+        } else {
+            let mut all = vec![];
+            let mut file = vec![];
+            let mut one = vec![];
+            for (i, g) in groups
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.matches(&filter))
+            {
+                for (j, h) in g.hits.iter().enumerate() {
+                    if editable(g, h) {
+                        all.push((i, j));
+                        if selected.is_some_and(|x| x.0 == i) {
+                            file.push((i, j))
+                        }
+                        if selected == Some((i, j)) {
+                            one.push((i, j))
+                        }
+                    }
+                }
+            }
+            for (key, icon, label, targets) in [
+                ("replace-one", "replace", "Replace this match", one),
+                (
+                    "replace-file",
+                    "file",
+                    "Replace listed matches in this file…",
+                    file,
+                ),
+                (
+                    "replace-all",
+                    "replace-all",
+                    "Replace all listed editable matches…",
+                    all,
+                ),
+            ] {
+                if targets.is_empty() {
+                    continue;
+                }
+                buttons = buttons.child(self.compact_action(
+                    key,
+                    icon,
+                    label,
+                    move |this, w, cx| {
+                        if let Some(page) = this.reference_page(id) {
+                            page.pending = targets.clone();
+                            if key == "replace-one" {
+                                this.apply_replacements(id, w, cx)
+                            }
+                            cx.notify()
+                        }
+                    },
+                    cx,
+                ))
+            }
+        }
+        Some(box_.child(buttons))
+    }
+    fn apply_replacements(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.reference_page(id) else {
+            return;
+        };
+        let result = (|| -> anyhow::Result<_> {
+            let snapshot = page.groups.borrow();
+            let groups = snapshot.as_ref().unwrap();
+            let mut files = std::collections::BTreeMap::new();
+            for (i, j) in std::mem::take(&mut page.pending) {
+                let g = &groups[i];
+                let h = &g.hits[j];
+                anyhow::ensure!(h.target == Target::Text(None), "Read-only match");
+                let path = g
+                    .path
+                    .local()
+                    .ok_or_else(|| anyhow::anyhow!("Not a local file"))?;
+                let uri = url::Url::from_file_path(path)
+                    .map_err(|_| anyhow::anyhow!("Invalid path"))?
+                    .as_str()
+                    .parse()?;
+                let r = h.replacement.as_ref().unwrap();
+                files
+                    .entry(i)
+                    .or_insert_with(|| crate::vscode::WorkspaceTextEdit {
+                        uri,
+                        digest: r.digest,
+                        edits: vec![],
+                    })
+                    .edits
+                    .push(r.edit.clone());
+            }
+            Ok(files.into_values().collect())
+        })();
+        match result.and_then(|files| self.apply_workspace_text(files, w, cx)) {
+            Ok(_) => self.refresh_search(id, cx),
+            Err(e) => self.error(
+                format!("Replacement failed. {e:#}. Refresh the results before retrying."),
+                cx,
+            ),
         }
     }
 }

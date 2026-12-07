@@ -823,6 +823,50 @@ impl DotDir {
             .map(|source| icon_image(source, size))
             .unwrap_or_else(|| file_icon(kind, self.palette, size))
     }
+    pub(crate) fn compact_icon(
+        &self,
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        label: &'static str,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .size(px(24.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .text_color(p.fg)
+            .hover(move |s| s.bg(p.fg.opacity(0.12)))
+            .child(
+                div()
+                    .font_family("codicon")
+                    .font_weight(FontWeight::NORMAL)
+                    .text_size(px(16.))
+                    .line_height(px(16.))
+                    .child(prompt_ui::icon_character(icon).unwrap_or("•")),
+            )
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+    }
+    pub(crate) fn compact_action(
+        &self,
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        label: &'static str,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        self.compact_icon(id, icon, label)
+            .on_click(cx.listener(move |this, _, w, cx| {
+                cx.stop_propagation();
+                f(this, w, cx)
+            }))
+    }
     pub(crate) fn button(
         &self,
         id: impl Into<ElementId>,
@@ -3429,7 +3473,16 @@ impl DotDir {
                 crate::display_name::display_name(&path.to_string_lossy()).into_owned(),
             ),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
-            Modal::Search => ("Find in Files".into(), String::new()),
+            Modal::FileGroup(f) => (format!("{} Group", f.action()), String::new()),
+            Modal::Search => (
+                if self.find.replace {
+                    "Replace in Files"
+                } else {
+                    "Find in Files"
+                }
+                .into(),
+                String::new(),
+            ),
             Modal::ExternalChange {
                 id,
                 target,
@@ -4198,15 +4251,41 @@ impl DotDir {
                         )),
                 );
             }
+            Modal::FileGroup(f) => {
+                content = content.child(self.group_form(f, cx));
+                footer = Some(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(self.button("cancel-group", "Cancel", Self::dismiss, cx))
+                        .child(self.primary_button(
+                            "apply-group",
+                            f.action(),
+                            Self::apply_group,
+                            cx,
+                        )),
+                );
+            }
             Modal::Search => {
                 content = content.child(self.find_form(window, cx));
                 footer = Some(
                     div()
                         .flex()
                         .gap_2()
-                        .child(self.button("reset-find", "Reset", Self::reset_find, cx))
+                        .child(self.compact_action(
+                            "reset-find",
+                            "discard",
+                            "Reset search options",
+                            Self::reset_find,
+                            cx,
+                        ))
                         .child(self.button("cancel-find", "Cancel", Self::dismiss, cx))
-                        .child(self.primary_button("search", "Find", Self::begin_search, cx)),
+                        .child(self.primary_button(
+                            "search",
+                            if self.find.replace { "Preview" } else { "Find" },
+                            Self::begin_search,
+                            cx,
+                        )),
                 );
             }
             Modal::InstallExtensionPackage(_) => {

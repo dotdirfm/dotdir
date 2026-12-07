@@ -223,8 +223,13 @@ fn entry_mode(meta: &fs::Metadata) -> u32 {
 }
 
 #[cfg(not(unix))]
-fn entry_mode(_meta: &fs::Metadata) -> u32 {
-    0
+fn entry_mode(meta: &fs::Metadata) -> u32 {
+    // Expose the platform read-only attribute alongside the executable extension bits.
+    if meta.permissions().readonly() {
+        0o444
+    } else {
+        0o666
+    }
 }
 
 /// On Windows, executable-ness is determined by extension; PATHEXT lists those extensions.

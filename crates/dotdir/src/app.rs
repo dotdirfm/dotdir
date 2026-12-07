@@ -79,6 +79,10 @@ mod extension_decorations;
 pub(crate) mod extension_documents;
 #[path = "extension_terminals.rs"]
 mod extension_terminals;
+#[path = "file_masks.rs"]
+mod file_masks;
+#[path = "file_rules.rs"]
+pub(crate) mod file_rules;
 #[path = "floating.rs"]
 mod floating;
 #[path = "git_diff.rs"]
@@ -200,6 +204,7 @@ pub(crate) enum Message {
         u64,
         u64,
         bool,
+        Option<PathBuf>,
         Option<PathBuf>,
         Option<PathBuf>,
         anyhow::Result<Vec<Entry>>,
@@ -362,6 +367,10 @@ impl DotDir {
             if let Some((id, _, _)) = commands.get(self.palette_cursor).cloned() {
                 self.run_palette_command(&id, window, cx);
             }
+            return;
+        }
+        if matches!(self.modal, Some(Modal::FileGroup(_))) {
+            self.apply_group(window, cx);
             return;
         }
         if matches!(self.modal, Some(Modal::Search)) {
@@ -3327,6 +3336,9 @@ impl DotDir {
         if prefs.project_layers.get(root) == Some(project) {
             return;
         }
+        let sorting_changed = file_rules::KEYS
+            .iter()
+            .any(|k| prefs.project_layers.get(root).and_then(|v| v.get(*k)) != project.get(*k));
         let associations_changed = prefs
             .project_layers
             .get(root)
@@ -3336,6 +3348,9 @@ impl DotDir {
             .project_layers
             .insert(root.to_owned(), project.clone());
         let values = crate::project_settings::layer(prefs.workspaces.get(root), project);
+        if sorting_changed {
+            self.refresh_directories(|_| true)
+        }
         if associations_changed {
             for id in self.documents.keys().copied().collect::<Vec<_>>() {
                 if self.refresh_detected_language(id, cx) {
@@ -3380,6 +3395,9 @@ impl DotDir {
         }
         for pane in &self.panes {
             for tab in &pane.tabs {
+                if let TabContent::Directory(b) = &tab.content {
+                    roots.extend(b.columns.iter().filter_map(|d| d.settings_root.clone()));
+                }
                 if let TabContent::Settings(page) = &tab.content {
                     roots.extend(page.root.clone());
                 }
@@ -4020,6 +4038,7 @@ impl DotDir {
                     interactive,
                     canonical_folder,
                     git_root,
+                    settings_root,
                     result,
                 ) => {
                     let active = self.directory(self.active).is_some_and(|d| d.id == id);
@@ -4037,6 +4056,7 @@ impl DotDir {
                     let reveal =
                         directory.restore_name.is_some() && directory.restore_top.is_none();
                     let canonical = canonical_folder.clone();
+                    directory.settings_root = settings_root;
                     directory.canonical_folder = canonical_folder;
                     directory.apply(generation, result);
                     let local = directory.path.local().map(PathBuf::from);
@@ -5588,6 +5608,7 @@ pub(crate) enum PromptKind {
     },
 }
 pub(crate) enum Modal {
+    FileGroup(Box<file_rules::Form>),
     Timeline(timeline::History),
     Toolbar(Box<toolbar::Draft>),
     NodeRuntime,
@@ -6497,8 +6518,16 @@ impl DotDir {
         {
             self.draft_due = Some(Instant::now());
         }
+        let resort = self.settings.vscode.workspaces != shared.settings.vscode.workspaces
+            || file_rules::KEYS.iter().any(|k| {
+                self.settings.vscode.configuration.get(*k)
+                    != shared.settings.vscode.configuration.get(*k)
+            });
         self.settings.vscode = shared.settings.vscode;
         self.settings.vscode.project_layers = layers;
+        if resort {
+            self.refresh_directories(|_| true)
+        }
         self.icon_theme = shared.icon_theme;
         if self.appearance_revision != shared.appearance_revision {
             self.appearance_revision = shared.appearance_revision;
@@ -6729,6 +6758,8 @@ impl DotDir {
             .get("dotdir.git.enabled")
             .and_then(|v| v.as_bool())
             != Some(false);
+        let prefs = self.settings.vscode.clone();
+        let catalog = self.config_catalog.clone();
         let hidden = self.settings.show_hidden;
         let filesystems = if interactive {
             self.filesystems.archive_operation()
@@ -6753,13 +6784,20 @@ impl DotDir {
                     .as_deref()
                     .filter(|_| git_enabled)
                     .and_then(dotdir_git::discover);
+                let settings_root = canonical.as_deref().map(|dir| {
+                    crate::activation::settings_workspace(dir)
+                        .unwrap_or(dir)
+                        .to_owned()
+                });
+                let rules = file_rules::Sorting::load(&catalog, &prefs, settings_root.as_deref());
                 let _ = tx.send(Message::Directory(
                     id,
                     generation,
                     interactive,
                     canonical,
                     root,
-                    read_location(&path, &filesystems, hidden, sort),
+                    settings_root,
+                    read_location_sorted(&path, &filesystems, hidden, sort, &rules),
                 ));
             });
         }
@@ -7121,6 +7159,7 @@ impl DotDir {
                     Some(
                         Modal::Palette
                         | Modal::Toolbar(_)
+                        | Modal::FileGroup(_)
                         | Modal::Search
                         | Modal::NodeRuntime
                         | Modal::CreateArchive(_)
@@ -8250,6 +8289,7 @@ impl DotDir {
             &modal,
             Modal::Palette
                 | Modal::Toolbar(_)
+                | Modal::FileGroup(_)
                 | Modal::Search
                 | Modal::NodeRuntime
                 | Modal::QuickPick { .. }
@@ -8685,6 +8725,7 @@ impl DotDir {
                     }
                 }
             }
+            "select-group" | "unselect-group" => self.open_group(id == "select-group", window, cx),
             "select-all" => {
                 if let Some(d) = self.directory_mut(self.active) {
                     d.select_all();
@@ -9258,11 +9299,15 @@ Selected entries will be permanently removed from the archive."
             "git-auto-fetch" => self.open_auto_fetch_settings(window, cx),
             "settings" => self.open_settings(None, window, cx),
             "extensions" => self.open_marketplace(window, cx),
-            "find-in-files" => {
+            "find-in-files" | "replace-in-files" => {
+                self.find.replace = id == "replace-in-files";
                 self.show_modal(Modal::Search, window, cx);
                 self.search_content.update(cx, |s, cx| s.focus(window, cx));
             }
-            "find" => self.show_modal(Modal::Search, window, cx),
+            "find" => {
+                self.find.replace = false;
+                self.show_modal(Modal::Search, window, cx)
+            }
             "focus-terminal" => {
                 if self.terminal_has_focus(window, cx) || !self.panels_visible {
                     if !self.panels_visible {

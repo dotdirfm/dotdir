@@ -80,7 +80,17 @@ fn parent_entry(path: &Location) -> Option<Entry> {
     })
 }
 
+#[cfg(test)]
 pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Result<Vec<Entry>> {
+    read_sorted(path, hidden, sort, &Sorting::default())
+}
+use crate::app::file_rules::Sorting;
+fn read_sorted(
+    path: &Path,
+    hidden: bool,
+    sort: SortOrder,
+    rules: &Sorting,
+) -> anyhow::Result<Vec<Entry>> {
     let items = dotdir_core::ops::entries(
         path.to_str()
             .ok_or_else(|| anyhow::anyhow!("Folder is not valid UTF-8"))?,
@@ -104,7 +114,7 @@ pub fn read_directory(path: &Path, hidden: bool, sort: SortOrder) -> anyhow::Res
         }
     })
     .collect::<Vec<_>>();
-    Ok(sort_entries(&path.into(), items, sort))
+    Ok(sort_entries(&path.into(), items, sort, rules))
 }
 
 pub fn read_location(
@@ -113,8 +123,17 @@ pub fn read_location(
     hidden: bool,
     sort: SortOrder,
 ) -> anyhow::Result<Vec<Entry>> {
+    read_location_sorted(path, filesystems, hidden, sort, &Sorting::default())
+}
+pub fn read_location_sorted(
+    path: &Location,
+    filesystems: &Filesystems,
+    hidden: bool,
+    sort: SortOrder,
+    rules: &Sorting,
+) -> anyhow::Result<Vec<Entry>> {
     match path {
-        Location::Local(path) => read_directory(path, hidden, sort),
+        Location::Local(path) => read_sorted(path, hidden, sort, rules),
         Location::Archive { archive, member } => {
             let items = archive
                 .list(member, filesystems)?
@@ -134,7 +153,7 @@ pub fn read_location(
                     })
                 })
                 .collect();
-            Ok(sort_entries(path, items, sort))
+            Ok(sort_entries(path, items, sort, rules))
         }
         Location::Provider(address) => {
             let items = filesystems
@@ -155,24 +174,18 @@ pub fn read_location(
                     })
                 })
                 .collect();
-            Ok(sort_entries(path, items, sort))
+            Ok(sort_entries(path, items, sort, rules))
         }
     }
 }
 
-fn sort_entries(path: &Location, mut items: Vec<Entry>, sort: SortOrder) -> Vec<Entry> {
-    items.sort_by(|a, b| {
-        b.directory.cmp(&a.directory).then_with(|| match sort {
-            SortOrder::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortOrder::Size => b.size.cmp(&a.size).then(a.name.cmp(&b.name)),
-            SortOrder::Modified => b.modified.total_cmp(&a.modified).then(a.name.cmp(&b.name)),
-            SortOrder::Extension => a
-                .path
-                .extension()
-                .cmp(&b.path.extension())
-                .then(a.name.cmp(&b.name)),
-        })
-    });
+fn sort_entries(
+    path: &Location,
+    mut items: Vec<Entry>,
+    sort: SortOrder,
+    rules: &Sorting,
+) -> Vec<Entry> {
+    rules.sort(&mut items, sort);
     if let Some(parent) = parent_entry(path) {
         items.insert(0, parent);
     }
@@ -428,6 +441,7 @@ struct PreviousListing {
 #[derive(Debug, Clone)]
 pub struct Directory {
     // Resolve symlinks on the listing worker, never on each paint.
+    pub settings_root: Option<PathBuf>,
     pub canonical_folder: Option<PathBuf>,
     pub id: u64,
     pub path: Location,
@@ -452,6 +466,7 @@ impl Directory {
             id,
             path,
             entries: Arc::new(vec![]),
+            settings_root: None,
             canonical_folder: None,
             previous_listing: None,
             show_parent: true,
