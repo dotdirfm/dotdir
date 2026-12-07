@@ -24,8 +24,6 @@ pub(crate) enum OutputAction {
 }
 
 pub(crate) struct Channel {
-    pub peer: Peer,
-    pub handle: u64,
     pub name: String,
     pub owner: String,
     pub dirty: bool,
@@ -291,19 +289,74 @@ fn repository_path(path: &std::path::Path) -> std::path::PathBuf {
         .into()
 }
 
+/// Handles are unique only within one host. Preserve registration order
+/// (later language rules take precedence) without keeping a host alive.
+pub(crate) struct Registrations<T>(Vec<(Peer, u64, T)>);
+impl<T> Default for Registrations<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+impl<T> Registrations<T> {
+    pub fn update(&mut self, peer: Peer, handle: u64, value: Option<T>) {
+        self.0.retain(|(p, h, _)| !p.ptr_eq(&peer) || *h != handle);
+        if let Some(value) = value {
+            self.0.push((peer, handle, value));
+        }
+    }
+    pub fn refresh(&mut self) -> bool {
+        let n = self.0.len();
+        self.0.retain(|(p, _, _)| p.strong_count() > 0);
+        n != self.0.len()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &(Peer, u64, T)> {
+        self.0.iter().filter(|(p, _, _)| p.strong_count() > 0)
+    }
+    fn sort_by(
+        &mut self,
+        compare: impl FnMut(&(Peer, u64, T), &(Peer, u64, T)) -> std::cmp::Ordering,
+    ) {
+        self.0.sort_by(compare)
+    }
+    pub fn get_mut(&mut self, peer: &Peer, handle: u64) -> Option<&mut T> {
+        let _live = peer.upgrade()?;
+        self.0
+            .iter_mut()
+            .find(|(p, h, _)| p.ptr_eq(peer) && *h == handle)
+            .map(|(_, _, v)| v)
+    }
+}
+#[test]
+fn registrations_isolate_reused_handles_and_expire_disconnected_hosts() {
+    let a = endpoint(|_| {});
+    let b = endpoint(|_| {});
+    let mut entries = Registrations::default();
+    entries.update(Arc::downgrade(&a), 1, Some("a"));
+    entries.update(Arc::downgrade(&b), 1, Some("b"));
+    entries.update(Arc::downgrade(&a), 1, Some("updated"));
+    assert_eq!(entries.iter().count(), 2);
+    let first = Arc::downgrade(&a);
+    assert_eq!(entries.get_mut(&first, 1).as_deref(), Some(&"updated"));
+    drop(a);
+    assert!(entries.get_mut(&first, 1).is_none());
+    assert_eq!(entries.iter().count(), 1);
+    assert!(entries.refresh());
+    assert!(!entries.refresh());
+    assert_eq!(entries.get_mut(&Arc::downgrade(&b), 1).unwrap(), &"b");
+    entries.update(Arc::downgrade(&b), 1, None);
+    assert_eq!(entries.iter().count(), 0);
+}
+
 #[derive(Default)]
-pub(crate) struct Items(Vec<(Peer, u64, Status)>);
+pub(crate) struct Items(Registrations<Status>);
 impl Items {
     pub fn status(&mut self, peer: Peer, handle: u64, value: Option<Status>) {
-        self.0.retain(|(p, h, _)| !p.ptr_eq(&peer) || *h != handle);
         #[cfg(windows)]
         let value = value.map(|mut item| {
             item.repository_root = item.repository_root.as_deref().map(repository_path);
             item
         });
-        if let Some(value) = value {
-            self.0.push((peer, handle, value));
-        }
+        self.0.update(peer, handle, value);
         self.0
             .sort_by(|a, b| b.2.priority.total_cmp(&a.2.priority).then(a.1.cmp(&b.1)));
     }
@@ -318,9 +371,7 @@ impl Items {
         })
     }
     pub fn refresh(&mut self) -> bool {
-        let n = self.0.len();
-        self.0.retain(|(p, _, _)| p.strong_count() > 0);
-        n != self.0.len()
+        self.0.refresh()
     }
     pub fn visible(
         &self,

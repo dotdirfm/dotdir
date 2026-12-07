@@ -1971,12 +1971,8 @@ impl DotDir {
                 language,
                 comments,
             } => {
-                self.comment_rules.retain(|(p, h, _, _)| {
-                    p.strong_count() > 0 && (!p.ptr_eq(&peer) || *h != handle)
-                });
-                if let Some(value) = comments {
-                    self.comment_rules.push((peer, handle, language, value))
-                }
+                self.comment_rules
+                    .update(peer, handle, comments.map(|value| (language, value)));
             }
             crate::extension_window::Event::FileDecorations {
                 handle,
@@ -2075,21 +2071,19 @@ impl DotDir {
     ) {
         use crate::extension_window::{Channel, OutputAction::*};
         if let Create { name, owner } = action {
-            self.output_channels.push(Channel {
+            self.output_channels.update(
                 peer,
                 handle,
-                name,
-                owner,
-                dirty: false,
-                text: String::new(),
-            });
+                Some(Channel {
+                    name,
+                    owner,
+                    dirty: false,
+                    text: String::new(),
+                }),
+            );
             return;
         }
-        let Some(index) = self
-            .output_channels
-            .iter()
-            .position(|c| c.peer.ptr_eq(&peer) && c.handle == handle)
-        else {
+        let Some(channel) = self.output_channels.get_mut(&peer, handle) else {
             return;
         };
         let visible = self
@@ -2097,18 +2091,16 @@ impl DotDir {
             .as_ref()
             .filter(|(p, h, _)| p.ptr_eq(&peer) && *h == handle)
             .map(|(_, _, e)| e.clone());
-        let channel = &mut self.output_channels[index];
+
         let replace = matches!(action, Replace { .. });
         match action {
             Show { preserve_focus } => {
-                let editor = visible.unwrap_or_else(|| {
-                    self.virtual_editor(
-                        "output.log",
-                        self.output_channels[index].text.clone().into(),
-                        window,
-                        cx,
-                    )
-                });
+                let editor = if let Some(editor) = visible {
+                    editor
+                } else {
+                    let text = channel.text.clone();
+                    self.virtual_editor("output.log", text.into(), window, cx)
+                };
                 if !preserve_focus {
                     editor.update(cx, |e, cx| e.focus(window, cx));
                 }
@@ -2123,7 +2115,7 @@ impl DotDir {
             }
             Hide | Dispose => {
                 if matches!(action, Dispose) {
-                    self.output_channels.remove(index);
+                    self.output_channels.update(peer, handle, None);
                 }
                 if visible.is_some() {
                     self.hide_output(window, cx);
@@ -3533,7 +3525,8 @@ impl DotDir {
                 }
             }
         }
-        self.output_channels.retain(|c| c.peer.strong_count() > 0);
+        self.output_channels.refresh();
+        self.comment_rules.refresh();
         if self
             .output_view
             .as_ref()
@@ -3544,8 +3537,8 @@ impl DotDir {
         if let Some((peer, handle, editor)) = &self.output_view
             && let Some(channel) = self
                 .output_channels
-                .iter_mut()
-                .find(|c| c.dirty && c.peer.ptr_eq(peer) && c.handle == *handle)
+                .get_mut(peer, *handle)
+                .filter(|c| c.dirty)
         {
             channel.dirty = false;
             editor.update(cx, |e, cx| {
@@ -5851,7 +5844,7 @@ pub(crate) struct DotDir {
     pub(crate) floating: floating::Floating,
     pub(crate) market_input: Entity<InputState>,
     pub error_messages: VecDeque<ErrorMessage>,
-    pub output_channels: Vec<crate::extension_window::Channel>,
+    pub output_channels: crate::extension_window::Registrations<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
     transfers: transfers::Transfers,
     reviews: Vec<reviews::Review>,
@@ -5860,12 +5853,7 @@ pub(crate) struct DotDir {
     interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
     pub native_git: native_git::NativeGit,
-    comment_rules: Vec<(
-        crate::extension_window::Peer,
-        u64,
-        String,
-        serde_json::Value,
-    )>,
+    comment_rules: crate::extension_window::Registrations<(String, serde_json::Value)>,
     pub file_decorations: crate::file_decorations::State,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
@@ -6170,7 +6158,7 @@ impl DotDir {
             floating: Default::default(),
             market_input,
             error_messages: VecDeque::new(),
-            output_channels: Vec::new(),
+            output_channels: Default::default(),
             output_view: None,
             transfers: Default::default(),
             reviews: vec![],
@@ -6179,7 +6167,7 @@ impl DotDir {
             interactions: Default::default(),
             decorations: vec![],
             native_git: Default::default(),
-            comment_rules: vec![],
+            comment_rules: Default::default(),
             file_decorations: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),

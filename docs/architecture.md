@@ -6,6 +6,22 @@ the file panes and application chrome are custom GPUI elements.
 
 ## Ownership
 
+The window coordinates focus and rendering. Several narrower owners enforce
+lifetime rules independently of the UI.
+
+- The foreground transfer manager starts workers lazily, rejects overlap,
+  tracks progress and settles only the matching operation ID.
+- The document store derives keys from live documents. Tabs, extension
+  references and pending saves independently retain documents. The window
+  receives released documents for cursor persistence and language cleanup.
+- Extension status, output and comment registrations are keyed by weak host
+  identity and handle. A disconnected host cannot shadow a live registration.
+  The window still owns the visible output editor.
+- Both VS Code hosts embed one component list. Status and webview services
+  receive explicit dependencies. Other fragments still share lexical scope.
+  The portable host tests exercise both assembled programs before transport
+  startup. Terminal sessions and panel navigation remain window-owned.
+
 - `dotdir-core` is the original filesystem engine, copied from the current
   reference working tree. It contains copy/move/delete/search/watch/rename logic.
 - `dotdir` owns panes, directory tab identities, focus, dialogs and documents.
