@@ -570,14 +570,22 @@ are read-only.
 
 Press **Alt+F7** to start with file names or **Cmd+Shift+F** on macOS
 (**Ctrl+Shift+F** elsewhere) to start with content. Both open the same dialog.
-**Start in** offers the current folder, the panel root and selected folders.
-You can also type a path or browse for a local folder.
+**Start in** shows the active scope. Choose the current folder, panel root,
+parent folder, opposite panel or selected folders when available. Identical
+paths appear once. Type directly into the path field for a custom location.
+
+Hover over the information icons for syntax and history tips. The icons
+inside the search field toggle case sensitivity, whole words, regular
+expressions and hex bytes. Highlighted icons are active. Use the replacement
+icon next to the field to show or hide **Replace with**. Its **Preserve case**
+toggle follows uppercase, lowercase and initial-capital matches and leaves
+mixed-case replacements as typed.
 
 - Leave **Containing** empty to find names, optionally including folders.
   An empty mask matches everything. Try `*.rs;*.toml`, `src/**/*.ts` or
   `"sales,2026.csv"`. Double quotes protect commas and semicolons.
   Bare masks match the name. Masks with slashes match the relative path,
-  including archive names. Use **Literal names** to turn off wildcards.
+  including archive names. Use the quote icon to treat names literally.
 - **Exclude paths** takes the same glob syntax and skips entire matching
   folders. Hidden entries, recursion and symbolic links have separate switches.
   Ignore files apply on disk. Inside archives, use explicit exclusions.

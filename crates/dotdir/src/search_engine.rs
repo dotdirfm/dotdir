@@ -33,6 +33,7 @@ pub struct Options {
     pub names_case: bool,
     pub text_case: bool,
     pub words: bool,
+    pub preserve_case: bool,
     pub first: bool,
     pub literal_names: bool,
     pub mode: usize,
@@ -52,6 +53,7 @@ impl Default for Options {
             names_case: false,
             text_case: false,
             words: false,
+            preserve_case: false,
             first: false,
             literal_names: false,
             mode: 0,
@@ -626,8 +628,13 @@ impl Worker<'_> {
                 } else {
                     template.clone()
                 };
+                let new_text = if self.q.options.preserve_case {
+                    preserve_case(m.as_str(), new_text)
+                } else {
+                    new_text
+                };
                 self.replacement_budget
-                    .set(self.replacement_budget.get() - new_text.len());
+                    .set(self.replacement_budget.get().saturating_sub(new_text.len()));
                 let mut end = pos;
                 let mut edit_text = new_text.clone();
                 if inside_crlf(a) {
@@ -657,6 +664,47 @@ impl Worker<'_> {
             });
         }
         Ok(())
+    }
+}
+fn preserve_case(source: &str, replacement: String) -> String {
+    let mut letters = source
+        .chars()
+        .filter(|c| c.is_uppercase() || c.is_lowercase());
+    let Some(first) = letters.next() else {
+        return replacement;
+    };
+    if first.is_uppercase() && letters.clone().all(char::is_uppercase) {
+        return replacement.to_uppercase();
+    }
+    if letters.all(char::is_lowercase) {
+        if first.is_lowercase() {
+            return replacement.to_lowercase();
+        }
+        if let Some((i, c)) = replacement
+            .char_indices()
+            .find(|(_, c)| c.is_uppercase() || c.is_lowercase())
+        {
+            return format!(
+                "{}{}{}",
+                &replacement[..i],
+                c.to_uppercase(),
+                replacement[i + c.len_utf8()..].to_lowercase()
+            );
+        }
+    }
+    replacement
+}
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn replacement_case_patterns() {
+    for (src, expected) in [
+        ("NAME", "ÉCOLE"),
+        ("Name", "École"),
+        ("name", "école"),
+        ("nAme", "éCole"),
+        ("123", "éCole"),
+    ] {
+        assert_eq!(preserve_case(src, "éCole".into()), expected)
     }
 }
 fn advance(p: &mut lsp_types::Position, s: &str) {

@@ -5878,7 +5878,7 @@ pub(crate) struct DotDir {
     trust_prompt: Option<PathBuf>,
     pub copy_use_filter: bool,
     pub copy_filter: Entity<InputState>,
-    pub transfer_dropdown_open: Option<&'static str>,
+    pub modal_dropdown_open: Option<&'static str>,
     pub(crate) path_input: Option<PathInput>,
     pub terminals: Vec<Terminal>,
     terminal_bridge: extension_terminals::Bridge,
@@ -5996,8 +5996,7 @@ impl DotDir {
         let copy_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. *.rs or src/**/*.rs"));
         let jump_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type filename…"));
-        let search_content =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Containing text (optional)"));
+        let search_content = cx.new(|cx| InputState::new(window, cx).placeholder("Search text"));
         let subscriptions = vec![
             Self::observe_presentation_keystrokes(window, cx),
             cx.subscribe_in(&market_input, window, |this, _, event, _, cx| {
@@ -6028,7 +6027,13 @@ impl DotDir {
                         if let Some(input) = &mut this.path_input { input.close(); cx.notify(); }
                     }
                     InputEvent::Change => {
-                        if this.path_input.is_some() && matches!(this.modal, Some(Modal::Search | Modal::Prompt { kind: PromptKind::Transfer { .. }|PromptKind::Location|PromptKind::Mkdir(_)|PromptKind::NewFile(_), .. })) {
+                        let suggest = match &this.modal {
+                            Some(Modal::Search) => this.dialog_input.read(cx).focus_handle(cx).is_focused(window),
+                            Some(Modal::Prompt { kind: PromptKind::Transfer { .. } | PromptKind::Location
+                                | PromptKind::Mkdir(_) | PromptKind::NewFile(_), .. }) => true,
+                            _ => false,
+                        };
+                        if suggest && this.path_input.is_some() {
                             this.refresh_path_suggestions(false, false, window, cx);
                         }
                         this.palette_cursor = 0;
@@ -6188,7 +6193,7 @@ impl DotDir {
             trust_prompt: None,
             copy_use_filter: false,
             copy_filter,
-            transfer_dropdown_open: None,
+            modal_dropdown_open: None,
             path_input: None,
             terminals: vec![],
             terminal_bridge: Default::default(),
@@ -7976,7 +7981,7 @@ impl DotDir {
             self.mkdir_multiple = false;
         }
         if matches!(&kind, PromptKind::Transfer { .. }) {
-            self.transfer_dropdown_open = None;
+            self.modal_dropdown_open = None;
             self.copy_multiple = false;
             self.copy_options.remove_quarantine = false;
             self.copy_use_filter = false;
@@ -8433,6 +8438,7 @@ impl DotDir {
             return;
         }
         self.end_picker_preview(cx);
+        self.modal_dropdown_open = None;
         self.path_input = None;
         match self.modal.take() {
             Some(Modal::Prompt {

@@ -2812,7 +2812,7 @@ impl DotDir {
             id.into(),
             label,
             Rc::new(move |this, _, cx| {
-                this.transfer_dropdown_open = Some(id);
+                this.modal_dropdown_open = Some(id);
                 cx.notify();
             }),
             cx,
@@ -2820,7 +2820,7 @@ impl DotDir {
         let popup_view = view.clone();
         let popup = Popover::new(id)
             .appearance(false)
-            .open(self.transfer_dropdown_open == Some(id))
+            .open(self.modal_dropdown_open == Some(id))
             .trigger(
                 self.dropdown_button(id, cx)
                     .accessibility_label(format!("{label}, {title}"))
@@ -2829,9 +2829,9 @@ impl DotDir {
             .on_open_change(move |open, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     if *open {
-                        this.transfer_dropdown_open = Some(id);
-                    } else if this.transfer_dropdown_open == Some(id) {
-                        this.transfer_dropdown_open = None;
+                        this.modal_dropdown_open = Some(id);
+                    } else if this.modal_dropdown_open == Some(id) {
+                        this.modal_dropdown_open = None;
                     }
                     cx.notify();
                 });
@@ -2858,8 +2858,8 @@ impl DotDir {
                     window
                         .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
                             let _ = view.update(cx, |this, cx| {
-                                if this.transfer_dropdown_open == Some(id) {
-                                    this.transfer_dropdown_open = None;
+                                if this.modal_dropdown_open == Some(id) {
+                                    this.modal_dropdown_open = None;
                                     this.focus_modal(window, cx);
                                     cx.notify();
                                 }
@@ -4845,8 +4845,8 @@ impl Render for DotDir {
                             ..
                         })
                     );
-                    if transfer
-                        && (this.transfer_dropdown_open.is_some() || window.default_prevented())
+                    if this.modal_dropdown_open.is_some()
+                        || (transfer && window.default_prevented())
                     {
                         return;
                     }

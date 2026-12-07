@@ -75,34 +75,6 @@ impl DotDir {
             self.search_root().into()
         }
     }
-    fn pick_search_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose search folder".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = selection.await;
-            let _ = this.update_in(cx, |this, w, cx| {
-                if !matches!(this.modal, Some(Modal::Search)) {
-                    return;
-                }
-                match result {
-                    Ok(Ok(Some(paths))) if !paths.is_empty() => {
-                        this.find.selected = false;
-                        this.dialog_input.update(cx, |s, cx| {
-                            s.set_value(crate::archive::display_local_path(&paths[0]), w, cx)
-                        });
-                        cx.notify();
-                    }
-                    Ok(Err(e)) => this.error(e, cx),
-                    _ => {}
-                }
-            });
-        })
-        .detach();
-    }
     fn selected_roots(&self) -> Vec<Location> {
         self.directory(self.active)
             .map(|d| {
@@ -200,64 +172,131 @@ impl DotDir {
         let o = &self.find.options;
         let p = self.palette;
         let selected = self.selected_roots();
-        let mut scopes = vec![("Current folder", Some(self.find_root()))];
-        if let Some(b) = self.browser(self.active) {
-            scopes.push(("Panel root", Some(b.columns[0].path.clone())))
-        }
-        if !selected.is_empty() {
-            scopes.push(("Selected folders", None))
-        }
+        let scopes = search_scopes(
+            self.find_root(),
+            self.browser(self.active).map(|b| b.columns[0].path.clone()),
+            self.directory(1 - self.active).map(|d| d.path.clone()),
+            !selected.is_empty(),
+        );
+        let value = self.dialog_input.read(cx).value();
+        let current = scopes
+            .iter()
+            .find(|(_, path)| match path {
+                None => self.find.selected,
+                Some(path) => !self.find.selected && path.input_path() == value.as_ref(),
+            })
+            .map(|(name, _)| *name);
+        let track = |id: &'static str| {
+            let owner = cx.weak_entity();
+            move |open: &bool, _: &mut Window, cx: &mut App| {
+                let _ = owner.update(cx, |this, cx| {
+                    if *open {
+                        this.modal_dropdown_open = Some(id);
+                        this.close_path_suggestions(cx);
+                    } else if this.modal_dropdown_open == Some(id) {
+                        this.modal_dropdown_open = None;
+                    }
+                    cx.notify()
+                });
+            }
+        };
         let owner = cx.weak_entity();
         let scope = self
             .dropdown_button("find-scope", cx)
-            .label(if self.find.selected {
-                "Selected folders"
-            } else {
-                "Start in"
-            })
+            .label(current.unwrap_or("Custom path"))
             .dropdown_menu(move |mut m, _, _| {
                 for (label, path) in scopes.clone() {
                     let owner = owner.clone();
-                    m = m.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
-                        let _ = owner.update(cx, |this, cx| {
-                            this.find.selected = path.is_none();
-                            if let Some(path) = &path {
-                                this.dialog_input
-                                    .update(cx, |s, cx| s.set_value(path.input_path(), w, cx));
-                            }
-                            cx.notify()
-                        });
-                    }));
-                }
-                m
-            });
-        let choice = |id: &'static str, labels: &'static [&'static str], index: usize| {
-            let owner = cx.weak_entity();
-            self.dropdown_button(id, cx)
-                .label(labels[index])
-                .dropdown_menu(move |mut m, _, _| {
-                    for (i, &label) in labels.iter().enumerate() {
-                        let owner = owner.clone();
-                        m = m.item(PopupMenuItem::new(label).checked(i == index).on_click(
-                            move |_, _, cx| {
+                    m = m.item(
+                        PopupMenuItem::new(label)
+                            .checked(current == Some(label))
+                            .on_click(move |_, w, cx| {
                                 let _ = owner.update(cx, |this, cx| {
-                                    if id == "find-mode" {
-                                        this.find.options.mode = i;
-                                        if i == 2 {
-                                            this.find.replace = false
-                                        }
-                                    } else {
-                                        this.find.options.encoding = i
-                                    }
+                                    this.find.selected = path.is_none();
                                     this.find.error.clear();
+                                    if let Some(path) = &path {
+                                        this.path_input = Some(PathInput::new(
+                                            PathMode::Directory,
+                                            "find",
+                                            this.find_root(),
+                                            Some(path),
+                                            &this.workspace.path_history("find"),
+                                        ));
+                                        this.dialog_input.update(cx, |s, cx| {
+                                            s.set_value(path.input_path(), w, cx)
+                                        });
+                                    }
                                     cx.notify()
                                 });
-                            },
-                        ));
-                    }
-                    m
-                })
+                            }),
+                    );
+                }
+                m
+            })
+            .on_open_change(track("find-scope"));
+        let owner = cx.weak_entity();
+        let selected_encoding = o.encoding;
+        let encoding = self
+            .dropdown_button("find-encoding", cx)
+            .label(ENCODINGS[o.encoding])
+            .dropdown_menu(move |mut m, _, _| {
+                for (i, &label) in ENCODINGS.iter().enumerate() {
+                    let owner = owner.clone();
+                    let checked = selected_encoding == i;
+                    m = m.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.find.options.encoding = i;
+                                this.find.error.clear();
+                                cx.notify()
+                            });
+                        },
+                    ));
+                }
+                m
+            })
+            .on_open_change(track("find-encoding"));
+        const MASK_HELP: &str = "Separate masks with ; or , and quote names containing either. Use ↑ ↓ for history and Shift+Delete to remove an entry.";
+        const EXCLUDE_HELP: &str =
+            "Use masks such as target;*.log or src/generated/**. Matching folders are skipped.";
+        const CONTENT_HELP: &str = "Leave empty to search by name. Use ↑ ↓ for history and Shift+Delete to remove an entry.";
+        const REPLACEMENT_HELP: &str = r"Leave empty to delete matches. Regex supports $1, ${name}, $$ and \n. Archives, BOM and non-UTF-8 disk matches are read-only.";
+        let hint = |id: &'static str, title: &'static str, help: &'static str| {
+            div().flex().items_center().gap_1().child(title).child(
+                div()
+                    .id(id)
+                    .aria_label(help)
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.muted)
+                    .hover(move |s| s.text_color(p.fg))
+                    .children(prompt_ui::glyph("info"))
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(help)
+                            .max_w(px(320.))
+                            .build(w, cx)
+                    }),
+            )
         };
+        let toggle =
+            |icon: &'static str, label: &'static str, active: bool, change: fn(&mut Form)| {
+                self.compact_icon(label, icon, label)
+                    .aria_selected(active)
+                    .text_color(if active { p.accent } else { p.muted })
+                    .when(active, |v| v.bg(p.accent.opacity(0.16)))
+                    .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                        w.prevent_default();
+                        cx.stop_propagation()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        change(&mut this.find);
+                        this.find.error.clear();
+                        cx.stop_propagation();
+                        cx.notify()
+                    }))
+            };
         macro_rules! check {
             ($field:ident,$label:literal) => {
                 self.dialog_checkbox(
@@ -274,11 +313,26 @@ impl DotDir {
         }
         let col = || div().flex().flex_col().flex_1().min_w_0().gap_2();
         let names = col()
-            .child("File masks")
-            .child(Input::new(&self.find.mask))
-            .child(check!(names_case, "Match case in names"))
-            .child(check!(literal_names, "Literal names"))
-            .child("Exclude paths")
+            .child(hint("mask-help", "File masks", MASK_HELP))
+            .child(
+                Input::new(&self.find.mask).suffix(
+                    div()
+                        .flex()
+                        .child(toggle(
+                            "case-sensitive",
+                            "Match case in names",
+                            o.names_case,
+                            |f| f.options.names_case ^= true,
+                        ))
+                        .child(toggle(
+                            "quote",
+                            "Treat file names literally",
+                            o.literal_names,
+                            |f| f.options.literal_names ^= true,
+                        )),
+                ),
+            )
+            .child(hint("exclude-help", "Exclude paths", EXCLUDE_HELP))
             .child(Input::new(&self.find.exclude))
             .child(check!(recursive, "Include subfolders"))
             .child(check!(archives, "Search in archives"))
@@ -286,47 +340,74 @@ impl DotDir {
             .child(check!(hidden, "Skip hidden entries"))
             .child(check!(ignores, "Respect ignore files"));
         let empty = self.search_content.read(cx).value().is_empty();
+        let mut actions = div().flex().items_center();
+        if o.mode != 2 {
+            actions = actions
+                .child(toggle(
+                    "case-sensitive",
+                    "Match case in text",
+                    o.text_case,
+                    |f| f.options.text_case ^= true,
+                ))
+                .child(toggle("whole-word", "Whole words", o.words, |f| {
+                    f.options.words ^= true
+                }));
+        }
+        actions = actions
+            .child(toggle(
+                "regex",
+                r"Regular expression. Use \r?\n for line breaks or (?s) for dot across lines.",
+                o.mode == 1,
+                |f| f.options.mode = if f.options.mode == 1 { 0 } else { 1 },
+            ))
+            .child(toggle(
+                "file-binary",
+                "Search for hex bytes, e.g. 00 FF",
+                o.mode == 2,
+                |f| {
+                    f.options.mode = if f.options.mode == 2 { 0 } else { 2 };
+                    f.replace = false
+                },
+            ));
         let mut body = col()
-            .child("Containing (optional)")
-            .child(Input::new(&self.search_content))
-            .child(choice("find-mode", &MODES, o.mode));
-        if empty {
+            .child(hint("content-help", "Containing (optional)", CONTENT_HELP))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.search_content).suffix(actions)),
+                    )
+                    .when(o.mode != 2, |v| {
+                        v.child(toggle(
+                            "replace",
+                            "Show replacement field",
+                            self.find.replace,
+                            |f| f.replace ^= true,
+                        ))
+                    }),
+            );
+        if self.find.replace {
             body = body
-                .child(check!(folders, "Include matching folders"))
-                .child(
-                    div()
-                        .text_color(p.muted)
-                        .child("Leave the content empty to search by name."),
-                )
+                .child(hint("replacement-help", "Replace with", REPLACEMENT_HELP))
+                .child(Input::new(&self.find.replacement).suffix(toggle(
+                    "preserve-case",
+                    "Preserve case",
+                    o.preserve_case,
+                    |f| f.options.preserve_case ^= true,
+                )));
+        }
+        if empty {
+            body = body.child(check!(folders, "Include matching folders"))
         } else {
             if o.mode != 2 {
-                body = body
-                    .child(check!(text_case, "Match case in text"))
-                    .child(check!(words, "Whole words"))
-                    .child("Encoding")
-                    .child(choice("find-encoding", &ENCODINGS, o.encoding))
+                body = body.child("Encoding").child(encoding)
             }
             body = body.child(check!(first, "First match per file"));
-        }
-        if o.mode != 2 {
-            body = body.child(self.dialog_checkbox(
-                "replace-toggle",
-                "Replace",
-                self.find.replace,
-                |this, v, _, cx| {
-                    this.find.replace = v;
-                    cx.notify()
-                },
-                cx,
-            ));
-            if self.find.replace {
-                body = body.child(Input::new(&self.find.replacement)).child(
-                    "Preview before applying. Archives, BOM and non-UTF-8 disk matches are read-only.",
-                )
-            }
-            if o.mode == 1 {
-                body=body.child(r"Use \r?\n for line breaks or (?s) for dot across lines. Replace with $1, ${name}, $$ or \n.")
-            }
         }
         let root = if self.find.selected {
             div().flex_1().child(
@@ -342,18 +423,6 @@ impl DotDir {
                 .min_w_0()
                 .child(self.render_path_input(Input::new(&self.dialog_input), cx))
         };
-        body = body
-            .child(
-                div()
-                    .mt_2()
-                    .text_color(p.muted)
-                    .child("Separate masks with ; or , and quote names containing either."),
-            )
-            .child(
-                div()
-                    .text_color(p.muted)
-                    .child("↑ ↓  History · Shift+Delete  Remove entry"),
-            );
         let fields = div()
             .flex()
             .gap_4()
@@ -369,15 +438,9 @@ impl DotDir {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child("Start in")
                     .child(scope)
-                    .child(root)
-                    .child(self.compact_action(
-                        "find-browse",
-                        "folder-opened",
-                        "Browse folders",
-                        Self::pick_search_root,
-                        cx,
-                    )),
+                    .child(root),
             )
             .child(fields)
             .when(!self.find.error.is_empty(), |v| {
@@ -843,4 +906,47 @@ impl DotDir {
             ),
         }
     }
+}
+
+fn search_scopes(
+    root: Location,
+    panel: Option<Location>,
+    opposite: Option<Location>,
+    selected: bool,
+) -> Vec<(&'static str, Option<Location>)> {
+    let mut scopes = vec![("Current folder", Some(root.clone()))];
+    for (label, path) in [
+        ("Panel root", panel),
+        ("Parent folder", root.parent()),
+        ("Opposite panel", opposite),
+    ] {
+        if let Some(path) = path
+            && !matches!(path, Location::Provider(_))
+            && !scopes.iter().any(|(_, v)| v.as_ref() == Some(&path))
+        {
+            scopes.push((label, Some(path)));
+        }
+    }
+    if selected {
+        scopes.push(("Selected folders", None))
+    }
+
+    scopes
+}
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn scopes_offer_distinct_destinations_and_keep_selection() {
+    let root = Location::Local(PathBuf::from("project/src"));
+    let scopes = search_scopes(root.clone(), Some(root.clone()), root.parent(), true);
+    assert_eq!(
+        scopes,
+        vec![
+            ("Current folder", Some(root.clone())),
+            ("Parent folder", root.parent()),
+            ("Selected folders", None)
+        ]
+    );
+    let other = Location::Local(PathBuf::from("other"));
+    let scopes = search_scopes(root, None, Some(other.clone()), false);
+    assert_eq!(scopes.last(), Some(&("Opposite panel", Some(other))));
 }
