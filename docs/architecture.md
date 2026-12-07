@@ -378,3 +378,31 @@ Definitions, references, hover, signatures, diagnostics and completion edits
 use the original document coordinates. Unmapped edits and unsupported actions
 are withheld. The adapter skips files whose adjacent .tsx name is already
 occupied. It never writes generated files to disk.
+
+## Filesystem mutation guarantees
+
+Treat publication of one destination as the commit point. A batch can contain
+both committed and skipped items. Report only committed moves as moved.
+
+- **Create** claims an absent name exclusively. Local copy and move share
+  exclusive rename. A staged copy can also claim a name with a hard link.
+  If neither primitive works, fail without overwriting a competing entry.
+- **Replace** prepares complete bytes beside the target, checks the expected
+  revision again and publishes by rename or the platform replacement API.
+  Revision checks detect observed changes. They cannot exclude an unrelated
+  writer racing the final system call.
+- **Cancel** before publication discards staging. Once publication starts,
+  finish the commit or recovery before honoring cancellation on the next item.
+- **Move** removes a cross-volume source only after publication. Directory
+  conflicts and cross-volume overwrites use reversible sibling backups.
+  These multi-rename operations can briefly leave a name absent. If cleanup
+  or rollback fails, retain recoverable data and report its location.
+- **Metadata** depends on intent. A document save follows the existing link,
+  preserves ordinary access permissions and refuses multiple hard links.
+  A copy follows its explicit link, permission and provenance options.
+
+These are per-entry failure guarantees. They do not provide crash recovery
+for a sequence of renames, a consistent snapshot of a changing directory,
+or power-loss durability. Archive members commit with their outer container.
+Remote providers need their own guarantees. Never infer local atomicity from
+a provider exposing a rename operation.
