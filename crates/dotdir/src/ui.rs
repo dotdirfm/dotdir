@@ -1024,11 +1024,7 @@ impl DotDir {
         let selected_index = self.panes[pane].active;
         let tab_count = self.panes[pane].tabs.len();
         let tab = self.panes[pane].tabs[selected_index].id();
-        let outline = if active {
-            p.command_bg.blend(p.accent.opacity(0.55))
-        } else {
-            p.inactive_outline()
-        };
+        let outline = p.surface_outline(active && !self.terminal_has_focus(window,cx));
         let scroll = &mut self.tab_strip_scrolls[pane];
         scroll.follow(selected_index, tab, cx.reduce_motion(), window);
         let scroll = scroll.handle.clone();
@@ -2566,7 +2562,7 @@ impl DotDir {
             selected: self.terminal_active,
             count: self.terminals.len(),
             scroll: &self.terminal_scroll.handle,
-            outline: p.inactive_outline(),
+            outline: p.surface_outline(self.terminal_has_focus(window,cx)),
         };
         let mut tabs = div()
             .id("terminal-sessions")
@@ -4918,7 +4914,7 @@ impl Render for DotDir {
                             .rounded(PANE_CORNER_RADIUS)
                             .bg(p.bg)
                             .border_1()
-                            .border_color(p.inactive_outline()),
+                            .border_color(p.surface_outline(self.terminal_has_focus(window,cx))),
                     )
                     .child(self.render_command_line(window, cx)),
             );

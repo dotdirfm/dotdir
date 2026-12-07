@@ -2981,7 +2981,7 @@ impl DotDir {
             .is_some_and(Terminal::command_running)
     }
     // An idle integrated shell transfers keyboard focus from its output to the prompt.
-    fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.terminal_focus.is_focused(window)
             || self
                 .command_line
