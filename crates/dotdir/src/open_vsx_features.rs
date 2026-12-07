@@ -304,7 +304,10 @@ mod tests {
     fn engine_requirements_warn_without_blocking() {
         for (range, status) in [
             ("^1.80.0", Support::Supported),
-            ("^1.149.0", Support::Partial),
+            ("^1.148.0", Support::Supported),
+            ("^1.149.0", Support::Supported),
+            ("^1.150.0", Support::Partial),
+            ("<1.149.0", Support::Partial),
             ("invalid", Support::Partial),
         ] {
             let groups = features(&serde_json::json!({"engines":{"vscode":range}}));

@@ -76,7 +76,23 @@
   await Promise.resolve();
   assert.equal(state.buttons[0].toggled, true);
   picker.dispose();
-  const verified = new Set(['version', 'l10n.t', 'window.createQuickPick']);
+  const verified = new Set(['version', 'l10n.t', 'window.createQuickPick', 'QuickInputButtonLocation']);
+  {
+    const data = v.LanguageModelDataPart;
+    const bytes = Uint8Array.of(0, 255);
+    const parts = [data.image(bytes, 'image/png'), data.text('hé'), data.json({ok:true})];
+    assert(parts.every(part => part instanceof data));
+    assert.deepEqual(parts.map(part => part.mimeType), ['image/png','text/plain','application/json']);
+    assert.deepEqual(parts[0].data, bytes);
+    assert.equal(new TextDecoder().decode(parts[1].data), 'hé');
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(parts[2].data)), {ok:true});
+    assert.deepEqual(v.LanguageModelChatMessage.User(parts).content, parts);
+    assert.deepEqual(v.LanguageModelChatMessage.Assistant(parts).content, parts);
+    assert.deepEqual(new v.LanguageModelToolResult(parts).content, parts);
+    assert.deepEqual(new v.LanguageModelToolResultPart('call',parts).content, parts);
+    for (const name of ['LanguageModelDataPart','LanguageModelChatMessage','LanguageModelToolResult','LanguageModelToolResultPart'])
+      verified.add(name);
+  }
   {
     const old = windowEvent,
       events = [],
