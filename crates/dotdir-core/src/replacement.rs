@@ -1,0 +1,149 @@
+//! Metadata and publication for staged document saves. The caller checks
+//! the original revision immediately before publishing in the same directory.
+use std::{fs::File, io, path::Path};
+use tempfile::TempPath;
+
+pub fn prepare(original: &File, staged: &File) -> io::Result<()> {
+    let meta = original.metadata()?;
+    if !meta.is_file() || meta.permissions().readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Saving requires a writable regular file",
+        ));
+    }
+    if link_count(original)? > 1 {
+        return Err(io::Error::other(
+            "This file has multiple hard links. Use Save As to avoid breaking them.",
+        ));
+    }
+    preserve_metadata(original, staged)?;
+    staged.sync_all()
+}
+
+#[cfg(unix)]
+fn link_count(file: &File) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink())
+}
+
+#[cfg(unix)]
+fn preserve_metadata(original: &File, staged: &File) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let from = original.metadata()?;
+    let to = staged.metadata()?;
+    if from.uid() != to.uid() || from.gid() != to.gid() {
+        std::os::unix::fs::fchown(staged, Some(from.uid()), Some(from.gid()))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // Preserve ACLs, quarantine and resource forks without copying old bytes.
+        let flags = libc::COPYFILE_ACL | libc::COPYFILE_XATTR;
+        if unsafe {
+            libc::fcopyfile(
+                original.as_raw_fd(),
+                staged.as_raw_fd(),
+                std::ptr::null_mut(),
+                flags,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use xattr::FileExt;
+        // A new file may have inherited a different access ACL.
+        if staged.get_xattr("system.posix_acl_access")?.is_some() {
+            staged.remove_xattr("system.posix_acl_access")?;
+        }
+        for key in original.list_xattr()? {
+            if key == "security.capability" {
+                continue;
+            }
+            if let Some(value) = original.get_xattr(&key)? {
+                if staged.get_xattr(&key)?.as_ref() != Some(&value) {
+                    staged.set_xattr(&key, &value)?;
+                }
+            }
+        }
+    }
+    // Never grant setuid/setgid privileges to edited content.
+    staged.set_permissions(std::fs::Permissions::from_mode(from.mode() & 0o1777))
+}
+
+#[cfg(unix)]
+pub fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
+    staged.persist(target).map_err(|e| e.error)
+}
+
+#[cfg(windows)]
+fn link_count(file: &File) -> io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.nNumberOfLinks.into())
+}
+
+#[cfg(windows)]
+fn preserve_metadata(_: &File, _: &File) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (target, source) = (wide(target), wide(&staged));
+    // ReplaceFile merges the original ACL and named streams (including Zone.Identifier).
+    if unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            source.as_ptr(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write};
+
+    #[test]
+    fn replacement_preserves_attributes_and_refuses_hard_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc");
+        fs::write(&path, b"old").unwrap();
+        #[cfg(unix)]
+        xattr::set(&path, "user.dotdir-test", b"preserved").unwrap();
+        let mut staged = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        staged.write_all(b"new").unwrap();
+        prepare(&File::open(&path).unwrap(), staged.as_file()).unwrap();
+        publish(staged.into_temp_path(), &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        #[cfg(unix)]
+        assert_eq!(
+            xattr::get(&path, "user.dotdir-test").unwrap().unwrap(),
+            b"preserved"
+        );
+        fs::hard_link(&path, dir.path().join("alias")).unwrap();
+        assert!(prepare(
+            &File::open(&path).unwrap(),
+            &tempfile::tempfile_in(dir.path()).unwrap()
+        )
+        .is_err());
+    }
+}

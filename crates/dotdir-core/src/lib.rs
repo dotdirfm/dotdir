@@ -8,5 +8,6 @@ pub mod provenance;
 mod rename;
 pub use rename::rename_no_replace;
 pub mod projection;
+pub mod replacement;
 pub mod search;
 pub mod watch;

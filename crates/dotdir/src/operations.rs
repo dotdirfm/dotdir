@@ -765,14 +765,21 @@ pub fn save_bytes(
     expected: impl Into<Option<ContentHash>>,
     text: &[u8],
 ) -> anyhow::Result<()> {
-    let expected = expected.into();
+    save_with(path, expected.into(), |file| file.write_all(text))
+}
+
+fn save_with(
+    path: &Path,
+    expected: Option<ContentHash>,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> anyhow::Result<()> {
     let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(1); // FILE_SHARE_READ
+        options.share_mode(1 | 4); // Allow replacement, exclude concurrent writers.
     }
     let mut file = match options.open(path) {
         Ok(file) => file,
@@ -783,7 +790,8 @@ pub fn save_bytes(
             let mut staged = tempfile::NamedTempFile::new_in(
                 path.parent().context("Missing destination folder")?,
             )?;
-            staged.write_all(text)?;
+            write(staged.as_file_mut())?;
+            staged.as_file().sync_all()?;
             staged.persist_noclobber(path)?;
             return Ok(());
         }
@@ -798,9 +806,22 @@ pub fn save_bytes(
     if Some(current) != expected {
         return Err(ExternalChange(Some(current)).into());
     }
+    // Follow symlinks, including relative chains, and replace only their target.
+    let target = path.canonicalize()?;
+    stamp.check(&target)?;
+    let mut staged =
+        tempfile::NamedTempFile::new_in(target.parent().context("Missing destination folder")?)?;
+    write(staged.as_file_mut())?;
+    dotdir_core::replacement::prepare(&file, staged.as_file())?;
     file.rewind()?;
-    file.write_all(text)?;
-    file.set_len(text.len() as u64)?;
+    let latest = ContentHash::from_file(&mut file)?;
+    if latest != current {
+        return Err(ExternalChange(Some(latest)).into());
+    }
+    stamp.check(path)?;
+    stamp.check(&target)?;
+    anyhow::ensure!(path.canonicalize()? == target, "Save target changed");
+    dotdir_core::replacement::publish(staged.into_temp_path(), &target)?;
     Ok(())
 }
 
@@ -962,6 +983,58 @@ mod tests {
         assert_eq!(progress_fraction(&progress), Some(0.25));
         progress.bytes_copied = 2048;
         assert_eq!(progress_fraction(&progress), Some(1.));
+    }
+
+    #[test]
+    fn partial_write_and_concurrent_edit_leave_disk_contents_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc");
+        std::fs::write(&path, "original").unwrap();
+        let expected = Some(ContentHash::new(b"original"));
+        assert!(
+            save_with(&path, expected, |out| {
+                out.write_all(b"partial")?;
+                Err(std::io::ErrorKind::StorageFull.into())
+            })
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            assert!(
+                save_with(&path, expected, |out| {
+                    out.write_all(b"mine")?;
+                    std::fs::write(&path, "external")
+                })
+                .is_err()
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), b"external");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_follows_symlink_preserves_mode_and_refuses_hard_links() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc");
+        let link = dir.path().join("link");
+        fs::write(&path, "original").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        symlink("doc", &link).unwrap();
+        save_document(&link, ContentHash::new(b"original"), "updated").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        fs::hard_link(&path, dir.path().join("alias")).unwrap();
+        assert!(save_document(&path, ContentHash::new(b"updated"), "broken").is_err());
+        assert_eq!(fs::read(path).unwrap(), b"updated");
     }
 
     #[test]
