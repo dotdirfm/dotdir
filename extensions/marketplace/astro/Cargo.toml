@@ -8,5 +8,4 @@ license = "MIT"
 astro2tsx = { path = "vendor/astro2tsx" }
 dotdir-core = { path = "../../../crates/dotdir-core" }
 serde_json.workspace = true
-tree-sitter = "0.26"
-tree-sitter-typescript = "0.23"
+dotdir-component = { path = "../../../crates/dotdir-component" }

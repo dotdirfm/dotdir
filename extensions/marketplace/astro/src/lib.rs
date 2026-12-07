@@ -1,4 +1,5 @@
 //! Node-free Astro projection using the upstream Rust converter.
+use dotdir_component::module_specifiers;
 use dotdir_core::projection::{Metadata, Output, Provider, Span};
 use std::path::Path;
 pub struct Astro;
@@ -61,57 +62,6 @@ impl Provider for Astro {
             metadata,
         ))
     }
-}
-
-// Parse generated TSX so comments, HTML text and ordinary strings never
-// trigger package discovery. A partial tree also works while typing.
-fn module_specifiers(code: &str) -> Vec<std::ops::Range<usize>> {
-    let mut parser = tree_sitter::Parser::new();
-    if parser
-        .set_language(&tree_sitter_typescript::LANGUAGE_TSX.into())
-        .is_err()
-    {
-        return vec![];
-    }
-    let Some(tree) = parser.parse(code, None) else {
-        return vec![];
-    };
-    let mut cursor = tree.walk();
-    let mut ranges = vec![];
-    loop {
-        let node = cursor.node();
-        let literal = match node.kind() {
-            "import_statement" | "export_statement" => node.child_by_field_name("source"),
-            "call_expression"
-                if node
-                    .child_by_field_name("function")
-                    .is_some_and(|n| n.kind() == "import") =>
-            {
-                node.child_by_field_name("arguments")
-                    .and_then(|n| n.named_child(0))
-            }
-            _ => None,
-        };
-        if let Some(n) = literal
-            && n.kind() == "string"
-            && !n.has_error()
-            && n.end_byte() > n.start_byte() + 2
-        {
-            ranges.push(n.start_byte() + 1..n.end_byte() - 1);
-            if ranges.len() == 128 {
-                break;
-            }
-        }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return ranges;
-            }
-        }
-    }
-    ranges
 }
 
 #[cfg(test)]

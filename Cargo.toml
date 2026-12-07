@@ -10,6 +10,8 @@ members = [
     "extensions/marketplace/pdf",
     "extensions/marketplace/font",
     "extensions/marketplace/sqlite",
+    "crates/dotdir-component",
+    "extensions/marketplace/svelte",
     "extensions/marketplace/astro",
     "extensions/marketplace/svn",
     "extensions/embedded/disk-images",

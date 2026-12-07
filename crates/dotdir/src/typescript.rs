@@ -15,6 +15,16 @@ pub enum Mode {
 }
 
 impl Mode {
+    // A projection owns its component files in Auto. Explicit External still
+    // lets the user choose an installed framework language server.
+    pub fn for_document(self, projected: bool) -> Self {
+        if projected && self == Self::Auto {
+            Self::Native
+        } else {
+            self
+        }
+    }
+
     // None falls through to the installed native provider for supported languages.
     pub fn external<T>(self, find: impl FnOnce() -> Option<T>) -> Result<Option<T>, &'static str> {
         match self {
@@ -31,7 +41,7 @@ impl Mode {
 // Keep the settings scope even when no server is attached.
 pub struct Selection {
     pub root: std::path::PathBuf,
-    pub language: &'static str,
+    pub language: String,
     pub trusted: bool,
     pub mode: Mode,
 }
@@ -39,7 +49,7 @@ pub struct Selection {
 impl Selection {
     pub fn load(
         root: &std::path::Path,
-        language: &'static str,
+        language: &str,
         trusted: bool,
         catalog: &crate::configuration::Catalog,
         settings: &mut crate::vscode::Settings,
@@ -54,7 +64,7 @@ impl Selection {
         }
         let mut selection = Self {
             root: root.into(),
-            language,
+            language: language.into(),
             trusted,
             mode: Mode::Auto,
         };
@@ -71,7 +81,7 @@ impl Selection {
             SETTING,
             settings,
             Some(&self.root),
-            Some(self.language),
+            Some(&self.language),
             self.trusted,
         );
         match value.as_ref().and_then(serde_json::Value::as_str) {
@@ -190,7 +200,18 @@ mod tests {
 
     #[test]
     fn provider_preference_and_trusted_overrides() {
-        assert_eq!(Mode::Auto.external(|| Some(1)), Ok(Some(1)));
+        assert_eq!(
+            Mode::Auto.for_document(true).external::<u8>(|| panic!()),
+            Ok(None)
+        );
+        assert_eq!(
+            Mode::External.for_document(true).external(|| Some(1)),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            Mode::Auto.for_document(false).external(|| Some(1)),
+            Ok(Some(1))
+        );
         assert_eq!(Mode::Auto.external(|| None::<u8>), Ok(None));
         assert_eq!(Mode::Native.external::<u8>(|| panic!()), Ok(None));
         assert!(Mode::External.external(|| None::<u8>).is_err());
