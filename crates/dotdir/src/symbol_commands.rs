@@ -60,36 +60,64 @@ impl DiskEdit {
         })
     }
 
-    fn write(file: &mut File, text: &str) -> Result<()> {
-        file.rewind()?;
-        file.write_all(text.as_bytes())?;
-        file.set_len(text.len() as u64)?;
+    fn check(&self, undo: bool) -> Result<()> {
+        ensure!(
+            same_file::Handle::from_file(self.file.try_clone()?)?
+                == same_file::Handle::from_path(&self.path)?,
+            "{} was replaced during workspace edit",
+            self.path.display()
+        );
+        let mut reader = self.file.try_clone()?;
+        reader.rewind()?;
+        let expected = if undo {
+            &self.replacement
+        } else {
+            &self.original
+        };
+        ensure!(
+            ContentHash::from_file(&mut reader)? == ContentHash::new(expected.as_bytes()),
+            "{} changed during workspace edit",
+            self.path.display()
+        );
+        Ok(())
+    }
+
+    fn publish(&mut self, undo: bool) -> Result<()> {
+        let path = self.path.clone();
+        let original = self.file.try_clone()?;
+        let next = if undo {
+            &self.original
+        } else {
+            &self.replacement
+        };
+        // Keep the published identity for rollback. Never undo over a later edit.
+        self.file = dotdir_core::replacement::replace_existing(
+            &path,
+            &original,
+            |out| -> Result<()> {
+                out.write_all(next.as_bytes())?;
+                Ok(())
+            },
+            |out| {
+                self.check(undo)?;
+                out.try_lock()?;
+                Ok(out.try_clone()?)
+            },
+        )?;
         Ok(())
     }
 
     fn commit(files: &mut [Self]) -> Result<()> {
         for edit in files.iter_mut() {
-            ensure!(
-                same_file::Handle::from_file(edit.file.try_clone()?)?
-                    == same_file::Handle::from_path(&edit.path)?,
-                "{} was replaced during workspace edit",
-                edit.path.display()
-            );
-            edit.file.rewind()?;
-            ensure!(
-                ContentHash::from_file(&mut edit.file)?
-                    == ContentHash::new(edit.original.as_bytes()),
-                "{} changed during workspace edit",
-                edit.path.display()
-            );
+            edit.check(false)?;
         }
         for index in 0..files.len() {
             let edit = &mut files[index];
-            if let Err(error) = Self::write(&mut edit.file, &edit.replacement) {
+            if let Err(error) = edit.publish(false) {
                 let failed = edit.path.clone();
                 let mut failures = Vec::new();
-                for edit in files[..=index].iter_mut().rev() {
-                    if let Err(error) = Self::write(&mut edit.file, &edit.original) {
+                for edit in files[..index].iter_mut().rev() {
+                    if let Err(error) = edit.publish(true) {
                         failures.push(format!("{}: {error}", edit.path.display()));
                     }
                 }
@@ -852,6 +880,28 @@ mod tests {
     }
 
     #[test]
+    fn failed_second_publication_restores_the_first_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut edits = Vec::new();
+        for name in ["first", "second"] {
+            let path = dir.path().join(name);
+            fs::write(&path, "old").unwrap();
+            let edit=serde_json::from_value(json!({
+                "uri":url::Url::from_file_path(&path).unwrap().as_str(),
+                "digest":<[u8;32]>::from(<sha2::Sha256 as sha2::Digest>::digest(b"old")),
+                "edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},"newText":"new"}]
+            })).unwrap();
+            edits.push(DiskEdit::prepare(path, edit).unwrap());
+        }
+        fs::hard_link(&edits[1].path, dir.path().join("alias")).unwrap();
+        assert!(DiskEdit::commit(&mut edits).is_err());
+        drop(edits);
+        for name in ["first", "second", "alias"] {
+            assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"old");
+        }
+    }
+
+    #[test]
     fn changed_second_file_prevents_all_disk_writes() {
         let temp = tempfile::tempdir().unwrap();
         let mut staged = Vec::new();
@@ -865,7 +915,10 @@ mod tests {
             })).unwrap();
             staged.push(DiskEdit::prepare(path, file).unwrap());
         }
-        DiskEdit::write(&mut staged[1].file, "external change").unwrap();
+        // Use the locked handle so this also simulates drift on Windows.
+        use std::io::{Seek, Write};
+        staged[1].file.rewind().unwrap();
+        staged[1].file.write_all(b"external change").unwrap();
         assert!(DiskEdit::commit(&mut staged).is_err());
         drop(staged);
         assert_eq!(
