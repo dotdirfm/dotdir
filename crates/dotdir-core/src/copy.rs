@@ -1098,19 +1098,14 @@ impl CopyJob<'_> {
         } else {
             (dest.to_owned(), WriteMode::Replace)
         };
-        let current = existing(&dest)?;
-        if dest != original && current.is_some() {
-            return Err(invalid(format!(
-                "Rename destination already exists: {}",
-                dest.display()
-            )));
-        }
-        if dest == original && !same_destination(meta.as_ref(), current.as_ref()) {
-            return Err(invalid(format!(
-                "Destination changed while resolving the conflict: {}",
-                dest.display()
-            )));
-        }
+        let expected = if dest == original {
+            meta.as_ref()
+        } else {
+            None
+        };
+        let current = crate::replacement::Expected::from(expected)
+            .check(&dest)
+            .map_err(FsError::from_io)?;
         if entry.source == dest
             || current.as_ref().is_some_and(|meta| {
                 !meta.is_symlink() && same_file::is_same_file(&dest, &entry.source).unwrap_or(false)
@@ -1267,57 +1262,9 @@ impl CopyJob<'_> {
         let path = stage.path().join("data");
         write(&path)?;
         check_cancelled(self.token)?;
-        if let Some(previous) = previous {
-            if !existing(dest)?
-                .as_ref()
-                .is_some_and(|metadata| same_revision(previous, metadata))
-            {
-                return Err(invalid(format!(
-                    "Destination changed during copy: {}",
-                    dest.display()
-                )));
-            }
-            fs::rename(path, dest).map_err(FsError::from_io)
-        } else {
-            crate::rename::publish_new(&path, dest).map_err(FsError::from_io)
-        }
-    }
-}
-
-fn same_revision(previous: &fs::Metadata, current: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (
-            previous.dev(),
-            previous.ino(),
-            previous.mode(),
-            previous.ctime(),
-            previous.ctime_nsec(),
-        ) != (
-            current.dev(),
-            current.ino(),
-            current.mode(),
-            current.ctime(),
-            current.ctime_nsec(),
-        ) {
-            return false;
-        }
-    }
-    previous.file_type() == current.file_type()
-        && previous.len() == current.len()
-        && previous.modified().ok() == current.modified().ok()
-        && previous.created().ok() == current.created().ok()
-}
-
-pub(crate) fn same_destination(
-    previous: Option<&fs::Metadata>,
-    current: Option<&fs::Metadata>,
-) -> bool {
-    match (previous, current) {
-        (Some(previous), Some(current)) => same_revision(previous, current),
-        (None, None) => true,
-        _ => false,
+        crate::replacement::Expected::from(previous)
+            .publish(&path, dest)
+            .map_err(FsError::from_io)
     }
 }
 

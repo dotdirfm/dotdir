@@ -7,6 +7,7 @@ use crate::copy::{
     self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions, CopyProgress,
 };
 use crate::error::FsError;
+use crate::replacement::Expected;
 use log::debug;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -233,13 +234,8 @@ pub fn move_to(
         if token.is_cancelled() {
             break;
         }
-        let current_destination = copy::existing(&actual_dest)?;
-        if !copy::same_destination(expected.as_ref(), current_destination.as_ref()) {
-            return Err(FsError::Io(std::io::Error::other(format!(
-                "Destination changed while preparing move: {}",
-                actual_dest.display()
-            ))));
-        }
+        let approval = Expected::from(expected.as_ref());
+        let current_destination = approval.check(&actual_dest).map_err(FsError::from_io)?;
         if let Some(dest_meta) = current_destination {
             if dest_meta.is_dir() {
                 let source_parent = source
@@ -320,13 +316,13 @@ pub fn move_to(
         if token.is_cancelled() {
             break;
         }
-        if !copy::same_destination(expected.as_ref(), copy::existing(&actual_dest)?.as_ref())
-            || !copy::same_destination(Some(&meta), copy::existing(source)?.as_ref())
-        {
-            return Err(FsError::Io(std::io::Error::other(
-                "Source or destination changed during move",
-            )));
+        if Expected::Existing(&meta).check(source).is_err() {
+            return Err(FsError::Io(std::io::Error::other(format!(
+                "Source changed during move: {}",
+                source.display()
+            ))));
         }
+        approval.check(&actual_dest).map_err(FsError::from_io)?;
         publish_with_backup(&staged, &actual_dest, expected.is_some(), || {
             if meta.is_dir() {
                 fs::remove_dir_all(source)

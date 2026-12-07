@@ -1,6 +1,10 @@
 //! Metadata and publication for staged document saves. The caller checks
 //! the original revision immediately before publishing in the same directory.
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::{self, File},
+    io,
+    path::Path,
+};
 use tempfile::TempPath;
 
 pub fn prepare(original: &File, staged: &File) -> io::Result<()> {
@@ -117,10 +121,104 @@ pub fn publish(staged: TempPath, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn same_revision(previous: &fs::Metadata, current: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (
+            previous.dev(),
+            previous.ino(),
+            previous.mode(),
+            previous.ctime(),
+            previous.ctime_nsec(),
+        ) != (
+            current.dev(),
+            current.ino(),
+            current.mode(),
+            current.ctime(),
+            current.ctime_nsec(),
+        ) {
+            return false;
+        }
+    }
+    previous.file_type() == current.file_type()
+        && previous.len() == current.len()
+        && previous.modified().ok() == current.modified().ok()
+        && previous.created().ok() == current.created().ok()
+}
+
+/// A conflict decision authorizes one observed entry, or creation only.
+/// Inspect the entry itself so dangling links also occupy their names.
+#[derive(Clone, Copy)]
+pub enum Expected<'a> {
+    Missing,
+    Existing(&'a fs::Metadata),
+}
+
+impl<'a> From<Option<&'a fs::Metadata>> for Expected<'a> {
+    fn from(value: Option<&'a fs::Metadata>) -> Self {
+        value.map_or(Self::Missing, Self::Existing)
+    }
+}
+
+impl Expected<'_> {
+    pub fn check(self, path: &Path) -> io::Result<Option<fs::Metadata>> {
+        let current = match path.symlink_metadata() {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let matches = match (self, &current) {
+            (Self::Missing, None) => true,
+            (Self::Existing(old), Some(new)) => same_revision(old, new),
+            _ => false,
+        };
+        if !matches {
+            return Err(io::Error::new(
+                if matches!(self, Self::Missing) {
+                    io::ErrorKind::AlreadyExists
+                } else {
+                    io::ErrorKind::InvalidInput
+                },
+                format!("Destination changed: {}", path.display()),
+            ));
+        }
+        Ok(current)
+    }
+
+    /// The caller owns and cleans the staging name, including after success.
+    pub fn publish(self, staged: &Path, target: &Path) -> io::Result<()> {
+        match self {
+            Self::Missing => crate::rename::publish_new(staged, target),
+            Self::Existing(_) => {
+                self.check(target)?;
+                fs::rename(staged, target)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, io::Write};
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_links_are_entries_and_retargeting_invalidates_approval() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("link");
+        let stage = dir.path().join("data");
+        fs::write(&stage, "new").unwrap();
+        symlink("missing", &target).unwrap();
+        assert!(Expected::Missing.check(&target).is_err());
+        let old = target.symlink_metadata().unwrap();
+        fs::remove_file(&target).unwrap();
+        symlink("different", &target).unwrap();
+        assert!(Expected::Existing(&old).publish(&stage, &target).is_err());
+        assert_eq!(target.read_link().unwrap(), Path::new("different"));
+    }
 
     #[test]
     fn replacement_preserves_attributes_and_refuses_hard_links() {
