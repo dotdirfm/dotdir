@@ -47,6 +47,25 @@ and contributions. Missing or changed portable bytes invalidate a package that
 declares the digest. Existing signed packages without the digest continue to
 use their original manifest. An unreferenced sidecar has no authority.
 
-The format describes dependencies independently of activation. During migration,
-use the existing native installer for dependency resolution. Loose QuickJS and
-shell extensions still use their profile loaders.
+## Build and install
+
+From the repository root, package a directory containing a format 1 manifest.
+List additional assets explicitly. The packager includes the QuickJS entry automatically.
+
+```sh
+python3 scripts/dotdir_package.py extensions/embedded/shell-bash integration.bash --out dist
+python3 scripts/dotdir_package.py /path/to/tools README.md --out dist
+```
+
+Install the resulting archive through the local package installer. The generated
+compatibility manifest identifies QuickJS separately so Node never receives its
+entry point. The installer resolves declared dependencies. F11 controls script
+enablement by ID across upgrades. Managed profiles that restrict packages
+currently keep QuickJS disabled. Shell scripts still require separate approval.
+Packaged shell hooks currently need to be self-contained.
+
+Offline versions can coexist. Installing an older version leaves the newest
+eligible version active. Remove newer versions to downgrade. A damaged portable
+manifest is excluded during discovery, allowing an intact earlier version to
+be selected. Dependency or activation errors after selection are reported
+separately. The registry currently accepts stable releases from dotdirfm only.

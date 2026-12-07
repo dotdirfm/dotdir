@@ -72,6 +72,25 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
     {
         let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
         paths.sort();
+        // Loose hooks lack policy receipts. Packaged hooks also need an
+        // explicit local approval for the exact manifest and script bytes.
+        let policy = crate::policy::current();
+        if policy.restricts_packages() {
+            paths.clear();
+        }
+        let (packages, _) =
+            crate::vscode::approved_packages(&profile.join("extensions"), None, &policy);
+        for (id, (_, root, manifest)) in packages {
+            if approvals.get(&id).is_some()
+                && manifest["dotdirManifestSha256"].is_string()
+                && manifest["contributes"]["shellIntegrations"].is_array()
+                && manifest["dotdirDependencies"]
+                    .as_object()
+                    .is_none_or(|deps| deps.is_empty())
+            {
+                paths.push(root);
+            }
+        }
         for path in paths {
             let Ok(bytes) = std::fs::read(path.join("extension.json")) else {
                 continue;
@@ -542,4 +561,35 @@ fn portable_bash_uses_the_same_contribution_and_requires_local_approval() {
     assert_eq!(lookup().prompt, bundled.prompt);
     fs::write(root.join("integration.bash"), "changed").unwrap();
     assert_eq!(lookup().script, bundled.script);
+}
+
+#[test]
+fn installed_shell_requires_matching_package_and_separate_script_approval() {
+    use std::fs;
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("extensions/bash/extension");
+    fs::create_dir_all(&root).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.json");
+    let m: Value = serde_json::from_slice(bytes).unwrap();
+    let compat = json!({"publisher":"dotdir","name":"shell-bash","version":m["version"],
+        "displayName":m["name"],"description":m["description"],"contributes":m["contributes"],
+        "dotdirManifestSha256":format!("{:x}",Sha256::digest(bytes))});
+    fs::write(root.join("package.json"), compat.to_string()).unwrap();
+    fs::write(root.join("extension.json"), bytes).unwrap();
+    fs::write(root.join("integration.bash"), "installed").unwrap();
+    let lookup = || provider("bash", Some(profile.path())).unwrap().script;
+    let bundled = provider("bash", None).unwrap().script;
+    assert_eq!(lookup(), bundled);
+    let digest = Sha256::new()
+        .chain_update(bytes)
+        .chain_update(b"installed")
+        .finalize();
+    fs::write(
+        profile.path().join("shell-integrations.json"),
+        json!({"dotdir.shell-bash":format!("{digest:x}")}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(lookup(), "installed");
+    fs::write(root.join("package.json"), "{}").unwrap();
+    assert_eq!(lookup(), bundled);
 }
