@@ -62,21 +62,55 @@ pub(crate) struct Page {
     selected: Option<(usize, usize)>,
     scroll: UniformListScrollHandle,
 }
+fn result_count(names: bool, n: usize, files: usize) -> String {
+    let grouped = |value: usize| {
+        let mut digits = value.to_string();
+        let len = digits.len();
+        for offset in (3..len).step_by(3) {
+            digits.insert(len - offset, ',');
+        }
+        digits
+    };
+    if names {
+        format!("{} item{}", grouped(n), if n == 1 { "" } else { "s" })
+    } else {
+        format!(
+            "{} result{} in {} file{}",
+            grouped(n),
+            if n == 1 { "" } else { "s" },
+            grouped(files),
+            if files == 1 { "" } else { "s" }
+        )
+    }
+}
 impl Page {
+    pub(crate) fn counting(&self) -> bool {
+        self.text_search.as_ref().is_some_and(|s| s.counting())
+    }
     pub(crate) fn has_results(&self) -> bool {
+        if let Some(s) = &self.text_search
+            && s.counting()
+        {
+            return s.done.get() && !s.paths.borrow().is_empty();
+        }
         self.groups
             .borrow()
             .as_ref()
             .is_some_and(|groups| !groups.is_empty())
     }
-    pub(crate) fn matching_files(&self, cx: &App) -> Vec<(Location, bool)> {
+    pub(crate) fn matching_files(&self, all: bool, cx: &App) -> Vec<(Location, bool)> {
+        if let Some(s) = &self.text_search
+            && s.counting()
+        {
+            return s.paths.borrow().clone();
+        }
         let query = self.search.read(cx).value().to_lowercase();
         self.groups
             .borrow()
             .as_ref()
             .into_iter()
             .flatten()
-            .filter(|group| group.matches(&query))
+            .filter(|group| all || group.matches(&query))
             .map(|group| {
                 (
                     group.path.clone(),
@@ -408,17 +442,56 @@ impl DotDir {
         self.persist(cx);
     }
 
+    fn export_all_button(&self, id: u64, cx: &Context<Self>) -> Stateful<Div> {
+        self.compact_action(
+            "send-results",
+            "files",
+            "Send all results to Temporary Panel",
+            move |this, w, cx| {
+                if let Some((pane, _)) = this.tab_position(id) {
+                    this.send_results_to_temp(pane, true, w, cx);
+                }
+            },
+            cx,
+        )
+    }
+
     pub(crate) fn render_references(&self, page: &Page, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let id = page.id;
         let body = div()
-            .child(div().px_3().pt_2().child(Input::new(&page.search)))
             .size_full()
             .flex()
             .flex_col()
             .min_h_0()
             .text_color(p.fg)
             .text_size(px(13.));
+        if let Some(s) = &page.text_search
+            && s.counting()
+        {
+            let count = result_count(s.names_only(), s.total.get(), s.paths.borrow().len());
+            return body
+                .child(self.search_controls(id, s, cx))
+                .child(
+                    div()
+                        .p_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().text_size(px(20.)).child(count))
+                        .when(page.has_results(), |row| {
+                            row.child(self.export_all_button(id, cx))
+                        }),
+                )
+                .child(
+                    div()
+                        .px_3()
+                        .text_color(p.muted)
+                        .child(s.summary.borrow().clone()),
+                )
+                .into_any_element();
+        }
+        let body = body.child(div().px_3().pt_2().child(Input::new(&page.search)));
         let snapshot = page.groups.borrow();
         let Some(groups) = snapshot.as_ref() else {
             return body
@@ -440,17 +513,10 @@ impl DotDir {
         let names = visible
             .first()
             .is_some_and(|(_, g)| matches!(g.hits[0].target, Target::Name(_)));
-        let count = if names {
-            format!("{n} item{}", if n == 1 { "" } else { "s" })
-        } else {
-            format!(
-                "{} result{} in {} file{}",
-                n,
-                if n == 1 { "" } else { "s" },
-                visible.len(),
-                if visible.len() == 1 { "" } else { "s" }
-            )
-        };
+        let count = result_count(names, n, visible.len());
+        let all_ready =
+            !groups.is_empty() && page.text_search.as_ref().is_none_or(|s| s.done.get());
+        let filtered = !all_ready || visible.len() != groups.len();
         let body = body.when_some(page.text_search.as_ref(), |body, status| {
             body.child(self.search_controls(id, status, cx)).child(
                 div()
@@ -538,16 +604,19 @@ impl DotDir {
                 .gap_1()
                 .text_color(p.muted)
                 .child(div().flex_1().child(count))
-                .when(n > 0, |bar| {
-                    bar.child(
-                        self.compact_icon("send-results", "files", "Send to Temporary Panel")
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                if let Some((pane, _)) = this.tab_position(id) {
-                                    this.focus_pane(pane, w, cx);
-                                    this.run("temp-send", w, cx);
-                                }
-                            })),
-                    )
+                .when(all_ready, |bar| bar.child(self.export_all_button(id, cx)))
+                .when(n > 0 && filtered, |bar| {
+                    bar.child(self.compact_action(
+                        "send-visible",
+                        "filter",
+                        "Send visible results to Temporary Panel",
+                        move |this, w, cx| {
+                            if let Some((pane, _)) = this.tab_position(id) {
+                                this.send_results_to_temp(pane, false, w, cx);
+                            }
+                        },
+                        cx,
+                    ))
                 })
                 .when(n > 0 && !names, |bar| {
                     bar.child(

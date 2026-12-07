@@ -7071,7 +7071,9 @@ impl DotDir {
             TabContent::SourceControl(ref page) => {
                 page.message.update(cx, |s, cx| s.focus(window, cx))
             }
-            TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
+            TabContent::References(ref page) if !page.counting() => {
+                page.search.update(cx, |s, cx| s.focus(window, cx))
+            }
             TabContent::Marketplace(_) => self.market_input.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {

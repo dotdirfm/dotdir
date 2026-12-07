@@ -376,6 +376,36 @@ impl DotDir {
             cx.notify();
         }
     }
+    pub(super) fn send_results_to_temp(
+        &mut self,
+        pane: usize,
+        all: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(TabContent::References(page)) = self.panes[pane]
+            .tabs
+            .get(self.panes[pane].active)
+            .map(|t| &t.content)
+        else {
+            return false;
+        };
+        if !page.has_results() {
+            return true;
+        }
+        let entries = page.matching_files(all, cx);
+        if entries.is_empty() {
+            return true;
+        }
+        self.focus_pane(pane, w, cx);
+        let other = 1 - pane;
+        if self.temp(other).is_none() {
+            self.open_temp(other, w, cx);
+            self.focus_pane(pane, w, cx);
+        }
+        self.collect_into(other, entries, cx);
+        true
+    }
     pub(super) fn temp_command(
         &mut self,
         id: &str,
@@ -409,19 +439,7 @@ impl DotDir {
                 && self.temp(other).is_some()
                 && self.directory(pane).is_some()
         {
-            if let Some(TabContent::References(page)) = self.panes[pane]
-                .tabs
-                .get(self.panes[pane].active)
-                .map(|t| &t.content)
-            {
-                let entries = page.matching_files(cx);
-                if !entries.is_empty() {
-                    if self.temp(other).is_none() {
-                        self.open_temp(other, w, cx);
-                        self.focus_pane(pane, w, cx);
-                    }
-                    self.collect_into(other, entries, cx);
-                }
+            if self.send_results_to_temp(pane, false, w, cx) {
                 return true;
             }
             let Some(dir) = self.directory(pane) else {

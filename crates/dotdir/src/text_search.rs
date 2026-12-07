@@ -7,11 +7,21 @@ use engine::{ENCODINGS, MODES, Options, Query};
 
 pub(super) struct Status {
     cancel: CancelToken,
-    done: Cell<bool>,
+    pub(super) done: Cell<bool>,
+    pub(super) total: Cell<usize>,
+    pub(super) paths: RefCell<Vec<(Location, bool)>>,
     pub(super) summary: RefCell<String>,
     errors: RefCell<Vec<String>>,
     expanded: Cell<bool>,
     query: Arc<Query>,
+}
+impl Status {
+    pub(super) fn counting(&self) -> bool {
+        self.query.counting()
+    }
+    pub(super) fn names_only(&self) -> bool {
+        self.query.names_only()
+    }
 }
 impl Drop for Status {
     fn drop(&mut self) {
@@ -450,6 +460,9 @@ impl DotDir {
                     .child(root),
             )
             .child(fields)
+            .when(!self.find.replace, |v| {
+                v.child(check!(count_only, "Count only"))
+            })
             .when(!self.find.error.is_empty(), |v| {
                 v.child(div().text_color(p.error).child(self.find.error.clone()))
             })
@@ -575,6 +588,8 @@ impl DotDir {
             query,
             cancel: CancelToken::new(),
             done: Cell::new(false),
+            total: Default::default(),
+            paths: Default::default(),
             summary: RefCell::new("Searching…".into()),
             errors: Default::default(),
             expanded: Cell::new(false),
@@ -605,6 +620,8 @@ impl DotDir {
             while let Ok(batch) = rx.recv().await {
                 let Some(status) = weak.upgrade() else { break };
                 groups.borrow_mut().as_mut().unwrap().extend(batch.groups);
+                status.total.set(batch.total);
+                status.paths.borrow_mut().extend(batch.paths);
                 *status.summary.borrow_mut() = batch.summary;
                 *status.errors.borrow_mut() = batch.errors;
                 status.done.set(batch.done);

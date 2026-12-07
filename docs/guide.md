@@ -616,7 +616,17 @@ to visit it. Name hits reveal the file or enter the folder. Text hits jump to
 the matching line. **Refresh** repeats the query. **Stop** or Escape keeps
 partial results. Open **Skipped** for the first 50 reasons.
 
-Search stops at 10,000 hits. Text reads are limited to 64 MiB per file.
+Select **Count only** for a running total without result rows. It counts
+past the usual 10,000-hit display limit. **First match per file** counts
+each matching file once. Replace always shows previews.
+
+After a search finishes or stops, use **Send all results to Temporary Panel**
+in the results header. It adds each matching file or folder once, including
+archive entries, even if a path filter hides it. This works in count mode too.
+With a filter applied, **Send visible results** sends just the filtered set.
+A stopped or capped search sends only what it found.
+
+Text reads are limited to 64 MiB per file.
 Archive search also limits individual members to 64 MiB, budgets 512 MiB
 of member reads and visits up to 250,000 archive entries per search.
 The normal archive nesting limit applies.
