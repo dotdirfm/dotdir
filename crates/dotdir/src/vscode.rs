@@ -249,25 +249,9 @@ impl Settings {
         let mut previous = self.clone();
         previous.updates.clone_from(&next.updates);
         previous.project_layers.clone_from(&next.project_layers);
-        for key in [
-            SHOW_INLAYS,
-            crate::typescript::SETTING,
-            "terminal.integrated.cursorStyle",
-            "terminal.integrated.cursorBlinking",
-            "dotdir.shell",
-            "dotdir.shellPrompts",
-            "dotdir.shellPromptPreset",
-            "dotdir.extensionLogLevel",
-        ] {
-            match next.configuration.get(key) {
-                Some(value) => {
-                    previous.configuration.insert(key.into(), value.clone());
-                }
-                None => {
-                    previous.configuration.remove(key);
-                }
-            }
-        }
+        // Both extension hosts receive user settings live. Restarting here would
+        // interrupt the extension awaiting its own configuration update.
+        previous.configuration.clone_from(&next.configuration);
         previous != *next
     }
 
@@ -1540,6 +1524,46 @@ impl EditBatch {
     }
 }
 
+// Optional API consumers need live JavaScript objects, including callbacks and
+// synchronous methods. Load the provider like a declared dependency, only on demand.
+pub(crate) fn optional_packages(
+    extensions: &[Extension],
+    settings: &Settings,
+    id: &str,
+    trusted: bool,
+    node: &str,
+) -> Result<Value> {
+    let version = node_semver::Version::parse(node)?;
+    let mut pending = vec![id];
+    let mut seen = std::collections::HashSet::new();
+    let mut packages = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let ext = extensions
+            .iter()
+            .find(|e| e.id == id && settings.enabled(id) && e.available(trusted))
+            .with_context(|| format!("{id} is unavailable in this workspace"))?;
+        ensure!(
+            crate::node_runtime::matches(&version, &ext.ranges)?,
+            "{id} is incompatible with Node {node}"
+        );
+        crate::open_vsx::check_host_package(&ext.root)?;
+        pending.extend(
+            ext.dependencies
+                .iter()
+                .filter(|dep| {
+                    !matches!(dep.as_str(), "vscode.git" | "vscode.git-base")
+                        || settings.enabled(dep)
+                })
+                .map(String::as_str),
+        );
+        packages.push(ext.package());
+    }
+    Ok(serde_json::to_value(packages)?)
+}
+
 #[derive(Serialize)]
 struct CommandPackage {
     extension: String,
@@ -2428,6 +2452,46 @@ mod tests {
             super::discover_permitted(dir.path(), &Settings::default(), None, &policy);
         assert!(extensions.is_empty());
         assert!(!catalog.properties.contains_key("fixture.setting1"));
+    }
+
+    #[test]
+    fn optional_api_requires_enabled_trusted_compatible_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, deps) in [("api", vec!["fixture.helper"]), ("helper", vec![])] {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("main.js"), "").unwrap();
+            std::fs::write(
+                root.join("package.json"),
+                serde_json::json!({
+                    "name":name,"publisher":"fixture","version":"1.0.0","main":"main.js",
+                    "engines":{"node":">=24"},"extensionDependencies":deps,
+                    "capabilities":{"untrustedWorkspaces":{"supported":false}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let mut settings = Settings {
+            enabled: vec!["fixture.api".into(), "fixture.helper".into()],
+            ..Default::default()
+        };
+        let extensions = super::discover(dir.path(), &settings);
+        let load = |settings: &Settings, trusted, node: &str| {
+            super::optional_packages(&extensions, settings, "fixture.api", trusted, node)
+        };
+        assert_eq!(
+            load(&settings, true, "24.0.0")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(load(&settings, false, "24.0.0").is_err());
+        assert!(load(&settings, true, "22.16.0").is_err());
+        settings.enabled.pop();
+        assert!(load(&settings, true, "24.0.0").is_err());
     }
 
     #[test]

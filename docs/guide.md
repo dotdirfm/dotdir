@@ -1266,7 +1266,21 @@ multi-step prompts with Back and custom actions. In a multi-select picker,
 click rows or use **Ctrl+Space** to toggle the highlighted item. **Enter**
 confirms and **Escape** dismisses. A cancelled one-shot prompt returns
 `undefined`.
-Both Node hosts support workspace configuration updates and change notifications.
+
+Extensions can open the marketplace with `workbench.extensions.search`, show a
+package with `extension.open`, or request installation with
+`workbench.extensions.installExtension`. Installation accepts a `publisher.name`
+ID and asks for confirmation. The usual registry, enterprise policy, dependency
+and Node.js checks apply. To install a local VSIX, use the marketplace directly.
+
+A language extension can request another enabled extension’s API on demand.
+DotDir loads a compatible copy in the requesting host so callbacks work across
+the two extensions. Workspace Trust still applies. Each host has its own runtime
+state, so a provider can run more than once.
+
+Both Node hosts can update user and workspace settings, including language overrides.
+User settings also work for standalone files. Extensions receive change notifications
+without restarting when you change a user setting.
 
 Open **F11 → Extension Tools → Extension Logs** to see recent extension output, startup events,
 and errors from this DotDir run. Use **Copy Logs** to copy the log history.

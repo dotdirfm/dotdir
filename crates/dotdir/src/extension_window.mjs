@@ -35,6 +35,7 @@ function makeStatusItem(id, alignment, priority, selector, repositoryRoot) {
       if (disposed) return;
       const tip = item.tooltip ?? item.detail ?? item.name;
       const value = visible && item.text ? {
+        extension, optional: !!extensions.get(extension)?.optional,
         text: String(item.text), tooltip: String(tip?.value ?? tip ?? ''),
         revision: ++revision, icons: tip?.supportThemeIcons === true,
         commands: statusLinkTrust(tip),

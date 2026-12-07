@@ -54,11 +54,6 @@ function gitFallback(id) {
   }
   return bundledGit.get(id);
 }
-function extensionMetadata(id) {
-  id = id.toLowerCase();
-  return (registry ? registry.get(id) : extensions.get(id)?.metadata) ?? gitFallback(id);
-}
-
 function createGitBase() {
   const providers = new Set();
   return {

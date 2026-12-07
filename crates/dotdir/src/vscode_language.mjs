@@ -437,14 +437,6 @@ class LanguageSession {
 
     api.tests = { createTestController };
     api.TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
-    // Language extensions may register debug adapters alongside their editor providers.
-    api.debug = {
-      registerDebugConfigurationProvider: emptyEvent,
-      registerDebugAdapterDescriptorFactory: emptyEvent,
-      registerDebugAdapterTrackerFactory: emptyEvent,
-      onDidStartDebugSession: emptyEvent,
-      onDidTerminateDebugSession: emptyEvent
-    };
     api.languages = new Proxy({...transferLanguages,getLanguages,setTextDocumentLanguage,
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,
@@ -494,7 +486,6 @@ class LanguageSession {
       LanguageStatusSeverity: enumValues(['Information', 'Warning', 'Error']),
       IndentAction: enumValues(['None', 'Indent', 'IndentOutdent', 'Outdent']),
       TextDocumentChangeReason: enumValues(['Undo', 'Redo'], 1),
-      ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
       QuickPickItemKind: { Separator: -1, Default: 0 }
     });
     // These value types are subclassed when language clients load. Providers
@@ -586,12 +577,18 @@ class LanguageSession {
     }
   }
 
-  setWorkspaceConfiguration(values) {
-    const previous = this.request.workspaceOverrides;
-    this.request.workspaceOverrides = values;
+  setConfiguration(values, global = false) {
+    const previous = global ? this.configurationOverrides : this.request.workspaceOverrides;
+    if (global) {
+      this.configurationOverrides = this.request.configurationOverrides = values;
+      updateEnvironment(values);
+    } else {
+      this.request.workspaceOverrides = values;
+    }
     if (isDeepStrictEqual(previous ?? {}, values)) return;
     if (!changedWorkspaceSettings(previous, values, this.configurationChanged, this.configuration,
-        this.configurationOverrides, this.request.excludedWorkspaceKeys)) return;
+        this.configurationOverrides, this.request.excludedWorkspaceKeys,
+        global ? (this.request.workspaceOverrides ?? {}) : undefined)) return;
     // Refresh cached editor decorations even for providers without a change event.
     this.inlayGeneration++;
     this.semanticGeneration++;
@@ -599,14 +596,13 @@ class LanguageSession {
   }
 
   async updateConfiguration(key, value, target, language) {
-    if ((target === 1 || target === true) && value === undefined && !Object.hasOwn(this.configurationOverrides, key)) return;
-    const params = workspaceUpdate(key, value, target, language);
+    const {global, update: params} = configurationUpdate(key, value, target, language);
     const id = 'configuration:' + (++this.nextEdit);
     const ack = new Promise(resolve => this.editReplies.set(id, resolve));
-    this.send({ id, method: 'dotdir/updateConfiguration', params });
+    this.send({ id, method: global ? 'dotdir/updateUserConfiguration' : 'dotdir/updateConfiguration', params });
     const result = await ack;
     if (result.error) throw new Error(result.error);
-    this.setWorkspaceConfiguration(result.values);
+    this.setConfiguration(result.values, global);
   }
 
   async goToLocations(_uri, _position, locations, multiple, noResultsMessage) {
@@ -1167,8 +1163,8 @@ class LanguageSession {
         implementationProvider: true, declarationProvider: true, typeDefinitionProvider: true
       } };
     }
-    if (method === 'dotdir/configurationChanged') {
-      this.setWorkspaceConfiguration(params);
+    if (method === 'dotdir/configurationChanged' || method === 'dotdir/userConfigurationChanged') {
+      this.setConfiguration(params, method === 'dotdir/userConfigurationChanged');
       return;
     }
     if (method === 'dotdir/willSave') {

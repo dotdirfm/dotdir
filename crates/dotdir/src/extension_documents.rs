@@ -116,24 +116,7 @@ pub(crate) enum Request {
     },
 }
 
-pub(super) struct Reply {
-    peer: Peer,
-    id: u64,
-}
-impl Reply {
-    fn send(self, value: Value) {
-        if let Some(endpoint) = self.peer.upgrade() {
-            (endpoint.0)(json!({"kind":"documentResponse","id":self.id,"value":value}));
-        }
-    }
-    fn error(self, message: impl std::fmt::Display) {
-        if let Some(endpoint) = self.peer.upgrade() {
-            (endpoint.0)(
-                json!({"kind":"documentResponse","id":self.id,"error":message.to_string()}),
-            );
-        }
-    }
-}
+use crate::extension_window::Reply;
 
 pub(super) fn can_share_editor(
     shown: &HashMap<u64, Vec<Peer>>,
@@ -1167,7 +1150,7 @@ impl DotDir {
                     .config_catalog
                     .registry
                     .iter()
-                    .filter(|(restricted, _)| !*restricted || catalog.trusted_root().is_some())
+                    .filter(|(restricted, _)| catalog.allows_extension(*restricted))
                     .map(|(_, entry)| entry)
                     .collect::<Vec<_>>();
                 (endpoint.0)(json!({"kind":"registry","entries":entries,"retiring":true}));
@@ -1269,7 +1252,7 @@ impl DotDir {
                     .config_catalog
                     .registry
                     .iter()
-                    .filter(|(restricted, _)| !*restricted || catalog.trusted_root().is_some())
+                    .filter(|(restricted, _)| catalog.allows_extension(*restricted))
                     .map(|(_, entry)| entry)
                     .collect::<Vec<_>>();
                 (endpoint.0)(json!({"kind":"registry","entries":entries}));

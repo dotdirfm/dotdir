@@ -207,6 +207,11 @@ pub enum Notice {
         document: u64,
         action: CodeAction,
     },
+    UserConfiguration {
+        session: u64,
+        update: crate::project_settings::Update,
+        respond: Box<dyn FnOnce(Value) + Send>,
+    },
     WorkspaceEdit {
         session: u64,
         origin: WorkspaceEditOrigin,
@@ -919,6 +924,23 @@ impl LanguageServers {
         }
         self.virtual_sessions.retain(|_, c| c.id != id);
         self.sessions.retain(|_, c| c.id != id);
+    }
+
+    pub fn extension_session_trust(&self, session: u64) -> Option<bool> {
+        self.sessions.iter().find_map(|((_, project), conn)| {
+            (conn.id == session && conn.protocol == Protocol::ExtensionHost)
+                .then_some(project.trusted)
+        })
+    }
+
+    pub fn user_configuration_changed(&self, values: &crate::configuration::Values) {
+        for conn in self
+            .sessions
+            .values()
+            .filter(|c| c.protocol == Protocol::ExtensionHost)
+        {
+            let _ = conn.send(Event::UserConfiguration(json!(values)));
+        }
     }
 
     pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
@@ -2357,6 +2379,7 @@ impl Drop for Connection {
 type Reply = async_channel::Sender<Result<Value>>;
 
 enum Event {
+    UserConfiguration(Value),
     WorkspaceConfiguration(Value),
     StandardConfiguration(Value),
     Committed(FileChange, String),
@@ -2730,6 +2753,9 @@ impl Server {
                     )?;
                     self.refresh_inlays(notify);
                 }
+            }
+            Event::UserConfiguration(values) => {
+                self.notify("dotdir/userConfigurationChanged", values)?
             }
             Event::WorkspaceConfiguration(values) => {
                 if self.standard_providers.is_none() {
@@ -3171,6 +3197,22 @@ impl Server {
     fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
         if let Some(method) = message["method"].as_str() {
             match method {
+                "dotdir/updateUserConfiguration" if self.standard_providers.is_none() => {
+                    match serde_json::from_value(message["params"].clone()) {
+                        Ok(update) => {
+                            let outgoing = self.outgoing.clone();
+                            let id = message["id"].clone();
+                            notify(Notice::UserConfiguration {
+                                session: self.id,
+                                update,
+                                respond: Box::new(move |result| {
+                                    let _ = outgoing.send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
+                                }),
+                            });
+                        }
+                        Err(error) => self.respond(&message,json!({"error":error.to_string()}))?,
+                    }
+                }
                 "dotdir/updateConfiguration" => {
                     let result = match serde_json::from_value::<crate::project_settings::Update>(message["params"].clone()) {
                         Ok(update) => update.reply(self.settings_root.as_deref(), self.settings_fallback.as_ref(), &self.excluded_settings),
@@ -6294,8 +6336,19 @@ mod tests {
                         await v.workspace.getConfiguration('fixture', scope).update('setting', value, 3, true);
                         assert.equal(v.workspace.getConfiguration('fixture', scope).inspect('setting')?.workspaceLanguageValue, value);
                     }
-                    sub.dispose();
                     assert.equal(changed, 3);
+                    if (!v.workspace.isTrusted) {
+                        // The language host must see its own user writes immediately,
+                        // even if the live notification also delivers the same values.
+                        for (const [target,value] of [[v.ConfigurationTarget.Global,'python3'],[true,undefined]]) {
+                            await v.workspace.getConfiguration('fixture', scope).update('setting', value, target, true);
+                            const info = v.workspace.getConfiguration('fixture', scope).inspect('setting');
+                            assert.equal(info?.globalLanguageValue, value);
+                            assert.equal(info?.workspaceLanguageValue, undefined);
+                        }
+                        assert.equal(changed, 5);
+                    }
+                    sub.dispose();
                 });
             "#,
             )?;
@@ -6389,9 +6442,38 @@ mod tests {
                 bail!("{error}");
             }
         }
-        buffer
-            .execute_command("fixture.inspect", &text, 0, 0)?
-            .recv_blocking()??;
+        let result = buffer.execute_command("fixture.inspect", &text, 0, 0)?;
+        for remove in [false, true] {
+            loop {
+                match events.recv_timeout(Duration::from_secs(10))? {
+                    Notice::UserConfiguration {
+                        session,
+                        update,
+                        respond,
+                    } => {
+                        assert_eq!(servers.extension_session_trust(session), Some(false));
+                        assert_eq!(update.key, "fixture.setting");
+                        assert_eq!(update.language.as_deref(), Some("typescript"));
+                        assert_eq!(update.remove, remove);
+                        if remove {
+                            settings.configuration.remove("[typescript]");
+                        } else {
+                            assert_eq!(update.value, "python3");
+                            settings.configuration.insert(
+                                "[typescript]".into(),
+                                json!({"fixture.setting":update.value}),
+                            );
+                        }
+                        servers.user_configuration_changed(&settings.configuration);
+                        respond(json!({"values":settings.configuration}));
+                        break;
+                    }
+                    Notice::Failed { error, .. } => bail!("{error}"),
+                    _ => {}
+                }
+            }
+        }
+        result.recv_blocking()??;
         Ok(())
     }
 

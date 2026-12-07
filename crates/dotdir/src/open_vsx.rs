@@ -249,6 +249,7 @@ pub(crate) struct Market {
     pub search_request: Option<u64>,
     pub detail_request: Option<u64>,
     pub installing: Option<InstallSource>,
+    pub install_reply: Option<crate::extension_window::Reply>,
     pub search_error: Option<String>,
     pub detail_error: Option<String>,
     pub install_error: Option<(String, String)>,
@@ -328,7 +329,7 @@ impl SearchPage {
     }
 }
 
-fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
+pub(crate) fn release(namespace: &str, name: &str) -> Result<Option<Entry>> {
     ensure!(
         valid_name(namespace) && valid_name(name),
         "Invalid extension identifier"
@@ -422,7 +423,7 @@ fn valid_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn extension_id(query: &str) -> Option<(String, String)> {
+pub(crate) fn extension_id(query: &str) -> Option<(String, String)> {
     let (namespace, name) = if let Ok(url) = Url::parse(query)
         && known_origin(&url)
     {

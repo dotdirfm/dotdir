@@ -27,6 +27,12 @@ impl Catalog {
     pub fn project(&self) -> Option<&std::path::Path> {
         self.root.as_deref()
     }
+    pub fn language_trust(&self) -> Option<bool> {
+        self.language.then_some(self.trusted)
+    }
+    pub fn allows_extension(&self, requires_trust: bool) -> bool {
+        !requires_trust || self.trusted
+    }
     pub fn trusted_root(&self) -> Option<&std::path::Path> {
         self.root.as_deref().filter(|_| self.trusted)
     }
@@ -271,6 +277,17 @@ mod tests {
             trusted: true,
         }
     }
+    #[test]
+    fn standalone_language_host_can_discover_trusted_extensions_without_a_root() {
+        let mut host = catalog(None, &[]);
+        host.language = true;
+        assert!(host.allows_extension(true));
+        assert_eq!(host.trusted_root(), None);
+        host.trusted = false;
+        assert!(!host.allows_extension(true));
+        assert!(host.allows_extension(false));
+    }
+
     #[test]
     fn diagnostics_merge_without_echo_and_clear_on_disconnect() {
         let mut router = Router::default();

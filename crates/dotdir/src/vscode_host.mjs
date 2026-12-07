@@ -472,9 +472,8 @@ function setCommandWorkspace(directory, values) {
 }
 
 async function updateCommandConfiguration(directory, key, value, target, language) {
-  const global = target === true || target === 1;
+  const {global, update} = configurationUpdate(key, value, target, language);
   if (!global && !directory) throw new Error('No local workspace folder');
-  const update = workspaceUpdate(key, value, global ? undefined : target, language);
   if (global && !commandConfiguration.isTrusted && commandConfiguration.restrictedConfigurations?.some(id => id === key || key.startsWith(id + '.') || id.startsWith(key + '.'))) {
     throw new Error('This setting requires a trusted workspace');
   }
@@ -488,19 +487,55 @@ async function updateCommandConfiguration(directory, key, value, target, languag
 
 const registryChanged=new EventEmitter();
 let registry,registryKey;
+// Registry publication and installing local packages can happen in either order.
+// Never expose stale exports after removal, replacement or a trust transition.
+function matchingPackage(entry) {
+  const local = extensions.get(entry.id);
+  return local?.request.root === entry.extensionPath &&
+    local.metadata.packageJSON.version === entry.packageJSON.version ? local : undefined;
+}
+function extensionMetadata(id) {
+  id = id.toLowerCase();
+  if (!registry) return extensions.get(id)?.metadata ?? gitFallback(id);
+  const entry = registry.get(id);
+  return entry ? matchingPackage(entry)?.metadata ?? entry : gitFallback(id);
+}
+async function activateOptionalPackage(entry) {
+  if (!entry.packageJSON.main) return;
+  if (!languageSession) throw Error(entry.id + ' is outside this extension host');
+  const packages = await windowRequest({
+    kind: 'optionalPackage', extension: entry.id, node: process.versions.node
+  });
+  if (registry.get(entry.id) !== entry) throw Error(entry.id + ' changed during activation');
+  for (const pkg of packages) {
+    const visible = registry.get(pkg.extension);
+    if (!visible || visible.extensionPath !== pkg.root ||
+        visible.packageJSON.version !== pkg.localization.packageJson.version ||
+        (extensions.has(pkg.extension) && !matchingPackage(visible)))
+      throw Error(pkg.extension + ' changed during activation');
+  }
+  for (const pkg of packages) {
+    if (extensions.has(pkg.extension)) continue;
+    installPackages([pkg]);
+    extensions.get(pkg.extension).optional = true;
+    extensions.get(pkg.extension).context = languageSession.context({...languageSession.request, ...pkg});
+  }
+  publishCommandCatalog();
+  return activatePackage(extensions.get(entry.id), extensions.get(commandLog.getStore()));
+}
 function updateRegistry({entries,retiring}){
   const key=JSON.stringify(entries);
   if(key===registryKey)return;
   const notify=registry!==undefined || retiring;
   registryKey=key;
   registry=new Map(entries.map(({id,root,packageJSON})=>{
-    const local=extensions.get(id);
-    if(local?.request.root===root && local.metadata.packageJSON.version===packageJSON.version)
-      return [id,local.metadata];
-    return [id,{id,packageJSON,extensionPath:root,extensionUri:Uri.file(root),extensionKind:2,
-      isActive:false,exports:undefined,async activate(){
-        if(packageJSON.main)throw Error(id+' is outside this extension host');
-      }}];
+    const entry = {
+      id, packageJSON, extensionPath: root, extensionUri: Uri.file(root), extensionKind: 2,
+      get isActive() { return registry.get(id) === entry && !!matchingPackage(entry)?.active; },
+      get exports() { return this.isActive ? matchingPackage(entry).exports : undefined; },
+      activate: () => activateOptionalPackage(entry)
+    };
+    return [id, entry];
   }));
   if(notify)registryChanged.fire(undefined);
   if([...extensions.values()].some(r=>r.metadata.packageJSON.contributes?.terminal?.profiles))publishTerminalProviders();
@@ -1024,7 +1059,26 @@ function updateEnvironment(values={}){
   if(shellDiff)shellChanged.fire(undefined);
   if(levelDiff)logChanged.fire(next);
 }
+const marketplaceCommands = new Map([
+  ['workbench.extensions.installExtension','install'],
+  ['workbench.extensions.search','search'],
+  ['extension.open','open']
+]);
 const api = {
+  ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+  // Extensions subscribe during activation even when no debugger is available.
+  debug: {
+    breakpoints: Object.freeze([]),
+    registerDebugConfigurationProvider: unsupportedRegistration,
+    registerDebugAdapterDescriptorFactory: unsupportedRegistration,
+    registerDebugAdapterTrackerFactory: unsupportedRegistration,
+    onDidChangeActiveDebugSession: inactiveEvent,
+    onDidChangeBreakpoints: inactiveEvent,
+    onDidReceiveDebugSessionCustomEvent: inactiveEvent,
+    onDidStartDebugSession: inactiveEvent,
+    onDidTerminateDebugSession: inactiveEvent,
+    startDebugging: async () => false
+  },
   lm:languageModels,
   version: compatibilityVersion,
   DecorationRangeBehavior:enumValues(['OpenOpen','ClosedClosed','OpenClosed','ClosedOpen']),
@@ -1283,12 +1337,22 @@ const api = {
       });
     },
     async getCommands(filterInternal = false) {
-      const builtins = [...gitCommands.filter(nativeGitCommand), 'setContext', 'vscode.diff', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
+      const builtins = [...marketplaceCommands.keys(), ...gitCommands.filter(nativeGitCommand), 'setContext', 'vscode.diff', 'vscode.open', 'workbench.action.openWalkthrough', ...Object.keys(providerCommands)];
       if (languageSession) builtins.push('editor.action.sourceAction','editor.action.goToLocations');
       return [...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins])]
         .filter(id => !filterInternal || !id.startsWith('_'));
     },
     async executeCommand(id, ...args) {
+      if (marketplaceCommands.has(id)) {
+        const action = marketplaceCommands.get(id);
+        const query = args[0] ?? '';
+        if (typeof query !== 'string' || (action !== 'search' && !/^[\w-]+\.[\w-]+$/.test(query)))
+          throw new TypeError(id + ' expects ' + (action === 'search' ? 'a search string' : 'a publisher.name extension ID'));
+        if (action === 'install' && args[1] && Object.keys(args[1]).length)
+          throw new Error('Only standard marketplace installations are supported');
+        await windowRequest({kind:'marketplace',action,query,owner:commandLog.getStore() ?? current?.extensionId ?? ''});
+        return;
+      }
       if (id === 'dotdir.workspace.editSessionIdentity') return requestIdentity(...args);
       if (nativeGitCommand(id)) return runGitCommand(id,args);
       if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);

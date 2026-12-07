@@ -7,6 +7,35 @@
   installPackages([{ extension: 'audit.fixture', root, localization: { packageJson: {} } }]);
   const requireFixture = (await import('node:module')).createRequire(import.meta.url);
   const v = commandLog.run('audit.fixture', () => requireFixture('vscode'));
+  {
+    const saved = windowRequest, requests = [];
+    try {
+      windowRequest = async request => { requests.push(request); };
+      const names = await v.commands.getCommands();
+      for (const [command, action, query] of [
+        ['workbench.extensions.search', 'search', '@id:example.python'],
+        ['extension.open', 'open', 'example.python'],
+        ['workbench.extensions.installExtension', 'install', 'example.python']
+      ]) {
+        assert.ok(names.includes(command));
+        await commandLog.run('audit.fixture', () => v.commands.executeCommand(command, query));
+        assert.deepEqual(requests.pop(), {kind:'marketplace', action, query, owner:'audit.fixture'});
+      }
+      const install = 'workbench.extensions.installExtension';
+      await assert.rejects(v.commands.executeCommand(install, v.Uri.file('/tmp/test.vsix')));
+      await assert.rejects(v.commands.executeCommand(install, '../bad'));
+      await assert.rejects(v.commands.executeCommand(install, 'example.python', {installPreReleaseVersion:true}));
+      assert.equal(requests.length, 0);
+      windowRequest = async () => { throw Error('cancelled'); };
+      await assert.rejects(v.commands.executeCommand(install, 'example.python'), /cancelled/);
+    } finally { windowRequest = saved; }
+  }
+  assert.deepEqual(v.debug.breakpoints,[]);
+  for(const event of ['onDidChangeActiveDebugSession','onDidChangeBreakpoints',
+    'onDidReceiveDebugSessionCustomEvent','onDidStartDebugSession','onDidTerminateDebugSession']){
+    v.debug[event](()=>assert.fail('unexpected debug event')).dispose();
+  }
+  assert.equal(await v.debug.startDebugging(undefined,{}),false);
   assert.equal(
     new v.SnippetString().appendText('$}').appendPlaceholder(n => n.appendTabstop())
       .appendChoice(['a,b', '|']).appendVariable('TM_FILENAME', 'x').appendTabstop(0).value,
@@ -461,7 +490,26 @@
     for(const entries of [[],[entry],[entry],[],[entry],[]])receiveWindow({kind:'registry',entries});
     assert.deepEqual(changes,['1',undefined,'1',undefined]);
     listen.dispose();
-    registry=registryKey=undefined;
+
+    // A language host can receive its registry before installing the local package.
+    const late={...entry,root:join(root,'late')};
+    receiveWindow({kind:'registry',entries:[late]});
+    installPackages([{extension:late.id,root:late.root,localization:{packageJson:late.packageJSON}}]);
+    const local=extensions.get(late.id);
+    try {
+      assert.equal(v.extensions.getExtension('Test.Second'),local.metadata);
+      assert.ok(v.extensions.all.includes(local.metadata));
+      for(const replacement of [entry,{...late,packageJSON:{version:'2'}}]){
+        receiveWindow({kind:'registry',entries:[replacement]});
+        assert.notEqual(v.extensions.getExtension(late.id),local.metadata);
+      }
+      receiveWindow({kind:'registry',entries:[]});
+      assert.equal(v.extensions.getExtension(late.id),undefined);
+    } finally {
+      apiModules.delete(local.apiUrl);
+      extensions.delete(late.id);
+      registry=registryKey=undefined;
+    }
   }
   verified.add('extensions.all');
   verified.add('extensions.getExtension');
@@ -741,7 +789,8 @@
       if (descriptor?.get && !verified.has(path)) return 'unverified';
       value = owner[part];
     }
-    if (value === unsupportedRegistration || value === inactiveEvent) return 'placeholder';
+    if (value === unsupportedRegistration || value === inactiveEvent ||
+        path === 'debug.startDebugging' || path === 'debug.breakpoints') return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
     if (
       path === 'languages.setLanguageConfiguration' && !languageSession

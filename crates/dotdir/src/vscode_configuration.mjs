@@ -28,11 +28,14 @@ function changedWorkspaceSettings(previous = {}, next = {}, emitter, defaults, o
   return true;
 }
 
-function workspaceUpdate(key, value, target, language) {
-  if (![undefined, null, false, 2, 3].includes(target)) {
-    throw new Error('DotDir supports workspace-scoped configuration updates');
+function configurationUpdate(key, value, target, language) {
+  if (![undefined, null, false, true, 1, 2, 3].includes(target)) {
+    throw new Error('Invalid configuration target');
   }
-  return { key, value, remove: value === undefined, language };
+  return {
+    global: target === true || target === 1,
+    update: { key, value, remove: value === undefined, language }
+  };
 }
 
 function getConfiguration(section, defaults = {}, overrides = {}, workspace = {}, language, update, restricted = []) {

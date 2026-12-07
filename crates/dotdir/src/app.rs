@@ -1378,6 +1378,8 @@ impl DotDir {
             ("isLinux", cfg!(target_os = "linux")),
             ("isWindows", cfg!(target_os = "windows")),
             ("isWeb", false),
+            ("shellExecutionSupported", true),
+            ("processExecutionSupported", true),
             ("editorTextFocus", focused),
             ("editorFocus", focused),
             ("textInputFocus", focused),
@@ -1960,6 +1962,46 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         match event {
+            crate::extension_window::Event::Marketplace {
+                id,
+                action,
+                query,
+                owner,
+            } => {
+                self.extension_marketplace(
+                    crate::extension_window::Reply { peer, id },
+                    action,
+                    query,
+                    owner,
+                    window,
+                    cx,
+                );
+            }
+            crate::extension_window::Event::OptionalPackage {
+                id,
+                extension,
+                node,
+            } => {
+                let trust = self
+                    .command_router
+                    .editor_peers()
+                    .find(|(p, _)| p.ptr_eq(&peer))
+                    .and_then(|(_, c)| c.language_trust());
+                let reply = crate::extension_window::Reply { peer, id };
+                let Some(trusted) = trust else {
+                    return reply.error("No active language host");
+                };
+                match vscode::optional_packages(
+                    &self.vscode_extensions,
+                    &self.settings.vscode,
+                    &extension,
+                    trusted,
+                    &node,
+                ) {
+                    Ok(packages) => reply.send(packages),
+                    Err(error) => reply.error(error),
+                }
+            }
             crate::extension_window::Event::TransferProviders { docs } => {
                 self.transfer_register(peer, docs)
             }
@@ -2162,6 +2204,42 @@ impl DotDir {
         }
     }
 
+    fn update_user_configuration(
+        &mut self,
+        update: crate::project_settings::Update,
+        trusted: bool,
+        cx: &mut Context<Self>,
+    ) -> serde_json::Value {
+        let key = update.key;
+        if key.is_empty()
+            || key.starts_with('[')
+            || update
+                .language
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.contains(['[', ']']))
+        {
+            return json!({"error":"Invalid setting key or language"});
+        }
+        if !trusted
+            && self.config_catalog.restricted.iter().any(|id| {
+                key == *id
+                    || key.starts_with(&format!("{id}."))
+                    || id.starts_with(&format!("{key}."))
+            })
+        {
+            return json!({"error":"This setting requires a trusted workspace"});
+        }
+        let target = crate::configuration::Target {
+            key,
+            language: update.language,
+            workspace: None,
+        };
+        match self.save_setting(target, (!update.remove).then_some(update.value), cx) {
+            Ok(()) => json!({"values":self.settings.vscode.configuration}),
+            Err(error) => json!({"error":format!("{error:#}")}),
+        }
+    }
+
     fn handle_vscode(&mut self, event: vscode::Event, window: &mut Window, cx: &mut Context<Self>) {
         if !self.vscode_host.select_process(event.process) {
             return;
@@ -2186,30 +2264,7 @@ impl DotDir {
                 self.vscode_host.receive_save_edits(id, batches)
             }
             vscode::Reply::UpdateUserConfiguration { id, update } => {
-                let key = update.key;
-                let result = if key.is_empty()
-                    || key.starts_with('[')
-                    || update
-                        .language
-                        .as_ref()
-                        .is_some_and(|s| s.is_empty() || s.contains(['[', ']']))
-                {
-                    Err(anyhow::anyhow!("Invalid setting key or language"))
-                } else {
-                    self.save_setting(
-                        crate::configuration::Target {
-                            key,
-                            language: update.language,
-                            workspace: None,
-                        },
-                        (!update.remove).then_some(update.value),
-                        cx,
-                    )
-                };
-                let result = match result {
-                    Ok(()) => json!({}),
-                    Err(error) => json!({"error": format!("{error:#}")}),
-                };
+                let result = self.update_user_configuration(update, self.vscode_host.trusted, cx);
                 if let Err(error) = self.vscode_host.configuration_result(id, result) {
                     self.report_error("User Settings", &error, cx);
                 }
@@ -3961,6 +4016,17 @@ impl DotDir {
                             window,
                             cx,
                         );
+                    }
+                    lsp::Notice::UserConfiguration {
+                        session,
+                        update,
+                        respond,
+                    } => {
+                        let result = match self.language_servers.extension_session_trust(session) {
+                            Some(trusted) => self.update_user_configuration(update, trusted, cx),
+                            None => json!({"error":"Extension session closed"}),
+                        };
+                        respond(result);
                     }
                     lsp::Notice::WorkspaceEdit {
                         session,
@@ -6592,6 +6658,8 @@ impl DotDir {
             }
         }
         if user_settings_changed {
+            self.language_servers
+                .user_configuration_changed(&self.settings.vscode.configuration);
             self.language_servers
                 .configure_typescript(&self.config_catalog, &self.settings.vscode);
             self.refresh_typescript_modes(cx);

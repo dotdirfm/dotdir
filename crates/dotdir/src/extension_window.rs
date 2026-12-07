@@ -74,9 +74,47 @@ impl Drop for PathPrompt {
 }
 pub(crate) type Peer = Weak<Endpoint>;
 
+pub(crate) struct Reply {
+    pub peer: Peer,
+    pub id: u64,
+}
+impl Reply {
+    pub fn send(self, value: Value) {
+        if let Some(endpoint) = self.peer.upgrade() {
+            (endpoint.0)(json!({"kind":"documentResponse","id":self.id,"value":value}));
+        }
+    }
+    pub fn error(self, message: impl std::fmt::Display) {
+        if let Some(endpoint) = self.peer.upgrade() {
+            (endpoint.0)(
+                json!({"kind":"documentResponse","id":self.id,"error":message.to_string()}),
+            );
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum MarketAction {
+    Search,
+    Open,
+    Install,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
+    Marketplace {
+        id: u64,
+        action: MarketAction,
+        query: String,
+        owner: String,
+    },
+    OptionalPackage {
+        id: u64,
+        extension: String,
+        node: String,
+    },
     TransferProviders {
         docs: Vec<crate::app::transfers::Registration>,
     },
@@ -188,6 +226,10 @@ pub(crate) enum Event {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
+    #[serde(default)]
+    extension: String,
+    #[serde(default)]
+    optional: bool,
     repository_root: Option<std::path::PathBuf>,
     #[serde(skip)]
     pub session: Option<u64>,
@@ -305,16 +347,19 @@ impl Items {
             .filter_map(|(_, _, s)| s.repository_root.as_deref())
             .filter(|root| folder.is_some_and(|dir| dir.starts_with(root)))
             .max_by_key(|root| root.components().count());
-        self.0
-            .iter()
-            .filter(move |(_, _, s)| {
-                active(s)
-                    && (s.repository_root.is_none() || s.repository_root.as_deref() == repository)
-                    && s.alignment == alignment
-                    && s.selector.as_ref().is_none_or(|sel| {
-                        doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
-                    })
-            })
+        let visible = move |s: &Status| {
+            active(s)
+                && (s.repository_root.is_none() || s.repository_root.as_deref() == repository)
+                && s.alignment == alignment
+                && s.selector.as_ref().is_none_or(|sel| {
+                    doc.is_some_and(|(l, scheme, path)| matches(sel, l, scheme, path))
+                })
+        };
+        self.0.iter().filter(move |(_,_,s)| {
+            visible(s) && (!s.optional || !self.0.iter().any(|(_,_,other)| {
+                !other.optional && other.extension == s.extension && visible(other)
+            }))
+        })
             .map(|(peer, h, s)| {
                 let peer = peer.clone();
                 let handle = *h;
@@ -372,6 +417,8 @@ mod tests {
                 Arc::downgrade(host),
                 1,
                 Some(Status {
+                    extension: "fixture.provider".into(),
+                    optional: session == 22,
                     repository_root: None,
                     session: Some(session),
                     text: "local".into(),
@@ -391,7 +438,18 @@ mod tests {
         }
         let doc = Some(("typescript", "file", "index.ts"));
         assert_eq!(items.visible(2, &[11], doc, None).count(), 1);
-        assert_eq!(items.visible(2, &[11, 22], doc, None).count(), 2);
+        // Prefer the primary provider, but keep its optional instance visible
+        // when that is the only host serving the active document.
+        assert_eq!(items.visible(2, &[11, 22], doc, None).count(), 1);
+        assert_eq!(
+            items
+                .visible(2, &[11, 22], doc, None)
+                .next()
+                .unwrap()
+                .0
+                .session,
+            Some(11)
+        );
         let mut visible = items.visible(2, &[22], doc, None);
         let (item, click) = visible.next().unwrap();
         assert_eq!(item.tooltip, "22");

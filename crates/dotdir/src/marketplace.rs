@@ -95,6 +95,149 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn extension_marketplace(
+        &mut self,
+        reply: crate::extension_window::Reply,
+        action: crate::extension_window::MarketAction,
+        query: String,
+        owner: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::extension_window::MarketAction::*;
+        self.refresh_market_installed();
+        if action == Search {
+            let query = query.trim();
+            let query = query.strip_prefix("@id:").unwrap_or(query).trim();
+            self.open_market_query(query, None, window, cx);
+            return reply.send(serde_json::Value::Null);
+        }
+        let id = query.to_ascii_lowercase();
+        let Some((publisher, name)) =
+            open_vsx::extension_id(&id).filter(|(p, n)| format!("{p}.{n}") == id)
+        else {
+            return reply.error("Expected a publisher.name extension ID");
+        };
+        if let Some(package) = self.market.installed.get(&id) {
+            let entry = package.entry.clone();
+            self.open_market_query(&id, Some(entry), window, cx);
+            return reply.send(serde_json::Value::Null);
+        }
+        let lookup = cx
+            .background_executor()
+            .spawn(async move { open_vsx::release(&publisher, &name) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = lookup.await.and_then(|entry| {
+                let entry = entry.ok_or_else(|| anyhow::anyhow!("Extension {id} was not found"))?;
+                if action == Install {
+                    anyhow::ensure!(entry.installable(), "No compatible release for {id}");
+                    crate::policy::current().check(&entry)?;
+                }
+                Ok(entry)
+            });
+            if reply.peer.upgrade().is_none() {
+                return;
+            }
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    reply.error(format!("{error:#}"));
+                    let _ = this.update(cx, |this, cx| {
+                        this.report_error("Extension Marketplace", &error, cx)
+                    });
+                    return;
+                }
+            };
+            if action == Open {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.open_market_query(&id, Some(entry), window, cx)
+                });
+                return reply.send(serde_json::Value::Null);
+            }
+            let requester = if open_vsx::extension_id(&owner).is_some() {
+                owner.as_str()
+            } else {
+                "An extension"
+            };
+            let detail = format!(
+                "{requester} requested version {} of {id}. Installing it can also install dependencies and allow extension code to run with your permissions.",
+                entry.version
+            );
+            let Ok(answer) = this.update_in(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    &format!("Install {id}?"),
+                    Some(&detail),
+                    &["Cancel", "Install"],
+                    cx,
+                )
+            }) else {
+                return;
+            };
+            if !matches!(answer.await, Ok(1)) {
+                return reply.error("Extension installation cancelled");
+            }
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this.market.installing.is_some() {
+                    return reply.error("Another extension operation is in progress");
+                }
+                this.refresh_market_installed();
+                if this.market.installed.contains_key(&id) {
+                    return reply.send(serde_json::Value::Null);
+                }
+                this.market.install_reply = Some(reply);
+                this.start_extension_install(
+                    InstallSource::OpenVsx(id),
+                    InstallRequest::Marketplace(entry),
+                    cx,
+                );
+            });
+        }).detach();
+    }
+
+    fn open_market_query(
+        &mut self,
+        query: &str,
+        entry: Option<Entry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.market_search_task = None;
+        self.market.search_request = None;
+        self.market.search_error = None;
+        self.market.updates_only = false;
+        self.market.dotdir_only = query.starts_with("dotdirfm.");
+        self.market.installed_only = entry
+            .as_ref()
+            .is_some_and(|e| self.market.installed.contains_key(&e.id()));
+        self.market.query = query.to_owned();
+        self.market.page = Default::default();
+        self.clear_market_media(cx);
+        self.market.selected = None;
+        self.market.detail = None;
+        self.market.detail_request = None;
+        self.market.detail_error = None;
+        if !self.market.installed_only
+            && let Some(entry) = entry.clone()
+        {
+            self.market.page = open_vsx::SearchPage {
+                extensions: vec![entry],
+                total_size: 1,
+                query: Some(query.into()),
+                offset: 0,
+            };
+        }
+        if !self.show_existing_market(window, cx) {
+            let id = self.id();
+            self.show_floating(crate::app::TabContent::Marketplace(id), window, cx);
+            self.scan_runtimes(cx);
+        }
+        self.set_market_filter(query, window, cx);
+        if let Some(entry) = entry {
+            self.select_market_entry(entry, cx);
+        }
+    }
+
     pub(crate) fn schedule_market_search(&mut self, cx: &mut Context<Self>) {
         self.market_search_task = None;
         if self.market.installed_only {
@@ -158,7 +301,6 @@ impl DotDir {
     fn marketplace_tab(&mut self, installed: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.market.installed_only = installed;
         self.market.selected = None;
-        self.market.results_scroll.set_offset(point(px(0.), px(0.)));
         if installed {
             self.market.search_request = None;
             self.refresh_market_installed();
@@ -168,6 +310,12 @@ impl DotDir {
         } else {
             self.market.query.clone()
         };
+        self.set_market_filter(&query, window, cx);
+    }
+
+    fn set_market_filter(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let installed = self.market.installed_only;
+        self.market.results_scroll.set_offset(point(px(0.), px(0.)));
         self.market_input.update(cx, |input, cx| {
             input.set_placeholder(
                 if installed {
@@ -178,11 +326,11 @@ impl DotDir {
                 window,
                 cx,
             );
-            input.set_value(query.clone(), window, cx);
+            input.set_value(query.to_owned(), window, cx);
             input.focus(window, cx);
         });
-        if !installed && self.market.page.query.as_deref() != Some(query.as_str()) {
-            self.search_marketplace(&query, 0, cx);
+        if !installed && self.market.page.query.as_deref() != Some(query) {
+            self.search_marketplace(query, 0, cx);
         } else {
             self.sync_market_selection(cx);
         }
@@ -754,6 +902,13 @@ impl DotDir {
                     })
                 {
                     enable_error = Some(error);
+                }
+                // Reply before a registry reload retires the requesting host.
+                if let Some(reply) = self.market.install_reply.take() {
+                    match (&result, &enable_error) {
+                        (Err(e), _) | (_, Some(e)) => reply.error(format!("{e:#}")),
+                        _ => reply.send(serde_json::Value::Null),
+                    }
                 }
                 self.reload_shared_extensions(cx);
                 if let Some(error) = enable_error {
