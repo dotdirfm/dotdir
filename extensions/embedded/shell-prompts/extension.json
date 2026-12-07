@@ -1,9 +1,10 @@
 {
-  "publisher": "dotdir",
-  "name": "shell-prompts",
-  "displayName": "Shell Prompts",
+  "format": 1,
+  "id": "dotdir.shell-prompts",
+  "name": "Shell Prompts",
   "version": "1.0.0",
-  "engines": { "vscode": "^1.105.0" },
+  "api_version": 1,
+  "runtime": "declarative",
   "contributes": {
     "dotdirShellPrompts": [
       {

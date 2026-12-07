@@ -45,15 +45,19 @@ pub fn verify(root: &Path, version: &str) -> Result<Verified> {
     verify_provider(root, version, ID)
 }
 fn verify_provider(root: &Path, version: &str, id: &str) -> Result<Verified> {
+    verify_with_id(
+        id,
+        root,
+        version,
+        crate::open_vsx::target_platform().context("Unsupported provider platform")?,
+        &publisher_key()?,
+    )
+}
+
+fn publisher_key() -> Result<Vec<u8>> {
     #[cfg(test)]
     if let Some(key) = FIXTURE_KEY.with(|k| k.borrow().clone()) {
-        return verify_with_id(
-            id,
-            root,
-            version,
-            crate::open_vsx::target_platform().unwrap(),
-            &key,
-        );
+        return Ok(key);
     }
     let der = STANDARD.decode(
         include_str!("../../../scripts/update-public.pem")
@@ -61,14 +65,32 @@ fn verify_provider(root: &Path, version: &str, id: &str) -> Result<Verified> {
             .nth(1)
             .context("Missing publisher key")?,
     )?;
-    verify_with_id(
-        id,
-        root,
-        version,
-        crate::open_vsx::target_platform().context("Unsupported provider platform")?,
-        der.get(12..).context("Invalid publisher key")?,
-    )
+    Ok(der.get(12..).context("Invalid publisher key")?.to_vec())
 }
+
+// Inventory can reject an incompatible or forged upgrade without hashing a
+// large executable on every refresh. Always verify the binary before launch.
+pub(crate) fn check_inventory(root: &Path, observed: &serde_json::Value) -> Result<()> {
+    let target = crate::open_vsx::target_platform().context("Unsupported provider platform")?;
+    let signed = signed_manifest(root, &publisher_key()?)?;
+    ensure!(&signed == observed, "Provider changed during discovery");
+    ensure!(
+        signed["dotdirNative"]["platforms"][target].is_string(),
+        "No provider binary for {target}"
+    );
+    Ok(())
+}
+
+fn signed_manifest(root: &Path, key: &[u8]) -> Result<serde_json::Value> {
+    let raw = bytes(&root.join("package.json"), 256 * 1024)?;
+    let signature = bytes(&root.join("package.sig"), 64)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(&[DOMAIN, &raw].concat(), &signature)
+        .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
+    let m: serde_json::Value = serde_json::from_slice(&raw)?;
+    Ok(m)
+}
+
 fn verify_with_id(
     id: &str,
     root: &Path,
@@ -76,12 +98,7 @@ fn verify_with_id(
     target: &str,
     key: &[u8],
 ) -> Result<Verified> {
-    let raw = bytes(&root.join("package.json"), 256 * 1024)?;
-    let signature = bytes(&root.join("package.sig"), 64)?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(&[DOMAIN, &raw].concat(), &signature)
-        .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
-    let m: serde_json::Value = serde_json::from_slice(&raw)?;
+    let m = signed_manifest(root, key)?;
     dotdir_extension_host::discovery::check_manifest(root, &m)?;
     let name = id
         .strip_prefix("dotdirfm.")

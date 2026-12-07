@@ -16,14 +16,13 @@ pub(crate) struct Presets(BTreeMap<String, Preset>);
 
 impl Presets {
     pub fn bundled() -> Self {
-        let manifest: Value = serde_json::from_str(include_str!(
-            "../../../../extensions/embedded/shell-prompts/package.json"
-        ))
-        .expect("bundled prompt manifest");
+        let manifest = crate::bundled::declaration(include_str!(
+            "../../../../extensions/embedded/shell-prompts/extension.json"
+        ));
         let mut presets = Self::default();
         presets.register(
-            "dotdir.shell-prompts",
-            &manifest["contributes"]["dotdirShellPrompts"],
+            &manifest.identity.id(),
+            &manifest.contributions["dotdirShellPrompts"],
         );
         presets
     }

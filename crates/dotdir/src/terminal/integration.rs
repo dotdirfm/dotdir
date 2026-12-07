@@ -22,17 +22,64 @@ pub(super) struct Provider {
     script: String,
 }
 
+macro_rules! hook {
+    ($name:literal,$file:literal) => {
+        (
+            crate::bundled::declaration(include_str!(concat!(
+                "../../../../extensions/embedded/shell-",
+                $name,
+                "/extension.json"
+            ))),
+            $file,
+            include_str!(concat!(
+                "../../../../extensions/embedded/shell-",
+                $name,
+                "/",
+                $file
+            )),
+        )
+    };
+}
+type Hook = (
+    dotdir_extension_api::ExtensionManifest,
+    &'static str,
+    &'static str,
+);
+static BUNDLED: std::sync::LazyLock<[Hook; 4]> = std::sync::LazyLock::new(|| {
+    [
+        hook!("bash", "integration.bash"),
+        hook!("zsh", "integration.zsh"),
+        hook!("fish", "integration.fish"),
+        hook!("powershell", "integration.ps1"),
+    ]
+});
+
+fn eligible(manifest: &dotdir_extension_api::ExtensionManifest) -> bool {
+    let id = manifest.identity.id();
+    if crate::bundled::check_external(&id).is_err() || !manifest.dependencies.is_empty() {
+        return false;
+    }
+    let Some((base, _, _)) = BUNDLED
+        .iter()
+        .find(|(base, _, _)| base.identity.id().eq_ignore_ascii_case(&id))
+    else {
+        return true;
+    };
+    let version = |m: &dotdir_extension_api::ExtensionManifest| {
+        m.identity
+            .version()
+            .and_then(|v| node_semver::Version::parse(v).ok())
+    };
+    version(manifest)
+        .zip(version(base))
+        .is_some_and(|(candidate, bundled)| candidate >= bundled)
+}
+
 // Discovery and launch share the same approval checks and precedence.
 fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, Provider)> {
     let mut result = Vec::new();
-    let mut load = |bytes: &[u8], read: &dyn Fn(&str, &str) -> Option<String>| {
-        let Some(manifest) = serde_json::from_slice::<Value>(bytes)
-            .ok()
-            .filter(|raw| raw["runtime"] == "declarative")
-            .and_then(|raw| dotdir_extension_api::ExtensionManifest::dotdir(raw).ok())
-        else {
-            return;
-        };
+    let mut load = |manifest: &dotdir_extension_api::ExtensionManifest,
+                    read: &dyn Fn(&str, &str) -> Option<String>| {
         if manifest.api_version != Some(1) || !manifest.runtimes.is_empty() {
             return;
         }
@@ -95,7 +142,15 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             let Ok(bytes) = std::fs::read(path.join("extension.json")) else {
                 continue;
             };
-            load(&bytes, &|id, name| {
+            let Some(manifest) = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .filter(|raw| raw["runtime"] == "declarative")
+                .and_then(|raw| dotdir_extension_api::ExtensionManifest::dotdir(raw).ok())
+                .filter(eligible)
+            else {
+                continue;
+            };
+            load(&manifest, &|id, name| {
                 let expected = approvals.get(id)?.as_str()?;
                 let file = path.join(name).canonicalize().ok()?;
                 if !file.starts_with(path.canonicalize().ok()?) || !file.is_file() {
@@ -110,32 +165,11 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             });
         }
     }
-    macro_rules! bundled {
-        ($name:literal,$file:literal) => {
-            load(
-                include_bytes!(concat!(
-                    "../../../../extensions/embedded/shell-",
-                    $name,
-                    "/extension.json"
-                )),
-                &|_, name| {
-                    (name == $file).then(|| {
-                        include_str!(concat!(
-                            "../../../../extensions/embedded/shell-",
-                            $name,
-                            "/",
-                            $file
-                        ))
-                        .to_owned()
-                    })
-                },
-            )
-        };
+    for (manifest, file, script) in BUNDLED.iter() {
+        load(manifest, &|_, name| {
+            (name == *file).then(|| script.to_string())
+        });
     }
-    bundled!("bash", "integration.bash");
-    bundled!("zsh", "integration.zsh");
-    bundled!("fish", "integration.fish");
-    bundled!("powershell", "integration.ps1");
     result
 }
 
@@ -592,4 +626,19 @@ fn installed_shell_requires_matching_package_and_separate_script_approval() {
     assert_eq!(lookup(), "installed");
     fs::write(root.join("package.json"), "{}").unwrap();
     assert_eq!(lookup(), bundled);
+}
+
+#[test]
+fn older_hook_cannot_shadow_the_bundled_version() {
+    let mut raw: Value = serde_json::from_str(include_str!(
+        "../../../../extensions/embedded/shell-bash/extension.json"
+    ))
+    .unwrap();
+    for (version, expected) in [("0.9.9", false), ("1.0.0", true), ("1.1.0", true)] {
+        raw["version"] = version.into();
+        assert_eq!(
+            eligible(&dotdir_extension_api::ExtensionManifest::dotdir(raw.clone()).unwrap()),
+            expected
+        );
+    }
 }

@@ -1,17 +1,37 @@
 {
+  "format": 1,
   "id": "dotdir.javascript-workspace",
   "name": "JavaScript Workspace Roots",
   "version": "1.0.0",
   "api_version": 1,
   "runtime": "declarative",
-  "workspaceRootMarkers": [
-    {
-      "languages": ["astro"],
-      "files": ["astro.config.mjs", "astro.config.ts", "astro.config.js", "tsconfig.json", "package.json"]
-    },
-    {
-      "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact", "svelte"],
-      "files": ["tsconfig.json", "package.json"]
-    }
-  ]
+  "contributes": {
+    "workspaceRootMarkers": [
+      {
+        "languages": [
+          "astro"
+        ],
+        "files": [
+          "astro.config.mjs",
+          "astro.config.ts",
+          "astro.config.js",
+          "tsconfig.json",
+          "package.json"
+        ]
+      },
+      {
+        "languages": [
+          "javascript",
+          "javascriptreact",
+          "typescript",
+          "typescriptreact",
+          "svelte"
+        ],
+        "files": [
+          "tsconfig.json",
+          "package.json"
+        ]
+      }
+    ]
+  }
 }

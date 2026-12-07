@@ -1037,10 +1037,19 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
     let manifest = discovery::read(root, importer)?;
     if verify_identity {
         discovery::check_manifest(root, &manifest)?;
+        if manifest["dotdirManifestSha256"].is_string() && manifest["dotdirNative"].is_object() {
+            crate::native_package::check_inventory(root, &manifest)?;
+        }
     }
     let Identity::Package(identity) = importer.identify(&manifest)? else {
         anyhow::bail!("Expected a package identity")
     };
+    if verify_identity {
+        crate::bundled::check_external(&dotdir_extension_api::package_id(
+            &identity.publisher,
+            &identity.name,
+        ))?;
+    }
     let namespace = identity.publisher;
     let name = identity.name;
     let version = identity.version;

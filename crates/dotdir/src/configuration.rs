@@ -77,6 +77,7 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub declarations: Vec<Value>,
     pub packaged_script_ids: std::collections::BTreeSet<String>,
     pub portable_scripts: BTreeMap<String, PathBuf>,
     pub prompts: crate::terminal::presets::Presets,
