@@ -478,3 +478,16 @@ records origin separately and verifies the selected package. Only the host can
 bind a contribution to code linked into the desktop. Existing signed packages
 must be verified against their original bytes before translation. This proposal
 does not change the public archive format yet.
+
+### Importer boundary
+
+Importer protocol 1 selects a trusted reader by manifest filename. Inventory
+can identify a package without activating it. Full import must return the
+same owner and version. The host resolves paths, verifies archive identity
+and enforces policy. A nested VSIX manifest takes precedence over a loose
+manifest, including when the nested package is broken. Uninstall can still
+identify a package with mismatched archive metadata.
+
+Both readers currently ship in the application. Services that still use
+VS Code fields receive the original JSON alongside the checked identity.
+This keeps localization and activation compatible while services migrate.

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+pub mod adapter;
 pub mod package;
 
 /// The source syntax is independent of the runtime. Native providers also ship
@@ -78,19 +79,24 @@ pub struct ExtensionManifest {
     pub contributions: Map<String, Value>,
 }
 
+fn dotdir_identity(value: &Value) -> Result<Identity> {
+    Ok(Identity::DotDir {
+        id: value["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .context("Missing extension ID")?
+            .into(),
+        version: value["version"].as_str().map(str::to_owned),
+    })
+}
+
 impl ExtensionManifest {
     pub fn dotdir(mut value: Value) -> Result<Self> {
+        let identity = dotdir_identity(&value)?;
         let dependencies = package::dependencies(&value)?;
         let fields = value
             .as_object_mut()
             .context("Expected extension.json object")?;
-        let name = take_string(fields, "id")
-            .filter(|s| !s.is_empty())
-            .context("Missing extension ID")?;
-        let identity = Identity::DotDir {
-            id: name,
-            version: take_string(fields, "version"),
-        };
         let display_name = take_string(fields, "name");
         let description = take_string(fields, "description");
         let api_version = fields

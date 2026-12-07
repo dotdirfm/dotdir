@@ -440,22 +440,14 @@ pub(crate) fn approved_packages(
         if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
             continue;
         }
-        let Some((root, manifest)) = [dir.join("extension"), dir].into_iter().find_map(|p| {
-            let root = p.canonicalize().ok()?;
-            let manifest: Value =
-                serde_json::from_slice(&fs::read(root.join("package.json")).ok()?).ok()?;
-            Some((root, manifest))
-        }) else {
+        let Some((package, manifest)) = crate::open_vsx::discover_package(&dir) else {
             continue;
         };
-        let (Some(publisher), Some(name), Some(version)) = (
-            manifest["publisher"].as_str(),
-            manifest["name"].as_str(),
-            manifest["version"].as_str(),
-        ) else {
+        let Ok(root) = package.root.canonicalize() else {
             continue;
         };
-        let id = format!("{publisher}.{name}").to_lowercase();
+        let id = package.entry.id();
+        let version = &package.entry.version;
         if !crate::open_vsx::allowed_manifest(policy, &root, &manifest) {
             denied.insert(id.clone(), format!("{id} is blocked by extension policy"));
             continue;
@@ -469,6 +461,7 @@ pub(crate) fn approved_packages(
         }
     }
     if let Some((id, root, manifest)) = candidate
+        && candidate_matches(id, &manifest)
         && crate::open_vsx::allowed_manifest(policy, root, &manifest)
     {
         packages.insert(
@@ -587,6 +580,12 @@ fn dependency_errors(
         .collect()
 }
 
+fn candidate_matches(id: &str, manifest: &Value) -> bool {
+    dotdir_extension_host::discovery::importer("package.json")
+        .and_then(|a| a.identify(manifest))
+        .is_ok_and(|identity| identity.id() == id)
+}
+
 pub(crate) fn validate_dependency_update(
     directory: &Path,
     id: &str,
@@ -594,6 +593,10 @@ pub(crate) fn validate_dependency_update(
     manifest: &Value,
     settings: &Settings,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        candidate_matches(id, manifest),
+        "Update package identity mismatch"
+    );
     let policy = crate::policy::current();
     let (before, _) = approved_packages(directory, None, &policy);
     let previous = dependency_errors(directory, &before, settings);
