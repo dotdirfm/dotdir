@@ -1,0 +1,47 @@
+{
+  "publisher": "dotdir",
+  "name": "shell-prompts",
+  "displayName": "Shell Prompts",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.105.0" },
+  "contributes": {
+    "dotdirShellPrompts": [
+      {
+        "id": "minimal",
+        "label": "Minimal",
+        "description": "Just the folder and an arrow. The arrow turns red after a failed command.",
+        "template": "{folder} {if:error}{fg:red}❯{else}{fg:green}❯{end}"
+      },
+      {
+        "id": "classic",
+        "label": "Classic",
+        "description": "User, host and home-relative path.",
+        "template": "{fg:green}{user}@{host}{reset}:{fg:cyan}{shortPath}{reset}$"
+      },
+      {
+        "id": "robby",
+        "label": "Robby",
+        "description": "An Oh My Zsh-inspired arrow, folder, branch and dirty marker.",
+        "template": "{if:error}{fg:red}➜{else}{fg:green}➜{end} {fg:cyan}{folder}{if:vcs} {fg:blue}git:({fg:red}{branch}{fg:blue}){if:dirty} {fg:yellow}✗{end}{end}"
+      },
+      {
+        "id": "worktree",
+        "label": "Worktree",
+        "description": "Path, branch, staged, unstaged, untracked and conflicting files, plus incoming and outgoing commits.",
+        "template": "{fg:cyan}{shortPath}{if:vcs} {fg:green}{vcs}{end}{if:error} {fg:red}exit {exit}{end}{reset} ❯"
+      },
+      {
+        "id": "clock",
+        "label": "Clock",
+        "description": "Local time, folder and the previous command duration.",
+        "template": "{fg:cyan}{time:%H:%M:%S}{reset} {folder}{if:last} {fg:yellow}({duration}){end}{reset} >"
+      },
+      {
+        "id": "blocks",
+        "label": "Blocks",
+        "description": "Colored segments for the shell, folder and branch. No special font required.",
+        "template": "{bg:#34465c}{fg:#ffffff} {shell} {bg:#85d5ef}{fg:#112233} {folder} {if:vcs}{bg:#abe2b5} {branch}{if:dirty} *{end} {end}{reset}{if:error}{bg:#982e39}{fg:#ffffff} {exit} {end}"
+      }
+    ]
+  }
+}

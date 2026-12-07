@@ -43,7 +43,8 @@ Open the integrated terminal for everything else.
 | **Alt+F3** / **Alt+F4** (Option on Mac) | Preview / edit in the opposite panel |
 | **F5** / **F6** | Copy / move |
 | **F11** | Explore extensions |
-| **F12** | Toggle the terminal |
+| **F12** | Switch focus between the active panel and terminal |
+| **Ctrl+F12** (Cmd+F12 on Mac) | Show or hide output from the terminal or command line |
 
 Prefer the mouse? Drag files between panels and customize the toolbar.
 Hold **Alt** or **Option** to reveal shortcuts.

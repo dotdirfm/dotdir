@@ -239,6 +239,10 @@ impl ImportedTheme {
                 .filter_map(|key| color(&theme.colors, &[key]))
                 .chain([palette.muted, palette.fg.opacity(0.65), palette.fg]),
         );
+        // The closed field and the open list can have different surfaces.
+        palette.dropdown_field_bg = imported(&["dropdown.background"], palette.input);
+        palette.dropdown_field_fg = imported(&["dropdown.foreground", "input.foreground"], palette.fg);
+        palette.dropdown_border = color(&theme.colors, &["dropdown.border"]);
         palette.dropdown_bg = imported(
             &[
                 "dropdown.listBackground",
@@ -714,6 +718,8 @@ mod tests {
         assert_eq!(theme.editor.style.editor_background, parse_color("#fcfdff"));
         assert_eq!(Some(theme.palette.accent), parse_color("#a34900"));
         assert_eq!(Some(theme.palette.marked), parse_color("#c5e0ff"));
+        assert_eq!(Some(theme.palette.dropdown_field_bg), parse_color("#ffffff"));
+        assert_eq!(Some(theme.palette.dropdown_bg), parse_color("#edf2f8"));
     }
     #[test]
     fn midnight_is_self_contained_and_includes_editor_colors() {
@@ -724,6 +730,8 @@ mod tests {
         assert_eq!(theme.editor.style.editor_background, parse_color("#101722"));
         assert_eq!(Some(theme.palette.accent), parse_color("#ffb454"));
         assert_eq!(Some(theme.palette.marked), parse_color("#24486b"));
+        assert_eq!(Some(theme.palette.dropdown_field_bg), parse_color("#202d40"));
+        assert_eq!(theme.palette.dropdown_field_fg, theme.palette.fg);
     }
 
     #[test]
@@ -806,6 +814,7 @@ mod tests {
         let theme = json!({"colors": {
             "dropdown.listBackground": "#242936",
             "dropdown.background": "#111111",
+            "dropdown.border": "#456789",
             "dropdown.foreground": "#eeeeee",
             "editorHoverWidget.background": "#090909",
             "editorHoverWidget.foreground": "#cccccc",
@@ -813,6 +822,9 @@ mod tests {
         fs::write(&path, theme.to_string()).unwrap();
         let source = ThemeSource::discover(&path, None).unwrap().pop().unwrap();
         let palette = ImportedTheme::load(source).unwrap().palette;
+        assert_eq!(palette.dropdown_field_bg, parse_color("#111111").unwrap());
+        assert_eq!(palette.dropdown_field_fg, parse_color("#eeeeee").unwrap());
+        assert_eq!(palette.dropdown_border, parse_color("#456789"));
         assert_eq!(palette.dropdown_bg, parse_color("#242936").unwrap());
         assert_eq!(palette.dropdown_fg, parse_color("#eeeeee").unwrap());
         assert_eq!(

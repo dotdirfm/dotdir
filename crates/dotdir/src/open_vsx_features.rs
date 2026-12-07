@@ -53,7 +53,8 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "dotdirViewer"
+        "dotdirShellPrompts"
+        | "dotdirViewer"
         | "dotdirVirtualDocuments"
         | "configurationDefaults"
         | "semanticTokenTypes"
@@ -121,6 +122,7 @@ pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
+            "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
             "themes" => ("Themes".into(), "Color Themes".into()),
             "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
             "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),

@@ -77,6 +77,7 @@ pub(crate) fn setting_namespace<'a>(
 
 #[derive(Default)]
 pub(crate) struct Catalog {
+    pub prompts: crate::terminal::presets::Presets,
     pub associations: crate::detection::Associations,
     pub viewers: BTreeMap<String, crate::detection::Viewer>,
     pub projections: BTreeMap<String, (PathBuf, Value)>,
@@ -118,11 +119,19 @@ impl Catalog {
         catalog.declare("extensions","Extensions",&json!({"properties":{
             "extensions.allowed":{"title":"Allowed Extensions","scope":"application","type":"object","default":{"*":true},"description":"Allow extensions by ID, publisher or wildcard. A machine policy takes precedence. Use true, false, stable or an array of exact versions."}
         }}));
-        catalog.declare("dotdir.environment","Environment",&json!({"properties":{
+        catalog.declare("dotdir.terminal","Terminal",&json!({"properties":{
+          "terminal.integrated.cursorStyle":{"title":"Cursor Style","type":"string","scope":"application","default":"block","enum":["block","line","underline"],"enumItemLabels":["Block","Line","Underline"],"description":"Choose the cursor shape for the command line and terminal."},
+          "terminal.integrated.cursorBlinking":{"title":"Cursor Blinking","type":"boolean","scope":"application","default":false,"description":"Blink the cursor in the command line and terminal."},
           "dotdir.restoreTerminals":{"title":"Restore Terminals","type":"boolean","scope":"application","default":true,"description":"Reopen shell tabs after a normal exit. Scrollback, command history and drafts are saved locally and may contain sensitive text. Running processes cannot be resumed."},
           "dotdir.integratedPrompt":{"title":"Integrated Shell Prompt","type":"boolean","scope":"application","default":true,"description":"Use the command line as the prompt in new supported interactive shells."},
           "dotdir.shellIntegration":{"title":"Shell Integration","type":"boolean","scope":"application","default":true,"description":"Load shell integration hooks in new terminals."},
+          "dotdir.shellPrompts":{"title":"Shell Prompt Templates","type":"object","scope":"application","default":{},
+            "markdownDescription":"Customize the command line and terminal transcript. Leave blank for the shell extension default. `*` applies to all shells unless overridden. Try `{time:%H:%M}`, `{date}`, `{vcs}`, `{if:error}exit {exit}{end}` or `{duration}`. Use `{user}`, `{host}`, `{shell}`, `{path}`, `{shortPath}` (home as ~), or `{folder}`. Set colors with `{fg:cyan}`, `{bg:#234567}` and `{reset}`. A space follows automatically. Example: `{fg:green}{user}@{host}{reset} {fg:cyan}{folder}>`",
+            "properties":{"*":{"type":"string"},"bash":{"type":"string"},"zsh":{"type":"string"},"fish":{"type":"string"},"powershell":{"type":"string"}},
+            "additionalProperties":{"type":"string"}},
           "dotdir.shell":{"title":"Default Shell","type":"string","scope":"application","default":"","description":"Executable for new terminals. Use Terminal: Select Default Shell in F1 to choose an installed shell, or leave empty for the system default."},
+        }}));
+        catalog.declare("dotdir.environment","Environment",&json!({"properties":{
           "dotdir.extensionLogLevel":{"title":"Extension Log Level","scope":"application","type":"string","enum":["off","trace","debug","info","warning","error"],"default":"info","description":"Minimum severity for extension log channels."}
         }}));
         catalog.declare("dotdir.updates","Application Updates",&json!({"properties":{
@@ -167,6 +176,8 @@ impl Catalog {
             "js/ts.inlayHints.parameterNames.suppressWhenArgumentMatchesName":{"type":"boolean","default":true,"description":"Hide redundant parameter names."},
             "js/ts.inlayHints.parameterNames.enabled":{"enum":["none","literals","all"],"default":"literals","description":"Show parameter name hints for JavaScript and TypeScript."}
         }}));
+        catalog.prompts = crate::terminal::presets::Presets::bundled();
+        catalog.refresh_prompt_choices();
         for prop in catalog.properties.values_mut() {
             prop.extension = None;
         }

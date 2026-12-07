@@ -2,8 +2,17 @@ use super::*;
 use crate::extension_window::Peer;
 use serde_json::Value;
 
+struct CachedPrompt {
+    shell: String,
+    profile: Option<PathBuf>,
+    enabled: bool,
+    template: crate::terminal::template::Template,
+}
+
 #[derive(Default)]
 pub(crate) struct Bridge {
+    clock_second: std::cell::Cell<Option<i64>>,
+    prompt_cache: std::cell::RefCell<Option<CachedPrompt>>,
     providers: Providers,
     owners: HashMap<u64, (Peer, u64)>,
     environments: Vec<(Peer, String, Vec<(String, u64, String)>)>,
@@ -160,8 +169,7 @@ impl DotDir {
         if let Some(t) = self.terminals.get_mut(self.terminal_active) {
             self.command_owner = Some(t.id);
             let draft = std::mem::take(&mut t.prompt.draft);
-            self.command_line
-                .update(cx, |s, cx| s.set_value(draft, w, cx));
+            self.set_command_draft(draft, None, w, cx);
         }
     }
 
@@ -444,6 +452,66 @@ pub(crate) enum Choice {
 }
 
 impl DotDir {
+    pub(super) fn prompt_clock_due(&self) -> bool {
+        let clock = &self.terminal_bridge.clock_second;
+        if clock
+            .get()
+            .is_some_and(|s| s != chrono::Utc::now().timestamp())
+        {
+            clock.set(None);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn command_prompt(&self, path: &str) -> crate::terminal::template::Prompt {
+        let prompt = self.live_prompt(path);
+        self.terminal_bridge.clock_second.set(prompt.clock_second);
+        prompt
+    }
+
+    fn live_prompt(&self, path: &str) -> crate::terminal::template::Prompt {
+        let settings = &self.settings.vscode.configuration;
+        let presets = &self.config_catalog.prompts;
+        let repo = if matches!(self.pane_location(self.active), Location::Provider(_)) {
+            None
+        } else {
+            self.native_git.displayed_repository(&self.cwd(self.active))
+        };
+        if let Some(t) = self.terminals.get(self.terminal_active) {
+            return t.formatted_prompt(path, settings, presets, repo);
+        }
+        // Avoid scanning installed integrations on each frame before the first tab opens.
+        let shell = self
+            .configured_shell()
+            .map(str::to_owned)
+            .unwrap_or_else(crate::terminal::system_shell);
+        let profile = self.shell_profile();
+        let enabled = settings
+            .get("dotdir.shellIntegration")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let mut cache = self.terminal_bridge.prompt_cache.borrow_mut();
+        if let Some(cached) = cache.as_ref()
+            && cached.shell == shell
+            && cached.profile.as_deref() == profile
+            && cached.enabled == enabled
+        {
+            return cached
+                .template
+                .configured(path, settings, presets, repo, Default::default());
+        }
+        let template = crate::terminal::template::Template::discover(&shell, profile, enabled);
+        let prompt = template.configured(path, settings, presets, repo, Default::default());
+        *cache = Some(CachedPrompt {
+            shell,
+            profile: profile.map(Path::to_owned),
+            enabled,
+            template,
+        });
+        prompt
+    }
+
     fn shell_profile(&self) -> Option<&Path> {
         self.settings_path
             .parent()

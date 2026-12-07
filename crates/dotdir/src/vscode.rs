@@ -252,7 +252,11 @@ impl Settings {
         for key in [
             SHOW_INLAYS,
             crate::typescript::SETTING,
+            "terminal.integrated.cursorStyle",
+            "terminal.integrated.cursorBlinking",
             "dotdir.shell",
+            "dotdir.shellPrompts",
+            "dotdir.shellPromptPreset",
             "dotdir.extensionLogLevel",
         ] {
             match next.configuration.get(key) {
@@ -792,6 +796,14 @@ fn discover_permitted(
                 .insert(id.clone(), (root.clone(), rules.clone()));
         }
         let messages = locale.manifest(root);
+        if let Some(entries) = contributions.get("dotdirShellPrompts")
+            && !crate::native_package::disabled(root)
+            && (!manifest["main"].is_string() || settings.enabled(id))
+        {
+            let mut entries = entries.clone();
+            messages.localize(&mut entries);
+            catalog.prompts.register(id, &entries);
+        }
         let title = messages.translate(manifest["displayName"].as_str().unwrap_or(id));
         catalog
             .languages
@@ -851,6 +863,30 @@ fn discover_permitted(
             serde_json::json!({"id":id,"root":root,"packageJSON":package}),
         ));
     }
+    if !policy.restricts_packages() {
+        let mut paths = fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join("extension.json"))
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            let Some(m) = fs::read(path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else {
+                continue;
+            };
+            if m["runtime"] == "declarative"
+                && m["api_version"] == 1
+                && let Some(id) = m["id"].as_str()
+            {
+                catalog.prompts.register(id, &m["shellPrompts"]);
+            }
+        }
+    }
+    catalog.refresh_prompt_choices();
     let catalog = Arc::new(catalog);
     let mut extensions: Vec<_> = packages
         .into_iter()

@@ -6,10 +6,13 @@ use crate::{
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
 use dotdir_extension_host::PanelNode;
 use gpui_kit::{
-    base::{Checkbox, CheckboxState},
+    base::{
+        Checkbox, CheckboxState,
+        input::{CellCaret, CellCaretShape},
+    },
     component::{
         Icon, IconName,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{Editor, Input, Redo, Textarea, Undo},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         popover::Popover,
@@ -26,6 +29,7 @@ use std::{ffi::OsStr, time::Duration};
 pub(crate) const STATUS_FONT_SIZE: f32 = 11.;
 pub(crate) const STATUS_HEIGHT: f32 = 18.;
 const WINDOW_STATUS_HEIGHT: f32 = 30.;
+const CONTROL_HEIGHT: f32 = 26.;
 
 pub(crate) fn panel_status(p: Palette) -> Div {
     div()
@@ -856,8 +860,13 @@ impl DotDir {
             .role(Role::Button)
             .aria_label(label.clone())
             .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_h(px(CONTROL_HEIGHT))
+            .line_height(px(18.))
             .px(px(12.))
-            .py(px(3.))
+            .py(px(2.))
             .rounded(px(3.))
             .border_1()
             .border_color(if primary {
@@ -981,7 +990,7 @@ impl DotDir {
         let Some(surface) = view.surface.clone() else {
             return div().p_4().child(view.restore_message()).into_any_element();
         };
-        let show = !self.has_dialog() || surface.composed();
+        let show = (!self.has_dialog() && self.floating.page.is_none()) || surface.composed();
         if !show && let Some(frame) = surface.backdrop(window, cx) {
             return img(frame)
                 .size_full()
@@ -1076,6 +1085,9 @@ impl DotDir {
                     (page.title(), TabIcon::Glyph(IconName::LayoutDashboard))
                 }
                 TabContent::References(page) => (page.title(), TabIcon::Glyph(IconName::Search)),
+                TabContent::Marketplace(_) => {
+                    ("Extensions".into(), TabIcon::Codicon("extensions".into()))
+                }
                 TabContent::Settings(_) => ("Settings".into(), TabIcon::Glyph(IconName::Settings)),
                 TabContent::Directory(browser) => {
                     let path = &browser.current().path;
@@ -1378,6 +1390,7 @@ impl DotDir {
                     status
                 };
                 div()
+                    .when(!doc.dirty(), |editor| editor.key_context("CleanDocument"))
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -1644,6 +1657,7 @@ impl DotDir {
             TabContent::GitDiff(page) => self.render_git_diff(page, cx),
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
             TabContent::References(page) => self.render_references(page, cx),
+            TabContent::Marketplace(_) => self.market_page(cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual {
                 uri,
@@ -1815,9 +1829,12 @@ impl DotDir {
         } else {
             content
         };
+        let tab = &self.panes[pane].tabs[self.panes[pane].active];
+        // Text documents use their current saved state, even when opened as
+        // previews or shared by both panes.
         div()
             .when(
-                self.panes[pane].tabs[self.panes[pane].active].tab_switches_panels(),
+                !matches!(tab.content, TabContent::Document(_)) && tab.tab_switches_panels(),
                 |s| s.key_context("PreviewTab"),
             )
             .relative()
@@ -1883,6 +1900,15 @@ impl DotDir {
                         });
                     })
             };
+        let menu = if matches!(
+            tab.content,
+            TabContent::Settings(_) | TabContent::Marketplace(_)
+        ) {
+            menu.item(item("Open as Floating Panel", false, Self::undock))
+                .separator()
+        } else {
+            menu
+        };
         menu.item(item("Copy Path", !has_path, |this, pane, id, _, cx| {
             if let Some(path) = this.panes[pane]
                 .tabs
@@ -1899,7 +1925,10 @@ impl DotDir {
             "Open in New Window",
             matches!(
                 tab.content,
-                TabContent::References(_) | TabContent::GitDiff(_) | TabContent::SourceControl(_)
+                TabContent::Marketplace(_)
+                    | TabContent::References(_)
+                    | TabContent::GitDiff(_)
+                    | TabContent::SourceControl(_)
             ) || (!has_path && matches!(tab.content, TabContent::Pending { .. })),
             |this, _, id, window, cx| {
                 this.open_new_window(Some(id), window, cx);
@@ -2109,6 +2138,26 @@ impl DotDir {
         }
         cx.stop_propagation();
     }
+    pub(crate) fn terminal_caret(&self) -> CellCaret {
+        let settings = &self.settings.vscode.configuration;
+        CellCaret {
+            shape: match settings
+                .get("terminal.integrated.cursorStyle")
+                .and_then(|v| v.as_str())
+            {
+                Some("line") => CellCaretShape::Line,
+                Some("underline") => CellCaretShape::Underline,
+                _ => CellCaretShape::Block,
+            },
+            blink: settings
+                .get("terminal.integrated.cursorBlinking")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            background: self.palette.accent,
+            foreground: self.palette.accent_fg,
+        }
+    }
+
     fn render_command_line(&self, window: &Window, cx: &Context<Self>) -> Div {
         let location = self.pane_location(self.active);
         let path = if matches!(location, Location::Provider(_)) {
@@ -2117,6 +2166,26 @@ impl DotDir {
             crate::archive::display_local_path(&self.cwd(self.active))
         };
 
+        let prompt = self.command_prompt(&path);
+        let p = self.palette;
+        let highlights = prompt.spans.into_iter().map(|(range, style)| {
+            let bg = style.bg.map(|c| terminal::color(c, &p, p.bg));
+            let mut fg = style
+                .fg
+                .map(|c| terminal::color(c, &p, p.fg))
+                .unwrap_or(p.fg);
+            if !p.mode.is_dark() && (style.fg.is_some() || bg.is_some()) {
+                fg = p.terminal_foreground(fg, bg.unwrap_or(p.bg));
+            }
+            (
+                range,
+                HighlightStyle {
+                    color: Some(fg),
+                    background_color: bg,
+                    ..Default::default()
+                },
+            )
+        });
         let height = px(self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT);
         div()
             .h(height)
@@ -2128,7 +2197,13 @@ impl DotDir {
             .text_size(px(13.))
             .line_height(px(TERMINAL_ROW_HEIGHT))
             .key_context("ShellPrompt")
-            .child(text(format!("{path}> ")))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(StyledText::new(prompt.text).with_highlights(highlights)),
+            )
             .child(
                 div()
                     .relative()
@@ -2148,9 +2223,7 @@ impl DotDir {
                     ),
             )
     }
-    fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        use gpui_kit::component::tooltip::Tooltip;
-        let p = self.palette;
+    fn terminal_geometry(&self, window: &mut Window) -> (f32, f32, usize, usize) {
         let area = workspace::content_bounds(window).size;
         let width = f32::from(area.width) - 2. * PANEL_MARGIN;
         let height = if self.panels_visible {
@@ -2177,17 +2250,29 @@ impl DotDir {
                 )
                 .map_or(px(7.83), |s| s.width.max(px(1.))),
         );
+        let cols = ((width - 16.) / cell) as usize;
+        let rows = ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize;
+        (height, cell, cols, rows)
+    }
+
+    // Size the PTY before a fast first command can print wider lines than
+    // the panel can hold. Shrinking the grid later can discard trailing cells.
+    pub(crate) fn terminal_grid_size(&self, window: &mut Window) -> (usize, usize) {
+        let (_, _, cols, rows) = self.terminal_geometry(window);
+        (cols, rows)
+    }
+
+    fn render_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::component::tooltip::Tooltip;
+        let p = self.palette;
+        let (height, cell, cols, rows) = self.terminal_geometry(window);
         let prompt_rows = self.line_state.rows();
         let display = self
             .terminals
             .get_mut(self.terminal_active)
             .map(|t| {
                 t.prompt_rows = prompt_rows;
-                t.resize(
-                    ((width - 16.) / cell) as usize,
-                    ((height - 2. * TERMINAL_PADDING) / TERMINAL_ROW_HEIGHT) as usize,
-                );
-
+                t.resize(cols, rows);
                 t.display()
             })
             .unwrap_or_default();
@@ -2196,6 +2281,7 @@ impl DotDir {
         let prompt = display.reserve_prompt.then(|| {
             if display.scrolled {
                 div()
+                    .key_context("ShellPrompt")
                     .h_0()
                     .overflow_hidden()
                     .flex_shrink_0()
@@ -2362,6 +2448,8 @@ impl DotDir {
                     })
                     .collect(),
             );
+            let caret = self.terminal_caret();
+            let mut cursor_overlay = None;
             let mut readable_colors = std::collections::HashMap::new();
             for (row, runs) in rows.into_iter().enumerate() {
                 let mut line = String::new();
@@ -2369,7 +2457,30 @@ impl DotDir {
                 for run in runs {
                     let start = line.len();
                     line.push_str(&run.text);
-                    let (fg, bg) = if run.cursor || run.selected {
+                    let cursor = run.cursor.filter(|_| !self.terminal_cursor_hidden);
+                    if let Some((column, width)) = cursor
+                        && caret.shape != CellCaretShape::Block
+                    {
+                        let bounds = caret.shape.bounds(Bounds::new(
+                            point(
+                                px(8. + column as f32 * cell),
+                                px(top + row as f32 * TERMINAL_ROW_HEIGHT),
+                            ),
+                            size(px(width as f32 * cell), px(TERMINAL_ROW_HEIGHT)),
+                        ));
+                        cursor_overlay = Some(
+                            div()
+                                .absolute()
+                                .left(bounds.left())
+                                .top(bounds.top())
+                                .w(bounds.size.width)
+                                .h(bounds.size.height)
+                                .bg(caret.background),
+                        );
+                    }
+                    let (fg, bg) = if cursor.is_some() && caret.shape == CellCaretShape::Block {
+                        (caret.foreground, caret.background)
+                    } else if run.selected {
                         (p.accent_fg, p.accent)
                     } else {
                         let mut fg = terminal::color(run.fg, &p, p.fg);
@@ -2443,6 +2554,7 @@ impl DotDir {
                 }
                 body = body.child(strip);
             }
+            body = body.children(cursor_overlay);
         }
         if let Some(t) = self.terminals.get(self.terminal_active) {
             self.terminal_scroll
@@ -2618,6 +2730,29 @@ impl DotDir {
             .into_any_element()
     }
 
+    pub(crate) fn dropdown_button(&self, id: impl Into<ElementId>, cx: &App) -> Button {
+        let p = self.palette;
+        let bg = p.dropdown_field_bg;
+        let fg = p.dropdown_field_fg;
+        let border = p.dropdown_border.unwrap_or_else(|| p.inactive_outline());
+        Button::new(id)
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(border)
+                    .foreground(fg)
+                    .hover(bg.blend(fg.opacity(0.07)))
+                    .active(bg.blend(fg.opacity(0.12))),
+            )
+            .bg(bg)
+            .text_color(fg)
+            .border_1()
+            .border_color(border)
+            .rounded(px(3.))
+            .h(px(CONTROL_HEIGHT))
+            .px(px(8.))
+            .icon(IconName::ChevronDown)
+    }
+
     fn transfer_dropdown<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
@@ -2646,10 +2781,9 @@ impl DotDir {
             .appearance(false)
             .open(self.transfer_dropdown_open == Some(id))
             .trigger(
-                Button::new(id)
+                self.dropdown_button(id, cx)
                     .accessibility_label(format!("{label}, {title}"))
-                    .label(title)
-                    .icon(IconName::ChevronDown),
+                    .label(title),
             )
             .on_open_change(move |open, _, cx| {
                 let _ = view.update(cx, |this, cx| {
@@ -3185,10 +3319,65 @@ impl DotDir {
                     }
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dismiss(window, cx);
-                    this.run(&id, window, cx);
+                    this.run_palette_command(&id, window, cx);
                 })),
         )
+    }
+
+    pub(crate) fn market_page(&self, cx: &Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p(px(10.))
+            .child(self.render_marketplace(cx));
+        self.mnemonics.reserve("Extension Tools…");
+        self.mnemonics.reserve("Install from File…");
+        let install_vsix = match self.market.installing.as_ref() {
+            None => self
+                .button(
+                    "install-vsix",
+                    "Install from File…",
+                    |this, window, cx| this.choose_vsix(window, cx),
+                    cx,
+                )
+                .into_any_element(),
+            Some(crate::open_vsx::InstallSource::Vsix) => text("Installing VSIX…")
+                .text_color(p.muted)
+                .into_any_element(),
+            Some(_) => text("Another installation is running")
+                .text_color(p.muted)
+                .into_any_element(),
+        };
+        let content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
+            content.child(match result {
+                Ok(message) => text(message.clone()).text_color(p.accent),
+                Err(message) => text(message.clone()).text_color(p.error),
+            })
+        });
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(install_vsix)
+            .child(self.button(
+                "extension-tools",
+                "Extension Tools…",
+                |this, window, cx| this.show_modal(Modal::ExtensionTools, window, cx),
+                cx,
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .child(content)
+            .child(self.dialog_actions(actions))
+            .into_any_element()
     }
 
     fn render_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -3238,7 +3427,6 @@ impl DotDir {
             ),
             Modal::ExtensionTools => ("Extension Tools".into(), String::new()),
             Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
-            Modal::OpenVsx => ("Extensions".into(), String::new()),
             Modal::InstallExtensionPackage(path) => (
                 "Install this extension in DotDir?".into(),
                 crate::display_name::display_name(&path.to_string_lossy()).into_owned(),
@@ -3296,7 +3484,6 @@ impl DotDir {
                 format!("{}\n→ {}", source.display(), destination.display()),
             ),
         };
-        let marketplace = matches!(modal, Modal::OpenVsx);
         let frame = div()
             .id("modal-frame")
             .track_focus(&self.modal_focus)
@@ -3306,16 +3493,14 @@ impl DotDir {
             .tab_group()
             .flex()
             .flex_col()
-            .w(px(if marketplace {
-                1100.
-            } else if matches!(modal, Modal::Toolbar(_)) {
+            .w(px(if matches!(modal, Modal::Toolbar(_)) {
                 760.
             } else if matches!(modal, Modal::WorkspaceTrust { .. }) {
                 800.
             } else {
                 620.
             }))
-            .max_w(relative(if marketplace { 0.95 } else { 0.9 }))
+            .max_w(relative(0.9))
             .max_h(relative(0.82))
             .when(matches!(modal, Modal::Toolbar(_)), |s| s.h(px(570.)))
             .rounded(px(7.))
@@ -3361,7 +3546,7 @@ impl DotDir {
         let viewport = div()
             .id("modal-content")
             .min_h_0()
-            .when(!marketplace, |s| s.overflow_y_scroll())
+            .overflow_y_scroll()
             .when(matches!(modal, Modal::Toolbar(_)), |s| s.flex_1())
             .px(px(20.))
             .py(px(16.))
@@ -3371,12 +3556,8 @@ impl DotDir {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .when(marketplace || matches!(modal, Modal::Toolbar(_)), |s| {
-                s.flex_1().min_h_0()
-            })
-            .when(!marketplace && !matches!(modal, Modal::Toolbar(_)), |s| {
-                s.flex_shrink_0()
-            });
+            .when(matches!(modal, Modal::Toolbar(_)), |s| s.flex_1().min_h_0())
+            .when(!matches!(modal, Modal::Toolbar(_)), |s| s.flex_shrink_0());
 
         if !description.is_empty() {
             content = content.child(
@@ -3750,46 +3931,6 @@ impl DotDir {
             Modal::NodeRuntime => {
                 content = content.child(self.render_node_dialog(&mut footer, cx));
             }
-            Modal::OpenVsx => {
-                content = content.child(self.render_marketplace(window, cx));
-                self.mnemonics.reserve("Extension Tools…");
-                self.mnemonics.reserve("Install from File…");
-                let install_vsix = match self.market.installing.as_ref() {
-                    None => self
-                        .button(
-                            "install-vsix",
-                            "Install from File…",
-                            |this, window, cx| this.choose_vsix(window, cx),
-                            cx,
-                        )
-                        .into_any_element(),
-                    Some(crate::open_vsx::InstallSource::Vsix) => text("Installing VSIX…")
-                        .text_color(p.muted)
-                        .into_any_element(),
-                    Some(_) => text("Another installation is running")
-                        .text_color(p.muted)
-                        .into_any_element(),
-                };
-                content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
-                    content.child(match result {
-                        Ok(message) => text(message.clone()).text_color(p.accent),
-                        Err(message) => text(message.clone()).text_color(p.error),
-                    })
-                });
-                footer = Some(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(install_vsix)
-                        .child(self.button(
-                            "extension-tools",
-                            "Extension Tools…",
-                            |this, window, cx| this.show_modal(Modal::ExtensionTools, window, cx),
-                            cx,
-                        )),
-                );
-            }
             Modal::ExtensionTools => {
                 content = content.child(
                     div()
@@ -3818,7 +3959,7 @@ impl DotDir {
                                 let path = this
                                     .settings_path
                                     .with_file_name(crate::extension_logs::ERROR_LOG_NAME);
-                                this.dismiss(window, cx);
+                                this.dismiss_to_workspace(window, cx);
                                 this.open_document(this.active, path, true, window, cx);
                             },
                             cx,
@@ -3878,7 +4019,7 @@ impl DotDir {
                             SharedString::from(format!("bundled-{command}")),
                             label,
                             move |this, window, cx| {
-                                this.dismiss(window, cx);
+                                this.dismiss_to_workspace(window, cx);
                                 this.run(command, window, cx);
                             },
                             cx,
@@ -3914,7 +4055,7 @@ impl DotDir {
                                     SharedString::from(format!("viewer-{}", c.id)),
                                     "View selected file",
                                     |this, window, cx| {
-                                        this.dismiss(window, cx);
+                                        this.dismiss_to_workspace(window, cx);
                                         this.run("view", window, cx);
                                     },
                                     cx,
@@ -3927,7 +4068,7 @@ impl DotDir {
                             SharedString::from(format!("extension-{}", c.id)),
                             c.title.clone(),
                             move |this, window, cx| {
-                                this.dismiss(window, cx);
+                                this.dismiss_to_workspace(window, cx);
                                 this.invoke_extension(
                                     extension.clone(),
                                     command.clone(),
@@ -4466,6 +4607,11 @@ fn dialog_backdrop(content: impl IntoElement, window: &Window, cx: &App) -> Stat
 impl Render for DotDir {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_command_owner(window, cx);
+        let caret = self.terminal_caret();
+        if self.command_line.read(cx).cell_caret() != Some(caret) {
+            self.command_line
+                .update(cx, |input, cx| input.set_cell_caret(Some(caret), cx));
+        }
         self.file_decorations.begin();
         self.update_preview_display(window, cx);
         let mut composed = false;
@@ -4479,7 +4625,7 @@ impl Render for DotDir {
                         visible,
                         visible && self.active == pane,
                         pane,
-                        self.has_dialog(),
+                        self.has_dialog() || self.floating.page.is_some(),
                     );
                 }
             }
@@ -4607,6 +4753,29 @@ impl Render for DotDir {
                     window.prevent_default();
                     return;
                 }
+                if !this.has_dialog()
+                    && this.market_open()
+                    && this
+                        .market_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                {
+                    let key = event.keystroke.key.as_str();
+                    match key {
+                        "up" | "down" => this.move_market_selection(key == "down", cx),
+                        "enter" => {
+                            let query = this.market_input.read(cx).value().to_string();
+                            if !this.market.installed_only {
+                                this.search_marketplace(&query, 0, cx);
+                            }
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 if this.handle_panel_menu_key(event, window, cx) {
                     cx.stop_propagation();
                     window.prevent_default();
@@ -4661,17 +4830,6 @@ impl Render for DotDir {
                         window.refresh();
                         cx.stop_propagation();
                         window.prevent_default();
-                    } else if matches!(this.modal, Some(Modal::OpenVsx))
-                        && matches!(key, "up" | "down")
-                        && this
-                            .dialog_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window)
-                    {
-                        this.move_market_selection(key == "down", cx);
-                        cx.stop_propagation();
-                        window.prevent_default();
                     } else if matches!(this.modal, Some(Modal::Search))
                         && matches!(key, "up" | "down")
                     {
@@ -4716,12 +4874,6 @@ impl Render for DotDir {
                                     .read(cx)
                                     .focus_handle(cx)
                                     .is_focused(window))
-                        && (!matches!(this.modal, Some(Modal::OpenVsx))
-                            || this
-                                .dialog_input
-                                .read(cx)
-                                .focus_handle(cx)
-                                .is_focused(window))
                     {
                         this.accept_modal(window, cx);
                         cx.stop_propagation();
@@ -4748,7 +4900,7 @@ impl Render for DotDir {
                 root = root.child(self.render_terminal_splitter(window, cx));
             }
             root = root.child(self.render_terminal(window, cx));
-        } else if !self.shell_busy() {
+        } else {
             // Paint the frame behind the row just like the terminal tab frame.
             // A layout border would shift the prompt by one pixel.
             root = root.child(
@@ -4993,7 +5145,7 @@ impl Render for DotDir {
         root = root.child(status_bar);
         self.mnemonics
             .begin(self.has_dialog(), cx.keyboard_layout().id());
-        if !self.has_dialog() {
+        if !self.has_dialog() && self.floating.page.is_none() {
             if let Some(menu) = self.render_completions(window, cx) {
                 root = root.child(menu);
             } else {
@@ -5008,6 +5160,9 @@ impl Render for DotDir {
                 element
             }
         };
+        if let Some(panel) = self.render_floating(window, cx) {
+            root = root.child(above_webviews(panel));
+        }
         root = root.child(above_webviews(
             div()
                 .absolute()
@@ -5020,7 +5175,7 @@ impl Render for DotDir {
         } else if self.modal.is_some() {
             root = root.child(above_webviews(self.render_modal(window, cx)));
         }
-        if !self.has_dialog() || matches!(self.modal, Some(Modal::OpenVsx)) {
+        if !self.has_dialog() {
             root = root.children(
                 self.update_prompt(cx)
                     .map(|element| above_webviews(element.into_any_element())),

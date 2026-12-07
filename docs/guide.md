@@ -17,9 +17,20 @@ Use the current panel category for its own actions. Separators and flexible
 space can be repeated.
 
 Right-click the toolbar to choose **Labels below icons**, labels beside
-icons, icons only, text only, or hide the toolbar. The view buttons on the right
+icons, icons only, text only, or hide the toolbar. The view buttons before Search
 switch the active file panel between Brief, Large icons, Details and Columns.
 Function keys still work with the toolbar hidden.
+
+## Floating panels
+
+**F9** opens Settings and **F11** opens Extensions. Drag the title bar to
+move the panel or drag an edge or corner to resize it. Double-click the
+title bar to fill the workspace or restore the previous size.
+
+Use the left or right dock button to keep the page open as a tab alongside
+your files. Your search and selection stay in place. While docked, the
+shortcut returns to that tab. To float it again, right-click its tab and
+choose **Open as Floating Panel**.
 
 ## Application updates
 
@@ -340,7 +351,7 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 
 | Key | Action |
 | --- | --- |
-| Tab | Switch file pane |
+| Tab | Switch panes from a file list, viewer or saved text document. Indent in a modified document |
 | Arrows / Home / End / Page Up / Page Down | Navigate entries and columns |
 | Enter / Backspace | Open entry / parent directory |
 | Shift+Enter | Open a folder in a new tab. On `..`, show the current folder in the system file manager. Open local files with their default app and launch valid macOS `.app` bundles. |
@@ -354,7 +365,9 @@ Alt+D opens Go to Folder on those platforms. Ctrl+L focuses the command line.
 | ⌘Shift+Enter | Keep Preview Tab (make it permanent) |
 | F5 / F6 / F7 / F8 | Copy / move / New Folder / Trash |
 | ⌘⇧C | Copy the selected paths or current file path |
-| F9 / F10 / F11 / F12 | Settings / close / extensions / terminal |
+| F9 / F10 / F11 | Settings / close / extensions |
+| F12 | Switch focus between the active panel and terminal. With output hidden, focus the command line. |
+| ⌘F12 on macOS, Ctrl+F12 on Windows and Linux | Show or hide output while the terminal or command line has focus. Running a shell command shows output automatically. |
 | ⌘L / ⌘T / ⌘W / Ctrl+PageDown | Go to path / new tab / close tab / next tab |
 | ⌘R / ⌘. / ⌘1 | Refresh / hidden entries / toggle Brief and Details |
 | Alt+F7 | Recursive filename/content search |
@@ -373,7 +386,11 @@ to choose a shell for one tab. Search by name or executable path. The list
 includes installed shells recognized by [shell integrations](shell-integrations.md)
 and available extension terminal profiles. Use **Terminal: Select Default Shell**
 in F1 to change the default for future tabs. **System Default** clears the
-override. You can also enter a custom executable under **Default Shell** in F9.
+override. You can also enter a custom executable under **F9 → User → Terminal → Default Shell**.
+
+In the same category, **Cursor Style** and **Cursor Blinking** apply to both
+the command line and terminal. The default is a steady block. You can switch
+to a vertical line or underline and enable blinking independently.
 
 On a normal exit, DotDir remembers each window’s regular shell tabs, active
 tab, last reported folder, scrollback (up to 10,000 history rows), integrated
@@ -447,7 +464,7 @@ when it detects running or pending terminal work. Detached processes and
 shells without integration can be harder to detect.
 
 Terminal text can contain secrets. To avoid saving it in the local profile
-database, turn off **F9 → Restore Terminals** (`dotdir.restoreTerminals`).
+database, turn off **F9 → User → Terminal → Restore Terminals** (`dotdir.restoreTerminals`).
 Your shell may also maintain its own history.
 
 DotDir stores settings and keybindings in its profile folder.
@@ -572,7 +589,9 @@ the same file share its edits.
 
 When viewing or editing in the opposite pane, **Escape** closes the file and
 returns to the originating tab. Unsaved edits still require confirmation.
-**Tab** switches panes until the first edit, then works normally in the editor.
+**Tab** switches panes when a text document has no unsaved changes. While
+the document is modified, Tab indents. Saving or undoing back to the saved
+text restores panel switching.
 **Ctrl+Tab** switches panes throughout.
 
 Open the three-dot menu on a pane, or press **Alt+F1** for the left pane and

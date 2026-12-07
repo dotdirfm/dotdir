@@ -1,4 +1,7 @@
 mod file;
+pub(crate) mod presets;
+pub(crate) mod template;
+mod variables;
 pub(crate) use file::prompt_path;
 mod progress;
 pub(crate) use progress::Progress;
@@ -64,7 +67,7 @@ pub(crate) use integration::installed_shells;
 struct CommandEcho {
     command: String,
     sent: String,
-    display: String,
+    prefix: String,
 }
 impl CommandEcho {
     fn replacement(&self, term: &Term<Listener>) -> Option<String> {
@@ -73,7 +76,7 @@ impl CommandEcho {
         if cursor.column.0 != 0
             || cursor.line.0 <= 0
             || self
-                .display
+                .command
                 .chars()
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
         {
@@ -92,13 +95,22 @@ impl CommandEcho {
             return None;
         }
         let rows = (cursor.line.0 - start.line.0) as usize;
+        // Reset before erasing, since erase-to-end also uses the current background.
         Some(format!(
-            "{}{}\r\n",
+            "\x1b[0m{}{}{}\r\n",
             "\x1b[A\r\x1b[K".repeat(rows),
-            self.display.replace('\n', "\r\n")
+            self.prefix,
+            self.command.replace('\n', "\r\n")
         ))
     }
 }
+struct PendingCommand {
+    started: std::time::Instant,
+    cwd: std::path::PathBuf,
+    command: String,
+    prefix: String,
+}
+
 pub struct Terminal {
     stream: Arc<Mutex<integration::Stream>>,
     pub submitted_from: Option<std::path::PathBuf>,
@@ -110,7 +122,9 @@ pub struct Terminal {
     exit_reported: bool,
     pub(crate) unread_exit: Option<i64>,
     background_error: bool,
-    pending_file: Option<(std::time::Instant, std::path::PathBuf, String)>,
+    pub(crate) template: template::Template,
+    pending_command: Option<PendingCommand>,
+    after_command: Option<(std::path::PathBuf, String)>,
     wheel_remainder: f32,
     viewport: Option<usize>,
     pub(crate) prompt_rows: usize,
@@ -295,15 +309,10 @@ impl Terminal {
         }
         let mut stream = integration::Stream::default();
         stream.integrated = integrated;
-        let name = shell
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        let name = template::basename(&shell);
         let provider = (enabled
             && (options["args"].is_null() || options["args"] == serde_json::json!([])))
-        .then(|| integration::provider(name, profile))
+        .then(|| integration::provider(&name, profile))
         .flatten();
         let hooks = provider
             .as_ref()
@@ -311,7 +320,7 @@ impl Terminal {
         let dialect = provider
             .as_ref()
             .map(|p| p.startup.clone())
-            .unwrap_or_else(|| name.into());
+            .unwrap_or_else(|| name.clone());
         stream.integrated &= hooks.is_some();
         let stream = Arc::new(Mutex::new(stream));
         if let Some(args) = options["args"].as_array() {
@@ -320,7 +329,7 @@ impl Terminal {
             cmd.arg(arg);
         } else if !cfg!(windows)
             && options["shell"].is_null()
-            && !matches!(name, "powershell" | "pwsh")
+            && !matches!(name.as_str(), "powershell" | "pwsh")
             && dialect != "powershell"
         {
             if provider.as_ref().is_some_and(|p| p.startup == "bash") && hooks.is_some() {
@@ -395,11 +404,13 @@ impl Terminal {
             exit_reported: false,
             unread_exit: None,
             background_error: false,
-            pending_file: None,
+            pending_command: None,
+            after_command: None,
             wheel_remainder: 0.,
             prompt_rows: 1,
             viewport: None,
             scroll_back: 0,
+            template: template::Template::new(&name, provider.as_ref()),
             origin: cwd.into(),
             shell,
             picked_shell: None,
@@ -420,9 +431,17 @@ impl Terminal {
         if self.closed.load(Ordering::Relaxed) {
             return false;
         }
+        self.after_command.is_some() || self.shell_occupied()
+    }
+    fn shell_occupied(&self) -> bool {
+        // A submitted line is already busy before the shell emits its start marker.
+        let busy = {
+            let stream = self.stream.lock().unwrap();
+            stream.running || stream.echo.is_some()
+        };
         // Alternate-screen programs also work without shell hooks.
-        self.pending_file.is_some()
-            || self.stream.lock().unwrap().running
+        self.pending_command.is_some()
+            || busy
             || self
                 .term
                 .lock()
@@ -447,7 +466,146 @@ impl Terminal {
             line,
         })
     }
+    pub(crate) fn accepts_command(&self) -> bool {
+        self.after_command.is_none() && self.shell_ready()
+    }
+
+    pub(crate) fn can_wait(&self) -> bool {
+        self.after_command.is_none()
+            && self.stream.lock().unwrap().integrated
+            && !self.closed.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn run_when_ready(
+        &mut self,
+        cwd: std::path::PathBuf,
+        command: String,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.can_wait(),
+            "This terminal cannot queue another command"
+        );
+        self.after_command = Some((cwd, command));
+        Ok(())
+    }
+
+    pub(crate) fn take_ready_command(&mut self) -> Result<Option<(std::path::PathBuf, String)>> {
+        if self.after_command.is_none() {
+            return Ok(None);
+        }
+        if self.closed.load(Ordering::Relaxed) {
+            self.after_command = None;
+            anyhow::bail!("The terminal closed before the waiting command could run");
+        }
+        // Even after the exit marker, wait for the shell's separate ready marker.
+        Ok(if self.shell_ready() {
+            self.after_command.take()
+        } else {
+            None
+        })
+    }
+
+    fn shell_ready(&self) -> bool {
+        if self.prompt_directory().is_none() || self.shell_occupied() {
+            return false;
+        }
+        // Bash and Zsh emit the prompt hook just before their line editor
+        // disables PTY echo. Input sent in that gap is printed twice. Bound
+        // the wait for shells deliberately running without a line editor.
+        #[cfg(unix)]
+        if !self.interacted
+            && self
+                .stream
+                .lock()
+                .unwrap()
+                .ready_since
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250))
+            && self
+                .master
+                .as_ref()
+                .and_then(|m| m.get_termios())
+                .is_some_and(|t| t.local_flags.contains(nix::sys::termios::LocalFlags::ECHO))
+        {
+            return false;
+        }
+        true
+    }
+    pub(crate) fn formatted_prompt(
+        &self,
+        path: &str,
+        settings: &serde_json::Map<String, serde_json::Value>,
+        presets: &presets::Presets,
+        repo: Option<&dotdir_git::Snapshot>,
+    ) -> template::Prompt {
+        let last = self.stream.lock().unwrap().last;
+        self.template
+            .configured(path, settings, presets, repo, last)
+    }
+
+    #[cfg(test)]
     pub fn submit(&mut self, cwd: &Path, command: &str) -> Result<()> {
+        self.submit_in(cwd, command, &Default::default(), &Default::default(), None)
+    }
+
+    pub(crate) fn submit_in(
+        &mut self,
+        cwd: &Path,
+        command: &str,
+        settings: &serde_json::Map<String, serde_json::Value>,
+        presets: &presets::Presets,
+        repo: Option<&dotdir_git::Snapshot>,
+    ) -> Result<()> {
+        let prefix = self
+            .formatted_prompt(
+                &crate::archive::display_local_path(cwd),
+                settings,
+                presets,
+                repo,
+            )
+            .ansi();
+        self.submit_prompt(cwd, command, prefix)
+    }
+
+    fn submit_prompt(&mut self, cwd: &Path, command: &str, prefix: String) -> Result<()> {
+        anyhow::ensure!(
+            self.pending_command.is_none(),
+            "A command is already waiting for the shell"
+        );
+        // Before the first prompt, the PTY can echo input independently of the
+        // shell, and startup scripts can consume it. Wait for the ready marker.
+        if !self.interacted && self.stream.lock().unwrap().integrated && !self.accepts_command() {
+            self.pending_command = Some(PendingCommand {
+                started: std::time::Instant::now(),
+                cwd: cwd.to_owned(),
+                command: command.into(),
+                prefix,
+            });
+            return Ok(());
+        }
+        self.submit_now(cwd, command, prefix)
+    }
+
+    pub(crate) fn poll_pending_command(&mut self) -> Result<bool> {
+        let Some(pending) = self.pending_command.take() else {
+            return Ok(false);
+        };
+        anyhow::ensure!(
+            !self.interacted,
+            "Command cancelled because the terminal received input"
+        );
+        anyhow::ensure!(
+            !self.closed.load(std::sync::atomic::Ordering::Relaxed)
+                && pending.started.elapsed().as_secs() < 10,
+            "No shell prompt appeared. The command was not run."
+        );
+        if self.accepts_command() {
+            self.submit_now(&pending.cwd, &pending.command, pending.prefix)?;
+            return Ok(true);
+        }
+        self.pending_command = Some(pending);
+        Ok(false)
+    }
+    fn submit_now(&mut self, cwd: &Path, command: &str, prefix: String) -> Result<()> {
         let mut line = submission(command, &self.dialect)?;
         if let Some(current) = self.prompt_directory() {
             if current != cwd && current.canonicalize().ok() != cwd.canonicalize().ok() {
@@ -482,7 +640,7 @@ impl Terminal {
                 stream.echo = Some(CommandEcho {
                     command: command.into(),
                     sent: line.clone(),
-                    display: format!("{}> {command}", crate::archive::display_local_path(cwd)),
+                    prefix,
                 });
                 stream.awaiting_start = stream.cwd.is_none();
                 self.submitted_from = Some(cwd.to_owned());
@@ -784,9 +942,17 @@ impl Terminal {
                 .selection
                 .as_ref()
                 .is_some_and(|s| s.contains(indexed.point));
-            let cursor = !idle
+            let cursor = (!idle
                 && content.mode.contains(TermMode::SHOW_CURSOR)
-                && content.cursor.point == indexed.point;
+                && content.cursor.point == indexed.point)
+                .then_some((
+                    indexed.point.column.0,
+                    if indexed.flags.contains(Flags::WIDE_CHAR) {
+                        2
+                    } else {
+                        1
+                    },
+                ));
             // Bold intensifies the original foreground only, before reverse video.
             let ink = match indexed.fg {
                 Color::Named(n) if indexed.flags.contains(Flags::BOLD) && (n as usize) < 8 => {
@@ -852,7 +1018,8 @@ pub struct CellRun {
     pub fg: Color,
     pub bg: Color,
     pub selected: bool,
-    pub cursor: bool,
+    /// Grid column and width in cells, independent of UTF-8 byte offsets.
+    pub cursor: Option<(usize, usize)>,
 }
 pub fn color(
     color: Color,
@@ -900,7 +1067,41 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
+        // Simulate Enter with no terminal tab. Even if startup is slow, the
+        // first command must appear exactly once, with the same prompt as later ones.
+        let expected_prompt = |path: &Path| match shell {
+            "/bin/bash" => format!("{}$ ", path.display()),
+            "fish" => format!("{}❯ ", path.display()),
+            "pwsh" => format!("PS {}> ", path.display()),
+            _ => format!("{}> ", path.display()),
+        };
+        t.submit(&root, "echo first").unwrap();
+        while t.pending_command.is_some() {
+            t.poll_pending_command().unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
         wait(&t, true);
+        {
+            let term = t.term.lock().unwrap();
+            let screen = term.bounds_to_string(
+                Point::new(Line(0), Column(0)),
+                Point::new(term.bottommost_line(), term.last_column()),
+            );
+            assert!(
+                screen.contains(&format!("{}echo first", expected_prompt(&root))),
+                "{shell} {screen:?}"
+            );
+            assert_eq!(
+                screen.matches("echo first").count(),
+                1,
+                "{shell} {screen:?}"
+            );
+            assert_eq!(
+                screen.lines().filter(|line| line.trim() == "first").count(),
+                1,
+                "{shell} {screen:?}"
+            );
+        }
         // Submit one block while switching directories, then use its assignment
         // from the next submission to prove it ran in the interactive shell.
         let block = if shell.ends_with("pwsh") {
@@ -940,7 +1141,15 @@ mod tests {
                 .contains(&"ddhello".to_string()),
             "{shell}"
         );
-        t.submit(&sub, "echo hello").unwrap();
+        let custom = serde_json::json!({"dotdir.shellPrompts":{"*":"{fg:cyan}{folder}{reset}!"}});
+        t.submit_in(
+            &sub,
+            "echo hello",
+            custom.as_object().unwrap(),
+            &Default::default(),
+            None,
+        )
+        .unwrap();
         wait(&t, true);
         assert_eq!(t.prompt_directory().unwrap().canonicalize().unwrap(), sub);
         {
@@ -953,14 +1162,14 @@ mod tests {
             // Both an ordinary command and a directory-switch wrapper should
             // show the original input, with one space after the displayed path.
             assert!(
-                screen.contains(&format!("{}> {alias}", root.display())),
+                screen.contains(&format!("{}{alias}", expected_prompt(&root))),
                 "{shell} {screen:?}"
             );
             assert!(
                 screen.lines().any(|line| line.trim() == "hello"),
                 "{shell} {screen:?}"
             );
-            let expected = format!("{}> echo hello", sub.display());
+            let expected = format!("{}! echo hello", sub.file_name().unwrap().to_string_lossy());
             assert_eq!(screen.matches(&expected).count(), 1, "{shell} {screen:?}");
             assert!(
                 !screen.contains("builtin eval") && !screen.contains("Set-Location -LiteralPath")
@@ -973,7 +1182,7 @@ mod tests {
         assert!(t.prompt_directory().is_none());
         assert!(t.command_running(), "{shell}");
         assert!(
-            !t.accepts_file(),
+            !t.accepts_command(),
             "never inject file commands into a busy shell"
         );
         t.write(b"interactive\r").unwrap();
@@ -1188,6 +1397,7 @@ impl Terminal {
         Self {
             id,
             origin: cwd.into(),
+            template: Default::default(),
             shell: "Extension".into(),
             picked_shell: None,
             title,
@@ -1208,7 +1418,8 @@ impl Terminal {
             exit_reported: false,
             unread_exit: None,
             background_error: false,
-            pending_file: None,
+            pending_command: None,
+            after_command: None,
             wheel_remainder: 0.,
             prompt_rows: 1,
             viewport: None,
@@ -1243,6 +1454,30 @@ impl Terminal {
         ))
     }
 }
+#[test]
+fn command_echo_resets_inherited_colors_before_erasing_and_printing() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "task");
+    t.virtual_output("\x1b[31;44mold\r\nls\r\n");
+    let echo = CommandEcho {
+        command: "ls".into(),
+        sent: "ls".into(),
+        prefix: "/tmp> ".into(),
+    };
+    let display = echo.replacement(&t.term.lock().unwrap()).unwrap();
+    t.virtual_output(&display);
+    t.virtual_output("\x1b[32mfile");
+    let term = t.term.lock().unwrap();
+    let grid = term.grid();
+    assert_eq!(grid[Line(0)][Column(0)].fg, Color::Named(NamedColor::Red));
+    assert_eq!(grid[Line(1)][Column(0)].c, '/');
+    for col in [0, 7, 12] {
+        let cell = &grid[Line(1)][Column(col)];
+        assert_eq!(cell.fg, Color::Named(NamedColor::Foreground));
+        assert_eq!(cell.bg, Color::Named(NamedColor::Background));
+    }
+    assert_eq!(grid[Line(2)][Column(0)].fg, Color::Named(NamedColor::Green));
+}
+
 #[test]
 fn virtual_terminal_handles_split_ansi_input_resize_and_exit() {
     let mut t = Terminal::virtual_tab(1, Path::new("."), "task");
@@ -1379,6 +1614,19 @@ fn idle_prompt_replaces_empty_cursor_row_but_preserves_output_and_full_screen_gr
 }
 
 #[test]
+fn cursor_uses_grid_columns_and_respects_terminal_visibility() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
+    t.resize(20, 5);
+    t.virtual_output("\x1b[?1049hé界\x1b[1;2H");
+    let cursor = |t: &Terminal| t.display().rows.iter().flatten().find_map(|run| run.cursor);
+    assert_eq!(cursor(&t), Some((1, 2)));
+    t.virtual_output("\x1b[?25l");
+    assert_eq!(cursor(&t), None);
+    t.virtual_output("\x1b[?25h\x1b[1;4H");
+    assert_eq!(cursor(&t), Some((3, 1)));
+}
+
+#[test]
 fn selection_tracks_visible_rows() {
     let mut t = Terminal::virtual_tab(1, Path::new("."), "test");
     t.virtual_output("first\r\nsecond\r\nthird");
@@ -1477,13 +1725,13 @@ fn powershell_vertical_resize() {
 }
 
 #[test]
-fn queued_file_keeps_focus_until_ready_and_cancels_on_input() {
+fn queued_command_waits_for_ready_and_cancels_on_input() {
     for interrupt in [false, true] {
         let mut t = Terminal::virtual_tab(1, Path::new("."), "shell");
         t.stream.lock().unwrap().integrated = true;
-        t.start_file(".".into(), "echo ready".into()).unwrap();
+        t.submit(Path::new("."), "echo ready").unwrap();
         assert!(t.command_running());
-        assert!(!t.poll_file().unwrap());
+        assert!(!t.poll_pending_command().unwrap());
         if interrupt {
             t.write(b"x").unwrap();
         }
@@ -1492,12 +1740,12 @@ fn queued_file_keeps_focus_until_ready_and_cancels_on_input() {
             stream.cwd = Some(".".into());
             stream.ready = true;
         }
-        assert!(!t.accepts_file());
+        assert!(!t.accepts_command());
         if interrupt {
-            assert!(t.poll_file().is_err());
+            assert!(t.poll_pending_command().is_err());
             assert_eq!(t.virtual_info().unwrap().1, ["x"]);
         } else {
-            assert!(t.poll_file().unwrap());
+            assert!(t.poll_pending_command().unwrap());
             assert!(
                 t.virtual_info()
                     .unwrap()
@@ -1506,6 +1754,39 @@ fn queued_file_keeps_focus_until_ready_and_cancels_on_input() {
                     .starts_with("echo ready")
             );
         }
-        assert!(!t.poll_file().unwrap());
+        assert!(!t.poll_pending_command().unwrap());
     }
+}
+
+#[test]
+fn waiting_command_stays_with_shell_until_next_prompt() {
+    let mut t = Terminal::virtual_tab(1, Path::new("."), "shell");
+    assert!(!t.can_wait());
+    {
+        let mut stream = t.stream.lock().unwrap();
+        stream.integrated = true;
+        stream.running = true;
+        stream.cwd = Some(".".into());
+    }
+    t.interacted = true;
+    t.run_when_ready("work".into(), "echo next".into()).unwrap();
+    assert!(
+        t.run_when_ready("other".into(), "overwrite".into())
+            .is_err()
+    );
+    assert!(t.take_ready_command().unwrap().is_none());
+    t.stream.lock().unwrap().running = false;
+    assert!(t.command_running());
+    assert!(t.take_ready_command().unwrap().is_none());
+    assert!(t.virtual_info().unwrap().1.is_empty());
+    t.stream.lock().unwrap().ready = true;
+    assert_eq!(
+        t.take_ready_command().unwrap(),
+        Some(("work".into(), "echo next".into()))
+    );
+    assert!(t.take_ready_command().unwrap().is_none());
+    t.run_when_ready(".".into(), "never".into()).unwrap();
+    t.closed.store(true, Ordering::Relaxed);
+    assert!(t.take_ready_command().is_err());
+    assert!(t.take_ready_command().unwrap().is_none());
 }

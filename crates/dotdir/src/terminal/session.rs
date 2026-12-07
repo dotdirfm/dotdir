@@ -215,7 +215,7 @@ impl Terminal {
         if self.closed.load(Ordering::Relaxed) {
             return false;
         }
-        if self.command_running() || self.stream.lock().unwrap().echo.is_some() {
+        if self.command_running() {
             return true;
         }
         #[cfg(unix)]

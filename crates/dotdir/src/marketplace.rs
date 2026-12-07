@@ -62,17 +62,30 @@ impl DotDir {
     pub(crate) fn open_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_market_installed();
         self.scan_runtimes(cx);
-        self.show_modal(Modal::OpenVsx, window, cx);
+        if self.modal.is_some() {
+            self.close_modal(window, cx);
+        }
+        if self.show_existing_market(window, cx) {
+            return;
+        }
+        let id = self.id();
+        self.show_floating(crate::app::TabContent::Marketplace(id), window, cx);
         let query = if self.market.installed_only {
             String::new()
         } else {
             self.market.query.clone()
         };
         let installed = self.market.installed_only;
-        self.dialog_input.update(cx, |input, cx| {
-            if installed {
-                input.set_placeholder("Filter installed extensions", window, cx);
-            }
+        self.market_input.update(cx, |input, cx| {
+            input.set_placeholder(
+                if installed {
+                    "Filter installed extensions"
+                } else {
+                    "Search extensions"
+                },
+                window,
+                cx,
+            );
             input.set_value(query.clone(), window, cx);
         });
         if !installed && self.market.page.query.as_deref() != Some(query.as_str()) {
@@ -88,7 +101,7 @@ impl DotDir {
             self.sync_market_selection(cx);
             return;
         }
-        let query = self.dialog_input.read(cx).value().to_string();
+        let query = self.market_input.read(cx).value().to_string();
         if query.trim() == self.market.query
             && (self.market.search_request.is_some()
                 || (self.market.search_error.is_none()
@@ -102,7 +115,7 @@ impl DotDir {
                 .timer(Duration::from_millis(300))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if matches!(this.modal, Some(Modal::OpenVsx)) && !this.market.installed_only {
+                if this.market_open() && !this.market.installed_only {
                     this.search_marketplace(&query, 0, cx);
                 }
             });
@@ -155,7 +168,7 @@ impl DotDir {
         } else {
             self.market.query.clone()
         };
-        self.dialog_input.update(cx, |input, cx| {
+        self.market_input.update(cx, |input, cx| {
             input.set_placeholder(
                 if installed {
                     "Filter installed extensions"
@@ -180,7 +193,7 @@ impl DotDir {
         if !self.market.installed_only {
             return self.market.page.extensions.clone();
         }
-        let query = self.dialog_input.read(cx).value().to_lowercase();
+        let query = self.market_input.read(cx).value().to_lowercase();
         self.market
             .installed
             .values()
@@ -538,9 +551,7 @@ impl DotDir {
         if window.is_window_active() {
             crate::callback::note_active(window_id);
         }
-        if self.market.installing.is_some()
-            || self.has_dialog() && !matches!(self.modal, Some(Modal::OpenVsx))
-        {
+        if self.market.installing.is_some() || self.has_dialog() {
             return;
         }
         if let Some(path) = crate::callback::take_package(window_id) {
@@ -562,9 +573,6 @@ impl DotDir {
         if let Err(error) = crate::policy::current().check_local() {
             self.report_error("Installation blocked", &error, cx);
             return;
-        }
-        if matches!(self.modal, Some(Modal::OpenVsx)) {
-            self.close_market_media(cx);
         }
         cx.activate(true);
         window.activate_window();
@@ -655,8 +663,7 @@ impl DotDir {
                     Ok(page) => {
                         self.market.page = page;
                         self.market.results_scroll.set_offset(point(px(0.), px(0.)));
-                        if !self.market.installed_only && matches!(self.modal, Some(Modal::OpenVsx))
-                        {
+                        if !self.market.installed_only && self.market_open() {
                             self.sync_market_selection(cx);
                         }
                     }
@@ -723,7 +730,7 @@ impl DotDir {
                     }
                 }
                 self.reload_shared_extensions(cx);
-                if matches!(self.modal, Some(Modal::OpenVsx)) {
+                if self.market_open() {
                     self.sync_market_selection(cx);
                     self.load_market_features(cx);
                 }
@@ -933,7 +940,7 @@ impl DotDir {
 }
 
 impl DotDir {
-    pub(crate) fn render_marketplace(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(crate) fn render_marketplace(&self, cx: &Context<Self>) -> Div {
         let p = self.palette;
         for label in [
             "Retry",
@@ -1022,6 +1029,12 @@ impl DotDir {
                                     .gap(px(4.))
                                     .text_size(px(11.))
                                     .child(text(entry.namespace.clone()).min_w_0())
+                                    .when_some(entry.download_count, |s, count| {
+                                        s.child(
+                                            text(format!("↓ {}", downloads(count)))
+                                                .text_color(p.muted),
+                                        )
+                                    })
                                     .when_some(row_status, |s, status| {
                                         s.child(text(status).flex_shrink_0().text_color(p.accent))
                                     }),
@@ -1069,47 +1082,54 @@ impl DotDir {
                     .gap(px(8.))
                     .p(px(10.))
                     .flex_shrink_0()
-                    .child(self.input_label("Search extensions", &self.dialog_input, cx))
-                    .child(Input::new(&self.dialog_input).aria_label("Search extensions"))
+                    .child(self.input_label("Search extensions", &self.market_input, cx))
+                    .child(Input::new(&self.market_input).aria_label("Search extensions"))
                     .child(
-                        div().flex().gap(px(6.)).text_size(px(12.)).children(
-                            [
-                                (
-                                    if private { "Organization" } else { "Open VSX" },
-                                    false,
-                                    false,
-                                ),
-                                (".dir", false, true),
-                                ("Installed", true, false),
-                            ]
-                            .into_iter()
-                            .filter(|(_, _, dotdir)| !private || !*dotdir)
-                            .map(|(label, installed, dotdir)| {
-                                self.button(
-                                    label,
-                                    label,
-                                    move |this, window, cx| {
-                                        this.market.updates_only = false;
-                                        if !installed && this.market.dotdir_only != dotdir {
-                                            this.market.dotdir_only = dotdir;
-                                            this.market.page = Default::default();
-                                            this.market.detail = None;
-                                            this.market.detail_request = None;
-                                        }
-                                        this.marketplace_tab(installed, window, cx);
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .children(
+                                [
+                                    (
+                                        if private { "Organization" } else { "Open VSX" },
+                                        false,
+                                        false,
+                                    ),
+                                    (".dir", false, true),
+                                    ("Installed", true, false),
+                                ]
+                                .into_iter()
+                                .filter(|(_, _, dotdir)| !private || !*dotdir)
+                                .map(
+                                    |(label, installed, dotdir)| {
+                                        self.button(
+                                            label,
+                                            label,
+                                            move |this, window, cx| {
+                                                this.market.updates_only = false;
+                                                if !installed && this.market.dotdir_only != dotdir {
+                                                    this.market.dotdir_only = dotdir;
+                                                    this.market.page = Default::default();
+                                                    this.market.detail = None;
+                                                    this.market.detail_request = None;
+                                                }
+                                                this.marketplace_tab(installed, window, cx);
+                                            },
+                                            cx,
+                                        )
+                                        .when(
+                                            !self.market.updates_only
+                                                && self.market.installed_only == installed
+                                                && (installed
+                                                    || private
+                                                    || self.market.dotdir_only == dotdir),
+                                            |s| s.bg(p.selected).border_color(p.accent),
+                                        )
                                     },
-                                    cx,
-                                )
-                                .when(
-                                    !self.market.updates_only
-                                        && self.market.installed_only == installed
-                                        && (installed
-                                            || private
-                                            || self.market.dotdir_only == dotdir),
-                                    |s| s.bg(p.selected).border_color(p.accent),
-                                )
-                            }),
-                        ),
+                                ),
+                            ),
                     )
                     .child(
                         self.button(
@@ -1228,10 +1248,9 @@ impl DotDir {
                 );
             }
         }
-        let viewport_height: f32 = window.viewport_size().height.into();
         div()
             .flex()
-            .h(px((viewport_height * 0.79 - 85.).max(100.)))
+            .flex_1()
             .min_h_0()
             .rounded(px(5.))
             .border_1()
@@ -1302,11 +1321,9 @@ impl DotDir {
         if release.pre_release {
             metadata.push_str("  ·  Pre-release");
         }
-        if release.download_count > 0 {
-            metadata.push_str(&format!(
-                "  ·  {} downloads",
-                downloads(release.download_count)
-            ));
+        if let Some(count) = release.download_count.or(selected.download_count) {
+            let unit = if count == 1 { "download" } else { "downloads" };
+            metadata.push_str(&format!("  ·  {} {unit}", downloads(count)));
         }
         if let Some(rating) = release.average_rating {
             metadata.push_str(&format!("  ·  ★ {rating:.1}"));

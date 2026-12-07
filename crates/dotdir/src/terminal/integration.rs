@@ -20,11 +20,13 @@ struct Contribution {
     label: Option<String>,
     #[serde(default, rename = "searchDirectories")]
     directories: std::collections::HashMap<String, Vec<String>>,
+    prompt: Option<String>,
     startup: String,
     script: String,
 }
 pub(super) struct Provider {
     pub startup: String,
+    pub prompt: Option<String>,
     script: String,
 }
 
@@ -52,6 +54,7 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             }
             if let Some(script) = read(&manifest.id, &entry.script) {
                 let provider = Provider {
+                    prompt: entry.prompt.clone(),
                     startup: entry.startup.clone(),
                     script,
                 };
@@ -196,9 +199,13 @@ pub(super) struct Stream {
     pub(super) running: bool,
     pub(super) progress: super::progress::Tracker,
     pub(super) completion: Option<i64>,
+    started: Option<std::time::Instant>,
+    pub(super) last: super::variables::LastCommand,
     pub command: Option<String>,
     pub echo: Option<super::CommandEcho>,
     pub ready: bool,
+    #[cfg(unix)]
+    pub ready_since: Option<std::time::Instant>,
     pub awaiting_start: bool,
     pub integrated: bool,
     pub cwd: Option<String>,
@@ -344,18 +351,27 @@ if (( ${{+ZDOTDIR}} )); then export DOTDIR_OLD_ZDOTDIR=$ZDOTDIR; else unset DOTD
                 self.awaiting_start = false;
                 self.progress.current = None;
                 self.completion = None;
+                self.started = Some(std::time::Instant::now());
                 self.running = true;
                 self.events
                     .push_back(json!({"line":self.command,"cwd":self.cwd}));
             } else if marker == "ready" {
                 self.ready = self.integrated && !self.awaiting_start;
                 if self.ready {
+                    #[cfg(unix)]
+                    {
+                        self.ready_since = Some(std::time::Instant::now());
+                    }
                     self.echo = None;
                 }
             } else if let Some((code, cwd)) = marker.split_once(';') {
                 if self.running {
                     let code = code.parse::<i32>().ok();
                     self.completion = code.map(i64::from);
+                    self.last = super::variables::LastCommand {
+                        code: self.completion,
+                        duration: self.started.take().map(|s| s.elapsed()),
+                    };
                     self.events.push_back(json!({"code":code}));
                 }
                 self.command = None;
@@ -386,7 +402,9 @@ fn fragmented_shell_markers_isolate_output() {
         ]
     );
     assert!(s.drain().is_empty());
-    assert_eq!(s.completion, Some(1));
+    assert_eq!(s.completion.take(), Some(1));
+    assert_eq!(s.last.code, Some(1));
+    assert!(s.last.duration.is_some());
     s.feed(b"\x1b]test;start;true\x07");
     assert_eq!(s.completion, None);
     s.feed(b"\x1b]test;0;/tmp\x07");

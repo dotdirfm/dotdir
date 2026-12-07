@@ -423,6 +423,14 @@ impl DotDir {
                             && this.terminal_focus.is_focused(window)
                             && !this.has_dialog()
                             && (!modifiers.control || this.shell_busy())
+                            // Let the normal keymap dispatch terminal focus and visibility
+                            // even when a full-screen program consumes function keys.
+                            && !matches!(
+                                cx.key_bindings().borrow()
+                                    .bindings_for_input(std::slice::from_ref(&event.keystroke), &window.context_stack()).0
+                                    .first().and_then(crate::commands::binding_command),
+                                Some("focus-terminal" | "terminal")
+                            )
                             && this.send_terminal_key(&event.keystroke, cx)
                     })
                     .unwrap_or(false)

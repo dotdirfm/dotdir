@@ -90,6 +90,37 @@ pub(crate) fn init(cx: &mut App) {
 pub use crate::number_input::{NumberInputEvent, NumberStep};
 pub use base::{InputBase, InputContextMenuCapabilities, InputStyles};
 pub use blink_cursor::CursorBlink;
+
+/// A fixed-cell caret for monospaced prompts. Ordinary inputs retain their theme caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellCaretShape {
+    Block,
+    Line,
+    Underline,
+}
+
+impl CellCaretShape {
+    pub fn bounds(self, mut cell: gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+        let stroke = gpui::px(2.);
+        match self {
+            Self::Block => {}
+            Self::Line => cell.size.width = stroke,
+            Self::Underline => {
+                cell.origin.y = cell.bottom() - stroke;
+                cell.size.height = stroke;
+            }
+        }
+        cell
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellCaret {
+    pub shape: CellCaretShape,
+    pub blink: bool,
+    pub background: gpui::Hsla,
+    pub foreground: gpui::Hsla,
+}
 pub use cursor::Selection;
 pub use decorations::{
     GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,

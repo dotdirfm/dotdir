@@ -789,17 +789,24 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Always,
     },
     Command {
-        id: "terminal",
-        title: "Toggle Terminal",
+        id: "focus-terminal",
+        title: "Switch Focus Between Panel and Terminal",
         key: "f12",
         context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
+        id: "terminal",
+        title: "Toggle Terminal Visibility",
+        key: primary!("f12"),
+        context: "TerminalPane || ShellPrompt",
         availability: Availability::Always,
     },
     Command {
         id: "switch",
         title: "Switch Panel",
         key: "tab",
-        context: "FilePane || MediaViewer || PreviewPane || PreviewTab || (PreviewTab > Input)",
+        context: "FilePane || MediaViewer || PreviewPane || (PreviewPane > Input) || (CleanDocument > Input) || PreviewTab || (PreviewTab > Input)",
         availability: Availability::Panels,
     },
     Command {
@@ -1681,6 +1688,45 @@ mod tests {
     }
 
     #[test]
+    fn terminal_focus_and_visibility_have_distinct_bindings() {
+        let map = Keymap::new(
+            COMMANDS
+                .iter()
+                .filter_map(super::Command::binding)
+                .collect(),
+        );
+        let resolve = |contexts: &[&str], key: &'static str| {
+            let stack = contexts
+                .iter()
+                .map(|s| KeyContext::parse(s).unwrap())
+                .collect::<Vec<_>>();
+            map.bindings_for_input(&[Keystroke::parse(key).unwrap()], &stack)
+                .0
+                .first()
+                .and_then(super::binding_command)
+                .map(str::to_owned)
+        };
+        for stack in [
+            vec!["DotDir", "TerminalPane"],
+            vec!["DotDir", "ShellPrompt", "Input"],
+        ] {
+            assert_eq!(resolve(&stack, "f12").as_deref(), Some("focus-terminal"));
+            assert_eq!(
+                resolve(&stack, primary!("f12")).as_deref(),
+                Some("terminal")
+            );
+        }
+        assert_eq!(
+            resolve(&["DotDir", "FilePane"], "f12").as_deref(),
+            Some("focus-terminal")
+        );
+        assert_eq!(
+            resolve(&["DotDir", "TextEditor"], "ctrl-f12").as_deref(),
+            Some("implementation")
+        );
+    }
+
+    #[test]
     fn prompt_insertions_are_scoped_to_files_and_the_shell_input() {
         let map = Keymap::new(
             COMMANDS
@@ -1899,7 +1945,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_switches_out_of_viewers_and_previews_without_overriding_editor_tab() {
+    fn tab_switches_from_viewers_and_clean_documents_but_indents_dirty_documents() {
         let mut bindings = vec![KeyBinding::new(
             "tab",
             RunCommand {
@@ -1915,6 +1961,16 @@ mod tests {
             (vec!["DotDir", "MediaViewer"], "switch"),
             (vec!["DotDir", "MediaViewer", "NativeView"], "switch"),
             (vec!["DotDir", "PreviewPane"], "switch"),
+            (vec!["DotDir", "PreviewPane", "Input"], "switch"),
+            (
+                vec![
+                    "DotDir",
+                    "CleanDocument",
+                    "TextEditor NavigationBack",
+                    "Input mode=editor",
+                ],
+                "switch",
+            ),
             (vec!["DotDir", "PreviewTab", "Input"], "switch"),
             (
                 vec!["DotDir", "PreviewTab", "TextEditor", "Input mode=editor"],

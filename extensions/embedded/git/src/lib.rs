@@ -69,8 +69,17 @@ impl Change {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChangeCounts {
+    pub staged: usize,
+    pub unstaged: usize,
+    pub untracked: usize,
+    pub conflicts: usize,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    pub counts: ChangeCounts,
     pub head: Option<String>,
     pub root: PathBuf,
     pub branch: String,
@@ -155,7 +164,17 @@ impl Snapshot {
                     .or_insert(change);
             }
         }
+        let mut counts = ChangeCounts::default();
+        for file in &files {
+            match file.group {
+                Group::Staged => counts.staged += 1,
+                Group::Unstaged => counts.unstaged += 1,
+                Group::Untracked => counts.untracked += 1,
+                Group::Conflict => counts.conflicts += 1,
+            }
+        }
         Ok(Self {
+            counts,
             head: head.map(|oid| oid.to_string()),
             root: root.to_owned(),
             branch,

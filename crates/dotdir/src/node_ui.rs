@@ -4,7 +4,7 @@ use gpui_kit::component::input::Input;
 
 #[derive(Default)]
 pub(crate) struct State {
-    pub previous: Option<(bool, String)>,
+    pub return_to_tools: bool,
     inventory: Vec<node::Runtime>,
     generation: u64,
     scanning: bool,
@@ -56,10 +56,7 @@ impl DotDir {
     pub(crate) fn check_node_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.node_ui.busy
             || self.node_ui.scanning
-            || !matches!(
-                self.modal,
-                None | Some(Modal::ExtensionTools | Modal::OpenVsx)
-            )
+            || !matches!(self.modal, None | Some(Modal::ExtensionTools))
         {
             return;
         }
@@ -86,11 +83,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.node_ui.previous = match self.modal {
-            Some(Modal::OpenVsx) => Some((true, self.dialog_input.read(cx).value().to_string())),
-            Some(Modal::ExtensionTools) => Some((false, String::new())),
-            _ => None,
-        };
+        self.node_ui.return_to_tools = matches!(self.modal, Some(Modal::ExtensionTools));
         self.scan_runtimes(cx);
         self.node_ui.versions.clear();
         self.node_ui.selected = None;

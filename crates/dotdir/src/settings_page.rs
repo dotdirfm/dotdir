@@ -20,6 +20,7 @@ mod settings_json;
 pub(crate) enum Category {
     DotDir,
     Editor,
+    Terminal,
     Updates,
     Git,
     Extensions,
@@ -30,6 +31,7 @@ impl Category {
     fn of(property: &Property) -> Self {
         match &property.extension {
             None if property.category == "Application Updates" => Self::Updates,
+            None if property.category == "Terminal" => Self::Terminal,
             None if property.category == "Git" => Self::Git,
             None => Self::Editor,
             Some(name) if name == &property.category => Self::Extension(name.clone()),
@@ -40,6 +42,7 @@ impl Category {
         match self {
             Self::DotDir => "DotDir",
             Self::Editor => "Text Editor",
+            Self::Terminal => "Terminal",
             Self::Git => "Git",
             Self::Updates => "Application Updates",
             Self::Extensions => "Extensions",
@@ -55,7 +58,9 @@ impl Category {
             Self::Extensions => property.extension.is_some(),
             Self::Extension(name) => property.extension.as_ref() == Some(name),
             Self::DotDir => false,
-            Self::Editor | Self::Git | Self::Updates => Self::of(property) == *self,
+            Self::Editor | Self::Terminal | Self::Git | Self::Updates => {
+                Self::of(property) == *self
+            }
             Self::Section(name, group) => {
                 property.extension.as_ref() == Some(name) && property.category == *group
             }
@@ -134,6 +139,12 @@ impl Page {
 }
 impl DotDir {
     fn settings_page_mut(&mut self, id: u64) -> Option<&mut Page> {
+        if self.floating.page.as_ref().is_some_and(|t| t.id() == id) {
+            return match self.floating.page.as_mut()? {
+                TabContent::Settings(page) => Some(page),
+                _ => None,
+            };
+        }
         let (pane, index) = self.tab_position(id)?;
         match &mut self.panes[pane].tabs[index].content {
             TabContent::Settings(page) => Some(page),
@@ -144,7 +155,12 @@ impl DotDir {
     pub(crate) fn open_auto_fetch_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(None, w, cx);
         let pane = &mut self.panes[self.active];
-        if let TabContent::Settings(page) = &mut pane.tabs[pane.active].content {
+        if let TabContent::Settings(page) = self
+            .floating
+            .page
+            .as_mut()
+            .unwrap_or(&mut pane.tabs[pane.active].content)
+        {
             page.workspace = false;
             page.search
                 .update(cx, |s, cx| s.set_value("git.autofetch", w, cx));
@@ -196,19 +212,26 @@ impl DotDir {
                 .position(|t| matches!(&t.content,TabContent::Settings(page) if page.root==root))
                 .map(|i| (pane, i))
         });
-        let (pane, index) = existing.unwrap_or_else(|| {
-            let pane = self.active;
-            let page = Page::new(self.id(), root, window, cx);
-            self.panes[pane].insert_after_active(Tab::new(TabContent::Settings(Box::new(page))));
-            (pane, self.panes[pane].active)
-        });
+        let id = if let Some((pane, index)) = existing {
+            self.clear_floating(cx);
+            self.set_tab(pane, index, window, cx);
+            self.panes[pane].tabs[index].id()
+        } else if let Some(TabContent::Settings(page)) = &self.floating.page {
+            let id = page.id;
+            self.focus_floating(window, cx);
+            id
+        } else {
+            let id = self.id();
+            let page = Page::new(id, root, window, cx);
+            self.show_floating(TabContent::Settings(Box::new(page)), window, cx);
+            id
+        };
         if let Some(key) = key
-            && let TabContent::Settings(page) = &mut self.panes[pane].tabs[index].content
+            && let Some(page) = self.settings_page_mut(id)
         {
             page.search
                 .update(cx, |s, cx| s.set_value(format!("@id:{key}"), window, cx));
         }
-        self.set_tab(pane, index, window, cx);
     }
 
     pub(super) fn save_setting(
@@ -350,6 +373,7 @@ impl DotDir {
         }
         branches.push((Category::Editor, 0, false));
         if !page.workspace {
+            branches.push((Category::Terminal, 0, false));
             branches.push((Category::Updates, 0, false));
         }
         branches.push((Category::Git, 0, false));
@@ -479,7 +503,12 @@ impl DotDir {
                         if let Some(page) = this.settings_page_mut(id) {
                             page.workspace = workspace;
                             page.edit = None;
-                            if workspace && page.category == Category::DotDir {
+                            if workspace
+                                && matches!(
+                                    page.category,
+                                    Category::DotDir | Category::Terminal | Category::Updates
+                                )
+                            {
                                 page.category = Category::Editor;
                             }
                         }
@@ -533,7 +562,9 @@ impl DotDir {
         let grouped = query.is_empty()
             && matches!(page.category, Category::Extensions | Category::Extension(_));
         let mut properties: Vec<_> = self.config_catalog.properties.iter().collect();
-        if grouped {
+        if query.is_empty() && page.category == Category::Terminal {
+            properties.sort_by(|(_, a), (_, b)| a.label.cmp(&b.label));
+        } else if grouped {
             properties.sort_by(|(_, a), (_, b)| {
                 a.extension
                     .cmp(&b.extension)
@@ -737,6 +768,34 @@ fn display(v: &Value) -> String {
 #[cfg(test)]
 mod category_tests {
     use super::Category;
+    #[test]
+    fn terminal_settings_have_their_own_user_category() {
+        let catalog = crate::configuration::Catalog::builtin();
+        for key in [
+            "dotdir.shell",
+            "dotdir.shellIntegration",
+            "dotdir.integratedPrompt",
+            "dotdir.restoreTerminals",
+            "dotdir.shellPromptPreset",
+            "dotdir.shellPrompts",
+            "terminal.integrated.cursorStyle",
+            "terminal.integrated.cursorBlinking",
+        ] {
+            let p = &catalog.properties[key];
+            assert!(Category::Terminal.contains(p), "{key}");
+            assert!(!Category::Editor.contains(p));
+            assert_eq!(p.schema["scope"], "application", "{key}");
+        }
+        assert_eq!(
+            catalog.properties["terminal.integrated.cursorStyle"].schema["default"],
+            "block"
+        );
+        assert_eq!(
+            catalog.properties["terminal.integrated.cursorBlinking"].schema["default"],
+            false
+        );
+    }
+
     #[test]
     fn desktop_updates_are_user_only() {
         let catalog = crate::configuration::Catalog::builtin();

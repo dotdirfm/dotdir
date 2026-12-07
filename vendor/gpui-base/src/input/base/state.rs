@@ -485,6 +485,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) wrapping_indent: WrappingIndent,
     pub(super) scroll_beyond_last_line: Option<usize>,
     pub(super) cursor_surrounding_lines: Option<usize>,
+    cell_caret: Option<crate::input::CellCaret>,
     pub(super) blink_cursor: Entity<BlinkCursor>,
     pub(super) loading: bool,
     /// The cursors and selections.
@@ -1036,6 +1037,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             scroll_beyond_last_line: None,
             cursor_surrounding_lines: None,
             blink_cursor,
+            cell_caret: None,
             undo_manager,
             inline_tokens: None,
             pending_token: None,
@@ -4365,6 +4367,20 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(super) fn next_boundary(&self, offset: usize) -> usize {
         let offset = self.cursor_boundary(next_grapheme_boundary(&self.text, offset), Bias::Right);
         self.clamp_offset_to_visible_forward(offset)
+    }
+
+    pub fn cell_caret(&self) -> Option<crate::input::CellCaret> {
+        self.cell_caret
+    }
+
+    pub fn set_cell_caret(&mut self, caret: Option<crate::input::CellCaret>, cx: &mut Context<Self>) {
+        if self.cell_caret != caret {
+            self.cell_caret = caret;
+            self.blink_cursor.update(cx, |blink, cx| {
+                blink.set_steady(caret.is_some_and(|c| !c.blink), cx);
+            });
+            cx.notify();
+        }
     }
 
     /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.

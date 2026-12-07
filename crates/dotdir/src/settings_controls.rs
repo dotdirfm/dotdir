@@ -1,9 +1,5 @@
 use super::*;
-use gpui_kit::component::{
-    IconName,
-    button::Button,
-    popover::{Popover, PopoverState},
-};
+use gpui_kit::component::popover::{Popover, PopoverState};
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Part {
@@ -214,7 +210,8 @@ impl DotDir {
                     .py(px(3.))
                     .when(idx % 2 == 1, |s| s.bg(p.input));
                 if !checks {
-                    row = row.child(wrapped(key).w(relative(0.40)).flex_shrink_0());
+                    let label = sub["title"].as_str().unwrap_or(key);
+                    row = row.child(wrapped(label).w(relative(0.40)).flex_shrink_0());
                 }
                 let current = value
                     .and_then(|v| v.get(key))
@@ -414,10 +411,9 @@ impl DotDir {
                 .child(
                     Popover::new(element.clone())
                         .trigger(
-                            Button::new(element)
+                            self.dropdown_button(element, cx)
                                 .label(label)
-                                .accessibility_label(name.to_owned())
-                                .icon(IconName::ChevronDown),
+                                .accessibility_label(name.to_owned()),
                         )
                         .content(move |_, window, cx| {
                             let popup = cx.weak_entity();

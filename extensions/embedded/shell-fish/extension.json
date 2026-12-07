@@ -9,6 +9,7 @@
       "executables": [
         "fish"
       ],
+      "prompt": "{path}{fg:cyan}❯",
       "startup": "fish",
       "script": "integration.fish",
       "label": "Fish",

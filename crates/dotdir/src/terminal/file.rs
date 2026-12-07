@@ -5,38 +5,6 @@ use anyhow::{Result, bail, ensure};
 use std::path::Path;
 
 impl Terminal {
-    pub(crate) fn accepts_file(&self) -> bool {
-        self.prompt_directory().is_some() && !self.command_running()
-    }
-    pub(crate) fn start_file(&mut self, cwd: std::path::PathBuf, command: String) -> Result<()> {
-        if !self.stream.lock().unwrap().integrated || self.accepts_file() {
-            return self.submit(&cwd, &command);
-        }
-        // Startup scripts may read stdin. Only submit at the first idle prompt.
-        self.pending_file = Some((std::time::Instant::now(), cwd, command));
-        Ok(())
-    }
-
-    pub(crate) fn poll_file(&mut self) -> Result<bool> {
-        let Some((started, cwd, command)) = self.pending_file.take() else {
-            return Ok(false);
-        };
-        ensure!(
-            !self.interacted,
-            "File launch cancelled because the terminal received input"
-        );
-        ensure!(
-            !self.closed.load(std::sync::atomic::Ordering::Relaxed)
-                && started.elapsed().as_secs() < 10,
-            "No shell prompt appeared. The file was not run."
-        );
-        if self.accepts_file() {
-            self.submit(&cwd, &command)?;
-            return Ok(true);
-        }
-        self.pending_file = Some((started, cwd, command));
-        Ok(false)
-    }
     pub(crate) fn file_command(&self, path: &Path, source: bool) -> Result<String> {
         ensure!(path.is_absolute() && path.is_file(), "Choose a local file");
         ensure!(
@@ -261,7 +229,7 @@ fn sourced_environment_survives_into_executable_in_same_pty() {
         let mut t = Terminal::launch(1, &root, &options, &[], None, true, true).unwrap();
         let wait = |t: &Terminal| {
             let end = Instant::now() + Duration::from_secs(12);
-            while !t.accepts_file() {
+            while !t.accepts_command() {
                 assert!(Instant::now() < end, "{shell} did not return to its prompt");
                 std::thread::sleep(Duration::from_millis(20));
             }

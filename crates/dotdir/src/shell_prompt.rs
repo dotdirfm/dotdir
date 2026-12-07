@@ -3,13 +3,32 @@ use crate::terminal::{self, completion::Menu};
 use gpui_kit::prelude::FluentBuilder;
 
 impl DotDir {
+    pub(super) fn set_command_draft(
+        &self,
+        value: String,
+        caret: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Textarea resets its selection to zero on set_value. Whole-line
+        // replacements end at the last byte. Inline completions may keep a suffix.
+        let end = caret.unwrap_or(value.len());
+        self.command_line.update(cx, |input, cx| {
+            input.set_value(value, w, cx);
+            input.set_selected_range(end..end, cx);
+        });
+    }
+
     pub(super) fn insert_prompt_file(
         &mut self,
         full: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.shell_busy(), "The current shell is busy");
+        anyhow::ensure!(
+            !self.terminal_visible || !self.shell_busy(),
+            "The current shell is busy"
+        );
         let entry = self
             .directory(self.active)
             .and_then(|d| d.focused())
@@ -96,8 +115,7 @@ impl DotDir {
             .get_mut(self.terminal_active)
             .map(|t| std::mem::take(&mut t.prompt.draft))
             .unwrap_or_default();
-        self.command_line
-            .update(cx, |s, cx| s.set_value(draft, w, cx));
+        self.set_command_draft(draft, None, w, cx);
     }
 
     pub(crate) fn shell_prompt_key(
@@ -151,8 +169,7 @@ impl DotDir {
         match key {
             "right" if at_end && unselected && !self.line_state.hint.is_empty() => {
                 let value = line + &self.line_state.hint;
-                self.command_line
-                    .update(cx, |s, cx| s.set_value(value, w, cx));
+                self.set_command_draft(value, None, w, cx);
             }
             "escape" if n > 0 || !self.line_state.hint.is_empty() => {
                 self.line_state.dismiss();
@@ -230,6 +247,7 @@ impl DotDir {
                         let input = this.command_line.read(cx);
                         if items.is_empty()
                             || input.value().as_ref() != line.as_str()
+                            || input.cursor() != line.len()
                             || !input.focus_handle(cx).is_focused(w)
                             || this.cwd(this.active) != cwd
                         {
@@ -253,8 +271,7 @@ impl DotDir {
                                 index,
                             });
                         }
-                        this.command_line
-                            .update(cx, |s, cx| s.set_value(value, w, cx));
+                        this.set_command_draft(value, None, w, cx);
                         cx.notify();
                     });
                 })
@@ -264,8 +281,7 @@ impl DotDir {
             _ => return false,
         };
         let Some(value) = next else { return false };
-        self.command_line
-            .update(cx, |s, cx| s.set_value(value, w, cx));
+        self.set_command_draft(value, None, w, cx);
         cx.notify();
         true
     }
@@ -350,8 +366,7 @@ impl DotDir {
                         if let Some(value) =
                             t.prompt.menu.take().and_then(|m| m.items.get(i).cloned())
                         {
-                            this.command_line
-                                .update(cx, |s, cx| s.set_value(value, w, cx));
+                            this.set_command_draft(value, None, w, cx);
                             cx.notify();
                         }
                     })),

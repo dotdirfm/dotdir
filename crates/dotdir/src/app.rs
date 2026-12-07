@@ -43,7 +43,8 @@ use dotdir_core::{
 use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
 use gpui_kit::{
     component::input::{
-        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions, TextareaState,
+        EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions,
+        TextareaState,
     },
     *,
 };
@@ -77,6 +78,8 @@ mod extension_decorations;
 pub(crate) mod extension_documents;
 #[path = "extension_terminals.rs"]
 mod extension_terminals;
+#[path = "floating.rs"]
+mod floating;
 #[path = "git_diff.rs"]
 pub(crate) mod git_diff;
 #[path = "inlay_hints.rs"]
@@ -341,10 +344,6 @@ impl DotDir {
             self.list_node_versions(cx);
             return;
         }
-        if matches!(self.modal, Some(Modal::OpenVsx)) {
-            self.search_marketplace(&value, 0, cx);
-            return;
-        }
         if let Some(Modal::QuickPick { request, action }) = &self.modal {
             if let Some(&index) = action.matches(request, &value).get(self.palette_cursor) {
                 self.accept_quick_pick(index, window, cx);
@@ -358,8 +357,7 @@ impl DotDir {
         if matches!(self.modal, Some(Modal::Palette)) {
             let commands = self.filtered_commands(window, cx);
             if let Some((id, _, _)) = commands.get(self.palette_cursor).cloned() {
-                self.dismiss(window, cx);
-                self.run(&id, window, cx);
+                self.run_palette_command(&id, window, cx);
             }
             return;
         }
@@ -1190,6 +1188,7 @@ impl DotDir {
                         if !manifest["workspaceRootMarkers"].is_null()
                             || (manifest["keymaps"].is_null()
                                 && manifest["shellIntegrations"].is_null()
+                                && manifest["shellPrompts"].is_null()
                                 && manifest["locationAliases"].is_null())
                         {
                             self.language_servers.workspace_markers.register(manifest)?;
@@ -1290,7 +1289,7 @@ impl DotDir {
     }
 
     pub fn browse_extension_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss(window, cx);
+        self.dismiss_to_workspace(window, cx);
         self.navigate(
             self.active,
             Location::Provider(ProviderPath::root(LOG_SCHEME)),
@@ -2924,16 +2923,35 @@ impl DotDir {
             .get(self.terminal_active)
             .is_some_and(Terminal::command_running)
     }
+    // An idle integrated shell transfers keyboard focus from its output to the prompt.
+    fn terminal_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.terminal_focus.is_focused(window)
+            || self
+                .command_line
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    fn focus_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.terminals.get_mut(self.terminal_active)
+            && t.prompt_directory().is_some()
+            && !t.command_running()
+        {
+            t.scroll_to_bottom();
+            self.command_line.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.terminal_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     fn focus_running_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal_visible = true;
         self.terminal_focus.focus(window, cx);
         cx.notify();
     }
     pub fn execute_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shell_busy() {
-            self.focus_running_terminal(window, cx);
-            return;
-        }
         let command = self.command_line.read(cx).value().to_string();
         if command.trim().is_empty() {
             return;
@@ -2946,12 +2964,75 @@ impl DotDir {
                 return;
             }
         }
+        if self.shell_busy() {
+            if matches!(self.pane_location(self.active), Location::Provider(_)) {
+                self.error("Shell commands require a local folder", cx);
+                return;
+            }
+            let t = &self.terminals[self.terminal_active];
+            let id = t.id;
+            let cwd = self.cwd(self.active);
+            let can_wait = t.can_wait();
+            let choices: &[&str] = if can_wait {
+                &["New Session", "Cancel", "Wait"]
+            } else {
+                &["New Session", "Cancel"]
+            };
+            let detail = if can_wait {
+                "Start another session now, or wait to run this command automatically when the current shell is ready."
+            } else {
+                "This session cannot queue another command. Start another session to run it now."
+            };
+            let answer = window.prompt(
+                PromptLevel::Info,
+                "Terminal is busy",
+                Some(detail),
+                choices,
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(choice @ (0 | 2)) = answer.await else {
+                    return;
+                };
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.terminals.get(this.terminal_active).map(|t| t.id) != Some(id)
+                        || this.command_line.read(cx).value().as_str() != command.as_str()
+                        || this.cwd(this.active) != cwd
+                    {
+                        return;
+                    }
+                    if choice == 0 {
+                        let shell = this.terminals[this.terminal_active].picked_shell.clone();
+                        if !this.new_terminal_with(shell, cx) {
+                            return;
+                        }
+                        this.run_shell_line(&command, window, cx);
+                    } else {
+                        if let Err(e) =
+                            this.terminals[this.terminal_active].run_when_ready(cwd, command)
+                        {
+                            this.error(e, cx);
+                            return;
+                        }
+                        this.terminal_visible = true;
+                        this.persist(cx);
+                        this.terminal_focus.focus(window, cx);
+                        this.command_line
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         let integrated = self
             .terminals
             .get(self.terminal_active)
             .and_then(Terminal::prompt_directory)
             .is_some();
-        if !integrated && !command.contains('\n') && (command == "cd" || command.starts_with("cd ")) {
+        if !integrated && !command.contains('\n') && (command == "cd" || command.starts_with("cd "))
+        {
             let path = if command == "cd" {
                 "~"
             } else {
@@ -2965,24 +3046,52 @@ impl DotDir {
                 }
             }
         } else {
-            if matches!(self.pane_location(self.active), Location::Provider(_)) {
-                self.error("Shell commands require a local folder", cx);
-                return;
-            }
-            if !self.ensure_terminal(cx) {
-                return;
-            }
-            self.terminal_visible = true;
-            self.persist(cx);
-            let cwd = self.cwd(self.active);
-            if let Some(t) = self.terminals.get_mut(self.terminal_active)
-                && let Err(error) = t.submit(&cwd, &command)
-            {
-                self.error(error, cx);
-                return;
-            }
-            self.terminal_focus.focus(window, cx);
+            return self.run_shell_line(&command, window, cx);
         }
+        self.command_line
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn submit_shell_line(
+        &mut self,
+        index: usize,
+        cwd: &Path,
+        command: &str,
+        window: &mut Window,
+    ) -> anyhow::Result<()> {
+        let (cols, rows) = self.terminal_grid_size(window);
+        let t = &mut self.terminals[index];
+        t.resize(cols, rows);
+        t.submit_in(
+            cwd,
+            command,
+            &self.settings.vscode.configuration,
+            &self.config_catalog.prompts,
+            self.native_git.displayed_repository(cwd),
+        )
+    }
+
+    fn run_shell_line(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.pane_location(self.active), Location::Provider(_)) {
+            self.error("Shell commands require a local folder", cx);
+            return;
+        }
+        if !self.ensure_terminal(cx) {
+            return;
+        }
+        self.terminal_visible = true;
+        self.persist(cx);
+        if let Err(error) = self.submit_shell_line(
+            self.terminal_active,
+            &self.cwd(self.active),
+            command,
+            window,
+        ) {
+            self.error(error, cx);
+            return;
+        }
+        self.terminal_focus.focus(window, cx);
         self.command_line
             .update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
@@ -3018,6 +3127,8 @@ impl DotDir {
         let Some(text) = t.key_sequence(stroke) else {
             return false;
         };
+        self.terminal_cursor_since = Instant::now();
+        self.terminal_cursor_hidden = false;
         if let Err(e) = t.write(text.as_bytes()) {
             self.error(e, cx);
         }
@@ -3286,6 +3397,9 @@ impl DotDir {
                 .filter_map(|doc| doc.typescript.as_ref().map(|s| s.root.clone())),
         );
         roots.extend(self.vscode_host.workspace().map(Path::to_owned));
+        if let Some(TabContent::Settings(page)) = &self.floating.page {
+            roots.extend(page.root.clone());
+        }
         for pane in &self.panes {
             for tab in &pane.tabs {
                 if let TabContent::Settings(page) = &tab.content {
@@ -3340,6 +3454,21 @@ impl DotDir {
             }
         }
         let mut changed = self.sync_workspace(cx);
+        changed |= self.prompt_clock_due();
+        if self.terminal_visible
+            && self.terminal_focus.is_focused(window)
+            && window.is_window_active()
+            && self.terminal_caret().blink
+        {
+            if self.terminal_cursor_since.elapsed() >= Duration::from_millis(500) {
+                self.terminal_cursor_hidden = !self.terminal_cursor_hidden;
+                self.terminal_cursor_since = Instant::now();
+                changed = true;
+            }
+        } else {
+            self.terminal_cursor_since = Instant::now();
+            changed |= std::mem::take(&mut self.terminal_cursor_hidden);
+        }
         let policy = crate::policy::current();
         if !std::sync::Arc::ptr_eq(&self.extension_policy, &policy) {
             let old = &self.extension_policy.policy.distribution;
@@ -3431,9 +3560,19 @@ impl DotDir {
         self.publish_editors(window.is_window_active(), cx);
         self.sync_custom(window, cx);
         self.poll_webview_tabs(window, cx);
-        // Dispatch queued launches before an idle prompt returns focus to the command line.
+        // Dispatch queued commands before an idle prompt returns focus to the command line.
         for i in 0..self.terminals.len() {
-            match self.terminals[i].poll_file() {
+            match self.terminals[i].take_ready_command() {
+                Ok(Some((cwd, command))) => {
+                    if let Err(e) = self.submit_shell_line(i, &cwd, &command, window) {
+                        self.error(e, cx);
+                    }
+                    changed = true;
+                }
+                Ok(None) => {}
+                Err(e) => self.error(e, cx),
+            }
+            match self.terminals[i].poll_pending_command() {
                 Ok(submitted) => changed |= submitted,
                 Err(e) => self.error(e, cx),
             }
@@ -4937,6 +5076,7 @@ pub(crate) enum TabContent {
     SourceControl(Box<source_control::Page>),
     References(Box<references::Page>),
     Settings(Box<settings_page::Page>),
+    Marketplace(u64),
     Pending {
         id: u64,
         path: Option<Location>,
@@ -5004,6 +5144,7 @@ impl TabContent {
             Self::SourceControl(page) => page.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
+            Self::Marketplace(id) => *id,
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
             Self::Virtual { id, .. }
@@ -5515,7 +5656,6 @@ pub(crate) enum Modal {
         busy: bool,
     },
     ExtensionTools,
-    OpenVsx,
     InstallExtensionPackage(PathBuf),
     ExtensionLogs,
     Search,
@@ -5716,6 +5856,8 @@ pub(crate) struct DotDir {
     pub jump_input: Entity<InputState>,
     pub search_content: Entity<InputState>,
     pub modal: Option<Modal>,
+    pub(crate) floating: floating::Floating,
+    pub(crate) market_input: Entity<InputState>,
     pub error_messages: VecDeque<ErrorMessage>,
     pub output_channels: Vec<crate::extension_window::Channel>,
     pub output_view: Option<(crate::extension_window::Peer, u64, Entity<EditorState>)>,
@@ -5769,6 +5911,8 @@ pub(crate) struct DotDir {
     pub panels_visible: bool,
     pub extensions: Vec<LoadedExtension>,
     declared_aliases: named_folders::Aliases,
+    pub(crate) terminal_cursor_hidden: bool,
+    terminal_cursor_since: Instant,
     pub(crate) line_state: command_line::State,
     extension_host: Option<ExtensionHost>,
     grammars: crate::textmate::Grammars,
@@ -5866,6 +6010,8 @@ impl DotDir {
                 .soft_wrap(false)
                 .submit_on_enter(true)
         });
+        let market_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search extensions"));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let copy_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. *.rs or src/**/*.rs"));
@@ -5874,6 +6020,12 @@ impl DotDir {
             cx.new(|cx| InputState::new(window, cx).placeholder("Containing text (optional)"));
         let subscriptions = vec![
             Self::observe_presentation_keystrokes(window, cx),
+            cx.subscribe_in(&market_input, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) && this.market_open() {
+                    this.schedule_market_search(cx);
+                    cx.notify();
+                }
+            }),
             Self::observe_prompt_keys(window,cx),
             Self::observe_vim_keys(window, cx),
             cx.subscribe_in(&command_line, window, |this, _, event, window, cx| {
@@ -5905,9 +6057,6 @@ impl DotDir {
                         }
                         this.preview_highlighted_theme(cx);
                         this.update_symbol_search(window, cx);
-                        if matches!(this.modal, Some(Modal::OpenVsx)) {
-                            this.schedule_market_search(cx);
-                        }
                         cx.notify();
                         window.refresh();
                     }
@@ -6022,6 +6171,8 @@ impl DotDir {
             jump_input,
             search_content,
             modal: None,
+            floating: Default::default(),
+            market_input,
             error_messages: VecDeque::new(),
             output_channels: Vec::new(),
             output_view: None,
@@ -6071,6 +6222,8 @@ impl DotDir {
             panels_visible: session.panels_visible,
             extensions: vec![],
             declared_aliases: Default::default(),
+            terminal_cursor_hidden: false,
+            terminal_cursor_since: Instant::now(),
             line_state: Default::default(),
             extension_host: None,
             grammars: Default::default(),
@@ -6883,6 +7036,10 @@ impl DotDir {
     }
 
     fn focus_active_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floating.page.is_some() {
+            self.focus_floating(window, cx);
+            return;
+        }
         let pane = &mut self.panes[self.active];
         let Some(tab) = pane.tabs.get_mut(pane.active) else {
             self.focus.focus(window, cx);
@@ -6912,6 +7069,7 @@ impl DotDir {
                 page.message.update(cx, |s, cx| s.focus(window, cx))
             }
             TabContent::References(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
+            TabContent::Marketplace(_) => self.market_input.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Settings(ref page) => page.search.update(cx, |s, cx| s.focus(window, cx)),
             TabContent::Virtual { ref input, .. } => {
                 input.update(cx, |state, cx| state.focus(window, cx))
@@ -7004,7 +7162,6 @@ impl DotDir {
                         Modal::Palette
                         | Modal::Toolbar(_)
                         | Modal::Search
-                        | Modal::OpenVsx
                         | Modal::NodeRuntime
                         | Modal::CreateArchive(_)
                         | Modal::QuickPick { .. },
@@ -7124,7 +7281,7 @@ impl DotDir {
     ) {
         if matches!(
             self.panes[source].tabs[index].content,
-            TabContent::Webview(_)
+            TabContent::Webview(_) | TabContent::Marketplace(_)
         ) {
             self.set_tab(source, index, window, cx);
             return;
@@ -7248,6 +7405,9 @@ impl DotDir {
                 TabContent::References(Box::new(page.duplicate(id, window, cx))),
                 None,
             ),
+            TabContent::Marketplace(_) => {
+                unreachable!("Extensions is a single window-wide browser")
+            }
             TabContent::Settings(page) => {
                 let mut duplicate = settings_page::Page::new(id, page.root.clone(), window, cx);
                 duplicate.category = page.category.clone();
@@ -7422,10 +7582,10 @@ impl DotDir {
     fn panel_content_height(&self, window: &Window) -> f32 {
         let prompt_height = if self.terminal_visible {
             COMMAND_LINE_HEIGHT
-        } else if self.shell_busy() {
-            0.
         } else {
-            self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT + 2. * TERMINAL_PADDING + PANEL_MARGIN
+            self.line_state.rows() as f32 * TERMINAL_ROW_HEIGHT
+                + 2. * TERMINAL_PADDING
+                + PANEL_MARGIN
         };
         f32::from(workspace::content_bounds(window).size.height)
             - 138.
@@ -8123,8 +8283,6 @@ impl DotDir {
     pub fn show_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if matches!(&modal, Modal::Toolbar(_)) {
             "Search commands to add"
-        } else if matches!(&modal, Modal::OpenVsx) {
-            "Search extensions"
         } else {
             ""
         };
@@ -8133,7 +8291,6 @@ impl DotDir {
             Modal::Palette
                 | Modal::Toolbar(_)
                 | Modal::Search
-                | Modal::OpenVsx
                 | Modal::NodeRuntime
                 | Modal::QuickPick { .. }
                 | Modal::CreateArchive(_)
@@ -8228,6 +8385,25 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn run_palette_command(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(id, "settings" | "extensions") {
+            self.dismiss(window, cx);
+        } else {
+            self.dismiss_to_workspace(window, cx);
+        }
+        self.run(id, window, cx);
+    }
+
+    pub(crate) fn dismiss_to_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_floating(cx);
+        self.dismiss(window, cx);
+    }
+
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.error_messages.pop_front().is_some() {
             self.focus_pane(self.active, window, cx);
@@ -8285,23 +8461,10 @@ impl DotDir {
                 input.update(cx, |input, cx| input.set_value("", window, cx));
             }
             Some(Modal::CreateArchive(dialog)) => dialog.clear_secrets(window, cx),
-            Some(Modal::NodeRuntime) => {
-                if let Some((market, query)) = self.node_ui.previous.take() {
-                    self.show_modal(
-                        if market {
-                            Modal::OpenVsx
-                        } else {
-                            Modal::ExtensionTools
-                        },
-                        window,
-                        cx,
-                    );
-                    self.dialog_input
-                        .update(cx, |s, cx| s.set_value(query, window, cx));
-                    return;
-                }
+            Some(Modal::NodeRuntime) if std::mem::take(&mut self.node_ui.return_to_tools) => {
+                self.show_modal(Modal::ExtensionTools, window, cx);
+                return;
             }
-            Some(Modal::OpenVsx) => self.close_market_media(cx),
             _ => {}
         }
         if let Some(search) = &self.search {
@@ -8348,6 +8511,13 @@ impl DotDir {
     }
 
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floating.page.is_some() && !self.has_dialog() {
+            match id {
+                "escape" | "close-tab" => return self.close_floating(window, cx),
+                "settings" | "extensions" | "quit" | "quit-app" | "palette" => {}
+                _ => return,
+            }
+        }
         let switches_panel_menu = matches!(self.modal, Some(Modal::PanelMenu(_)))
             && matches!(id, "left-panel-menu" | "right-panel-menu");
         if self.has_dialog()
@@ -9133,14 +9303,32 @@ Selected entries will be permanently removed from the archive."
                 self.search_content.update(cx, |s, cx| s.focus(window, cx));
             }
             "find" => self.show_modal(Modal::Search, window, cx),
+            "focus-terminal" => {
+                if self.terminal_has_focus(window, cx) || !self.panels_visible {
+                    if !self.panels_visible {
+                        self.panels_visible = true;
+                        self.persist(cx);
+                    }
+                    self.focus_pane(self.active, window, cx);
+                } else if self.terminal_visible {
+                    self.focus_terminal_input(window, cx);
+                } else {
+                    self.command_line.update(cx, |s, cx| s.focus(window, cx));
+                }
+            }
             "terminal" => {
                 if self.terminal_visible {
+                    let focused = self.terminal_has_focus(window, cx);
                     self.terminal_visible = false;
                     self.panels_visible = true;
-                    self.focus_pane(self.active, window, cx);
+                    if focused {
+                        self.command_line.update(cx, |s, cx| s.focus(window, cx));
+                    } else {
+                        self.focus_pane(self.active, window, cx);
+                    }
                 } else if self.ensure_terminal(cx) {
                     self.terminal_visible = true;
-                    self.terminal_focus.focus(window, cx);
+                    self.focus_terminal_input(window, cx);
                 }
                 self.persist(cx);
             }
@@ -9157,7 +9345,9 @@ Selected entries will be permanently removed from the archive."
                 }
                 self.persist(cx);
             }
-            "command-line" if self.shell_busy() => self.focus_running_terminal(window, cx),
+            "command-line" if self.terminal_visible && self.shell_busy() => {
+                self.focus_running_terminal(window, cx)
+            }
             "command-line" => {
                 if self.terminal_visible
                     && let Some(t) = self.terminals.get_mut(self.terminal_active)
@@ -11499,6 +11689,9 @@ Selected entries will be permanently removed from the archive."
                 self.panel_scrolls.remove(&browser.id);
             }
             let closed = panel.remove_tab(index);
+            if matches!(closed.content, TabContent::Marketplace(_)) {
+                self.close_market_media(cx);
+            }
             if let TabContent::Hex { view, .. } = closed.content {
                 let view = view.read(cx);
                 if !view.readonly

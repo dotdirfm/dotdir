@@ -87,7 +87,7 @@ impl DotDir {
         if self.market.update_revision != s.revision {
             self.market.update_revision = s.revision;
             drop(s);
-            if matches!(self.modal, Some(Modal::OpenVsx)) {
+            if self.market_open() {
                 self.sync_market_selection(cx);
             }
             cx.notify();
@@ -200,7 +200,7 @@ impl DotDir {
                 }
             }
             drop(s);
-            if matches!(self.modal, Some(Modal::OpenVsx)) {
+            if self.market_open() {
                 self.sync_market_selection(cx);
             }
             cx.notify();
@@ -319,7 +319,7 @@ impl DotDir {
                 }
                 self.reload_shared_extensions(cx);
                 self.market.selected = None;
-                if matches!(self.modal, Some(Modal::OpenVsx)) {
+                if self.market_open() {
                     self.sync_market_selection(cx);
                 }
             }

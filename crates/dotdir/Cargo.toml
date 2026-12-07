@@ -18,6 +18,7 @@ s3-extension = ["dotdir-remote/s3"]
 
 [dependencies]
 similar = "2.7"
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 getrandom = "0.3"
 wry = "0.58.2"
 tao = { version = "0.38", optional = true }
@@ -123,6 +124,9 @@ filelocksmith = "2.1.0"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", features = ["term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tao = "0.38"

@@ -140,6 +140,7 @@ impl DotDir {
                 .canonicalize()
                 .unwrap_or_else(|_| self.settings_path.clone())
         };
+        self.dock_floating(self.active, window, cx);
         let pane = self.active;
         let location = Location::Local(path.clone());
         if target.workspace.is_some()

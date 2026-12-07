@@ -4471,6 +4471,40 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             // Paint blinking cursors (shared blink state for all carets)
             if focused && show_cursor {
                 for cursor_info in prepaint.cursor_infos_with_scroll() {
+                    let state = self.state.read(cx);
+                    if let Some(caret) = state.cell_caret()
+                        && cursor_info.is_active
+                        && !state.masked
+                    {
+                        // Paint only. Keep selection, scrolling and IME anchors at the insertion point.
+                        let start = state.cursor();
+                        let end = crate::input::rope_ext::next_grapheme_boundary(&state.text, start);
+                        let mut glyph = state.text.slice(start..end).to_string();
+                        if glyph.is_empty() || glyph.chars().any(char::is_control) {
+                            glyph = " ".into();
+                        }
+                        let style = window.text_style();
+                        let mut run = style.to_run(glyph.len());
+                        run.color = caret.foreground;
+                        run.background_color = None;
+                        let line = window.text_system().shape_line(
+                            glyph.into(),
+                            style.font_size.to_pixels(window.rem_size()),
+                            &[run],
+                            None,
+                        );
+                        let mut cell = cursor_info.bounds;
+                        cell.origin.y -= (line_height - cell.size.height) / 2.;
+                        cell.size = size(line.width.max(px(2.)), line_height);
+                        window.paint_quad(fill(
+                            snap_caret_to_device_pixels(caret.shape.bounds(cell), window.scale_factor()),
+                            caret.background,
+                        ));
+                        if caret.shape == crate::input::CellCaretShape::Block {
+                            _ = line.paint(cell.origin, line_height, TextAlign::Left, None, window, cx);
+                        }
+                        continue;
+                    }
                     window.paint_quad(fill(
                         snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
                         editor_style.caret,

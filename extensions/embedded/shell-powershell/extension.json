@@ -10,6 +10,7 @@
         "powershell",
         "pwsh"
       ],
+      "prompt": "{fg:blue}PS {reset}{path}{fg:blue}>",
       "startup": "powershell",
       "script": "integration.ps1",
       "label": "PowerShell",

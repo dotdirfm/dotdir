@@ -4,6 +4,11 @@ DotDir bundles Bash, Zsh and Fish hooks on Unix and a PowerShell hook for pwsh a
 in F9 for a conventional shell. Reopen the terminal after changing the setting.
 Explicit startup arguments bypass injection. Your profile files stay untouched.
 
+Under **F9 → User → Terminal**, **Cursor Style** sets the shape for both the
+command line and terminal. Choose Block, Line or Underline. The default is a
+steady block. Turn on **Cursor Blinking** to make it blink. Both settings apply
+immediately and leave the text editor unchanged.
+
 A local declarative extension can contribute a script for a compatible shell.
 Place this manifest and the script under the profile's extensions directory.
 
@@ -20,6 +25,7 @@ Place this manifest and the script under the profile's extensions directory.
         "macos": ["/opt/homebrew/bin", "${HOME}/.local/bin"],
         "linux": ["/opt/mybash/bin"]
       },
+      "prompt": "{fg:green}{user}{reset} {shortPath}$",
       "startup": "bash",
       "script": "hook.bash"
     }
@@ -57,10 +63,20 @@ disable external hooks. Workspace settings cannot grant approval.
 In a supported user terminal, enter commands in DotDir's command line (Ctrl+L).
 The transcript shows the submitted command with its directory, for example
 `/tmp> ls`. DotDir leaves unexpected or multiline shell echoes intact. The shell
-retains interactive input until the next prompt. The command line stays visible
-and dims while the shell reports a running command. Alternate-screen programs
-such as Midnight Commander also trigger this behavior without shell hooks.
-With terminal focus, use arrows and Tab to navigate, and F1–F12 in alternate
+retains interactive input until the next prompt. The command line hides while an integrated command runs with output visible.
+Press **F12** to move between the active panel and the terminal. When output
+is hidden, F12 focuses the command line. Starting a shell command shows output.
+With the terminal or command line focused, **Cmd+F12** on macOS or **Ctrl+F12**
+on Windows and Linux toggles output. Hiding a running command keeps it running.
+Hiding output brings back the command line. Submit another command and choose
+**New Session** to run it immediately, **Wait** to run it in the same shell at
+its next prompt, or **Cancel** to keep editing. Wait keeps the directory you
+submitted from. It is available for integrated shells with no command already
+waiting. Closing the session drops its waiting command.
+
+Use the same shortcut to reopen output, or choose **Toggle Terminal Visibility** in F1.
+
+With terminal focus, use arrows and Tab to navigate, and F1–F11 in alternate
 screen mode. Programs that request mouse input receive clicks and wheel events.
 
 DotDir follows a directory change in the original local panel. When you
@@ -77,6 +93,120 @@ PowerShell requires PSReadLine for command tracking. DotDir respects the local
 script execution policy. If the hook cannot load, keep using the ordinary
 terminal. PowerShell reports success or failure, with the last native exit code
 when available. A failed cmdlet may leave that code from an earlier process.
+
+## Customize the prompt
+
+Open **F9 → User** and search for **Shell Prompt Presets**. Pick a style
+under **All shells**, or set a different style for an individual shell.
+**Automatic** inherits the shared choice. **Shell default** restores the
+integration's original prompt for that shell. **Custom template** uses the
+text in **Shell Prompt Templates**. Existing templates continue working
+when no named preset is selected.
+
+| Preset | What it shows |
+| --- | --- |
+| Minimal | Folder and an arrow that turns red on failure |
+| Classic | User, host and home-relative path |
+| Robby | Oh My Zsh-style arrow, folder, branch and dirty marker |
+| Worktree | Path, branch, change counts, upstream counts and errors |
+| Clock | Local time, folder and previous command duration |
+| Blocks | Colored shell, folder, branch and error segments |
+
+Changes apply to the
+command line and future transcript entries, including in open tabs. Existing
+scrollback keeps its original formatting.
+
+| Shell | Example default |
+| --- | --- |
+| Zsh | `/work/site>` |
+| Bash | `/work/site$` |
+| Fish | `/work/site❯` |
+| PowerShell | `PS C:\work\site>` |
+
+For a compact prompt such as `mike@desktop site>`, choose **Custom template** and enter this in the Zsh field under **Shell Prompt Templates**.
+
+```text
+{fg:green}{user}@{host}{reset} {fg:cyan}{folder}>
+```
+
+Use the `*` field to set a shared prompt. An empty field inherits the next
+available default. DotDir checks the lowercase executable name (without
+`.exe`), the integration's startup adapter (so `powershell` covers `pwsh`),
+then `*`, then the optional `prompt` in the approved extension manifest.
+The final fallback is `{path}>`. For other executable names, use **Edit in
+settings.json** and add a key to `dotdir.shellPrompts` in `vscode.configuration`.
+
+| Variable | Value |
+| --- | --- |
+| `{path}` | Full current path |
+| `{shortPath}` | Same path with the home directory shortened to `~` |
+| `{folder}` | Last folder name, or the root path at the root |
+| `{user}`, `{host}` | Local username and computer name |
+| `{shell}` | Shell executable name |
+| `{date}`, `{time}` | Local date and time. Use strftime formats such as `{date:%a %d %b}` or `{time:%H:%M}` |
+| `{exit}`, `{duration}` | Previous integrated command's exit code and elapsed time |
+| `{repo}`, `{branch}` | Repository folder and branch or detached revision |
+| `{changes}` | Number of changed files |
+| `{staged}`, `{unstaged}`, `{untracked}`, `{conflicts}` | File counts by group. A file can have both staged and unstaged edits |
+| `{ahead}`, `{behind}` | Commit counts relative to the last known upstream, blank without tracking |
+| `{vcs}` | Branch and nonzero counts, e.g. `main +2 ~1 ?3 !1 ↑2 ↓1`, in the order above |
+
+The clock updates while the prompt is visible. Submitted commands retain their
+original timestamp. Repository variables use DotDir's cached Git status.
+Rendering a prompt never fetches or launches a VCS command.
+
+Wrap optional text and its punctuation in `{if:vcs}…{end}`. Other conditions
+are `dirty`, `tracking`, `last` (a completed command), and `error` (nonzero
+exit code). Use `{else}` for an alternative. Blocks can nest and restore the previous colors at `{end}`.
+
+```text
+{time:%H:%M} {fg:cyan}{folder}{if:vcs} {fg:green}({branch}){end}{if:error} {fg:red}exit {exit}{end}{reset} >
+```
+
+Set foreground and background independently with `{fg:cyan}` and
+`{bg:#123456}`. Both accept six-digit RGB, `default`, or a terminal palette
+name (black, red, green, yellow, blue, magenta, cyan, white), optionally
+prefixed with `bright-`. Use `{reset}` to restore both defaults. DotDir resets
+colors and adds a space before the command automatically.
+
+Templates are single-line display text. Use `{{` for a literal opening brace.
+DotDir never evaluates shell expressions in a template. Native shell prompts
+and shell startup files remain under the shell's control.
+
+### Contribute a prompt
+
+Add `dotdirShellPrompts` to the `contributes` object in a package manifest.
+The contribution is declarative and needs no executable entry point.
+
+```json
+{
+  "contributes": {
+    "dotdirShellPrompts": [
+      {
+        "id": "compact",
+        "label": "Compact",
+        "description": "Folder and optional branch",
+        "template": "{folder}{if:vcs} {fg:green}{branch}{end}>"
+      }
+    ]
+  }
+}
+```
+
+Legacy declarative `extension.json` packages use the same array at top-level
+`shellPrompts`. In user settings, `vscode.configuration` stores preset choices
+under `dotdir.shellPromptPreset`. Each value is an extension ID followed by
+`/` and the preset ID. For example, this selects Worktree everywhere except
+PowerShell, which keeps its native integration default.
+
+```json
+{
+  "dotdir.shellPromptPreset": {
+    "*": "dotdir.shell-prompts/worktree",
+    "powershell": "default"
+  }
+}
+```
 
 ## Command completion and history
 

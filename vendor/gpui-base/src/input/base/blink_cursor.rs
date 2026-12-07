@@ -85,6 +85,7 @@ pub(crate) struct BlinkCursor {
     epoch: usize,
     last_activity: Option<Instant>,
     policy: CursorBlink,
+    steady: bool,
     _task: Task<()>,
     _policy_subscription: Subscription,
 }
@@ -97,6 +98,7 @@ impl BlinkCursor {
             epoch: 0,
             last_activity: None,
             policy: cursor_blink(cx),
+            steady: false,
             _task: Task::ready(()),
             _policy_subscription: cx.observe_global::<crate::Theme>(|this, cx| {
                 let policy = cursor_blink(cx);
@@ -152,7 +154,19 @@ impl BlinkCursor {
         }
     }
 
+    pub(crate) fn set_steady(&mut self, steady: bool, cx: &mut Context<Self>) {
+        if self.steady != steady {
+            self.steady = steady;
+            if self.last_activity.is_some() {
+                self.start(cx);
+            }
+        }
+    }
+
     fn blink_delay(&self, cx: &App) -> Option<Duration> {
+        if self.steady {
+            return None;
+        }
         let last_activity = self.last_activity?;
         let interval = self.policy.interval()?;
 

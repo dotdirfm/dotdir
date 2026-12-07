@@ -381,7 +381,7 @@ impl DotDir {
             }
     }
     fn toolbar_scope(&self, w: &Window, cx: &App) -> &'static str {
-        if !self.panels_visible || self.terminal_focus.is_focused(w) {
+        if !self.panels_visible || (self.terminal_visible && self.terminal_has_focus(w, cx)) {
             return "Terminal";
         }
         let pane = &self.panes[self.active];
@@ -761,7 +761,8 @@ impl DotDir {
         };
         let stacked = display == Display::LabelsBelow;
         let separator = p.inactive_outline();
-        let show_views = matches!(scope, "Files" | "Archive" | "Remote");
+        let mut views =
+            matches!(scope, "Files" | "Archive" | "Remote").then(|| self.view_switcher(cx));
         let mut room = f32::from(workspace::content_bounds(w).size.width)
             - controls
             - if self.show_update_button() {
@@ -770,7 +771,11 @@ impl DotDir {
                 0.
             }
             - 112.
-            - if show_views { view_width(display) } else { 0. };
+            - if views.is_some() {
+                view_width(display)
+            } else {
+                0.
+            };
         let mut overflow = vec![];
         let mut divider = false;
         let mut shown = false;
@@ -860,6 +865,11 @@ impl DotDir {
                         .bg(separator),
                 );
                 divider = false
+            }
+            if id == "find-in-files"
+                && let Some(group) = views.take()
+            {
+                bar = bar.child(group);
             }
             // Exclude interactive controls from native title-bar drag hit testing.
             let owner = cx.weak_entity();
@@ -960,8 +970,9 @@ impl DotDir {
         if !spacer {
             bar = bar.child(div().flex_1())
         }
-        if show_views {
-            bar = bar.child(self.view_switcher(cx));
+        // Keep the selector accessible when Search is hidden or overflows.
+        if let Some(group) = views {
+            bar = bar.child(group);
         }
         if !overflow.is_empty() {
             let owner = cx.weak_entity();

@@ -118,7 +118,7 @@ pub(crate) struct Entry {
     pub description: Option<String>,
     pub version: String,
     #[serde(default)]
-    pub download_count: u64,
+    pub download_count: Option<u64>,
     pub average_rating: Option<f64>,
     #[serde(default)]
     pub pre_release: bool,
@@ -1068,7 +1068,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
             version: version.into(),
             display_name: manifest["displayName"].as_str().map(str::to_owned),
             description: manifest["description"].as_str().map(str::to_owned),
-            download_count: 0,
+            download_count: None,
             average_rating: None,
             pre_release: root
                 .parent()

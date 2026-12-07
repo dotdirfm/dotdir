@@ -54,7 +54,7 @@ impl DotDir {
             .terminals
             .get(self.terminal_active)
             .filter(|t| !t.closed.load(std::sync::atomic::Ordering::Relaxed));
-        let session = current.filter(|t| t.accepts_file()).map(|t| t.id);
+        let session = current.filter(|t| t.accepts_command()).map(|t| t.id);
         let busy = current.is_some() && session.is_none();
         let target = LaunchTarget::Shell {
             source,
@@ -124,15 +124,29 @@ impl DotDir {
             let t = self
                 .terminals
                 .get_mut(self.terminal_active)
-                .filter(|t| t.id == id && t.accepts_file())
+                .filter(|t| t.id == id && t.accepts_command())
                 .context("The selected shell is no longer idle. Try again.")?;
             let command = t.file_command(&path, source)?;
-            t.submit(&cwd, &command)?;
+            t.submit_in(
+                &cwd,
+                &command,
+                &self.settings.vscode.configuration,
+                &self.config_catalog.prompts,
+                self.native_git.displayed_repository(&cwd),
+            )?;
         } else {
             let id = self.id();
             let mut t = self.spawn_shell(id, &cwd, &serde_json::Value::Null)?;
+            let (cols, rows) = self.terminal_grid_size(w);
+            t.resize(cols, rows);
             let command = t.file_command(&path, source)?;
-            t.start_file(cwd, command)?;
+            t.submit_in(
+                &cwd,
+                &command,
+                &self.settings.vscode.configuration,
+                &self.config_catalog.prompts,
+                self.native_git.displayed_repository(&cwd),
+            )?;
             self.terminals.push(t);
             self.terminal_active = self.terminals.len() - 1;
         }

@@ -9,6 +9,7 @@
       "executables": [
         "bash"
       ],
+      "prompt": "{path}{fg:green}$",
       "startup": "bash",
       "script": "integration.bash",
       "label": "Bash",

@@ -290,13 +290,7 @@ impl DotDir {
             return;
         };
         self.line_state.dismiss();
-        self.command_line.update(cx, |s, cx| {
-            let middle = end != value.len();
-            s.set_value(value, w, cx);
-            if middle {
-                s.set_selected_range(end..end, cx)
-            }
-        });
+        self.set_command_draft(value, Some(end), w, cx);
         cx.notify();
     }
     pub(crate) fn sync_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
