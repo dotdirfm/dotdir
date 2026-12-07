@@ -384,7 +384,7 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         self.file_tab_hover = None;
-        if self.has_dialog() || self.operation.is_some() {
+        if self.has_dialog() || self.operation.active().is_some() {
             return;
         }
         if let Some(transfer) = drag.transfer_for(&dest) {
@@ -406,7 +406,7 @@ impl DotDir {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_dialog() || self.operation.is_some() {
+        if self.has_dialog() || self.operation.active().is_some() {
             return;
         }
         let Some((index, tab)) = self.panes[pane]

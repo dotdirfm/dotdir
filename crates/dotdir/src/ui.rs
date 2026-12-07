@@ -4506,7 +4506,7 @@ impl DotDir {
                         .into_any_element(),
                 ),
             )
-        } else if let Some(operation) = &self.operation {
+        } else if let Some(operation) = self.operation.active() {
             let title = operation.kind.title();
             let fraction = operation.fraction;
             let cancelled = operation.token.is_cancelled();
@@ -4524,7 +4524,7 @@ impl DotDir {
                         .flex()
                         .gap(px(8.))
                         .text_color(p.muted)
-                        .child(text(operation.progress.clone()).flex_1().min_w_0())
+                        .child(text(operation.progress.to_owned()).flex_1().min_w_0())
                         .when_some(fraction, |line, fraction| {
                             line.child(
                                 div()
@@ -4605,7 +4605,7 @@ impl DotDir {
             });
         dialog_backdrop(content, window, cx)
             .when(
-                !self.error_messages.is_empty() && self.operation.is_none(),
+                !self.error_messages.is_empty() && self.operation.active().is_none(),
                 |backdrop| {
                     backdrop.on_mouse_down(
                         MouseButton::Left,
