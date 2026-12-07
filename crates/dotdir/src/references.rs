@@ -46,6 +46,11 @@ struct Group {
     hits: Vec<Hit>,
 }
 impl Group {
+    fn previews_replacement(&self, j: usize) -> bool {
+        self.hits[j].replacement.is_some()
+            && self.path.local().is_some()
+            && self.hits[j].target == Target::Text(None)
+    }
     fn matches(&self, query: &str) -> bool {
         query.is_empty() || self.path.display().to_lowercase().contains(query)
     }
@@ -62,6 +67,11 @@ pub(crate) struct Page {
     selected: Option<(usize, usize)>,
     scroll: UniformListScrollHandle,
 }
+fn preserve_result_focus(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
 fn result_count(names: bool, n: usize, files: usize) -> String {
     let grouped = |value: usize| {
         let mut digits = value.to_string();
@@ -656,6 +666,8 @@ impl DotDir {
                             let g = &snapshot.as_ref().unwrap()[i];
                             let name_only = matches!(g.hits[0].target, Target::Name(_));
                             let reveal = g.path.clone();
+                            let hit_index = j.or(name_only.then_some(0));
+                            let navigates = hit_index.is_some_and(|j| !g.previews_replacement(j));
                             let row = div()
                                 .id(("reference", index))
                                 .flex()
@@ -666,8 +678,11 @@ impl DotDir {
                                 .cursor_pointer()
                                 .overflow_hidden()
                                 .hover(|s| s.bg(p.selected))
+                                .when(navigates, |row| {
+                                    row.on_mouse_down(MouseButton::Left, preserve_result_focus)
+                                })
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Some(j) = j.or(name_only.then_some(0)) {
+                                    if let Some(j) = hit_index {
                                         this.visit_reference(id, i, j, window, cx);
                                     } else if let Some(page) = this.reference_page(id)
                                         && !page.collapsed.remove(&i)
@@ -745,6 +760,7 @@ impl DotDir {
                                                 "folder-opened",
                                                 "Reveal in opposite panel",
                                             )
+                                            .on_mouse_down(MouseButton::Left, preserve_result_focus)
                                             .on_click(
                                                 cx.listener(move |this, _, w, cx| {
                                                     cx.stop_propagation();
@@ -792,10 +808,7 @@ impl DotDir {
         page.selected = Some((i, j));
         let snapshot = page.groups.borrow();
         let group = &snapshot.as_ref().unwrap()[i];
-        if group.hits[j].replacement.is_some()
-            && group.path.local().is_some()
-            && group.hits[j].target == Target::Text(None)
-        {
+        if group.previews_replacement(j) {
             cx.notify();
             return;
         }
@@ -817,9 +830,14 @@ impl DotDir {
             return;
         }
         match target {
-            Target::Text(encoding) => {
-                self.open_position_preview(1 - pane, path, Some(pos), encoding, window, cx)
-            }
+            Target::Text(encoding) => self.open_position_preview(
+                1 - pane,
+                path,
+                Some(pos),
+                PositionSource::Result(encoding),
+                window,
+                cx,
+            ),
             Target::Byte(offset) => self.open_file_into(
                 1 - pane,
                 path,

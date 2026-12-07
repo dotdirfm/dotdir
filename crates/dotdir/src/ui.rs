@@ -1697,7 +1697,12 @@ impl DotDir {
             }
             TabContent::GitDiff(page) => self.render_git_diff(page, cx),
             TabContent::SourceControl(page) => self.render_source_control(page, cx),
-            TabContent::References(page) => self.render_references(page, cx),
+            TabContent::References(page) => div()
+                .size_full()
+                .key_context("ResultsPane")
+                .when(active && page.counting(), |v| v.track_focus(&self.focus))
+                .child(self.render_references(page, cx))
+                .into_any_element(),
             TabContent::Marketplace(_) => self.market_page(cx),
             TabContent::Settings(page) => self.render_settings_page(page, cx),
             TabContent::Virtual {
@@ -1895,11 +1900,18 @@ impl DotDir {
                     .min_h_0()
                     .px(TAB_BORDER_WIDTH)
                     .pb(TAB_BORDER_WIDTH)
-                    .capture_any_mouse_down(cx.listener(
-                        move |this, event: &MouseDownEvent, window, cx| {
+                    .map(|v| {
+                        let focus = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.focus_pane_from_click(pane, event, window, cx);
-                        },
-                    ))
+                        });
+                        // Result links open in the other pane. Let them consume the
+                        // press before activating the results filter.
+                        if matches!(tab.content, TabContent::References(_)) {
+                            v.on_mouse_down(MouseButton::Left, focus)
+                        } else {
+                            v.capture_any_mouse_down(focus)
+                        }
+                    })
                     .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
                         if this.panes[pane].tabs.iter().all(|tab| tab.id() != drag.id) {
                             this.drop_tab(drag.id, pane, end, window.modifiers().alt, window, cx);

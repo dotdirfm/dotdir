@@ -171,6 +171,11 @@ pub(crate) enum FileTab {
     Existing(u64),
 }
 
+enum PositionSource {
+    Definition,
+    Result(Option<&'static str>),
+}
+
 impl FileTab {
     fn existing(self) -> Option<u64> {
         match self {
@@ -11303,14 +11308,14 @@ Selected entries will be permanently removed from the archive."
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_position_preview(pane, path, position, None, window, cx);
+        self.open_position_preview(pane, path, position, PositionSource::Definition, window, cx);
     }
     fn open_position_preview(
         &mut self,
         pane: usize,
         path: Location,
         position: Option<lsp_types::Position>,
-        encoding: Option<&'static str>,
+        source: PositionSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -11321,11 +11326,17 @@ Selected entries will be permanently removed from the archive."
         if self.jump_in_active_document(pane, &path, position, window, cx) {
             return;
         }
-        let history = self.document_history(cx);
+        // Clicking an inactive results pane can leave the destination editor
+        // focused. It is still a result visit, not a definition from that editor.
+        let (encoding, history, after) = match source {
+            PositionSource::Definition => {
+                (None, self.document_history(cx), self.preview_origin(pane))
+            }
+            PositionSource::Result(encoding) => (encoding, Default::default(), None),
+        };
         let existing = self.panes[pane].tabs.iter().position(|tab| {
             matches!(tab.content, TabContent::Document(id) if self.documents[&id].path == path)
         });
-        let after = self.preview_origin(pane);
         let index = if let Some(index) = existing.or_else(|| {
             self.panes[pane]
                 .tabs
