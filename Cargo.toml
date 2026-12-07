@@ -12,6 +12,7 @@ members = [
     "extensions/marketplace/sqlite",
     "crates/dotdir-component",
     "extensions/marketplace/svelte",
+    "extensions/marketplace/vue",
     "extensions/marketplace/astro",
     "extensions/marketplace/svn",
     "extensions/embedded/disk-images",

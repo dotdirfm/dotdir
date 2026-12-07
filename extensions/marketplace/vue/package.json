@@ -1,0 +1,17 @@
+{
+  "publisher": "dotdirfm",
+  "name": "vue",
+  "version": "1.0.0",
+  "displayName": "Vue for .dir",
+  "description": "Navigate Vue scripts, props, components and template expressions with native TypeScript. No Node.js required.",
+  "license": "MIT",
+  "engines": {"vscode": "^1.90.0"},
+  "categories": ["Programming Languages"],
+  "dotdirNative": {"protocol": 1, "capabilities": ["projection"]},
+  "dotdirDependencies": {"dotdirfm.typescript": "^1.0.0"},
+  "contributes": {
+    "languages": [{"id":"vue","extensions":[".vue"],"aliases":["Vue"]}],
+    "grammars": [{"language":"vue","scopeName":"text.html.vue","path":"./vue.tmLanguage.json"}],
+    "dotdirVirtualDocuments": [{"version":1,"extension":"vue","native":true}]
+  }
+}

@@ -1435,3 +1435,11 @@ completion, hover, diagnostics and navigation in scripts and template expression
 Open a trusted project. Component imports can point to closed files, including
 through tsconfig aliases. See the [Svelte package guide](../extensions/marketplace/svelte/README.md)
 for rune support, limitations and switching to the VS Code provider.
+
+### Native Vue language support
+
+Install **Vue for .dir** from F11 for Vue 3 single-file components. It uses
+the native TypeScript extension in trusted local projects. Follow imports,
+inspect types and complete expressions in script setup and templates. See
+the [Vue package guide](../extensions/marketplace/vue/README.md) for macro
+coverage, limitations and switching providers.
