@@ -79,8 +79,6 @@ mod extension_decorations;
 pub(crate) mod extension_documents;
 #[path = "extension_terminals.rs"]
 mod extension_terminals;
-#[path = "file_masks.rs"]
-mod file_masks;
 #[path = "file_rules.rs"]
 pub(crate) mod file_rules;
 #[path = "floating.rs"]
@@ -6799,7 +6797,7 @@ impl DotDir {
                         .unwrap_or(dir)
                         .to_owned()
                 });
-                let rules = file_rules::Sorting::load(&catalog, &prefs, settings_root.as_deref());
+                let rules = file_rules::load(&catalog, &prefs, settings_root.as_deref());
                 let _ = tx.send(Message::Directory(
                     id,
                     generation,

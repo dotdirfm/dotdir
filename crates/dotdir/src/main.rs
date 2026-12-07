@@ -29,6 +29,7 @@ mod extension_window;
 #[cfg(target_os = "linux")]
 mod file_association;
 mod file_decorations;
+mod file_masks;
 mod filesystems;
 mod folder_sizes;
 mod hex_file;
@@ -66,6 +67,7 @@ mod quick_actions;
 mod remote_connections;
 mod remote_transfer;
 mod semantic_theme;
+mod sorting;
 mod state_db;
 mod syntax;
 mod system_open;

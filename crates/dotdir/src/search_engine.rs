@@ -65,7 +65,7 @@ impl Default for Options {
         }
     }
 }
-use crate::app::file_masks::Masks;
+use crate::file_masks::Masks;
 enum Content {
     Names,
     Text(regex::Regex),
