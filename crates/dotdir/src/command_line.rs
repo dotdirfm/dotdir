@@ -12,7 +12,10 @@ static NAMED: LazyLock<Hooks> = LazyLock::new(|| {
         "../../../extensions/embedded/named-folders/extension.json"
     ))
     .unwrap();
-    let manifest = dotdir_extension_api::ExtensionManifest::dotdir(raw).unwrap();
+    let manifest = dotdir_extension_host::discovery::importer("extension.json")
+        .unwrap()
+        .import(raw)
+        .unwrap();
     serde_json::from_value(serde_json::Value::Object(manifest.contributions)).unwrap()
 });
 

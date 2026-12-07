@@ -60,9 +60,11 @@ impl DependencyInstaller<'_> {
         if self.completed.contains(&id) {
             return Ok(());
         }
-        let manifest: serde_json::Value =
-            serde_json::from_reader(File::open(package.root.join("package.json"))?)?;
-        let imported = dotdir_extension_api::package::import(manifest)?;
+        let importer = dotdir_extension_host::discovery::importer("package.json")?;
+        let imported = importer.import(dotdir_extension_host::discovery::read(
+            &package.root,
+            importer,
+        )?)?;
         ensure!(
             imported.identity.id() == id
                 && imported.identity.version() == Some(package.entry.version.as_str()),

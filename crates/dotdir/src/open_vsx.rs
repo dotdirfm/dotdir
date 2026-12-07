@@ -1025,13 +1025,19 @@ fn theme_approval_checks_enclosing_package_and_version() {
 }
 
 fn read_installed(root: &Path) -> Result<Installed> {
-    read_package(root, true)
+    read_package(root, true).map(|(package, _)| package)
 }
 
-fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
-    let manifest: serde_json::Value =
-        serde_json::from_reader(File::open(root.join("package.json"))?)?;
-    let identity = package::identity(&manifest)?;
+// Preserve the original manifest for localization and services still consuming
+// VS Code data. Inventory and activation must agree on the very same bytes.
+fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_json::Value)> {
+    use dotdir_extension_api::Identity;
+    use dotdir_extension_host::discovery;
+    let importer = discovery::importer("package.json")?;
+    let manifest = discovery::read(root, importer)?;
+    let Identity::Package(identity) = importer.identify(&manifest)? else {
+        anyhow::bail!("Expected a package identity")
+    };
     let namespace = identity.publisher;
     let name = identity.name;
     let version = identity.version;
@@ -1096,7 +1102,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<Installed> {
             apply_package_identity(&mut installed.entry, &xml)?;
         }
     }
-    Ok(installed)
+    Ok((installed, manifest))
 }
 
 fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
@@ -1152,9 +1158,12 @@ impl Installed {
 }
 
 pub(crate) fn package_in(directory: &Path) -> Option<Installed> {
-    [directory.join("extension"), directory.to_path_buf()]
-        .into_iter()
-        .find_map(|root| read_installed(&root).ok())
+    discover_package(directory).map(|(package, _)| package)
+}
+
+pub(crate) fn discover_package(directory: &Path) -> Option<(Installed, serde_json::Value)> {
+    let root = dotdir_extension_host::discovery::package_root(directory).ok()?;
+    read_package(&root, true).ok()
 }
 
 pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
@@ -1165,7 +1174,7 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
         // A damaged or mismatched VSIX must still be removable.
         if let Some(package) = [path.join("extension"), path.clone()]
             .into_iter()
-            .find_map(|root| read_package(&root, false).ok())
+            .find_map(|root| read_package(&root, false).ok().map(|(package, _)| package))
             && package.entry.id() == id
         {
             let canonical = package.root.canonicalize()?;
@@ -1632,5 +1641,67 @@ mod tests {
                 .contains("identity")
         );
         assert_eq!(fs::read_dir(extensions).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn manifest(name: &str) -> String {
+        json!({"publisher":"Example","name":name,"version":"1.0.0","main":"missing.js"}).to_string()
+    }
+
+    #[test]
+    fn inventory_and_activation_agree_on_nested_identity_without_running_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().join("installed");
+        let inner = outer.join("extension");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(outer.join("package.json"), manifest("outer")).unwrap();
+        let policy = crate::policy::Snapshot::default();
+        let approved = || crate::vscode::approved_packages(dir.path(), None, &policy).0;
+        assert!(approved().contains_key("example.outer"));
+        fs::write(inner.join("package.json"), "{").unwrap();
+        assert!(package_in(&outer).is_none() && approved().is_empty());
+        fs::write(inner.join("package.json"), manifest("inner")).unwrap();
+        assert_eq!(package_in(&outer).unwrap().entry.id(), "example.inner");
+        assert!(approved().contains_key("example.inner"));
+        fs::write(outer.join(VSIX_MANIFEST),r#"<PackageManifest><Metadata><Identity Publisher="Example" Id="other" Version="1.0.0"/></Metadata></PackageManifest>"#).unwrap();
+        assert!(package_in(&outer).is_none() && approved().is_empty());
+        // A mismatched archive can still be identified for removal.
+        assert_eq!(
+            read_package(&inner, false).unwrap().0.entry.id(),
+            "example.inner"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_manifest_links_outside_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pkg");
+        fs::create_dir(&root).unwrap();
+        let outside = dir.path().join("outside.json");
+        fs::write(&outside, manifest("external")).unwrap();
+        std::os::unix::fs::symlink(outside, root.join("package.json")).unwrap();
+        assert!(package_in(&root).is_none());
+    }
+
+    #[test]
+    fn update_candidates_cannot_claim_another_package_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = serde_json::from_str(&manifest("actual")).unwrap();
+        assert!(
+            crate::vscode::validate_dependency_update(
+                dir.path(),
+                "example.claimed",
+                dir.path(),
+                &raw,
+                &Default::default()
+            )
+            .is_err()
+        );
     }
 }
