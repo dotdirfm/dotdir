@@ -80,6 +80,7 @@ pub(crate) struct Catalog {
     pub declarations: Vec<Value>,
     pub packaged_script_ids: std::collections::BTreeSet<String>,
     pub script_actions: BTreeMap<String, crate::extension_actions::Actions>,
+    pub vscode_adapter: Option<PathBuf>,
     pub portable_scripts: BTreeMap<String, PathBuf>,
     pub prompts: crate::terminal::presets::Presets,
     pub associations: crate::detection::Associations,

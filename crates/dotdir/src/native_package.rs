@@ -25,7 +25,7 @@ fn regular(path: &Path, limit: u64) -> Result<fs::File> {
     );
     Ok(fs::File::open(path)?)
 }
-fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     regular(path, limit)?
         .take(limit + 1)
@@ -82,10 +82,16 @@ pub(crate) fn check_inventory(root: &Path, observed: &serde_json::Value) -> Resu
 }
 
 fn signed_manifest(root: &Path, key: &[u8]) -> Result<serde_json::Value> {
+    signed_payload(root, key, DOMAIN)
+}
+pub(crate) fn adapter_manifest(root: &Path) -> Result<serde_json::Value> {
+    signed_payload(root, &publisher_key()?, b"dotdir.vscode.adapter.v1\0")
+}
+fn signed_payload(root: &Path, key: &[u8], domain: &[u8]) -> Result<serde_json::Value> {
     let raw = bytes(&root.join("package.json"), 256 * 1024)?;
     let signature = bytes(&root.join("package.sig"), 64)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(&[DOMAIN, &raw].concat(), &signature)
+        .verify(&[domain, &raw].concat(), &signature)
         .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
     let m: serde_json::Value = serde_json::from_slice(&raw)?;
     Ok(m)

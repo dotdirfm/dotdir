@@ -308,7 +308,7 @@ pub(crate) enum Protocol {
 pub(crate) struct Launch {
     pub protocol: Protocol,
     pub name: String,
-    pub script: Option<fn() -> Result<tempfile::TempPath>>,
+    pub script: Option<Box<dyn FnOnce() -> Result<tempfile::TempPath> + Send>>,
     pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
     pub options: Value,
 }
