@@ -1,10 +1,11 @@
-import type * as vscode from 'vscode';
-import { Disposable, commandLog } from './events.js';
-import { windowEvent } from './extension_window.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import { Uri, api } from './vscode_host.js';
-import { basename } from 'node:path';
-import { quickIcon } from './extension_icons.js';
+import type * as vscode from "vscode";
+import { Disposable, commandLog } from "./events";
+import { windowEvent } from "./extension_window";
+import { CancellationTokenSource } from "./vscode_prompts";
+import { Uri, api } from "./vscode_host";
+import { basename } from "node:path";
+import { quickIcon } from "./extension_icons";
+
 // Keep provider instances, opaque cursors and command arguments in their owning host.
 class TimelineItem {
   declare label?: string;
@@ -12,12 +13,12 @@ class TimelineItem {
   declare timestamp: number;
 
   constructor(resource: string | vscode.Uri, timestamp: number) {
-    if (typeof resource === 'string') this.label = resource;
+    if (typeof resource === "string") this.label = resource;
     else this.resourceUri = resource;
     this.timestamp = timestamp;
   }
 }
-const TimelineTriggerKind = Object.freeze({ Invoke: 1, Automatic: 2, 1: 'Invoke', 2: 'Automatic' });
+const TimelineTriggerKind = Object.freeze({ Invoke: 1, Automatic: 2, 1: "Invoke", 2: "Automatic" });
 type Source = {
   id: string;
   label: string;
@@ -31,10 +32,10 @@ type Source = {
   | { workspace: false; provider: vscode.TimelineProvider }
 );
 type HistoryEvent = { view: number } & (
-  | { action: 'open'; workspace: boolean; uri?: string | null }
-  | { action: 'close' }
-  | { action: 'more'; handle: number }
-  | { action: 'run'; handle: number; key: number; command?: string }
+  | { action: "open"; workspace: boolean; uri?: string | null }
+  | { action: "close" }
+  | { action: "more"; handle: number }
+  | { action: "run"; handle: number; key: number; command?: string }
 );
 const histories = new Map<number, Source>();
 let historyHandle = 0,
@@ -55,9 +56,9 @@ function registerTimeline(
     id,
     label,
     owner,
-    schemes: typeof schemes === 'string' ? [schemes] : schemes,
+    schemes: typeof schemes === "string" ? [schemes] : schemes,
     items: new Map(),
-    ...('provideWorkspaceTimeline' in registration
+    ...("provideWorkspaceTimeline" in registration
       ? { workspace: true, provider: registration }
       : { workspace: false, provider: registration }),
   };
@@ -82,7 +83,7 @@ function registerTimeline(
     if (!histories.delete(handle)) return;
     listener?.dispose();
     cancelHistory(source);
-    if (historyView) windowEvent({ kind: 'timeline', view: historyView.id, handle, remove: true });
+    if (historyView) windowEvent({ kind: "timeline", view: historyView.id, handle, remove: true });
   });
 }
 function cancelHistory(source: Source) {
@@ -95,7 +96,7 @@ async function readHistory(handle: number, more: boolean, triggerKind: vscode.Ti
   const source = histories.get(handle),
     view = historyView;
   if (!source || !view || source.workspace !== view.workspace) return;
-  if (!source.workspace && !source.schemes.some((s: string) => s === '*' || s === view.uri?.scheme))
+  if (!source.workspace && !source.schemes.some((s: string) => s === "*" || s === view.uri?.scheme))
     return;
   if (more && (source.pending || source.cursor == null)) return;
   cancelHistory(source);
@@ -103,7 +104,7 @@ async function readHistory(handle: number, more: boolean, triggerKind: vscode.Ti
   source.pending = token;
   const publish = (data: Record<string, unknown>) =>
     windowEvent({
-      kind: 'timeline',
+      kind: "timeline",
       view: view.id,
       handle,
       label: source.label,
@@ -134,10 +135,10 @@ async function readHistory(handle: number, more: boolean, triggerKind: vscode.Ti
       more: source.cursor != null,
       items: [...source.items].map(([key, item]) => ({
         key,
-        label: item.label ?? basename(item.resourceUri?.path ?? ''),
+        label: item.label ?? basename(item.resourceUri?.path ?? ""),
         timestamp: item.timestamp,
         description: item.description,
-        tooltip: typeof item.tooltip === 'string' ? item.tooltip : item.tooltip?.value,
+        tooltip: typeof item.tooltip === "string" ? item.tooltip : item.tooltip?.value,
         icon: quickIcon(item.iconPath),
         context: item.contextValue,
         action: !!item.command,
@@ -151,15 +152,15 @@ async function readHistory(handle: number, more: boolean, triggerKind: vscode.Ti
   }
 }
 function receiveHistory(event: HistoryEvent) {
-  if (event.action === 'open' || event.action === 'close') {
-    if (event.action === 'close' && historyView?.id !== event.view) return;
+  if (event.action === "open" || event.action === "close") {
+    if (event.action === "close" && historyView?.id !== event.view) return;
     historyView = undefined;
     for (const source of histories.values()) {
       cancelHistory(source);
       source.items.clear();
       source.cursor = undefined;
     }
-    if (event.action === 'open') {
+    if (event.action === "open") {
       historyView = {
         id: event.view,
         workspace: event.workspace,
@@ -171,7 +172,7 @@ function receiveHistory(event: HistoryEvent) {
     return;
   }
   if (!historyView || event.view !== historyView.id) return;
-  if (event.action === 'more')
+  if (event.action === "more")
     return void readHistory(event.handle, true, TimelineTriggerKind.Invoke);
   const source = histories.get(event.handle),
     item = source?.items.get(event.key);

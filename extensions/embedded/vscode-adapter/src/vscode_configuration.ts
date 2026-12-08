@@ -1,11 +1,11 @@
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual } from "node:util";
+import type * as vscode from "vscode";
 
-import type * as vscode from 'vscode';
 type Settings = Record<string, unknown>;
 type Target = vscode.ConfigurationTarget | boolean | null | undefined;
 type Update = (key: string, value: unknown, target: Target, language?: string) => Promise<void>;
 function isRecord(value: unknown): value is Settings {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function changedWorkspaceSettings(
   previous: Settings = {},
@@ -20,11 +20,11 @@ function changedWorkspaceSettings(
   function compare(old: Settings, current: Settings, languages?: string[]) {
     for (const key of new Set([...Object.keys(old), ...Object.keys(current)])) {
       if (isDeepStrictEqual(old[key], current[key])) continue;
-      if (!languages && key.startsWith('[') && key.endsWith(']')) {
+      if (!languages && key.startsWith("[") && key.endsWith("]")) {
         compare(
           isRecord(old[key]) ? old[key] : {},
           isRecord(current[key]) ? current[key] : {},
-          key.slice(1, -1).split(']['),
+          key.slice(1, -1).split("]["),
         );
       } else {
         const effective = (layer: Settings, lang?: string) =>
@@ -36,7 +36,7 @@ function changedWorkspaceSettings(
             lang,
             undefined,
             restricted,
-          ).get('');
+          ).get("");
         if (
           (languages ?? [undefined]).some(
             (lang) => !isDeepStrictEqual(effective(previous, lang), effective(next, lang)),
@@ -54,7 +54,7 @@ function changedWorkspaceSettings(
       return changes.some(
         ({ key, languages }) =>
           (!scope ||
-            !('languageId' in scope) ||
+            !("languageId" in scope) ||
             !scope.languageId ||
             !languages ||
             languages.includes(scope.languageId)) &&
@@ -67,7 +67,7 @@ function changedWorkspaceSettings(
 
 function configurationUpdate(key: string, value: unknown, target: Target, language?: string) {
   if (![undefined, null, false, true, 1, 2, 3].includes(target)) {
-    throw new Error('Invalid configuration target');
+    throw new Error("Invalid configuration target");
   }
   return {
     global: target === true || target === 1,
@@ -90,8 +90,8 @@ function getConfiguration(
       const result = [];
       for (const [key, value] of Object.entries(entries)) {
         const name = prefix + key;
-        if (!prefix && key.startsWith('[') && key.endsWith(']') && isRecord(value)) {
-          result.push([key, allowed(value, '')]);
+        if (!prefix && key.startsWith("[") && key.endsWith("]") && isRecord(value)) {
+          result.push([key, allowed(value, "")]);
         } else if (!restricted.some((id) => name === id || name.startsWith(`${id}.`))) {
           if (!restricted.some((id) => id.startsWith(`${name}.`))) result.push([key, value]);
           else if (isRecord(value)) result.push([key, allowed(value, `${name}.`)]);
@@ -99,7 +99,7 @@ function getConfiguration(
       }
       return Object.fromEntries(result);
     };
-    workspace = allowed(workspace, '');
+    workspace = allowed(workspace, "");
   }
   function merge(prior: Settings, next: Settings): Settings;
   function merge(prior: unknown, next: unknown): unknown;
@@ -123,9 +123,9 @@ function getConfiguration(
     for (const [key, block] of Object.entries(layer)) {
       if (
         key !== single &&
-        key.startsWith('[') &&
-        key.endsWith(']') &&
-        key.slice(1, -1).split('][').includes(language) &&
+        key.startsWith("[") &&
+        key.endsWith("]") &&
+        key.slice(1, -1).split("][").includes(language) &&
         isRecord(block)
       ) {
         result = merge(result, block);
@@ -153,22 +153,22 @@ function getConfiguration(
   function valueFor(key: string) {
     if (Object.hasOwn(values, key)) return values[key];
     // A dotted query can name a member of an object-valued setting.
-    for (let dot = key.lastIndexOf('.'); dot > 0; dot = key.lastIndexOf('.', dot - 1)) {
+    for (let dot = key.lastIndexOf("."); dot > 0; dot = key.lastIndexOf(".", dot - 1)) {
       const ancestor = key.slice(0, dot);
       if (!Object.hasOwn(values, ancestor)) continue;
       let value = values[ancestor];
-      for (const part of key.slice(dot + 1).split('.')) {
+      for (const part of key.slice(dot + 1).split(".")) {
         if (!isRecord(value) || !Object.hasOwn(value, part)) return undefined;
         value = value[part];
       }
       return value;
     }
-    const prefix = key ? `${key}.` : '';
+    const prefix = key ? `${key}.` : "";
     const result: Settings = {};
     for (const [name, value] of Object.entries(values)) {
       if (!name.startsWith(prefix)) continue;
-      const parts = name.slice(prefix.length).split('.');
-      if (parts.some((part) => ['__proto__', 'constructor', 'prototype'].includes(part))) continue;
+      const parts = name.slice(prefix.length).split(".");
+      if (parts.some((part) => ["__proto__", "constructor", "prototype"].includes(part))) continue;
       const last = parts.pop();
       let object = result;
       for (const part of parts) {
@@ -180,8 +180,8 @@ function getConfiguration(
     return Object.keys(result).length ? result : undefined;
   }
 
-  const keyFor = (key: string) => [section, key].filter(Boolean).join('.');
-  const result = Object.assign(Object.create(null), valueFor(section ?? ''));
+  const keyFor = (key: string) => [section, key].filter(Boolean).join(".");
+  const result = Object.assign(Object.create(null), valueFor(section ?? ""));
   Object.defineProperties(result, {
     get: {
       value: (key: string, fallback: unknown) => {
@@ -219,7 +219,7 @@ function getConfiguration(
       value: (key: string, value: unknown, target?: Target, overrideInLanguage?: boolean) =>
         update
           ? update(keyFor(key), value, target, overrideInLanguage ? language : undefined)
-          : Promise.reject(new Error('Configuration is read-only')),
+          : Promise.reject(new Error("Configuration is read-only")),
     },
   });
   return result;

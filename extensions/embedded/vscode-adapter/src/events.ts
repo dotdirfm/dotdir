@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import type * as vscode from 'vscode';
+import { AsyncLocalStorage } from "node:async_hooks";
+import type * as vscode from "vscode";
 
 export const commandLog = new AsyncLocalStorage<string>();
 

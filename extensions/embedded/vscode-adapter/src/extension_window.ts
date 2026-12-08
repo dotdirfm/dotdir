@@ -1,6 +1,21 @@
-import type * as vscode from 'vscode';
-import { receiveExtensionState } from './vscode_memento.js';
-import { Range } from './positions.js';
+import type * as vscode from "vscode";
+import { commandFileOperation, commandProviderRequest } from "./command_providers";
+import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
+import {
+  commandResponse,
+  executeLocalCommand,
+  invokeRemote,
+  remoteCommands,
+  windowRequests,
+} from "./extension_commands";
+import { customAction, customViews, publishCustom } from "./extension_custom";
+import { documentFromSnapshot, updateEditors } from "./extension_documents";
+import { createStatusService } from "./extension_status";
+import { receiveTransfer } from "./extension_transfers";
+import { decorationProviders } from "./file_decorations";
+import { modelChanges, modelPrefix } from "./models";
+import { Range } from "./positions";
+import { receiveHistory } from "./timeline";
 import {
   Uri,
   api,
@@ -13,24 +28,10 @@ import {
   updateEnvironment,
   updateRegistry,
   webviewPanels,
-} from './vscode_host.js';
-import { createStatusService } from './extension_status.js';
-import { Disposable, EventEmitter, commandLog, runOwned } from './events.js';
-import {
-  commandResponse,
-  executeLocalCommand,
-  invokeRemote,
-  remoteCommands,
-  windowRequests,
-} from './extension_commands.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import { commandFileOperation, commandProviderRequest } from './command_providers.js';
-import { receiveTransfer } from './extension_transfers.js';
-import { receiveHistory } from './timeline.js';
-import { decorationProviders } from './file_decorations.js';
-import { customAction, customViews, publishCustom } from './extension_custom.js';
-import { documentFromSnapshot, updateEditors } from './extension_documents.js';
-import { modelChanges, modelPrefix } from './models.js';
+} from "./vscode_host";
+import { receiveExtensionState } from "./vscode_memento";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 // Both hosts use the same window protocol. Function and command arguments stay
 // in their originating process until a user actually invokes the status item.
 const serviceProtocol = 1;
@@ -44,8 +45,8 @@ function servicePayload<T>(frame: { protocol: number; event: T }) {
 }
 function windowEvent(payload: Record<string, unknown>) {
   const event = serviceFrame(payload);
-  if (languageSession) languageSession.send({ method: 'dotdir/window', params: event });
-  else send({ type: 'window', event });
+  if (languageSession) languageSession.send({ method: "dotdir/window", params: event });
+  else send({ type: "window", event });
 }
 const {
   createStatusBarItem,
@@ -54,7 +55,7 @@ const {
   setStatusBarMessage,
   dispatchStatus,
 } = createStatusService({
-  owner: () => commandLog.getStore() ?? current?.extensionId ?? '',
+  owner: () => commandLog.getStore() ?? current?.extensionId ?? "",
   isOptional: (id) => !!extensions.get(id)?.optional,
   runAs: (id, action) => commandLog.run(id, action),
   execute: (...args) => api.commands.executeCommand(...args),
@@ -66,10 +67,10 @@ const ColorThemeKind = Object.freeze({
   Dark: 2,
   HighContrast: 3,
   HighContrastLight: 4,
-  1: 'Light',
-  2: 'Dark',
-  3: 'HighContrast',
-  4: 'HighContrastLight',
+  1: "Light",
+  2: "Dark",
+  3: "HighContrast",
+  4: "HighContrastLight",
 });
 const windowChanges = new EventEmitter(),
   themeChanges = new EventEmitter();
@@ -84,7 +85,7 @@ const initialWindow = new Promise<void>((resolve) => {
   signalWindowReady = resolve;
 });
 // Keep extension objects in their owning host. Only send display data and opaque handles.
-type ReviewThread = ReturnType<ReturnType<typeof createCommentController>['createCommentThread']>;
+type ReviewThread = ReturnType<ReturnType<typeof createCommentController>["createCommentThread"]>;
 const reviewThreads = new Map<number, { owner?: string; thread: ReviewThread }>();
 let nextReview = 0;
 function createCommentController(id: string, label: string) {
@@ -95,7 +96,7 @@ function createCommentController(id: string, label: string) {
     id,
     label,
     createCommentThread(uri: vscode.Uri, range: vscode.Range, comments: readonly vscode.Comment[]) {
-      if (disposed) throw Error('Comment controller disposed');
+      if (disposed) throw Error("Comment controller disposed");
       const handle = ++nextReview;
       let queued = false;
       const publish = () => {
@@ -104,9 +105,9 @@ function createCommentController(id: string, label: string) {
         queueMicrotask(() => {
           queued = false;
           if (!threads.has(thread)) return;
-          const state = typeof thread.state === 'object' ? thread.state.resolved : thread.state;
+          const state = typeof thread.state === "object" ? thread.state.resolved : thread.state;
           windowEvent({
-            kind: 'review',
+            kind: "review",
             handle,
             value: {
               owner,
@@ -119,9 +120,9 @@ function createCommentController(id: string, label: string) {
               resolved: state === 1,
               expanded: thread.collapsibleState === 1,
               comments: thread.comments.map((c) => ({
-                author: c.author?.name ?? '',
-                body: typeof c.body === 'string' ? c.body : (c.body?.value ?? ''),
-                markdown: typeof c.body !== 'string',
+                author: c.author?.name ?? "",
+                body: typeof c.body === "string" ? c.body : (c.body?.value ?? ""),
+                markdown: typeof c.body !== "string",
                 context: c.contextValue,
               })),
             },
@@ -148,7 +149,7 @@ function createCommentController(id: string, label: string) {
           dispose() {
             if (!threads.delete(thread)) return;
             reviewThreads.delete(handle);
-            windowEvent({ kind: 'review', handle });
+            windowEvent({ kind: "review", handle });
           },
         },
         {
@@ -197,7 +198,7 @@ async function reviewAction(event: {
   try {
     await runOwned(owner, () => executeLocalCommand(command, [arg]));
     if (event.text !== undefined)
-      windowEvent({ kind: 'reviewSent', handle: event.handle, text: event.text });
+      windowEvent({ kind: "reviewSent", handle: event.handle, text: event.text });
   } catch (error) {
     runOwned(owner, () =>
       api.window.showErrorMessage(error instanceof Error ? error.message : String(error)),
@@ -237,7 +238,7 @@ function publishTerminalProviders() {
     }
   }
   for (const id of profiles.keys()) if (!titles.has(id)) titles.set(id, id);
-  terminalEvent('providers', { profiles: [...titles], links: linkProviders.size > 0 });
+  terminalEvent("providers", { profiles: [...titles], links: linkProviders.size > 0 });
 }
 function registerTerminalProfileProvider(id: string, provider: vscode.TerminalProfileProvider) {
   const entry = { provider, owner: commandLog.getStore() };
@@ -270,12 +271,12 @@ function registerTerminalLinkProvider(provider: vscode.TerminalLinkProvider) {
 }
 async function terminalProviderEvent(
   e:
-    | { action: 'profile'; profile: string }
-    | { action: 'activate'; handle: number }
-    | { action: 'lines'; id?: number | null; lines?: string[] | null; generation?: number },
+    | { action: "profile"; profile: string }
+    | { action: "activate"; handle: number }
+    | { action: "lines"; id?: number | null; lines?: string[] | null; generation?: number },
 ) {
   if (!api.workspace.isTrusted) return;
-  if (e.action === 'profile') {
+  if (e.action === "profile") {
     const id = e.profile;
     profileRequests.get(id)?.cancel();
     const source = new CancellationTokenSource();
@@ -302,7 +303,7 @@ async function terminalProviderEvent(
     }
     return;
   }
-  if (e.action === 'activate') {
+  if (e.action === "activate") {
     const h = linkHandles.get(e.handle);
     if (h && linkProviders.has(h.entry))
       await runOwned(h.entry.owner, () => h.entry.provider.handleTerminalLink(h.link));
@@ -335,10 +336,10 @@ async function terminalProviderEvent(
               handle,
               start: Buffer.byteLength(line.slice(0, a)),
               end: Buffer.byteLength(line.slice(0, b)),
-              tip: link.tooltip ?? 'Open link',
+              tip: link.tooltip ?? "Open link",
             });
           }
-          if (items.length) terminalEvent('links', { generation: e.generation, row, items });
+          if (items.length) terminalEvent("links", { generation: e.generation, row, items });
         } catch (error) {
           if (!token.isCancellationRequested)
             console.warn(error instanceof Error ? error.message : error);
@@ -372,7 +373,7 @@ type Payloads = {
   custom: {
     handle: number;
     action: string;
-    snapshot?: import('./extension_documents.js').DocumentSnapshot;
+    snapshot?: import("./extension_documents.js").DocumentSnapshot;
   };
   terminals: Terminals;
   diagnostics: Parameters<typeof acceptDiagnostics>[0];
@@ -392,19 +393,19 @@ function receiveServiceFrame(frame: { protocol: number; event: WindowMessage }) 
   return receiveWindow(servicePayload(frame));
 }
 function receiveWindow(event: WindowMessage) {
-  if (event.kind === 'extensionState') return receiveExtensionState(event);
-  if (event.kind === 'fileOperation') return commandFileOperation(event);
-  if (event.kind === 'editorRequest') return commandProviderRequest(event);
-  if (event.kind === 'terminalProvider')
+  if (event.kind === "extensionState") return receiveExtensionState(event);
+  if (event.kind === "fileOperation") return commandFileOperation(event);
+  if (event.kind === "editorRequest") return commandProviderRequest(event);
+  if (event.kind === "terminalProvider")
     return terminalProviderEvent(event).catch((err) => console.warn(err.message));
-  if (event.kind === 'transfer') return receiveTransfer(event);
-  if (event.kind === 'review') return reviewAction(event);
-  if (event.kind === 'uriCallback') return deliverCallback(event.extension, event.uri, true);
-  if (event.kind === 'environment') return updateEnvironment(event.values);
-  if (event.kind === 'registry') return updateRegistry(event);
-  if (event.kind === 'folders' || event.kind === 'grantTrust') return receiveFolders(event);
-  if (event.kind === 'timeline') return receiveHistory(event);
-  if (event.kind === 'windowState') {
+  if (event.kind === "transfer") return receiveTransfer(event);
+  if (event.kind === "review") return reviewAction(event);
+  if (event.kind === "uriCallback") return deliverCallback(event.extension, event.uri, true);
+  if (event.kind === "environment") return updateEnvironment(event.values);
+  if (event.kind === "registry") return updateRegistry(event);
+  if (event.kind === "folders" || event.kind === "grantTrust") return receiveFolders(event);
+  if (event.kind === "timeline") return receiveHistory(event);
+  if (event.kind === "windowState") {
     const { focused, active, themeKind, theme } = event;
     const stateChanged =
       focused !== currentWindowState.focused || active !== currentWindowState.active;
@@ -417,47 +418,47 @@ function receiveWindow(event: WindowMessage) {
     if (themeChanged) themeChanges.fire(currentTheme);
     return;
   }
-  if (event.kind === 'fileDecorationPaths')
+  if (event.kind === "fileDecorationPaths")
     return decorationProviders.get(event.handle)?.paths(event);
-  if (event.kind === 'webview') webviewPanels.get(event.host)?.(event.data);
-  if (event.kind === 'custom') {
+  if (event.kind === "webview") webviewPanels.get(event.host)?.(event.data);
+  if (event.kind === "custom") {
     const view = customViews.get(event.handle);
-    if (view?.doc.text && event.action === 'snapshot' && event.snapshot) {
+    if (view?.doc.text && event.action === "snapshot" && event.snapshot) {
       documentFromSnapshot(event.snapshot, view.doc.document);
       publishCustom(view.doc);
     } else void customAction(event.handle, event.action);
   }
-  if (event.kind === 'terminals') updateTerminals(event);
-  if (event.kind === 'diagnostics') acceptDiagnostics(event);
-  if (event.kind === 'editors') updateEditors(event);
-  if (event.kind === 'remoteCommands') {
+  if (event.kind === "terminals") updateTerminals(event);
+  if (event.kind === "diagnostics") acceptDiagnostics(event);
+  if (event.kind === "editors") updateEditors(event);
+  if (event.kind === "remoteCommands") {
     const vendors = (names: Iterable<string>) =>
       [...names]
         .filter((id) => id.startsWith(modelPrefix))
         .sort()
-        .join('\n');
+        .join("\n");
     const previous = vendors(remoteCommands);
     remoteCommands.clear();
     for (const name of event.names) remoteCommands.add(name);
     if (previous !== vendors(remoteCommands)) modelChanges.fire();
   }
-  if (event.kind === 'invokeCommand') void invokeRemote(event);
-  if (event.kind === 'documentResponse') {
+  if (event.kind === "invokeCommand") void invokeRemote(event);
+  if (event.kind === "documentResponse") {
     const request = windowRequests.get(event.id);
     windowRequests.delete(event.id);
     if (event.error) request?.reject(new Error(event.error));
     else request?.resolve(event.value);
   }
-  if (event.kind === 'commandResponse') commandResponse(event);
-  if (event.kind === 'statusClick')
-    void dispatchStatus(event)?.catch((error) => console.error('Status action failed:', error));
+  if (event.kind === "commandResponse") commandResponse(event);
+  if (event.kind === "statusClick")
+    void dispatchStatus(event)?.catch((error) => console.error("Status action failed:", error));
 }
 // Collections remain available for closed files until their owner clears them.
 type DiagnosticMap = Map<string, readonly vscode.Diagnostic[]>;
 type DiagnosticEntry = [vscode.Uri, readonly vscode.Diagnostic[] | undefined];
-type WirePoint = import('./generated.js').Position;
+type WirePoint = import("./generated.js").Position;
 type WireRange = { start: WirePoint; end: WirePoint };
-type WireDiagnostic = Pick<vscode.Diagnostic, 'message' | 'severity' | 'source' | 'tags'> & {
+type WireDiagnostic = Pick<vscode.Diagnostic, "message" | "severity" | "source" | "tags"> & {
   range: WireRange;
   code?: string | number;
   relatedInformation?: { message: string; location: { uri: string; range: WireRange } }[];
@@ -505,7 +506,7 @@ function acceptDiagnostics({ uri, items }: { uri: string; items: WireDiagnostic[
   else foreignDiagnostics.delete(uri);
   diagnosticChanges.fire({ uris: [Uri.parse(uri)] });
 }
-function createDiagnosticCollection(name = '') {
+function createDiagnosticCollection(name = "") {
   const values: DiagnosticMap = new Map();
   diagnosticCollections.add(values);
   function update(entries: readonly DiagnosticEntry[]) {
@@ -529,7 +530,7 @@ function createDiagnosticCollection(name = '') {
           message,
           severity,
           source,
-          code: typeof code === 'object' ? code?.value : code,
+          code: typeof code === "object" ? code?.value : code,
           tags,
           relatedInformation: relatedInformation?.map((i) => ({
             message: i.message,
@@ -537,7 +538,7 @@ function createDiagnosticCollection(name = '') {
           })),
         }),
       );
-      windowEvent({ kind: 'diagnostics', uri, items });
+      windowEvent({ kind: "diagnostics", uri, items });
     }
     if (changed.size) diagnosticChanges.fire({ uris: [...changed].map((key) => Uri.parse(key)) });
   }
@@ -545,7 +546,7 @@ function createDiagnosticCollection(name = '') {
   return {
     name,
     set: (uri: vscode.Uri | readonly DiagnosticEntry[], items?: readonly vscode.Diagnostic[]) =>
-      update('scheme' in uri ? [[uri, items]] : uri),
+      update("scheme" in uri ? [[uri, items]] : uri),
     get: (uri: vscode.Uri) => values.get(uri.toString()),
     has: (uri: vscode.Uri) => values.has(uri.toString()),
     delete: (uri: vscode.Uri) => update([[uri, undefined]]),
@@ -557,7 +558,7 @@ function createDiagnosticCollection(name = '') {
     *[Symbol.iterator](): Generator<[vscode.Uri, readonly vscode.Diagnostic[]]> {
       for (const [key, items] of values) yield [Uri.parse(key), items];
     },
-    forEach(fn: Parameters<vscode.DiagnosticCollection['forEach']>[0], that?: unknown) {
+    forEach(fn: Parameters<vscode.DiagnosticCollection["forEach"]>[0], that?: unknown) {
       for (const [uri, items] of this) fn.call(that, uri, items, this);
     },
   };
@@ -589,8 +590,8 @@ let terminalList: ReturnType<typeof terminalHandle>[] = [],
   activeTerminal: TerminalHandle | undefined,
   nextTerminal = 0;
 function terminalEvent(action: string, data: Record<string, unknown> = {}) {
-  if (!api.workspace.isTrusted) throw new Error('Terminals require a trusted workspace');
-  windowEvent({ kind: 'terminal', action, data });
+  if (!api.workspace.isTrusted) throw new Error("Terminals require a trusted workspace");
+  windowEvent({ kind: "terminal", action, data });
 }
 const terminalIntegrationChanged = new EventEmitter(),
   stateChanged = new EventEmitter(),
@@ -646,9 +647,9 @@ function updateShell(t: TerminalHandle, item: TerminalSnapshot) {
     const integration: Integration = t.shellIntegration ?? {
       cwd: undefined,
       executeCommand(command: string, args?: readonly string[]) {
-        if (!terminalList.includes(t)) throw Error('Terminal closed');
+        if (!terminalList.includes(t)) throw Error("Terminal closed");
         const quote = (s: string) => `'${String(s).replaceAll("'", "'\\''")}'`;
-        const line = args ? [command, ...args].map(quote).join(' ') : command;
+        const line = args ? [command, ...args].map(quote).join(" ") : command;
         const result = execution(line, this.cwd, true);
         t.queue.push(result);
         t.sendText(line);
@@ -665,7 +666,7 @@ function updateShell(t: TerminalHandle, item: TerminalSnapshot) {
       const run = (t.running =
         t.queue.shift() ?? execution(e.line, e.cwd ? Uri.file(e.cwd) : undefined));
       shellStarted.fire({ terminal: t, shellIntegration: t.shellIntegration, execution: run });
-    } else if (e.data) t.running?.output(Buffer.from(e.data, 'base64'));
+    } else if (e.data) t.running?.output(Buffer.from(e.data, "base64"));
     else endShell(t, e.code ?? undefined);
   }
 }
@@ -705,25 +706,25 @@ function terminalHandle(options: Options, request?: number) {
     shellIntegration: undefined,
     state: { isInteractedWith: false, shell: options.shellPath },
     queue: [],
-    name: options.name ?? options.shellPath ?? 'Terminal',
+    name: options.name ?? options.shellPath ?? "Terminal",
     creationOptions: options,
     processId: new Promise<number | undefined>((resolve) => {
       pid = resolve;
     }),
     request,
     show(preserveFocus = false) {
-      terminalEvent('show', { id: this.id, request, preserveFocus });
+      terminalEvent("show", { id: this.id, request, preserveFocus });
     },
     hide() {
-      terminalEvent('hide', { id: this.id, request });
+      terminalEvent("hide", { id: this.id, request });
     },
     sendText(text: string, shouldExecute = true) {
-      terminalEvent('send', { id: this.id, request, text, shouldExecute });
+      terminalEvent("send", { id: this.id, request, text, shouldExecute });
     },
     dispose() {
       if (!this.exitStatus && !this.disposing) {
         this.disposing = true;
-        terminalEvent('dispose', { id: this.id, request });
+        terminalEvent("dispose", { id: this.id, request });
       }
     },
     resolvePid: pid,
@@ -749,16 +750,16 @@ function updatePty(t: TerminalHandle, item: TerminalSnapshot) {
   try {
     if (!t.ptyListeners) {
       t.ptyListeners = [];
-      t.ptyListeners.push(p.onDidWrite((text: string) => send('ptyWrite', { text })));
+      t.ptyListeners.push(p.onDidWrite((text: string) => send("ptyWrite", { text })));
       if (p.onDidClose)
         t.ptyListeners.push(
           p.onDidClose((code) => {
             t.ptyCode = code;
-            send('ptyExit', { code: code ?? 0 });
+            send("ptyExit", { code: code ?? 0 });
           }),
         );
       if (p.onDidChangeName)
-        t.ptyListeners.push(p.onDidChangeName((name: string) => send('ptyName', { name })));
+        t.ptyListeners.push(p.onDidChangeName((name: string) => send("ptyName", { name })));
       t.dimensions = item.dimensions;
       p.open(t.dimensions);
     } else if (
@@ -771,7 +772,7 @@ function updatePty(t: TerminalHandle, item: TerminalSnapshot) {
     for (const text of item.input ?? []) p.handleInput?.(text);
   } catch (error) {
     console.warn(error);
-    send('ptyExit', { code: 1 });
+    send("ptyExit", { code: 1 });
   }
 }
 function createTerminal(
@@ -780,20 +781,20 @@ function createTerminal(
   shellArgs?: readonly string[] | string,
 ) {
   const options: Options =
-    typeof name === 'object'
+    typeof name === "object"
       ? name
       : {
           name,
           shellPath,
-          shellArgs: typeof shellArgs === 'string' || !shellArgs ? shellArgs : [...shellArgs],
+          shellArgs: typeof shellArgs === "string" || !shellArgs ? shellArgs : [...shellArgs],
         };
-  if (options.pty && typeof options.pty.open !== 'function') throw Error('Invalid pseudoterminal');
+  if (options.pty && typeof options.pty.open !== "function") throw Error("Invalid pseudoterminal");
   const cwd = options.cwd;
-  if (cwd instanceof Uri && cwd.scheme !== 'file')
-    throw new Error('A terminal needs a local directory');
+  if (cwd instanceof Uri && cwd.scheme !== "file")
+    throw new Error("A terminal needs a local directory");
   const request = ++nextTerminal;
   const terminal = terminalHandle(options, request);
-  terminalEvent('create', {
+  terminalEvent("create", {
     request,
     pty: !!options.pty,
     name: options.name,
@@ -862,8 +863,8 @@ function terminalEnvironment(extension: string) {
   const values = new Map<string, vscode.EnvironmentVariableMutator>();
   const sync = () =>
     windowEvent({
-      kind: 'terminal',
-      action: 'environment',
+      kind: "terminal",
+      action: "environment",
       data: { extension, values: [...values] },
     });
   const set = (

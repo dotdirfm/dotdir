@@ -1,5 +1,9 @@
-import type * as vscode from 'vscode';
-import { Position, Range, Selection } from './positions.js';
+import type * as vscode from "vscode";
+import { commandFileInterest } from "./command_providers";
+import { commandLog } from "./events";
+import { windowEvent } from "./extension_window";
+import { Position, Range, Selection } from "./positions";
+import { providerCommands, runProviderCommand } from "./provider_commands";
 import {
   TextEdit,
   Uri,
@@ -12,20 +16,17 @@ import {
   languageSession,
   registered,
   workspaceDirectory,
-} from './vscode_host.js';
-import { windowEvent } from './extension_window.js';
-import { commandFileInterest } from './command_providers.js';
-import { providerCommands, runProviderCommand } from './provider_commands.js';
-import { commandLog } from './events.js';
+} from "./vscode_host";
+
 class SnippetString {
   declare value: string;
 
   #next = 1;
-  constructor(value = '') {
+  constructor(value = "") {
     this.value = value;
   }
   appendText(text: string) {
-    this.value += text.replace(/[\\$}]/g, '\\$&');
+    this.value += text.replace(/[\\$}]/g, "\\$&");
     return this;
   }
   appendTabstop(number = this.#next++) {
@@ -35,7 +36,7 @@ class SnippetString {
   #nested(value: string | ((snippet: SnippetString) => void)) {
     const child = new SnippetString();
     child.#next = this.#next;
-    if (typeof value === 'function') value(child);
+    if (typeof value === "function") value(child);
     else child.appendText(value);
     this.#next = child.#next;
     return child.value;
@@ -45,12 +46,12 @@ class SnippetString {
     return this;
   }
   appendChoice(values: string[], number = this.#next++) {
-    const choices = values.map((value) => value.replace(/[\\,|]/g, '\\$&'));
-    this.value += `\${${number}|${choices.join(',')}|}`;
+    const choices = values.map((value) => value.replace(/[\\,|]/g, "\\$&"));
+    this.value += `\${${number}|${choices.join(",")}|}`;
     return this;
   }
   appendVariable(name: string, fallback?: string | ((snippet: SnippetString) => void)) {
-    this.value += `\${${name}${fallback === undefined ? '' : `:${this.#nested(fallback)}`}}`;
+    this.value += `\${${name}${fallback === undefined ? "" : `:${this.#nested(fallback)}`}}`;
     return this;
   }
 }
@@ -59,7 +60,7 @@ class MarkdownString {
   declare value: string;
   declare supportThemeIcons: boolean;
 
-  constructor(value = '', supportThemeIcons = false) {
+  constructor(value = "", supportThemeIcons = false) {
     this.value = value;
     this.supportThemeIcons = supportThemeIcons;
   }
@@ -68,9 +69,9 @@ class MarkdownString {
     return this;
   }
   appendText(value: string) {
-    return this.appendMarkdown(value.replace(/[\\`*_{}[\]()#+.!<>~-]/g, '\\$&'));
+    return this.appendMarkdown(value.replace(/[\\`*_{}[\]()#+.!<>~-]/g, "\\$&"));
   }
-  appendCodeblock(value: string, language = '') {
+  appendCodeblock(value: string, language = "") {
     return this.appendMarkdown(`\n\`\`\`${language}\n${value}\n\`\`\`\n`);
   }
 }
@@ -84,18 +85,18 @@ function enumValues(names: string[], first = 0) {
   );
 }
 const runtimeEnums = {
-  UIKind: enumValues(['Desktop', 'Web'], 1),
-  ExtensionMode: enumValues(['Production', 'Development', 'Test'], 1),
-  SyntaxTokenType: enumValues(['Other', 'Comment', 'String', 'RegEx']),
-  IndentAction: enumValues(['None', 'Indent', 'IndentOutdent', 'Outdent']),
-  TextDocumentChangeReason: enumValues(['Undo', 'Redo'], 1),
+  UIKind: enumValues(["Desktop", "Web"], 1),
+  ExtensionMode: enumValues(["Production", "Development", "Test"], 1),
+  SyntaxTokenType: enumValues(["Other", "Comment", "String", "RegEx"]),
+  IndentAction: enumValues(["None", "Indent", "IndentOutdent", "Outdent"]),
+  TextDocumentChangeReason: enumValues(["Undo", "Redo"], 1),
 };
 function changeReason(action?: string) {
-  if (action === 'undo') return runtimeEnums.TextDocumentChangeReason.Undo;
-  if (action === 'redo') return runtimeEnums.TextDocumentChangeReason.Redo;
+  if (action === "undo") return runtimeEnums.TextDocumentChangeReason.Undo;
+  if (action === "redo") return runtimeEnums.TextDocumentChangeReason.Redo;
 }
 const providerTypes = {
-  InlineCompletionTriggerKind: enumValues(['Invoke', 'Automatic']),
+  InlineCompletionTriggerKind: enumValues(["Invoke", "Automatic"]),
   SemanticTokensEdit: class SemanticTokensEdit {
     declare start: number;
     declare deleteCount: number;
@@ -152,11 +153,11 @@ const providerTypes = {
     }
   },
   TextEditorCursorStyle: enumValues(
-    ['Line', 'Block', 'Underline', 'LineThin', 'BlockOutline', 'UnderlineThin'],
+    ["Line", "Block", "Underline", "LineThin", "BlockOutline", "UnderlineThin"],
     1,
   ),
-  TextEditorLineNumbersStyle: enumValues(['Off', 'On', 'Relative', 'Interval']),
-  TextEditorRevealType: enumValues(['Default', 'InCenter', 'InCenterIfOutsideViewport', 'AtTop']),
+  TextEditorLineNumbersStyle: enumValues(["Off", "On", "Relative", "Interval"]),
+  TextEditorRevealType: enumValues(["Default", "InCenter", "InCenterIfOutsideViewport", "AtTop"]),
   MarkdownString,
   CodeActionKind: class CodeActionKind {
     declare static Source: CodeActionKind;
@@ -166,7 +167,7 @@ const providerTypes = {
       this.value = value;
     }
     append(value: string) {
-      return new CodeActionKind([this.value, value].filter(Boolean).join('.'));
+      return new CodeActionKind([this.value, value].filter(Boolean).join("."));
     }
     contains(kind: vscode.CodeActionKind) {
       return !this.value || kind.value === this.value || kind.value.startsWith(`${this.value}.`);
@@ -198,7 +199,7 @@ const providerTypes = {
       Object.assign(this, { title, kind });
     }
   },
-  CodeActionTriggerKind: enumValues(['Invoke', 'Automatic'], 1),
+  CodeActionTriggerKind: enumValues(["Invoke", "Automatic"], 1),
   CodeLens: class CodeLens {
     declare range: vscode.Range;
     declare command: vscode.Command;
@@ -229,7 +230,7 @@ const providerTypes = {
       this.value = value;
     }
   },
-  InlayHintKind: enumValues(['Type', 'Parameter'], 1),
+  InlayHintKind: enumValues(["Type", "Parameter"], 1),
   SignatureHelp: class SignatureHelp {
     signatures = [];
     activeSignature = 0;
@@ -250,7 +251,7 @@ const providerTypes = {
       Object.assign(this, { label, documentation });
     }
   },
-  SignatureHelpTriggerKind: enumValues(['Invoke', 'TriggerCharacter', 'ContentChange'], 1),
+  SignatureHelpTriggerKind: enumValues(["Invoke", "TriggerCharacter", "ContentChange"], 1),
   DocumentSymbol: class DocumentSymbol {
     declare name: string;
     declare detail: string;
@@ -292,16 +293,16 @@ const providerTypes = {
       kind: vscode.SymbolKind,
       container: string | vscode.Range,
       location?: vscode.Location | vscode.Uri,
-      containerName = '',
+      containerName = "",
     ) {
-      if (typeof container === 'string') {
-        if (!location || !('range' in location)) throw TypeError('Expected a symbol location');
+      if (typeof container === "string") {
+        if (!location || !("range" in location)) throw TypeError("Expected a symbol location");
         this.containerName = container;
         this.location = location;
       } else {
         const uri =
-          location && 'scheme' in location ? location : api.window.activeTextEditor?.document.uri;
-        if (!uri) throw Error('A symbol requires a URI when no editor is active');
+          location && "scheme" in location ? location : api.window.activeTextEditor?.document.uri;
+        if (!uri) throw Error("A symbol requires a URI when no editor is active");
         this.containerName = containerName;
         this.location = new api.Location(uri, container);
       }
@@ -309,32 +310,32 @@ const providerTypes = {
     }
   },
   SymbolKind: enumValues([
-    'File',
-    'Module',
-    'Namespace',
-    'Package',
-    'Class',
-    'Method',
-    'Property',
-    'Field',
-    'Constructor',
-    'Enum',
-    'Interface',
-    'Function',
-    'Variable',
-    'Constant',
-    'String',
-    'Number',
-    'Boolean',
-    'Array',
-    'Object',
-    'Key',
-    'Null',
-    'EnumMember',
-    'Struct',
-    'Event',
-    'Operator',
-    'TypeParameter',
+    "File",
+    "Module",
+    "Namespace",
+    "Package",
+    "Class",
+    "Method",
+    "Property",
+    "Field",
+    "Constructor",
+    "Enum",
+    "Interface",
+    "Function",
+    "Variable",
+    "Constant",
+    "String",
+    "Number",
+    "Boolean",
+    "Array",
+    "Object",
+    "Key",
+    "Null",
+    "EnumMember",
+    "Struct",
+    "Event",
+    "Operator",
+    "TypeParameter",
   ]),
   SymbolTag: { Deprecated: 1 },
   CompletionItem: class CompletionItem {
@@ -389,53 +390,53 @@ const providerTypes = {
       });
     }
   },
-  DiagnosticSeverity: enumValues(['Error', 'Warning', 'Information', 'Hint']),
-  DiagnosticTag: enumValues(['Unnecessary', 'Deprecated'], 1),
+  DiagnosticSeverity: enumValues(["Error", "Warning", "Information", "Hint"]),
+  DiagnosticTag: enumValues(["Unnecessary", "Deprecated"], 1),
   CompletionTriggerKind: enumValues([
-    'Invoke',
-    'TriggerCharacter',
-    'TriggerForIncompleteCompletions',
+    "Invoke",
+    "TriggerCharacter",
+    "TriggerForIncompleteCompletions",
   ]),
   CompletionItemKind: enumValues([
-    'Text',
-    'Method',
-    'Function',
-    'Constructor',
-    'Field',
-    'Variable',
-    'Class',
-    'Interface',
-    'Module',
-    'Property',
-    'Unit',
-    'Value',
-    'Enum',
-    'Keyword',
-    'Snippet',
-    'Color',
-    'File',
-    'Reference',
-    'Folder',
-    'EnumMember',
-    'Constant',
-    'Struct',
-    'Event',
-    'Operator',
-    'TypeParameter',
+    "Text",
+    "Method",
+    "Function",
+    "Constructor",
+    "Field",
+    "Variable",
+    "Class",
+    "Interface",
+    "Module",
+    "Property",
+    "Unit",
+    "Value",
+    "Enum",
+    "Keyword",
+    "Snippet",
+    "Color",
+    "File",
+    "Reference",
+    "Folder",
+    "EnumMember",
+    "Constant",
+    "Struct",
+    "Event",
+    "Operator",
+    "TypeParameter",
   ]),
-  CompletionItemTag: enumValues(['Deprecated'], 1),
+  CompletionItemTag: enumValues(["Deprecated"], 1),
 };
 for (const [name, value] of Object.entries({
-  Empty: '',
-  QuickFix: 'quickfix',
-  Refactor: 'refactor',
-  RefactorExtract: 'refactor.extract',
-  RefactorInline: 'refactor.inline',
-  RefactorRewrite: 'refactor.rewrite',
-  Source: 'source',
-  SourceOrganizeImports: 'source.organizeImports',
-  SourceFixAll: 'source.fixAll',
-  Notebook: 'notebook',
+  Empty: "",
+  QuickFix: "quickfix",
+  Refactor: "refactor",
+  RefactorExtract: "refactor.extract",
+  RefactorInline: "refactor.inline",
+  RefactorRewrite: "refactor.rewrite",
+  Source: "source",
+  SourceOrganizeImports: "source.organizeImports",
+  SourceFixAll: "source.fixAll",
+  Notebook: "notebook",
 }))
   (providerTypes.CodeActionKind as typeof providerTypes.CodeActionKind & Record<string, unknown>)[
     name
@@ -444,7 +445,7 @@ let remoteCommands = new Set<string>();
 let commandCatalogQueued = false;
 let nextWindowRequest = 0;
 const windowRequests = new Map();
-const missingCommand = Symbol('missing command');
+const missingCommand = Symbol("missing command");
 
 function publishCommandCatalog() {
   if (commandCatalogQueued) return;
@@ -452,7 +453,7 @@ function publishCommandCatalog() {
   queueMicrotask(() => {
     commandCatalogQueued = false;
     windowEvent({
-      kind: 'catalog',
+      kind: "catalog",
       catalog: {
         fileListeners: Object.fromEntries(commandFileInterest),
         extensions: [...extensions.keys()],
@@ -479,108 +480,108 @@ type Packed =
   | number
   | string
   | Packed[]
-  | { type: 'undefined' }
-  | { type: 'uri' | 'bytes'; value: string }
-  | { type: 'position'; value: [number, number] }
-  | { type: 'selection' | 'range'; value: [Packed, Packed] }
-  | { type: 'workspaceEdit'; value: Packed }
-  | { type: 'object'; name?: string; value: [string, Packed][] };
+  | { type: "undefined" }
+  | { type: "uri" | "bytes"; value: string }
+  | { type: "position"; value: [number, number] }
+  | { type: "selection" | "range"; value: [Packed, Packed] }
+  | { type: "workspaceEdit"; value: Packed }
+  | { type: "object"; name?: string; value: [string, Packed][] };
 function pack(value: unknown): Packed {
-  if (value === undefined) return { type: 'undefined' };
+  if (value === undefined) return { type: "undefined" };
   if (
     value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    typeof value === 'number'
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    typeof value === "number"
   )
     return value;
-  if (value instanceof Uri) return { type: 'uri', value: value.toString() };
-  if (value instanceof Position) return { type: 'position', value: [value.line, value.character] };
+  if (value instanceof Uri) return { type: "uri", value: value.toString() };
+  if (value instanceof Position) return { type: "position", value: [value.line, value.character] };
   if (value instanceof Selection)
-    return { type: 'selection', value: [pack(value.anchor), pack(value.active)] };
-  if (value instanceof Range) return { type: 'range', value: [pack(value.start), pack(value.end)] };
+    return { type: "selection", value: [pack(value.anchor), pack(value.active)] };
+  if (value instanceof Range) return { type: "range", value: [pack(value.start), pack(value.end)] };
   if (value instanceof Uint8Array)
-    return { type: 'bytes', value: Buffer.from(value).toString('base64') };
+    return { type: "bytes", value: Buffer.from(value).toString("base64") };
   if (Array.isArray(value)) return value.map(pack);
-  if (typeof value !== 'object') throw new TypeError('Unsupported extension command argument');
+  if (typeof value !== "object") throw new TypeError("Unsupported extension command argument");
   if (value instanceof WorkspaceEdit)
     return {
-      type: 'workspaceEdit',
+      type: "workspaceEdit",
       value: pack(
         value.operations.map((op) => (op.text ? { entries: [...op.text.values()] } : op)),
       ),
     };
   const name = Object.entries(providerTypes).find(
-    ([, ctor]) => typeof ctor === 'function' && value instanceof ctor,
+    ([, ctor]) => typeof ctor === "function" && value instanceof ctor,
   )?.[0];
   return {
-    type: 'object',
-    name: name ?? (value instanceof TextEdit ? 'TextEdit' : undefined),
+    type: "object",
+    name: name ?? (value instanceof TextEdit ? "TextEdit" : undefined),
     value: Object.entries(value).map(([k, v]) => [k, pack(v)]),
   };
 }
 function unpack(data: unknown): unknown {
-  if (data === null || typeof data !== 'object') return data;
+  if (data === null || typeof data !== "object") return data;
   if (Array.isArray(data)) return data.map(unpack);
-  if (!('type' in data)) throw Error('Missing extension command result type');
-  const v = 'value' in data ? data.value : undefined;
+  if (!("type" in data)) throw Error("Missing extension command result type");
+  const v = "value" in data ? data.value : undefined;
   const invalid = () => new TypeError(`Invalid extension command result: ${String(data.type)}`);
 
   switch (data.type) {
-    case 'undefined':
+    case "undefined":
       return undefined;
-    case 'uri':
-      if (typeof v !== 'string') throw invalid();
+    case "uri":
+      if (typeof v !== "string") throw invalid();
       return Uri.parse(v);
-    case 'position':
+    case "position":
       if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isInteger)) throw invalid();
       return new Position(v[0], v[1]);
-    case 'range':
-    case 'selection': {
+    case "range":
+    case "selection": {
       if (!Array.isArray(v) || v.length !== 2) throw invalid();
       const [a, b] = v.map(unpack);
       if (!(a instanceof Position && b instanceof Position)) throw invalid();
-      return data.type === 'range' ? new Range(a, b) : new Selection(a, b);
+      return data.type === "range" ? new Range(a, b) : new Selection(a, b);
     }
-    case 'bytes':
-      if (typeof v !== 'string') throw invalid();
-      return Uint8Array.from(Buffer.from(v, 'base64'));
-    case 'workspaceEdit': {
+    case "bytes":
+      if (typeof v !== "string") throw invalid();
+      return Uint8Array.from(Buffer.from(v, "base64"));
+    case "workspaceEdit": {
       const edit = new WorkspaceEdit();
       const operations = unpack(v);
       if (!Array.isArray(operations)) throw invalid();
       for (const op of operations) {
-        if (!op || typeof op !== 'object') throw invalid();
+        if (!op || typeof op !== "object") throw invalid();
         if (op.entries) for (const [uri, edits] of op.entries) edit.set(uri, edits);
         else edit.operations.push(op);
       }
       return edit;
     }
-    case 'object': {
+    case "object": {
       if (!Array.isArray(v)) throw invalid();
       const obj = Object.fromEntries(
         v.map((pair: unknown) => {
-          if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string')
+          if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string")
             throw invalid();
           return [pair[0], unpack(pair[1])];
         }),
       );
-      const name = 'name' in data ? data.name : undefined;
+      const name = "name" in data ? data.name : undefined;
       const ctor =
-        name === 'TextEdit'
+        name === "TextEdit"
           ? TextEdit
-          : typeof name === 'string' &&
+          : typeof name === "string" &&
             Object.hasOwn(providerTypes, name) &&
             Reflect.get(providerTypes, name);
-      if (typeof ctor === 'function') Object.setPrototypeOf(obj, ctor.prototype);
+      if (typeof ctor === "function") Object.setPrototypeOf(obj, ctor.prototype);
       return obj;
     }
     default:
-      throw new Error('Unsupported extension command result');
+      throw new Error("Unsupported extension command result");
   }
 }
 function windowRequest<T = unknown>(event: Record<string, unknown> & { kind: string }): Promise<T> {
-  if (event.kind === 'document') {
+  if (event.kind === "document") {
     const owner =
       commandLog.getStore() ??
       (extensions.size === 1 ? extensions.keys().next().value : current?.extensionId);
@@ -599,22 +600,22 @@ function windowRequest<T = unknown>(event: Record<string, unknown> & { kind: str
 }
 function routeCommand(command: string, args: unknown[], uri?: vscode.Uri) {
   return windowRequest({
-    kind: 'route',
+    kind: "route",
     command,
     args: pack(args),
     uri: uri?.toString(),
-    path: uri?.scheme === 'file' ? uri.fsPath : undefined,
+    path: uri?.scheme === "file" ? uri.fsPath : undefined,
   });
 }
 async function invokeRemote(event: { command: string; args: unknown; id: number }) {
   try {
     const args = unpack(event.args);
-    if (!Array.isArray(args)) throw TypeError('Expected extension command arguments');
+    if (!Array.isArray(args)) throw TypeError("Expected extension command arguments");
     const value = await executeLocalCommand(event.command, args);
-    windowEvent({ kind: 'result', id: event.id, value: pack(value) });
+    windowEvent({ kind: "result", id: event.id, value: pack(value) });
   } catch (error) {
     windowEvent({
-      kind: 'result',
+      kind: "result",
       id: event.id,
       error: error instanceof Error ? error.message : String(error),
     });
@@ -624,7 +625,7 @@ async function executeLocalCommand(id: string, args: unknown[]) {
   if (languageSession && Object.hasOwn(providerCommands, id)) return runProviderCommand(id, args);
   let entry = registered.get(id);
   if (!entry && contributed.has(id)) {
-    await activatePackage(contributed.get(id), extensions.get(commandLog.getStore() ?? ''));
+    await activatePackage(contributed.get(id), extensions.get(commandLog.getStore() ?? ""));
     entry = registered.get(id);
   }
   if (!entry) throw new Error(`Unsupported command ${id}`);

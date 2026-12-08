@@ -1,14 +1,26 @@
-import type { Activation, Request } from './protocol.js';
+import { createInterface } from "node:readline";
+import { participants } from "./chat";
+import { commandLog } from "./events";
+import { publishCommandCatalog } from "./extension_commands";
+import { customProviders } from "./extension_custom";
+import { taskProviders } from "./extension_tasks";
+import { extensionTrees } from "./extension_trees";
+import { publishTerminalProviders, receiveServiceFrame, servicePayload } from "./extension_window";
+import { hierarchyDirections } from "./hierarchy";
+import { definitionProviders } from "./models";
+import type { Activation, Request } from "./protocol";
+import { changedWorkspaceSettings } from "./vscode_configuration";
+import { receiveFilesystem } from "./vscode_fs";
 import {
   TextDocument,
+  acknowledgeEdit,
   activatePackage,
   collectSaveEdits,
   commandConfiguration,
   commandConfigurationChanged,
+  commandRunning,
   commandWorkspaceValues,
   configurationReplies,
-  acknowledgeEdit,
-  commandRunning,
   deliverCallback,
   extensions,
   installPackages,
@@ -24,24 +36,9 @@ import {
   setCommandWorkspace,
   setCurrentExtension,
   updateEnvironment,
-} from './vscode_host.js';
-import { createInterface } from 'node:readline';
-import { participants } from './chat.js';
-import { definitionProviders } from './models.js';
-import { customProviders } from './extension_custom.js';
-import { taskProviders } from './extension_tasks.js';
-import { extensionTrees } from './extension_trees.js';
-import { hierarchyDirections } from './hierarchy.js';
-import { publishCommandCatalog } from './extension_commands.js';
-import {
-  publishTerminalProviders,
-  receiveServiceFrame,
-  servicePayload,
-} from './extension_window.js';
-import { changedWorkspaceSettings } from './vscode_configuration.js';
-import { commandLog } from './events.js';
-import { receiveFilesystem } from './vscode_fs.js';
-import { visibleQuickInput } from './vscode_prompts.js';
+} from "./vscode_host";
+import { visibleQuickInput } from "./vscode_prompts";
+
 export function startTransport() {
   if (languageSession) {
     languageSession.registeredCommands = () => [
@@ -51,7 +48,7 @@ export function startTransport() {
       ...Array.from(customProviders.keys(), (id) => `dotdir.custom.${id}`),
       ...Array.from(taskProviders.keys(), (entry) => `dotdir.task.${entry.type}`),
       ...Array.from(extensionTrees.keys(), (id) => `dotdir.view.${id}`),
-      'dotdir.colorPresentation',
+      "dotdir.colorPresentation",
       ...Object.keys(hierarchyDirections).map((id) => `dotdir.hierarchy.${id}`),
     ];
     languageSession.start(async (request: Activation, context) => {
@@ -69,9 +66,9 @@ export function startTransport() {
     });
   } else {
     const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-    input.on('line', (line) => {
+    input.on("line", (line) => {
       const message: Request = JSON.parse(line);
-      if (message.type === 'initialize') {
+      if (message.type === "initialize") {
         updateEnvironment(message.overrides);
         installPackages(message.packages);
         setCommandConfiguration(message);
@@ -82,7 +79,7 @@ export function startTransport() {
           )
         )
           publishTerminalProviders();
-      } else if (message.type === 'user_configuration') {
+      } else if (message.type === "user_configuration") {
         const previous = commandConfiguration.overrides;
         commandConfiguration.overrides = message.overrides;
         changedWorkspaceSettings(
@@ -94,47 +91,47 @@ export function startTransport() {
           commandConfiguration.restrictedConfigurations,
           commandWorkspaceValues,
         );
-      } else if (message.type === 'workspace') {
+      } else if (message.type === "workspace") {
         setCommandWorkspace(message.directory, message.values);
-      } else if (message.type === 'will_save') {
+      } else if (message.type === "will_save") {
         const document = new TextDocument(message.editor);
         document.isDirty = message.dirty;
         void collectSaveEdits(document).then((batches) =>
-          send({ type: 'save_edits', id: message.id, batches }),
+          send({ type: "save_edits", id: message.id, batches }),
         );
-      } else if (message.type === 'configuration_result') {
+      } else if (message.type === "configuration_result") {
         configurationReplies.get(message.id)?.(message.result);
         configurationReplies.delete(message.id);
-      } else if (message.type === 'restore_panel') {
+      } else if (message.type === "restore_panel") {
         void restorePanel(message, () => activatePackage(extensions.get(message.extension)));
-      } else if (message.type === 'uri_callback') {
+      } else if (message.type === "uri_callback") {
         void deliverCallback(message.extension, message.uri, true);
-      } else if (message.type === 'activate') {
+      } else if (message.type === "activate") {
         const record = extensions.get(message.extension);
         if (record) {
           void activatePackage(record).catch((error) =>
             commandLog.run(message.extension, () =>
-              console.error('Extension activation failed:', error),
+              console.error("Extension activation failed:", error),
             ),
           );
         }
-      } else if (message.type === 'prompt_event') {
+      } else if (message.type === "prompt_event") {
         visibleQuickInput?.receive?.(message.event);
-      } else if (message.type === 'window') {
+      } else if (message.type === "window") {
         receiveServiceFrame(message.event);
         // The replacement host starts with the newly enabled extensions.
         const event = message.event.event;
-        if (event.kind === 'grantTrust' || (event.kind === 'registry' && event.retiring))
+        if (event.kind === "grantTrust" || (event.kind === "registry" && event.retiring))
           setImmediate(() => process.exit(0));
-      } else if (message.type === 'cancel_progress') {
+      } else if (message.type === "cancel_progress") {
         progressTasks.get(message.id)?.();
-      } else if (message.type === 'message_choice') {
+      } else if (message.type === "message_choice") {
         messageReplies.get(message.id)?.(message.choice);
-      } else if (message.type === 'filesystem') {
+      } else if (message.type === "filesystem") {
         void receiveFilesystem(servicePayload(message.message));
-      } else if (message.type === 'ack') {
+      } else if (message.type === "ack") {
         acknowledgeEdit(message);
-      } else if (message.type === 'run' && !commandRunning()) {
+      } else if (message.type === "run" && !commandRunning()) {
         void commandLog.run(message.extension, () =>
           messageContext.run({ command: message.id }, () => run(message)),
         );

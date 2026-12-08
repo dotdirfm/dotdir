@@ -1,7 +1,8 @@
-import type * as vscode from 'vscode';
-import { api, languageSession } from './vscode_host.js';
-import { EventEmitter } from './events.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
+import type * as vscode from "vscode";
+import { EventEmitter } from "./events";
+import { api, languageSession } from "./vscode_host";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 // A tree is owned by its extension host. Only display rows and opaque picker
 // handles cross the process boundary, so provider objects retain their identity.
 const extensionTrees = new Map();
@@ -11,7 +12,7 @@ class TreeItem {
   declare collapsibleState: vscode.TreeItemCollapsibleState;
 
   constructor(value: string | vscode.TreeItemLabel | vscode.Uri, collapsibleState = 0) {
-    if (typeof value === 'object' && 'scheme' in value) this.resourceUri = value;
+    if (typeof value === "object" && "scheme" in value) this.resourceUri = value;
     else this.label = value;
     this.collapsibleState = collapsibleState;
   }
@@ -42,11 +43,11 @@ function createTreeView<T>(
   picker.matchOnDescription = true;
   const events = Object.fromEntries(
     [
-      'ExpandElement',
-      'CollapseElement',
-      'ChangeSelection',
-      'ChangeVisibility',
-      'ChangeCheckboxState',
+      "ExpandElement",
+      "CollapseElement",
+      "ChangeSelection",
+      "ChangeVisibility",
+      "ChangeCheckboxState",
     ].map((k) => [k, new EventEmitter()]),
   );
   const expanded = new Map<unknown, boolean>();
@@ -55,8 +56,8 @@ function createTreeView<T>(
     visible = false,
     selection: T[] = [],
     title = id,
-    description = '';
-  let message: string | { value: string } = '';
+    description = "";
+  let message: string | { value: string } = "";
   const key = (element: T, item: vscode.TreeItem) => item.id ?? element;
   function select(rows: readonly TreeRow<T>[]) {
     const next = rows.map((r) => r.element);
@@ -64,9 +65,9 @@ function createTreeView<T>(
     selection = next;
     events.ChangeSelection.fire({ selection });
   }
-  function toggle(row: Pick<TreeRow<T>, 'key' | 'element'>, open: boolean) {
+  function toggle(row: Pick<TreeRow<T>, "key" | "element">, open: boolean) {
     expanded.set(row.key, open);
-    events[open ? 'ExpandElement' : 'CollapseElement'].fire({ element: row.element });
+    events[open ? "ExpandElement" : "CollapseElement"].fire({ element: row.element });
   }
   async function refresh(
     target?: unknown,
@@ -87,19 +88,19 @@ function createTreeView<T>(
         if (branch && (forced || extra > 0) && !expanded.get(k)) toggle({ key: k, element }, true);
         const open = branch && (expanded.get(k) ?? item.collapsibleState === 2);
         const label =
-          (typeof item.label === 'string' ? item.label : item.label?.label) ??
-          item.resourceUri?.path.split('/').pop() ??
-          '';
+          (typeof item.label === "string" ? item.label : item.label?.label) ??
+          item.resourceUri?.path.split("/").pop() ??
+          "";
         rows.push({
           element,
           key: k,
           item,
           branch,
           open,
-          iconPath: typeof item.iconPath === 'string' ? api.Uri.file(item.iconPath) : item.iconPath,
+          iconPath: typeof item.iconPath === "string" ? api.Uri.file(item.iconPath) : item.iconPath,
           resourceUri: item.resourceUri,
-          label: '  '.repeat(depth) + (branch ? (open ? '▾ ' : '▸ ') : '  ') + label,
-          description: typeof item.description === 'string' ? item.description : undefined,
+          label: "  ".repeat(depth) + (branch ? (open ? "▾ " : "▸ ") : "  ") + label,
+          description: typeof item.description === "string" ? item.description : undefined,
         });
         if (open)
           await visit(element, depth + 1, k === target ? Number(options.expand) - 1 : extra - 1);
@@ -123,8 +124,8 @@ function createTreeView<T>(
   const report = (error: unknown) =>
     api.window.showErrorMessage(error instanceof Error ? error.message : String(error));
   function heading() {
-    picker.title = [title, description].filter(Boolean).join(' · ');
-    picker.placeholder = typeof message === 'string' ? message : message?.value;
+    picker.title = [title, description].filter(Boolean).join(" · ");
+    picker.placeholder = typeof message === "string" ? message : message?.value;
   }
   function show() {
     if (disposed) throw new Error(`View disposed: ${id}`);
@@ -165,7 +166,7 @@ function createTreeView<T>(
             ...(item.command.arguments ?? []),
           );
         else if (item.resourceUri)
-          await api.commands.executeCommand('vscode.open', item.resourceUri);
+          await api.commands.executeCommand("vscode.open", item.resourceUri);
         if (item.command || item.resourceUri) picker.hide();
       }
     } catch (error) {
@@ -217,7 +218,7 @@ function createTreeView<T>(
         p = await provider.getParent?.(p)
       ) {
         const k = key(p, await provider.getTreeItem(p));
-        if (parents.has(k)) throw new Error('Circular tree parent');
+        if (parents.has(k)) throw new Error("Circular tree parent");
         parents.add(k);
       }
       await refresh(key(element, await provider.getTreeItem(element)), { ...options, parents });
@@ -252,4 +253,4 @@ function createTreeView<T>(
   return view;
 }
 
-export { TreeItem, createTreeView, extensionTrees };
+export { createTreeView, extensionTrees, TreeItem };

@@ -1,4 +1,4 @@
-import type * as vscode from 'vscode';
+import type * as vscode from "vscode";
 
 type Tip = string | vscode.MarkdownString | undefined;
 type Click = { handle: number; revision?: number; link?: string };
@@ -8,9 +8,9 @@ interface Services {
   runAs<T>(id: string, action: () => T): T;
   execute(id: string, ...args: unknown[]): unknown;
   disposable(cleanup: () => void): vscode.Disposable;
-  emit(event: { kind: 'status'; handle: number; value?: Record<string, unknown> }): void;
+  emit(event: { kind: "status"; handle: number; value?: Record<string, unknown> }): void;
 }
-interface Item extends Pick<vscode.StatusBarItem, 'text' | 'show' | 'hide' | 'dispose'> {
+interface Item extends Pick<vscode.StatusBarItem, "text" | "show" | "hide" | "dispose"> {
   id: string;
   alignment: number;
   priority: number;
@@ -23,7 +23,7 @@ interface Item extends Pick<vscode.StatusBarItem, 'text' | 'show' | 'hide' | 'di
   tooltip?: Tip;
 }
 function markdown(tip: Tip): tip is vscode.MarkdownString {
-  return typeof tip === 'object' && typeof tip?.value === 'string';
+  return typeof tip === "object" && typeof tip?.value === "string";
 }
 // One registry per host. Resolve ownership at creation and dispatch actions
 // in that same extension context, even after the active editor changes.
@@ -33,8 +33,8 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
   function statusLinkTrust(tip: Tip): true | readonly string[] {
     if (!markdown(tip)) return [];
     if (tip.isTrusted === true) return true;
-    const ids = typeof tip.isTrusted === 'object' && tip.isTrusted.enabledCommands;
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+    const ids = typeof tip.isTrusted === "object" && tip.isTrusted.enabledCommands;
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
   }
   function makeStatusItem(
     id: string,
@@ -54,7 +54,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
       alignment,
       priority,
       selector,
-      text: '',
+      text: "",
       severity: 0,
       show() {
         visible = true;
@@ -68,7 +68,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
         if (disposed) return;
         disposed = true;
         statusClicks.delete(handle);
-        emit({ kind: 'status', handle });
+        emit({ kind: "status", handle });
       },
     };
     function schedule() {
@@ -84,7 +84,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
                 extension,
                 optional: isOptional(extension),
                 text: String(item.text),
-                tooltip: markdown(tip) ? tip.value : String(tip ?? ''),
+                tooltip: markdown(tip) ? tip.value : String(tip ?? ""),
                 revision: ++revision,
                 icons: markdown(tip) && tip.supportThemeIcons === true,
                 commands: statusLinkTrust(tip),
@@ -98,7 +98,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
                 clickable: !!item.command,
               }
             : undefined;
-        emit({ kind: 'status', handle, value });
+        emit({ kind: "status", handle, value });
       });
     }
     statusClicks.set(handle, (event) =>
@@ -106,7 +106,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
         if (!visible || disposed) return;
         if (event.link != null) {
           const tip = item.tooltip ?? item.detail ?? item.name;
-          if (event.revision !== revision || !event.link.startsWith('command:')) return;
+          if (event.revision !== revision || !event.link.startsWith("command:")) return;
           const url = new URL(event.link);
           const id = url.pathname;
           const trust = statusLinkTrust(tip);
@@ -117,7 +117,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
         }
         const cmd = item.command;
         if (visible && cmd)
-          await (typeof cmd === 'string'
+          await (typeof cmd === "string"
             ? execute(cmd)
             : execute(cmd.command, ...(cmd.arguments ?? [])));
       }),
@@ -131,7 +131,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
     });
   }
   function createStatusBarItem(id?: string | number, alignment?: number, priority?: number) {
-    if (typeof id !== 'string') {
+    if (typeof id !== "string") {
       priority = alignment;
       alignment = id;
       id = owner();
@@ -145,7 +145,7 @@ function createStatusService({ owner, isOptional, runAs, execute, disposable, em
     const item = createStatusBarItem();
     item.text = text;
     item.show();
-    if (typeof timeout === 'number') {
+    if (typeof timeout === "number") {
       const timer = setTimeout(() => item.dispose(), timeout);
       timer.unref();
       return disposable(() => {

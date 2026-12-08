@@ -1,11 +1,11 @@
-import type * as vscode from 'vscode';
-import { randomUUID as panelUUID } from 'node:crypto';
+import type * as vscode from "vscode";
+import { randomUUID as panelUUID } from "node:crypto";
 
 interface WebviewServices {
-  childProcess: typeof import('node:child_process');
-  createInterface: typeof import('node:readline').createInterface;
-  EventEmitter: typeof import('./events.js').EventEmitter;
-  commandLog: typeof import('./events.js').commandLog;
+  childProcess: typeof import("node:child_process");
+  createInterface: typeof import("node:readline").createInterface;
+  EventEmitter: typeof import("./events.js").EventEmitter;
+  commandLog: typeof import("./events.js").commandLog;
   extensions: Map<
     string,
     {
@@ -27,12 +27,12 @@ interface WebviewServices {
       ): vscode.Disposable;
     };
   };
-  Uri: typeof import('./vscode_host.js').Uri;
+  Uri: typeof import("./vscode_host.js").Uri;
   windowEvent(event: Record<string, unknown>): void;
-  Disposable: typeof import('./events.js').Disposable;
-  CancellationTokenSource: typeof import('./vscode_prompts.js').CancellationTokenSource;
-  registerOwnedProvider: typeof import('./vscode_host.js').registerOwnedProvider;
-  quickIcon: typeof import('./extension_icons.js').quickIcon;
+  Disposable: typeof import("./events.js").Disposable;
+  CancellationTokenSource: typeof import("./vscode_prompts.js").CancellationTokenSource;
+  registerOwnedProvider: typeof import("./vscode_host.js").registerOwnedProvider;
+  quickIcon: typeof import("./extension_icons.js").quickIcon;
 }
 export type PanelRestore = {
   extension: string;
@@ -43,31 +43,31 @@ export type PanelRestore = {
   restore: string;
 };
 type PanelEvent =
-  | { event: 'saveState' | 'message'; value: unknown }
-  | { event: 'state'; active: boolean; visible: boolean; column: vscode.ViewColumn }
-  | { event: 'focus'; active: boolean }
-  | { event: 'closed' | 'fallback' | 'requestClose' | 'ready' };
+  | { event: "saveState" | "message"; value: unknown }
+  | { event: "state"; active: boolean; visible: boolean; column: vscode.ViewColumn }
+  | { event: "focus"; active: boolean }
+  | { event: "closed" | "fallback" | "requestClose" | "ready" };
 function isPanelEvent(value: unknown): value is PanelEvent {
-  if (!value || typeof value !== 'object' || !('event' in value)) return false;
+  if (!value || typeof value !== "object" || !("event" in value)) return false;
   switch (value.event) {
-    case 'state':
+    case "state":
       return (
-        'active' in value &&
-        typeof value.active === 'boolean' &&
-        'visible' in value &&
-        typeof value.visible === 'boolean' &&
-        'column' in value &&
+        "active" in value &&
+        typeof value.active === "boolean" &&
+        "visible" in value &&
+        typeof value.visible === "boolean" &&
+        "column" in value &&
         Number.isInteger(value.column)
       );
-    case 'focus':
-      return 'active' in value && typeof value.active === 'boolean';
-    case 'message':
-    case 'saveState':
-      return 'value' in value;
-    case 'closed':
-    case 'fallback':
-    case 'requestClose':
-    case 'ready':
+    case "focus":
+      return "active" in value && typeof value.active === "boolean";
+    case "message":
+    case "saveState":
+      return "value" in value;
+    case "closed":
+    case "fallback":
+    case "requestClose":
+    case "ready":
       return true;
     default:
       return false;
@@ -96,13 +96,13 @@ export function createWebviewService({
     try {
       await activate();
       const entry = webviewSerializers.get(viewType);
-      if (!entry || entry.owner !== extension) throw Error('No matching serializer');
+      if (!entry || entry.owner !== extension) throw Error("No matching serializer");
       await commandLog.run(extension, async () => {
         panel = createWebviewPanel(viewType, title, column, {}, data);
         await entry.provider.deserializeWebviewPanel(panel, state);
       });
     } catch {
-      windowEvent({ kind: 'webview', host: restore, action: 'restoreFailed' });
+      windowEvent({ kind: "webview", host: restore, action: "restoreFailed" });
       panel?.dispose();
     }
   }
@@ -119,7 +119,7 @@ export function createWebviewService({
       webviewSerializers,
       viewType,
       serializer,
-      'Webview serializer',
+      "Webview serializer",
     );
     for (const notify of serializerListeners) notify();
     return new Disposable(() => {
@@ -137,8 +137,8 @@ export function createWebviewService({
     const custom = options.dotdirCustom;
     const owner = ownerId();
     const root = owner ? extensions.get(owner)?.metadata.extensionUri : undefined;
-    const host = panelUUID().replaceAll('-', '');
-    const origin = process.platform === 'win32' ? `http://dotdir.${host}` : `dotdir://${host}`;
+    const host = panelUUID().replaceAll("-", "");
+    const origin = process.platform === "win32" ? `http://dotdir.${host}` : `dotdir://${host}`;
     const messages = new EventEmitter(),
       changed = new EventEmitter<vscode.WebviewPanelOnDidChangeViewStateEvent>(),
       closed = new EventEmitter<void>();
@@ -147,11 +147,11 @@ export function createWebviewService({
     let embedded = true;
     let launched = false,
       visible = true;
-    let html = '',
+    let html = "",
       child:
-        | import('node:child_process').ChildProcessByStdio<
-            import('node:stream').Writable,
-            import('node:stream').Readable,
+        | import("node:child_process").ChildProcessByStdio<
+            import("node:stream").Writable,
+            import("node:stream").Readable,
             null
           >
         | undefined,
@@ -159,9 +159,9 @@ export function createWebviewService({
       ready = false,
       active = false,
       queue: PanelMessage[] = [],
-      viewColumn = typeof column === 'object' ? column.viewColumn : column;
+      viewColumn = typeof column === "object" ? column.viewColumn : column;
     const sendToTab = (action: string, data: Record<string, unknown> = {}) =>
-      windowEvent({ kind: 'webview', host, action, ...data });
+      windowEvent({ kind: "webview", host, action, ...data });
     const write = (data: PanelMessage) => {
       if (embedded) {
         const { kind, ...body } = data;
@@ -170,7 +170,7 @@ export function createWebviewService({
     };
     const updateSerializer = () => {
       if (embedded && launched && !disposed && owner)
-        sendToTab('serializer', {
+        sendToTab("serializer", {
           owner,
           serializable: !!owner && webviewSerializers.get(viewType)?.owner === owner,
           value: savedState,
@@ -193,10 +193,10 @@ export function createWebviewService({
         title,
         html,
         scripts: !!options.enableScripts,
-        roots: roots.flatMap((r) => (r?.scheme === 'file' ? [r.fsPath] : [])),
+        roots: roots.flatMap((r) => (r?.scheme === "file" ? [r.fsPath] : [])),
       };
       if (embedded) {
-        sendToTab('open', {
+        sendToTab("open", {
           owner,
           restore: restoration?.restore,
           serializable: webviewSerializers.get(viewType)?.owner === owner && !!owner,
@@ -210,18 +210,18 @@ export function createWebviewService({
       }
       const processHandle = (child = childProcess.spawn(
         process.env.DOTDIR_WEBVIEW_EXE!,
-        ['--extension-webview'],
-        { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true },
+        ["--extension-webview"],
+        { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
       ));
-      processHandle.stdin.on('error', () => {});
+      processHandle.stdin.on("error", () => {});
       function exit(failed: boolean) {
         if (child !== processHandle || disposed) return;
         if (failed) getApi().window.showErrorMessage(`Could not open webview: ${title}`);
         panel.dispose();
       }
-      processHandle.once('error', () => exit(true));
-      processHandle.once('exit', (code: number) => exit(code !== 0));
-      createInterface({ input: processHandle.stdout }).on('line', (line: string) => {
+      processHandle.once("error", () => exit(true));
+      processHandle.once("exit", (code: number) => exit(code !== 0));
+      createInterface({ input: processHandle.stdout }).on("line", (line: string) => {
         if (disposed || child !== processHandle) return;
         let event;
         try {
@@ -235,22 +235,22 @@ export function createWebviewService({
     }
     function receive(event: unknown) {
       if (disposed || !isPanelEvent(event)) return;
-      if (event.event === 'saveState' && options.enableScripts) {
+      if (event.event === "saveState" && options.enableScripts) {
         savedState = event.value;
-        if (embedded) sendToTab('saveState', { value: savedState });
+        if (embedded) sendToTab("saveState", { value: savedState });
         return;
       }
-      if (event.event === 'closed') {
+      if (event.event === "closed") {
         panel.dispose();
         return;
       }
-      if (event.event === 'fallback') {
+      if (event.event === "fallback") {
         embedded = false;
         launched = false;
         launch();
         return;
       }
-      if (event.event === 'state') {
+      if (event.event === "state") {
         if (active !== event.active || visible !== event.visible || viewColumn !== event.column) {
           active = event.active;
           visible = event.visible;
@@ -259,15 +259,15 @@ export function createWebviewService({
         }
         return;
       }
-      if (event.event === 'requestClose')
+      if (event.event === "requestClose")
         (panel as typeof panel & { requestClose?: () => void }).requestClose?.();
-      if (event.event === 'ready') {
+      if (event.event === "ready") {
         ready = true;
         for (const item of queue) write(item);
         queue = [];
       }
-      if (event.event === 'message' && options.enableScripts) messages.fire(event.value);
-      if (event.event === 'focus' && active !== event.active) {
+      if (event.event === "message" && options.enableScripts) messages.fire(event.value);
+      if (event.event === "focus" && active !== event.active) {
         active = event.active;
         changed.fire({ webviewPanel: panel });
       }
@@ -294,18 +294,18 @@ export function createWebviewService({
         html = value;
         if (launched) {
           ready = false;
-          write({ kind: 'html', value });
+          write({ kind: "html", value });
         }
       },
       asWebviewUri(uri: vscode.Uri) {
-        if (uri.scheme !== 'file') return uri;
+        if (uri.scheme !== "file") return uri;
         const url = new URL(uri.toString());
         return Uri.parse(`${origin}/resource${url.pathname}${url.search}${url.hash}`);
       },
       onDidReceiveMessage: messages.event,
       async postMessage(value: unknown) {
         if (disposed || !options.enableScripts) return false;
-        const item = { kind: 'post', value: JSON.parse(JSON.stringify(value)) };
+        const item = { kind: "post", value: JSON.parse(JSON.stringify(value)) };
         if (ready) write(item);
         else queue.push(item);
         return true;
@@ -321,14 +321,14 @@ export function createWebviewService({
       set iconPath(value) {
         if (disposed) return;
         iconPath = value;
-        if (embedded && launched) sendToTab('icon', { value: quickIcon(value) });
+        if (embedded && launched) sendToTab("icon", { value: quickIcon(value) });
       },
       get title() {
         return title;
       },
       set title(value) {
         title = value;
-        write({ kind: 'title', value });
+        write({ kind: "title", value });
       },
       get visible() {
         return visible && !disposed;
@@ -345,7 +345,7 @@ export function createWebviewService({
         if (disposed) return;
         if (!embedded) viewColumn = column ?? viewColumn;
         launch();
-        write({ kind: 'reveal', preserveFocus });
+        write({ kind: "reveal", preserveFocus });
       },
       dispose() {
         if (disposed) return;
@@ -354,7 +354,7 @@ export function createWebviewService({
         queue = [];
         serializerListeners.delete(updateSerializer);
         webviewPanels.delete(host);
-        if (embedded && launched) sendToTab('dispose');
+        if (embedded && launched) sendToTab("dispose");
         child?.stdin.end();
         closed.fire();
         closed.dispose();
@@ -371,7 +371,7 @@ export function createWebviewService({
 
   // A contributed sidebar webview gets one reusable panel tab in DotDir.
   function registerWebviewViewProvider(id: string, provider: vscode.WebviewViewProvider) {
-    const owner = extensions.get(ownerId() ?? '');
+    const owner = extensions.get(ownerId() ?? "");
     const views = Object.values(owner!.metadata.packageJSON.contributes?.views ?? {}).flat();
     const title = views.find((view) => view.id === id)?.name ?? id;
     let panel: ReturnType<typeof createWebviewPanel> | undefined;

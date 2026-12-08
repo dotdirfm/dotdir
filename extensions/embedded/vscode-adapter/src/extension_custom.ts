@@ -1,6 +1,17 @@
-import type * as vscode from 'vscode';
-import { Disposable, EventEmitter, commandLog } from './events.js';
-import { localFiles } from './vscode_fs.js';
+import { createHash } from "node:crypto";
+import { basename, resolve } from "node:path";
+import type * as vscode from "vscode";
+import { Disposable, EventEmitter, commandLog } from "./events";
+import { windowRequest } from "./extension_commands";
+import {
+  documentFromSnapshot,
+  documentRevisions,
+  managedOpenTextDocument,
+  managedShowTextDocument,
+} from "./extension_documents";
+import { panelUUID } from "./extension_webviews";
+import { windowEvent } from "./extension_window";
+import { localFiles } from "./vscode_fs";
 import {
   Uri,
   activatePackage,
@@ -10,19 +21,9 @@ import {
   createWebviewPanel,
   extensions,
   languageSession,
-} from './vscode_host.js';
-import { basename, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
-import { windowEvent } from './extension_window.js';
-import { panelUUID } from './extension_webviews.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import {
-  documentFromSnapshot,
-  documentRevisions,
-  managedOpenTextDocument,
-  managedShowTextDocument,
-} from './extension_documents.js';
-import { windowRequest } from './extension_commands.js';
+} from "./vscode_host";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 // The provider owns each document. Tabs own separate panels and share a single
 // serialized history and backup queue for that document.
 type BinaryProvider = vscode.CustomReadonlyEditorProvider & Partial<vscode.CustomEditorProvider>;
@@ -33,10 +34,10 @@ function isEdit(
   event: vscode.CustomDocumentContentChangeEvent,
 ): event is vscode.CustomDocumentEditEvent {
   return (
-    'undo' in event &&
-    'redo' in event &&
-    typeof event.undo === 'function' &&
-    typeof event.redo === 'function'
+    "undo" in event &&
+    "redo" in event &&
+    typeof event.undo === "function" &&
+    typeof event.redo === "function"
   );
 }
 type HistoryStep = { event: vscode.CustomDocumentEditEvent; before: number; after: number };
@@ -55,10 +56,10 @@ const customChanges = new EventEmitter(),
 function registerCustomEditorProvider(type: string, provider: Provider, options: Options = {}) {
   if (customProviders.has(type)) throw Error(`Duplicate custom editor ${type}`);
   const owner = commandLog.getStore();
-  if (!owner) throw Error('Missing custom editor owner');
+  if (!owner) throw Error("Missing custom editor owner");
   const entry = { owner, provider, options };
   const subscription =
-    'resolveCustomTextEditor' in provider
+    "resolveCustomTextEditor" in provider
       ? undefined
       : provider.onDidChangeCustomDocument?.((event) => {
           for (const promise of customDocuments.values())
@@ -71,7 +72,7 @@ function registerCustomEditorProvider(type: string, provider: Provider, options:
                 if (isEdit(event)) doc.undo.push({ event, before, after: doc.version });
                 else doc.undo = [];
                 publishCustom(doc);
-                if (typeof provider.backupCustomDocument === 'function')
+                if (typeof provider.backupCustomDocument === "function")
                   queueCustom(doc, () => backupCustom(doc)).catch(customError);
               },
               () => {},
@@ -102,7 +103,7 @@ function dirtyCustom(doc: CustomState) {
 }
 function publishCustom(doc: CustomState) {
   for (const view of doc.views)
-    windowEvent({ kind: 'custom', action: 'update', handle: view.handle, dirty: dirtyCustom(doc) });
+    windowEvent({ kind: "custom", action: "update", handle: view.handle, dirty: dirtyCustom(doc) });
 }
 async function clearBackup(doc: CustomState) {
   const old = doc.backup;
@@ -112,11 +113,11 @@ async function clearBackup(doc: CustomState) {
 }
 async function backupCustom(doc: CustomState) {
   if (!dirtyCustom(doc)) return clearBackup(doc);
-  const dir = resolve(doc.directory, 'custom-backups');
+  const dir = resolve(doc.directory, "custom-backups");
   await localFiles.mkdir(dir, { recursive: true });
   const destination = Uri.file(resolve(dir, panelUUID()));
   if (doc.text || !doc.provider.backupCustomDocument)
-    throw Error('Custom editor does not support backups');
+    throw Error("Custom editor does not support backups");
   const backup = await doc.provider.backupCustomDocument(doc.document, { destination }, doc.token);
   const old = doc.backup;
   await doc.storage.update(doc.backupKey, backup.id);
@@ -130,10 +131,10 @@ async function loadCustom(entry: Entry, type: string, uri: vscode.Uri, key: stri
   const storage = context.globalState,
     backupKey = `dotdir.backup.${key}`;
   const savedBackup = storage.get(backupKey);
-  const backupId = typeof savedBackup === 'string' ? savedBackup : undefined;
+  const backupId = typeof savedBackup === "string" ? savedBackup : undefined;
   const source = new CancellationTokenSource();
   const content =
-    'resolveCustomTextEditor' in provider
+    "resolveCustomTextEditor" in provider
       ? { text: true as const, provider, document: await managedOpenTextDocument(uri) }
       : {
           text: false as const,
@@ -156,9 +157,9 @@ async function loadCustom(entry: Entry, type: string, uri: vscode.Uri, key: stri
       context.globalStorageUri?.fsPath ??
       resolve(
         commandConfiguration.storage!,
-        '..',
-        'custom',
-        createHash('sha256').update(owner).digest('hex'),
+        "..",
+        "custom",
+        createHash("sha256").update(owner).digest("hex"),
       ),
     source,
     token: source.token,
@@ -187,7 +188,7 @@ async function openCustom(
         (editor) => editor.viewType === type,
       ),
     );
-    if (owner) await activatePackage(owner, extensions.get(commandLog.getStore() ?? ''));
+    if (owner) await activatePackage(owner, extensions.get(commandLog.getStore() ?? ""));
   }
   const entry = customProviders.get(type);
   if (!entry) throw Error(`Custom editor unavailable: ${type}`);
@@ -211,8 +212,8 @@ async function openCustom(
   );
   if (existing) {
     windowEvent({
-      kind: 'custom',
-      action: 'reveal',
+      kind: "custom",
+      action: "reveal",
       handle: existing.handle,
       pin: options.preview === false,
       oppositeSource: options.oppositeSource,
@@ -236,11 +237,11 @@ async function openCustom(
   const view = { doc, panel, handle, column };
   customViews.set(handle, view);
   doc.views.add(view);
-  panel.requestClose = () => customAction(handle, 'close');
+  panel.requestClose = () => customAction(handle, "close");
   panel.onDidDispose(() => {
     customViews.delete(handle);
     doc.views.delete(view);
-    windowEvent({ kind: 'custom', action: 'closed', handle });
+    windowEvent({ kind: "custom", action: "closed", handle });
     if (!doc.views.size)
       void queueCustom(doc, async () => {
         if (doc.views.size) return;
@@ -256,8 +257,8 @@ async function openCustom(
     // Publish the owning tab before the provider can launch its webview.
     if (customViews.has(handle))
       windowEvent({
-        kind: 'custom',
-        action: 'open',
+        kind: "custom",
+        action: "open",
         viewType: type,
         handle,
         path: uri.fsPath,
@@ -283,11 +284,11 @@ async function customAction(handle: number, action: string) {
   if (!view) return;
   const { doc, panel, column } = view;
   const { token } = doc;
-  if (action === 'show') {
+  if (action === "show") {
     panel.reveal();
     return;
   }
-  if (action === 'another') {
+  if (action === "another") {
     await openCustom(doc.type, doc.uri, {
       viewColumn: column === 1 ? 2 : 1,
       preview: false,
@@ -297,18 +298,18 @@ async function customAction(handle: number, action: string) {
   }
   return queueCustom(doc, async () => {
     if (!doc.views.has(view)) return;
-    if (action === 'close' || action === 'detach') {
+    if (action === "close" || action === "detach") {
       if (!doc.text && doc.views.size === 1 && dirtyCustom(doc)) {
         const answer = await api.window.showWarningMessage(
           `Save changes to ${panel.title} before closing?`,
-          'Save',
-          'Discard',
-          'Cancel',
+          "Save",
+          "Discard",
+          "Cancel",
         );
-        if (answer === 'Save') {
+        if (answer === "Save") {
           await save();
           if (dirtyCustom(doc)) return;
-        } else if (answer === 'Discard') await clearBackup(doc);
+        } else if (answer === "Discard") await clearBackup(doc);
         else return;
       }
       panel.dispose();
@@ -316,42 +317,42 @@ async function customAction(handle: number, action: string) {
     }
     async function save() {
       if (doc.text) {
-        if (!(await doc.document.save())) throw Error('The text document was not saved.');
+        if (!(await doc.document.save())) throw Error("The text document was not saved.");
         return;
       }
       const version = doc.version;
       if (doc.text || !doc.provider.saveCustomDocument)
-        throw Error('This custom editor does not support saveCustomDocument');
+        throw Error("This custom editor does not support saveCustomDocument");
       await doc.provider.saveCustomDocument(doc.document, token);
       doc.saved = version;
       if (!dirtyCustom(doc)) await clearBackup(doc);
     }
-    if (action === 'save') await save();
-    else if (action === 'saveAs') {
+    if (action === "save") await save();
+    else if (action === "saveAs") {
       const target = await api.window.showSaveDialog({ defaultUri: doc.uri });
       if (!target || Array.isArray(target)) return;
       if (doc.text || !doc.provider.saveCustomDocumentAs)
-        throw Error('This custom editor does not support saveCustomDocumentAs');
+        throw Error("This custom editor does not support saveCustomDocumentAs");
       await doc.provider.saveCustomDocumentAs(doc.document, target, token);
-    } else if (action === 'backup') await backupCustom(doc);
-    else if (action === 'revert') {
+    } else if (action === "backup") await backupCustom(doc);
+    else if (action === "revert") {
       if (
         (await api.window.showWarningMessage(
           `Discard changes to ${panel.title}?`,
-          'Revert',
-          'Cancel',
-        )) !== 'Revert'
+          "Revert",
+          "Cancel",
+        )) !== "Revert"
       )
         return;
       if (doc.text || !doc.provider.revertCustomDocument)
-        throw Error('This custom editor does not support revertCustomDocument');
+        throw Error("This custom editor does not support revertCustomDocument");
       await doc.provider.revertCustomDocument(doc.document, token);
       doc.undo = [];
       doc.redo = [];
       doc.version = doc.saved;
       await clearBackup(doc);
-    } else if (action === 'undo' || action === 'redo') {
-      const undo = action === 'undo',
+    } else if (action === "undo" || action === "redo") {
+      const undo = action === "undo",
         from = undo ? doc.undo : doc.redo,
         to = undo ? doc.redo : doc.undo;
       const edit = from.at(-1);
@@ -365,22 +366,22 @@ async function customAction(handle: number, action: string) {
     publishCustom(doc);
   }).catch(customError);
 }
-async function applyCustomText(edit: import('./vscode_host.js').WorkspaceEdit) {
+async function applyCustomText(edit: import("./vscode_host.js").WorkspaceEdit) {
   if (edit.size !== 1 || edit.operations.some((op) => !op.text)) return false;
   const [[uri, edits]] = edit.entries();
   const doc = [...customViews.values()].find(
     (v) => v.doc.text && v.doc.uri.toString() === uri.toString(),
   )?.doc;
   if (!doc?.text) return false;
-  const updated = await windowRequest<import('./extension_documents.js').DocumentSnapshot | null>({
-    kind: 'document',
-    action: 'edit',
+  const updated = await windowRequest<import("./extension_documents.js").DocumentSnapshot | null>({
+    kind: "document",
+    action: "edit",
     uri: uri.toString(),
     revision: documentRevisions.get(doc.document),
     edits: collectEditorEdits(doc.document, (builder) => {
       for (const edit of edits) {
         if (edit.newText === undefined)
-          throw Error('Custom text edits require plain replacement text');
+          throw Error("Custom text edits require plain replacement text");
         builder.replace(edit.range, edit.newText);
       }
     }),

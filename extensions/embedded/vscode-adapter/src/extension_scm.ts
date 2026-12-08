@@ -1,13 +1,14 @@
-import type * as vscode from 'vscode';
-import { EventEmitter, commandLog } from './events.js';
-import { makeStatusItem } from './extension_window.js';
-import { api } from './vscode_host.js';
-import { showInputBox } from './vscode_prompts.js';
-import { createTreeView, extensionTrees } from './extension_trees.js';
+import type * as vscode from "vscode";
+import { EventEmitter, commandLog } from "./events";
+import { createTreeView, extensionTrees } from "./extension_trees";
+import { makeStatusItem } from "./extension_window";
+import { api } from "./vscode_host";
+import { showInputBox } from "./vscode_prompts";
+
 // Each repository owns its groups, selection and draft, even when multiple
 // repositories publish resources with identical relative paths.
 type Group = vscode.SourceControlResourceGroup;
-type Row = Group | vscode.SourceControlResourceState | 'edit' | 'submit';
+type Row = Group | vscode.SourceControlResourceState | "edit" | "submit";
 type Repository = {
   repo: { selected: boolean; inputBox: vscode.SourceControlInputBox };
   owner?: string;
@@ -29,7 +30,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   const progress = new Map<number, string>();
   let disposed = false,
     count: number | undefined,
-    draft = '',
+    draft = "",
     accept: vscode.Command | undefined,
     action: { command: vscode.Command; enabled?: boolean } | undefined,
     view: ReturnType<typeof createTreeView<Row>>;
@@ -38,7 +39,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   } = {
     enabled: true,
     visible: true,
-    placeholder: 'Commit message',
+    placeholder: "Commit message",
     get value() {
       return draft;
     },
@@ -47,14 +48,14 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
       refresh();
     },
   };
-  const edit = 'edit',
-    submit = 'submit';
+  const edit = "edit",
+    submit = "submit";
   const command = (suffix: string, run: () => unknown) => {
     const name = `${key}.${suffix}`;
     subscriptions.push(api.commands.registerCommand(name, run));
     return { command: name, title: suffix };
   };
-  const editCommand = command('message', async () => {
+  const editCommand = command("message", async () => {
     if (!inputBox.enabled) return;
     const text = await showInputBox({
       title: label,
@@ -65,7 +66,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
     });
     if (text !== undefined) inputBox.value = text;
   });
-  const submitCommand = command('accept', async () => {
+  const submitCommand = command("accept", async () => {
     const cmd = action?.command ?? accept;
     if (cmd && inputBox.enabled && action?.enabled !== false)
       await api.commands.executeCommand(cmd.command, ...(cmd.arguments ?? []));
@@ -74,8 +75,8 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
     if (disposed || !view) return;
     const n = count ?? [...groups].reduce((sum, g) => sum + g.resourceStates.length, 0);
     const busy = [...progress.values()].at(-1);
-    status.text = `${busy ? '$(sync~spin)' : '$(source-control)'} ${label} ${n}`;
-    status.tooltip = [rootUri?.fsPath, busy].filter(Boolean).join(' · ');
+    status.text = `${busy ? "$(sync~spin)" : "$(source-control)"} ${label} ${n}`;
+    status.tooltip = [rootUri?.fsPath, busy].filter(Boolean).join(" · ");
     view.description = busy ?? rootUri?.fsPath;
     changed.fire(undefined);
   }
@@ -83,7 +84,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
     onDidChangeTreeData: changed.event,
     getChildren(group): Row[] {
       if (group)
-        return typeof group === 'object' && 'resourceStates' in group ? group.resourceStates : [];
+        return typeof group === "object" && "resourceStates" in group ? group.resourceStates : [];
       return [
         ...(inputBox.visible ? ([edit] as const) : []),
         ...(action?.command || accept ? ([submit] as const) : []),
@@ -94,15 +95,15 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
       if (row === edit)
         return {
           label: draft || inputBox.placeholder,
-          description: 'Edit message',
+          description: "Edit message",
           command: editCommand,
         };
       if (row === submit)
         return {
-          label: action?.command?.title ?? accept?.title ?? 'Commit',
+          label: action?.command?.title ?? accept?.title ?? "Commit",
           command: submitCommand,
         };
-      if ('resourceStates' in row)
+      if ("resourceStates" in row)
         return {
           id: row.id,
           label: row.label,
@@ -209,7 +210,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   const record = { repo, owner, progress, refresh };
   repositories.add(record);
   view.onDidChangeVisibility(() => selected.fire(view.visible));
-  status.command = command('open', () => extensionTrees.get(key)?.());
+  status.command = command("open", () => extensionTrees.get(key)?.());
   refresh();
   status.show();
   return repo;

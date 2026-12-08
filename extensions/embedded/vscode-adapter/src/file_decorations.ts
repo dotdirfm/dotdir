@@ -1,9 +1,10 @@
-import type * as vscode from 'vscode';
-import { Disposable, commandLog } from './events.js';
-import { windowEvent } from './extension_window.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import { Uri, languageSession, workspaceDirectory } from './vscode_host.js';
-import { sep } from 'node:path';
+import { sep } from "node:path";
+import type * as vscode from "vscode";
+import { Disposable, commandLog } from "./events";
+import { windowEvent } from "./extension_window";
+import { Uri, languageSession, workspaceDirectory } from "./vscode_host";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 class FileDecoration {
   declare badge: string;
   declare tooltip: string;
@@ -24,14 +25,14 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
   const pending = new Map(),
     results = new Map();
   function emit(action: string, data: Record<string, unknown> = {}) {
-    windowEvent({ kind: 'fileDecorations', handle, action, generation, ...data });
+    windowEvent({ kind: "fileDecorations", handle, action, generation, ...data });
   }
   function publish() {
     if (scheduled) return;
     scheduled = true;
     setImmediate(() => {
       scheduled = false;
-      if (decorationProviders.has(handle)) emit('update', { items: [...results.values()] });
+      if (decorationProviders.has(handle)) emit("update", { items: [...results.values()] });
     });
   }
   function cancel(path: string) {
@@ -59,8 +60,8 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
     if (value && (visible.has(path) || (value.propagate && hasVisibleParent(path))))
       results.set(path, {
         path,
-        badge: typeof value.badge === 'string' ? value.badge : undefined,
-        tooltip: typeof value.tooltip === 'string' ? value.tooltip : undefined,
+        badge: typeof value.badge === "string" ? value.badge : undefined,
+        tooltip: typeof value.tooltip === "string" ? value.tooltip : undefined,
         color: value.color?.id,
         propagate: !!value.propagate,
       });
@@ -74,7 +75,7 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
   function register() {
     clear();
     generation++;
-    emit('register', {
+    emit("register", {
       roots: languageSession
         ? languageSession.folders.map((f) => f.uri.fsPath)
         : workspaceDirectory
@@ -106,7 +107,7 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
         : new Set(
             ([] as vscode.Uri[])
               .concat(uris)
-              .filter((u) => u.scheme === 'file')
+              .filter((u) => u.scheme === "file")
               .map((u) => u.fsPath),
           );
     for (const path of changed) if (visible.has(path) || hasVisibleParent(path)) void request(path);
@@ -115,7 +116,7 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
     if (!decorationProviders.delete(handle)) return;
     subscription?.dispose();
     clear();
-    emit('remove');
+    emit("remove");
   });
   decorationProviders.set(handle, { paths, register, owner, registration });
   register();

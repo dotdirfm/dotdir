@@ -1,9 +1,49 @@
-import type { LanguageParams } from './protocol.js';
-import type * as vscode from 'vscode';
-import { Disposable, EventEmitter } from './events.js';
-import { receiveFilesystem } from './vscode_fs.js';
-import { documentScore } from './provider_commands.js';
-import { Position, Range, Selection } from './positions.js';
+import { basename, posix } from "node:path";
+import type * as vscode from "vscode";
+import { commandProviders } from "./command_providers";
+import { Disposable, EventEmitter } from "./events";
+import { changeReason, enumValues, publishCommandCatalog } from "./extension_commands";
+import {
+  TabInputText,
+  asPoint,
+  createTextEditorDecorationType,
+  documentRevisions,
+  editorEvents,
+  editorOptions,
+  getLanguages,
+  insertSnippet,
+  knownTextDocuments,
+  liveEditors,
+  liveGroups,
+  managedOpenTextDocument,
+  managedShowTextDocument,
+  revealRange,
+  setDecorations,
+  setEditorOptions,
+  setTextDocumentLanguage,
+} from "./extension_documents";
+import { transferLanguages } from "./extension_transfers";
+import {
+  createDiagnosticCollection,
+  createLanguageStatusItem,
+  diagnosticChanges,
+  getDiagnostics,
+  ownDiagnostics,
+  receiveServiceFrame,
+  servicePayload,
+  windowEvent,
+} from "./extension_window";
+import { browseHierarchy, hierarchyDirections } from "./hierarchy";
+import { Position, Range, Selection } from "./positions";
+import type { LanguageParams } from "./protocol";
+import { documentScore } from "./provider_commands";
+import {
+  changedWorkspaceSettings,
+  configurationUpdate,
+  getConfiguration,
+  isDeepStrictEqual,
+} from "./vscode_configuration";
+import { receiveFilesystem } from "./vscode_fs";
 import {
   TextDocument,
   Uri,
@@ -27,48 +67,8 @@ import {
   withProgress,
   workspaceBaseline,
   workspaceFiles,
-} from './vscode_host.js';
-import { basename, posix } from 'node:path';
-import { commandProviders } from './command_providers.js';
-import {
-  TabInputText,
-  asPoint,
-  createTextEditorDecorationType,
-  documentRevisions,
-  editorEvents,
-  editorOptions,
-  getLanguages,
-  insertSnippet,
-  knownTextDocuments,
-  liveEditors,
-  liveGroups,
-  managedOpenTextDocument,
-  managedShowTextDocument,
-  revealRange,
-  setDecorations,
-  setEditorOptions,
-  setTextDocumentLanguage,
-} from './extension_documents.js';
-import { CancellationTokenSource, showQuickPick, visibleQuickInput } from './vscode_prompts.js';
-import {
-  createDiagnosticCollection,
-  createLanguageStatusItem,
-  diagnosticChanges,
-  getDiagnostics,
-  ownDiagnostics,
-  receiveServiceFrame,
-  servicePayload,
-  windowEvent,
-} from './extension_window.js';
-import {
-  changedWorkspaceSettings,
-  configurationUpdate,
-  getConfiguration,
-  isDeepStrictEqual,
-} from './vscode_configuration.js';
-import { transferLanguages } from './extension_transfers.js';
-import { changeReason, enumValues, publishCommandCatalog } from './extension_commands.js';
-import { browseHierarchy, hierarchyDirections } from './hierarchy.js';
+} from "./vscode_host";
+import { CancellationTokenSource, showQuickPick, visibleQuickInput } from "./vscode_prompts";
 
 class SemanticTokensLegend {
   declare tokenTypes: string[];
@@ -133,7 +133,7 @@ type NumericToken = [
 type NamedToken = [range: vscode.Range, type: string, modifiers?: string[]];
 
 function isNumericToken(args: NumericToken | NamedToken): args is NumericToken {
-  return typeof args[0] === 'number';
+  return typeof args[0] === "number";
 }
 
 class SemanticTokensBuilder {
@@ -153,7 +153,7 @@ class SemanticTokensBuilder {
     const [range, name, names = []] = args;
     const type = this.legend?.tokenTypes.indexOf(name) ?? -1;
     if (!this.legend || type < 0 || !range.isSingleLine)
-      throw new Error('Invalid semantic token type or range');
+      throw new Error("Invalid semantic token type or range");
     let modifiers = 0;
     for (const modifier of names) {
       const index = this.legend.tokenModifiers.indexOf(modifier);
@@ -209,7 +209,7 @@ interface TestItems {
 }
 type TestItem = Pick<
   vscode.TestItem,
-  'id' | 'label' | 'uri' | 'tags' | 'canResolveChildren' | 'busy'
+  "id" | "label" | "uri" | "tags" | "canResolveChildren" | "busy"
 > & { parent?: TestItem; children?: TestItems };
 function testItems(parent?: TestItem): TestItems {
   const items = new Map<string, TestItem>();
@@ -261,7 +261,7 @@ function createTestController(id: string, label: string) {
     createRunProfile(
       label: string,
       kind: vscode.TestRunProfileKind,
-      runHandler: vscode.TestRunProfile['runHandler'],
+      runHandler: vscode.TestRunProfile["runHandler"],
       isDefault = false,
       tag: vscode.TestTag,
       supportsContinuousRun = false,
@@ -285,21 +285,21 @@ function createTestController(id: string, label: string) {
   };
 }
 const providerKinds = new Map([
-  ['textDocument/hover', ['Hover', 'provideHover']],
-  ['textDocument/completion', ['CompletionItem', 'provideCompletionItems']],
-  ['textDocument/definition', ['Definition', 'provideDefinition']],
+  ["textDocument/hover", ["Hover", "provideHover"]],
+  ["textDocument/completion", ["CompletionItem", "provideCompletionItems"]],
+  ["textDocument/definition", ["Definition", "provideDefinition"]],
 ]);
 
 const navigationProviders = {
-  'textDocument/implementation': ['Implementation', 'provideImplementation'],
-  'textDocument/declaration': ['Declaration', 'provideDeclaration'],
-  'textDocument/typeDefinition': ['TypeDefinition', 'provideTypeDefinition'],
+  "textDocument/implementation": ["Implementation", "provideImplementation"],
+  "textDocument/declaration": ["Declaration", "provideDeclaration"],
+  "textDocument/typeDefinition": ["TypeDefinition", "provideTypeDefinition"],
 };
 
 function editingPattern(value: unknown) {
   if (!(value instanceof RegExp)) return value;
-  const flags = value.flags.replace(/[^ims]/g, '');
-  return (flags ? `(?${flags})` : '') + value.source;
+  const flags = value.flags.replace(/[^ims]/g, "");
+  return (flags ? `(?${flags})` : "") + value.source;
 }
 
 function documentMatches(
@@ -317,14 +317,14 @@ type InteractionProviders = {
   DocumentHighlight: vscode.DocumentHighlightProvider;
 };
 const interactionMethods = {
-  Color: ['provideDocumentColors', 'provideColorPresentations'],
-  DocumentLink: ['provideDocumentLinks'],
-  FoldingRange: ['provideFoldingRanges'],
-  DocumentHighlight: ['provideDocumentHighlights'],
+  Color: ["provideDocumentColors", "provideColorPresentations"],
+  DocumentLink: ["provideDocumentLinks"],
+  FoldingRange: ["provideFoldingRanges"],
+  DocumentHighlight: ["provideDocumentHighlights"],
 } satisfies { [K in keyof InteractionProviders]: (keyof InteractionProviders[K])[] };
 type Interaction = {
   key: string;
-  editor: Pick<vscode.TextEditor, 'setDecorations'>;
+  editor: Pick<vscode.TextEditor, "setDecorations">;
   colors: vscode.TextEditorDecorationType[];
   links: { p: vscode.DocumentLinkProvider; link: vscode.DocumentLink }[];
   source: CancellationTokenSource;
@@ -341,7 +341,7 @@ function matchingProviders<K extends keyof InteractionProviders>(
   const valid = (provider: unknown): provider is InteractionProviders[K] =>
     provider != null &&
     interactionMethods[kind].every(
-      (method) => typeof Reflect.get(Object(provider), method) === 'function',
+      (method) => typeof Reflect.get(Object(provider), method) === "function",
     );
   if (!languageSession)
     return [...commandProviders.values()]
@@ -362,9 +362,9 @@ function paintColors(state: Interaction, entries: vscode.ColorInformation[]) {
       .map((n) =>
         Math.round(n * 255)
           .toString(16)
-          .padStart(2, '0'),
+          .padStart(2, "0"),
       )
-      .join('')}`;
+      .join("")}`;
     if (!groups.has(hex)) groups.set(hex, { color, ranges: [] });
     groups.get(hex)!.ranges.push({ range, hoverMessage: hex });
   }
@@ -372,7 +372,7 @@ function paintColors(state: Interaction, entries: vscode.ColorInformation[]) {
     const light = color.red * 0.299 + color.green * 0.587 + color.blue * 0.114 > 0.5;
     const style = createTextEditorDecorationType({
       backgroundColor,
-      color: color.alpha > 0.6 ? (light ? '#000000' : '#ffffff') : undefined,
+      color: color.alpha > 0.6 ? (light ? "#000000" : "#ffffff") : undefined,
     });
     state.colors.push(style);
     state.editor.setDecorations(style, ranges);
@@ -380,11 +380,11 @@ function paintColors(state: Interaction, entries: vscode.ColorInformation[]) {
 }
 
 async function chooseColor(
-  editor: Pick<vscode.TextEditor, 'document'> & {
+  editor: Pick<vscode.TextEditor, "document"> & {
     edit(
-      callback: (builder: Pick<vscode.TextEditorEdit, 'replace' | 'insert' | 'delete'>) => void,
+      callback: (builder: Pick<vscode.TextEditorEdit, "replace" | "insert" | "delete">) => void,
     ): Thenable<boolean>;
-    selection: Pick<vscode.Selection, 'active'>;
+    selection: Pick<vscode.Selection, "active">;
   },
   token: vscode.CancellationToken,
 ) {
@@ -394,9 +394,9 @@ async function chooseColor(
   const current = (p: vscode.DocumentColorProvider) =>
     !token.isCancellationRequested &&
     doc.version === version &&
-    matchingProviders('Color', doc).includes(p);
+    matchingProviders("Color", doc).includes(p);
   const choices = [];
-  for (const p of matchingProviders('Color', doc)) {
+  for (const p of matchingProviders("Color", doc)) {
     const colors = await p.provideDocumentColors(doc, token);
     if (!current(p)) continue;
     for (const { range, color } of colors ?? []) {
@@ -408,13 +408,13 @@ async function chooseColor(
   }
   if (token.isCancellationRequested) return;
   if (!choices.length) {
-    const result = { type: 'status', message: 'No color presentations at the cursor' };
+    const result = { type: "status", message: "No color presentations at the cursor" };
     if (languageSession?.commandRequest) languageSession.commandRequest.result = result;
     return result;
   }
   const choice = await showQuickPick(
     choices,
-    { placeHolder: 'Select a color presentation' },
+    { placeHolder: "Select a color presentation" },
     token,
   );
   if (!choice || !current(choice.p)) return;
@@ -429,11 +429,11 @@ async function chooseColor(
 function refreshInteractions(force = false) {
   if (!liveEditors) return;
   highlightStyle ??= createTextEditorDecorationType({
-    backgroundColor: { id: 'editor.selectionBackground' },
+    backgroundColor: { id: "editor.selectionBackground" },
   });
   linkStyle ??= createTextEditorDecorationType({
-    textDecoration: 'underline',
-    color: { id: 'textLink.foreground' },
+    textDecoration: "underline",
+    color: { id: "textLink.foreground" },
   });
   const visible = new Set();
   for (const editor of liveEditors.visible) {
@@ -442,7 +442,7 @@ function refreshInteractions(force = false) {
     if (languageSession && languageSession.documents.get(uri) !== doc) continue;
     if (
       !interactions.has(uri) &&
-      !(['Color', 'DocumentLink', 'DocumentHighlight', 'FoldingRange'] as const).some(
+      !(["Color", "DocumentLink", "DocumentHighlight", "FoldingRange"] as const).some(
         (kind) => matchingProviders(kind, doc).length,
       )
     )
@@ -479,12 +479,12 @@ function refreshInteractions(force = false) {
       };
       const version = doc.version;
       void run(
-        'Color',
+        "Color",
         async (p, t) => (await p.provideDocumentColors(doc, t)) ?? [],
         (entries) => paintColors(active, entries),
       );
       void run(
-        'DocumentLink',
+        "DocumentLink",
         async (p, t) => ((await p.provideDocumentLinks(doc, t)) ?? []).map((link) => ({ p, link })),
         (links) => {
           active.links = links;
@@ -498,11 +498,11 @@ function refreshInteractions(force = false) {
         },
       );
       void run(
-        'FoldingRange',
+        "FoldingRange",
         async (p, t) => (await p.provideFoldingRanges(doc, {}, t)) ?? [],
         (ranges) => {
           windowEvent({
-            kind: 'folds',
+            kind: "folds",
             uri,
             revision,
             ranges: ranges.map((r) => [r.start, r.end]),
@@ -519,7 +519,7 @@ function refreshInteractions(force = false) {
     setTimeout(async () => {
       if (token.isCancellationRequested) return;
       let hits: vscode.DocumentHighlight[] = [];
-      for (const provider of matchingProviders('DocumentHighlight', doc)) {
+      for (const provider of matchingProviders("DocumentHighlight", doc)) {
         try {
           hits = (await provider.provideDocumentHighlights(doc, position, token)) ?? [];
         } catch (error) {
@@ -541,7 +541,7 @@ function refreshInteractions(force = false) {
       state.colors.forEach((style) => style.dispose());
       state.editor.setDecorations(highlightStyle, []);
       state.editor.setDecorations(linkStyle, []);
-      windowEvent({ kind: 'folds', uri, ranges: [] });
+      windowEvent({ kind: "folds", uri, ranges: [] });
       interactions.delete(uri);
     }
 }
@@ -576,15 +576,15 @@ async function linkedDefinition(
   }
 }
 
-type Activation = import('./protocol.js').Activation;
+type Activation = import("./protocol.js").Activation;
 type ActivateExtension = (
   request: Activation,
   context: ReturnType<typeof extensionStorageContext>,
 ) => Promise<void>;
-type Point = import('./generated.js').Position;
+type Point = import("./generated.js").Position;
 type WireRange = { start: Point; end: Point };
 export function isCommand(action: vscode.CodeAction | vscode.Command): action is vscode.Command {
-  return typeof action.command === 'string';
+  return typeof action.command === "string";
 }
 type ActionEntry = {
   action:
@@ -620,7 +620,7 @@ type VirtualView = {
   loading?: boolean;
   document?: TextDocument;
 };
-type HostApi = Pick<typeof api, 'commands' | 'window' | 'workspace'> & { languages: object };
+type HostApi = Pick<typeof api, "commands" | "window" | "workspace"> & { languages: object };
 type LanguageArgs = {
   [K in keyof LanguageParams]: [
     method: K,
@@ -630,9 +630,9 @@ type LanguageArgs = {
   ];
 }[keyof LanguageParams];
 class LanguageSession {
-  declare commands: HostApi['commands'];
+  declare commands: HostApi["commands"];
   declare tabGroup: (typeof liveGroups.all)[number];
-  declare configurationOverrides: Activation['configurationOverrides'];
+  declare configurationOverrides: Activation["configurationOverrides"];
   declare symbolSearchToken: vscode.CancellationToken | undefined;
   declare disconnected: boolean;
   declare commandRequest?: {
@@ -646,8 +646,8 @@ class LanguageSession {
   declare activating: Promise<void> | undefined;
   declare activated: boolean;
   declare request: Activation;
-  declare configuration: Activation['configuration'];
-  declare editor?: ReturnType<LanguageSession['textEditor']>;
+  declare configuration: Activation["configuration"];
+  declare editor?: ReturnType<LanguageSession["textEditor"]>;
 
   stopping: Promise<void> | undefined;
   deactivate: (() => Promise<void>) | undefined;
@@ -676,7 +676,7 @@ class LanguageSession {
     if (!doc || doc.version !== version || generation !== this.lensGeneration) return [];
     let cache = this.lenses.get(uri);
     if (cache?.version !== version) {
-      const providers = [...(this.providers.get('CodeLens') ?? [])].filter((p) =>
+      const providers = [...(this.providers.get("CodeLens") ?? [])].filter((p) =>
         documentMatches(p.selector, doc),
       );
       cache = {
@@ -753,7 +753,7 @@ class LanguageSession {
       cache?.version !== version ||
       this.lensGeneration !== generation
     )
-      throw Error('This CodeLens is no longer available');
+      throw Error("This CodeLens is no longer available");
     await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
   }
 
@@ -771,7 +771,7 @@ class LanguageSession {
   semanticRequests = new WeakMap<TextDocument, object>();
   signatures = new WeakMap<TextDocument, { help?: vscode.SignatureHelp | null }>();
   documents = new Map<string, TextDocument>();
-  tabs = new Map<string, (typeof liveGroups.all)[number]['tabs'][number]>();
+  tabs = new Map<string, (typeof liveGroups.all)[number]["tabs"][number]>();
   providers = new Map();
   editingRules = new Set<{
     language: string;
@@ -798,7 +798,7 @@ class LanguageSession {
   virtualViews = new Map<number, VirtualView>();
   nextVirtualView = 0;
   virtualShowQueue = Promise.resolve();
-  readers = new Set<import('node:fs').FSWatcher>();
+  readers = new Set<import("node:fs").FSWatcher>();
 
   folders: vscode.WorkspaceFolder[] = [];
   requests = new Map<number, CancellationTokenSource>();
@@ -810,7 +810,7 @@ class LanguageSession {
     string,
     {
       id: number;
-      provider: Required<Pick<vscode.CompletionItemProvider, 'resolveCompletionItem'>>;
+      provider: Required<Pick<vscode.CompletionItemProvider, "resolveCompletionItem">>;
       items: vscode.CompletionItem[];
       resolved: Map<number, Promise<ReturnType<typeof wireCompletionItem>>>;
     }
@@ -851,7 +851,7 @@ class LanguageSession {
           session.editReplies.set(id, resolve);
           session.send({
             id,
-            method: 'dotdir/editorEdit',
+            method: "dotdir/editorEdit",
             params: {
               command: command.id,
               uri: document.uri.toString(),
@@ -893,7 +893,7 @@ class LanguageSession {
       onDidChangeVisibleTextEditors: this.visibleEditorsChanged.event,
 
       showTextDocument: (
-        ...[value, options, preserveFocus]: Parameters<LanguageSession['showTextDocument']>
+        ...[value, options, preserveFocus]: Parameters<LanguageSession["showTextDocument"]>
       ) => this.showTextDocument(value, options, preserveFocus),
 
       withProgress: (...args: Parameters<typeof withProgress>) =>
@@ -952,8 +952,8 @@ class LanguageSession {
           session.configuration,
           session.configurationOverrides,
           session.request?.workspaceOverrides ?? {},
-          (scope && 'languageId' in scope ? scope.languageId : undefined) ??
-            session.documents.get((scope && 'uri' in scope ? scope.uri : scope)?.toString() ?? '')
+          (scope && "languageId" in scope ? scope.languageId : undefined) ??
+            session.documents.get((scope && "uri" in scope ? scope.uri : scope)?.toString() ?? "")
               ?.languageId,
           (key, value, target, language) =>
             session.updateConfiguration(key, value, target, language),
@@ -984,23 +984,23 @@ class LanguageSession {
         });
       },
       openTextDocument: async (...[value, options]: Parameters<typeof managedOpenTextDocument>) => {
-        const uri = typeof value === 'string' ? Uri.file(value) : value;
-        if (!uri || !('scheme' in uri) || !uri.scheme || uri.scheme === 'untitled')
+        const uri = typeof value === "string" ? Uri.file(value) : value;
+        if (!uri || !("scheme" in uri) || !uri.scheme || uri.scheme === "untitled")
           return managedOpenTextDocument(value, options);
         const existing = session.documents.get(uri.toString());
         if (existing && !options?.encoding) return existing;
-        if (uri.scheme === 'file') return managedOpenTextDocument(uri, options);
+        if (uri.scheme === "file") return managedOpenTextDocument(uri, options);
         const provider = session.contentProviders.get(uri.scheme);
         const text = provider
           ? await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token)
-          : Buffer.from(await api.workspace.fs.readFile(uri)).toString('utf8');
-        if (typeof text !== 'string') throw Error(`No content for ${uri.toString()}`);
+          : Buffer.from(await api.workspace.fs.readFile(uri)).toString("utf8");
+        if (typeof text !== "string") throw Error(`No content for ${uri.toString()}`);
         return new TextDocument({
           fileName: uri.fsPath,
           uri,
           text,
           version: 1,
-          languageId: 'plaintext',
+          languageId: "plaintext",
         });
       },
     });
@@ -1016,7 +1016,7 @@ class LanguageSession {
         getLanguages,
         setTextDocumentLanguage,
         registerWorkspaceSymbolProvider: (provider: vscode.WorkspaceSymbolProvider) =>
-          this.register('WorkspaceSymbol', undefined, provider, []),
+          this.register("WorkspaceSymbol", undefined, provider, []),
         match: documentScore,
         createDiagnosticCollection,
         getDiagnostics,
@@ -1028,7 +1028,7 @@ class LanguageSession {
       {
         get: (target, key) => {
           if (Object.hasOwn(target, key)) return target[key as keyof typeof target];
-          if (typeof key === 'string' && /^register[A-Z]\w*Provider$/.test(key)) {
+          if (typeof key === "string" && /^register[A-Z]\w*Provider$/.test(key)) {
             return (
               selector: vscode.DocumentSelector | undefined,
               provider: object,
@@ -1044,7 +1044,7 @@ class LanguageSession {
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
       LogLevel: { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 },
       StatusBarAlignment: { Left: 1, Right: 2 },
-      LanguageStatusSeverity: enumValues(['Information', 'Warning', 'Error']),
+      LanguageStatusSeverity: enumValues(["Information", "Warning", "Error"]),
       QuickPickItemKind: { Separator: -1, Default: 0 },
     });
   }
@@ -1062,39 +1062,39 @@ class LanguageSession {
     options: vscode.TextDocumentShowOptions | vscode.ViewColumn = {},
     preserveFocus?: boolean,
   ) {
-    const value = typeof input === 'string' ? Uri.file(input) : input;
-    const uri = 'uri' in value ? value.uri : value;
-    if (uri.scheme === 'file' || uri.scheme === 'untitled')
+    const value = typeof input === "string" ? Uri.file(input) : input;
+    const uri = "uri" in value ? value.uri : value;
+    if (uri.scheme === "file" || uri.scheme === "untitled")
       return managedShowTextDocument(value, options, preserveFocus);
     if (this.editor?.document.uri.toString() === uri.toString()) return this.editor;
     const provider = this.contentProviders.get(uri.scheme);
     if (!provider) throw new Error(`No virtual document provider for ${uri.scheme}`);
     const source = this.editor?.document.uri.toString();
-    if (!source) throw new Error('Showing a virtual document requires a source editor');
-    if (typeof options === 'number') options = { viewColumn: options, preserveFocus };
+    if (!source) throw new Error("Showing a virtual document requires a source editor");
+    if (typeof options === "number") options = { viewColumn: options, preserveFocus };
     const show = async () => {
       const id = ++this.nextVirtualView;
       const view: VirtualView = { id, uri, provider, open: false, dirty: false };
       this.virtualViews.set(id, view);
       const reply = `virtual-view:${id}`;
       try {
-        const text = 'uri' in value ? value.getText() : await this.virtualText(view, true);
+        const text = "uri" in value ? value.getText() : await this.virtualText(view, true);
         const document =
-          'uri' in value
+          "uri" in value
             ? value
             : new TextDocument({
                 uri,
                 fileName: uri.path,
                 text,
                 version: 1,
-                languageId: 'plaintext',
+                languageId: "plaintext",
               });
         view.document = document;
         const column = await new Promise<number>((finish) => {
           this.editReplies.set(reply, finish);
           this.send({
             id: reply,
-            method: 'dotdir/showVirtualDocument',
+            method: "dotdir/showVirtualDocument",
             params: {
               source,
               view: id,
@@ -1108,7 +1108,7 @@ class LanguageSession {
             },
           });
         });
-        if (!column) throw new Error('The source editor is no longer open');
+        if (!column) throw new Error("The source editor is no longer open");
         view.open = true;
         if (view.dirty) void this.refreshVirtualView(view).catch((error) => console.error(error));
         const editor = this.textEditor(
@@ -1140,9 +1140,9 @@ class LanguageSession {
     const token = new CancellationTokenSource().token;
     for (const delay of opening ? [0, 150, 500] : [0]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      if (!this.virtualViews.has(view.id)) throw new Error('Virtual document was closed');
+      if (!this.virtualViews.has(view.id)) throw new Error("Virtual document was closed");
       const text = await view.provider.provideTextDocumentContent(view.uri, token);
-      if (typeof text === 'string') return text;
+      if (typeof text === "string") return text;
     }
     throw new Error(`No content for ${view.uri.toString()}`);
   }
@@ -1156,7 +1156,7 @@ class LanguageSession {
         const text = await this.virtualText(view);
         if (view.dirty || !this.virtualViews.has(view.id) || text === view.document.getText())
           continue;
-        this.send({ method: 'dotdir/virtualDocumentChanged', params: { view: view.id, text } });
+        this.send({ method: "dotdir/virtualDocumentChanged", params: { view: view.id, text } });
         view.document.update(text, view.document.version + 1);
       }
     } finally {
@@ -1205,7 +1205,7 @@ class LanguageSession {
     >((resolve) => this.editReplies.set(id, resolve));
     this.send({
       id,
-      method: global ? 'dotdir/updateUserConfiguration' : 'dotdir/updateConfiguration',
+      method: global ? "dotdir/updateUserConfiguration" : "dotdir/updateConfiguration",
       params,
     });
     const result = await ack;
@@ -1222,15 +1222,15 @@ class LanguageSession {
   ) {
     const command = this.commandRequest;
     if (!command)
-      throw new Error('DotDir location navigation requires an active extension command');
+      throw new Error("DotDir location navigation requires an active extension command");
     if (!locations.length) {
-      command.result = { type: 'status', message: noResultsMessage ?? 'No locations found.' };
+      command.result = { type: "status", message: noResultsMessage ?? "No locations found." };
       return;
     }
-    const local = locations.filter((location) => location.uri?.scheme === 'file');
-    if (!local.length) throw new Error('DotDir source navigation requires a file URI');
+    const local = locations.filter((location) => location.uri?.scheme === "file");
+    if (!local.length) throw new Error("DotDir source navigation requires a file URI");
     let location = local[0];
-    if (local.length > 1 && multiple !== 'goto') {
+    if (local.length > 1 && multiple !== "goto") {
       const items = local.map((location) => ({
         label: basename(location.uri.fsPath),
         description: String(location.range.start.line + 1),
@@ -1238,14 +1238,14 @@ class LanguageSession {
         location,
       }));
       const choice = await showQuickPick(items, {
-        placeHolder: 'Select a source location',
+        placeHolder: "Select a source location",
         matchOnDetail: true,
       });
       if (!choice) return;
       location = choice.location;
     }
     command.result = {
-      type: 'goToLocation',
+      type: "goToLocation",
       location: { uri: location.uri.toString(), range: location.range },
     };
   }
@@ -1259,12 +1259,12 @@ class LanguageSession {
     configuration: vscode.LanguageConfiguration & { autoCloseBefore?: string },
   ) {
     const rules: Record<string, unknown> = {};
-    for (const key of ['comments', 'brackets', 'autoCloseBefore'] as const) {
+    for (const key of ["comments", "brackets", "autoCloseBefore"] as const) {
       if (configuration[key] !== undefined) rules[key] = configuration[key];
     }
     if (configuration.wordPattern) rules.wordPattern = editingPattern(configuration.wordPattern);
     if (configuration.autoClosingPairs) {
-      const names = ['other', 'comment', 'string', 'regex'];
+      const names = ["other", "comment", "string", "regex"];
       rules.autoClosingPairs = configuration.autoClosingPairs.map((pair) =>
         pair.notIn ? { ...pair, notIn: pair.notIn.map((value) => names[value] ?? value) } : pair,
       );
@@ -1300,24 +1300,24 @@ class LanguageSession {
     this.providers.set(kind, providers);
     const first = args[0];
     const metadata =
-      kind === 'SignatureHelp' && first && typeof first === 'object' && 'triggerCharacters' in first
+      kind === "SignatureHelp" && first && typeof first === "object" && "triggerCharacters" in first
         ? first
         : undefined;
-    const semantic = kind === 'DocumentRangeSemanticTokens' || kind === 'DocumentSemanticTokens';
+    const semantic = kind === "DocumentRangeSemanticTokens" || kind === "DocumentSemanticTokens";
     const item = {
       selector,
       provider,
       legend: semantic ? args[0] : undefined,
       codeActionKinds:
-        kind === 'CodeActions' &&
+        kind === "CodeActions" &&
         first &&
-        typeof first === 'object' &&
-        'providedCodeActionKinds' in first
+        typeof first === "object" &&
+        "providedCodeActionKinds" in first
           ? first.providedCodeActionKinds
           : undefined,
       triggerCharacters: metadata ? (metadata.triggerCharacters ?? []) : args,
       retriggerCharacters:
-        metadata && 'retriggerCharacters' in metadata ? (metadata.retriggerCharacters ?? []) : [],
+        metadata && "retriggerCharacters" in metadata ? (metadata.retriggerCharacters ?? []) : [],
     };
     providers.add(item);
     const refreshTokens = () => {
@@ -1333,60 +1333,60 @@ class LanguageSession {
       this.publishEditorProviders();
     };
     const subscription =
-      kind === 'CodeLens'
+      kind === "CodeLens"
         ? provider.onDidChangeCodeLenses?.(refreshLenses)
-        : kind === 'FoldingRange'
+        : kind === "FoldingRange"
           ? provider.onDidChangeFoldingRanges?.(() => refreshInteractions(true))
           : semantic
             ? provider.onDidChangeSemanticTokens?.(refreshTokens)
-            : kind === 'InlayHints'
+            : kind === "InlayHints"
               ? provider.onDidChangeInlayHints?.(refreshHints)
               : undefined;
-    if (kind === 'CodeLens') this.invalidateLenses();
-    if (kind === 'InlayHints') this.inlayGeneration++;
+    if (kind === "CodeLens") this.invalidateLenses();
+    if (kind === "InlayHints") this.inlayGeneration++;
     if (semantic) this.semanticGeneration++;
-    const editing = ['OnTypeFormattingEdit', 'LinkedEditingRange'].includes(kind);
+    const editing = ["OnTypeFormattingEdit", "LinkedEditingRange"].includes(kind);
     if (editing) this.editingGeneration++;
     const affectsCommands =
-      kind.endsWith('Hierarchy') ||
+      kind.endsWith("Hierarchy") ||
       editing ||
       semantic ||
       [
-        'CodeLens',
-        'Color',
-        'DocumentHighlight',
-        'DocumentLink',
-        'FoldingRange',
-        'SelectionRange',
-        'Hover',
-        'Definition',
-        'InlineCompletionItem',
-        'CompletionItem',
-        'CodeActions',
-        'InlayHints',
-        'SignatureHelp',
-        'DocumentSymbol',
-        'WorkspaceSymbol',
-        'Reference',
-        'Rename',
-        'Implementation',
-        'Declaration',
-        'TypeDefinition',
-        'DocumentFormattingEdit',
-        'DocumentRangeFormattingEdit',
+        "CodeLens",
+        "Color",
+        "DocumentHighlight",
+        "DocumentLink",
+        "FoldingRange",
+        "SelectionRange",
+        "Hover",
+        "Definition",
+        "InlineCompletionItem",
+        "CompletionItem",
+        "CodeActions",
+        "InlayHints",
+        "SignatureHelp",
+        "DocumentSymbol",
+        "WorkspaceSymbol",
+        "Reference",
+        "Rename",
+        "Implementation",
+        "Declaration",
+        "TypeDefinition",
+        "DocumentFormattingEdit",
+        "DocumentRangeFormattingEdit",
       ].includes(kind);
     if (affectsCommands) this.publishEditorProviders();
-    if (['Color', 'DocumentHighlight', 'DocumentLink', 'FoldingRange'].includes(kind))
+    if (["Color", "DocumentHighlight", "DocumentLink", "FoldingRange"].includes(kind))
       refreshInteractions(true);
     return new Disposable(() => {
       subscription?.dispose();
       providers.delete(item);
       if (editing) this.editingGeneration++;
       if (semantic) this.semanticGeneration++;
-      if (kind === 'CodeLens') this.invalidateLenses();
-      if (kind === 'InlayHints') this.inlayGeneration++;
+      if (kind === "CodeLens") this.invalidateLenses();
+      if (kind === "InlayHints") this.inlayGeneration++;
       if (affectsCommands) this.publishEditorProviders();
-      if (['Color', 'DocumentHighlight', 'DocumentLink', 'FoldingRange'].includes(kind))
+      if (["Color", "DocumentHighlight", "DocumentLink", "FoldingRange"].includes(kind))
         refreshInteractions(true);
     });
   }
@@ -1397,57 +1397,57 @@ class LanguageSession {
         [...(this.providers.get(kind) ?? [])].some(({ selector }) =>
           documentMatches(selector, document),
         );
-      const rangeFormatting = supports('DocumentRangeFormattingEdit');
+      const rangeFormatting = supports("DocumentRangeFormattingEdit");
       const rules = [...this.editingRules].filter((r) => r.language === document.languageId);
       const languageConfiguration = rules.length
         ? Object.assign({}, ...rules.map((r) => r.rules))
         : null;
-      const onTypeTriggers = [...(this.providers.get('OnTypeFormattingEdit') ?? [])]
+      const onTypeTriggers = [...(this.providers.get("OnTypeFormattingEdit") ?? [])]
         .filter((p) => documentMatches(p.selector, document))
         .flatMap((p) => p.triggerCharacters);
 
-      const signatures = [...(this.providers.get('SignatureHelp') ?? [])].filter((p) =>
+      const signatures = [...(this.providers.get("SignatureHelp") ?? [])].filter((p) =>
         documentMatches(p.selector, document),
       );
       this.send({
-        method: 'dotdir/editorProviders',
+        method: "dotdir/editorProviders",
         params: {
           uri,
-          hover: supports('Hover'),
-          definition: supports('Definition') || supports('DocumentLink'),
-          selectionRanges: supports('SelectionRange'),
-          inlineCompletion: supports('InlineCompletionItem'),
-          completion: supports('CompletionItem'),
-          supportedCodeAction: [...(this.providers.get('CodeActions') ?? [])]
+          hover: supports("Hover"),
+          definition: supports("Definition") || supports("DocumentLink"),
+          selectionRanges: supports("SelectionRange"),
+          inlineCompletion: supports("InlineCompletionItem"),
+          completion: supports("CompletionItem"),
+          supportedCodeAction: [...(this.providers.get("CodeActions") ?? [])]
             .filter((p) => documentMatches(p.selector, document))
             .flatMap((p) => p.codeActionKinds ?? [])
             .map((kind) => kind.value)
-            .join(' '),
-          references: supports('Reference'),
-          rename: supports('Rename'),
+            .join(" "),
+          references: supports("Reference"),
+          rename: supports("Rename"),
           semanticTokens: this.semanticProvider(document)?.mode,
           semanticGeneration: this.semanticGeneration,
-          codeLens: supports('CodeLens'),
+          codeLens: supports("CodeLens"),
           lensGeneration: this.lensGeneration,
-          inlayHints: supports('InlayHints'),
+          inlayHints: supports("InlayHints"),
           inlayGeneration: this.inlayGeneration,
           signatureHelp: signatures.length > 0,
           signatureTriggers: [...new Set(signatures.flatMap((p) => p.triggerCharacters))],
           signatureRetriggers: [...new Set(signatures.flatMap((p) => p.retriggerCharacters))],
-          documentSymbols: supports('DocumentSymbol'),
-          workspaceSymbols: !!this.providers.get('WorkspaceSymbol')?.size,
-          implementation: supports('Implementation'),
-          declaration: supports('Declaration'),
-          typeDefinition: supports('TypeDefinition'),
-          documentColors: supports('Color'),
-          callHierarchy: supports('CallHierarchy'),
-          typeHierarchy: supports('TypeHierarchy'),
+          documentSymbols: supports("DocumentSymbol"),
+          workspaceSymbols: !!this.providers.get("WorkspaceSymbol")?.size,
+          implementation: supports("Implementation"),
+          declaration: supports("Declaration"),
+          typeDefinition: supports("TypeDefinition"),
+          documentColors: supports("Color"),
+          callHierarchy: supports("CallHierarchy"),
+          typeHierarchy: supports("TypeHierarchy"),
           languageConfiguration,
           onTypeTriggers,
-          linkedEditing: supports('LinkedEditingRange'),
+          linkedEditing: supports("LinkedEditingRange"),
           editingGeneration: this.editingGeneration,
           willSave: willSave.listeners.size > 0,
-          formatting: supports('DocumentFormattingEdit') || rangeFormatting,
+          formatting: supports("DocumentFormattingEdit") || rangeFormatting,
           rangeFormatting,
         },
       });
@@ -1458,8 +1458,8 @@ class LanguageSession {
     let best;
     let score = 0;
     for (const [kind, mode] of [
-      ['DocumentRangeSemanticTokens', 'range'],
-      ['DocumentSemanticTokens', 'full'],
+      ["DocumentRangeSemanticTokens", "range"],
+      ["DocumentSemanticTokens", "full"],
     ]) {
       for (const item of this.providers.get(kind) ?? []) {
         const match = documentScore(item.selector, document);
@@ -1475,18 +1475,18 @@ class LanguageSession {
   async inlayHints(uri: vscode.Uri | string, range: vscode.Range, token: vscode.CancellationToken) {
     const document = this.documents.get(uri.toString());
     if (!document) return [];
-    const providers = [...(this.providers.get('InlayHints') ?? [])].filter((p) =>
+    const providers = [...(this.providers.get("InlayHints") ?? [])].filter((p) =>
       documentMatches(p.selector, document),
     );
     const replies = await Promise.allSettled(
       providers.map(async (p) => p.provider.provideInlayHints(document, range, token)),
     );
     if (token.isCancellationRequested) return [];
-    if (replies.length && replies.every((reply) => reply.status === 'rejected'))
+    if (replies.length && replies.every((reply) => reply.status === "rejected"))
       throw replies[0].reason;
     return replies
       .flatMap((reply) => {
-        if (reply.status === 'fulfilled') return reply.value ?? [];
+        if (reply.status === "fulfilled") return reply.value ?? [];
         console.error(reply.reason);
         return [];
       })
@@ -1502,7 +1502,7 @@ class LanguageSession {
   ) {
     const document = this.documents.get(uri.toString());
     if (!document) return;
-    const matching = [...(this.providers.get('SignatureHelp') ?? [])]
+    const matching = [...(this.providers.get("SignatureHelp") ?? [])]
       .map((item) => ({ item, score: documentScore(item.selector, document) }))
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score);
@@ -1523,7 +1523,7 @@ class LanguageSession {
   async symbols(uri: vscode.Uri | undefined, query: string, token: vscode.CancellationToken) {
     const document = uri && this.documents.get(uri.toString());
     const providers = [
-      ...(this.providers.get(uri ? 'DocumentSymbol' : 'WorkspaceSymbol') ?? []),
+      ...(this.providers.get(uri ? "DocumentSymbol" : "WorkspaceSymbol") ?? []),
     ].filter(({ selector }) => !uri || (document && documentMatches(selector, document)));
     const results = await Promise.allSettled(
       providers.map(async ({ provider }) => {
@@ -1534,9 +1534,9 @@ class LanguageSession {
       }),
     );
     if (token.isCancellationRequested) return [];
-    if (results.length && results.every((r) => r.status === 'rejected')) throw results[0].reason;
+    if (results.length && results.every((r) => r.status === "rejected")) throw results[0].reason;
     return results.flatMap((r) => {
-      if (r.status === 'fulfilled') return r.value.symbols?.length ? [r.value] : [];
+      if (r.status === "fulfilled") return r.value.symbols?.length ? [r.value] : [];
       console.error(r.reason);
       return [];
     });
@@ -1570,7 +1570,7 @@ class LanguageSession {
         for (const child of symbol.children ?? [])
           visit(child, parent ? `${parent}.${symbol.name}` : symbol.name);
       };
-      for (const symbol of symbols) visit(symbol, '');
+      for (const symbol of symbols) visit(symbol, "");
     }
     if (!uri && !token.isCancellationRequested && this.symbolSearchToken === token)
       this.symbolsToResolve = pending;
@@ -1584,7 +1584,7 @@ class LanguageSession {
     token: vscode.CancellationToken,
   ) {
     const document = this.documents.get(uri.toString());
-    if (!document) throw new Error('Navigation requires an open document');
+    if (!document) throw new Error("Navigation requires an open document");
     const [kind, provide] = navigationProviders[method as keyof typeof navigationProviders];
     const providers = [...(this.providers.get(kind) ?? [])].filter(({ selector }) =>
       documentMatches(selector, document),
@@ -1593,10 +1593,10 @@ class LanguageSession {
       providers.map(async ({ provider }) => provider[provide](document, position, token)),
     );
     if (token.isCancellationRequested) return [];
-    if (replies.length && replies.every((reply) => reply.status === 'rejected'))
+    if (replies.length && replies.every((reply) => reply.status === "rejected"))
       throw replies[0].reason;
     return replies.flatMap((reply) => {
-      if (reply.status === 'fulfilled') return reply.value ?? [];
+      if (reply.status === "fulfilled") return reply.value ?? [];
       console.error(reply.reason);
       return [];
     });
@@ -1609,18 +1609,18 @@ class LanguageSession {
     token: vscode.CancellationToken,
   ) {
     const document = this.documents.get(uri.toString());
-    if (!document) throw new Error('Formatting requires an open document');
+    if (!document) throw new Error("Formatting requires an open document");
     const matching = (kind: string) =>
       [...(this.providers.get(kind) ?? [])].find((item) => documentMatches(item.selector, document))
         ?.provider;
     if (!range) {
-      const provider = matching('DocumentFormattingEdit');
+      const provider = matching("DocumentFormattingEdit");
       if (provider)
         return (await provider.provideDocumentFormattingEdits(document, options, token)) ?? [];
       range = new Range(new Position(0, 0), document.positionAt(document.text.length));
     }
-    const provider = matching('DocumentRangeFormattingEdit');
-    if (!provider) throw new Error('No matching formatter for this document');
+    const provider = matching("DocumentRangeFormattingEdit");
+    if (!provider) throw new Error("No matching formatter for this document");
     return (
       (await provider.provideDocumentRangeFormattingEdits(document, range, options, token)) ?? []
     );
@@ -1639,9 +1639,9 @@ class LanguageSession {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const position = new Position(params.position.line, params.position.character);
-    const references = method === 'textDocument/references';
+    const references = method === "textDocument/references";
     const baseline = workspaceBaseline(this.documents);
-    for (const { selector, provider } of this.providers.get(references ? 'Reference' : 'Rename') ??
+    for (const { selector, provider } of this.providers.get(references ? "Reference" : "Rename") ??
       []) {
       if (!documentMatches(selector, document)) continue;
       if (references) {
@@ -1658,7 +1658,7 @@ class LanguageSession {
           }));
         continue;
       }
-      if (method === 'textDocument/prepareRename') {
+      if (method === "textDocument/prepareRename") {
         const prepared = await provider.prepareRename?.(document, position, token);
         if (!prepared) return null;
         return prepared.placeholder ?? document.getText(prepared.range ?? prepared);
@@ -1668,7 +1668,7 @@ class LanguageSession {
       return workspaceFiles(edit, this.documents, baseline);
     }
     throw new Error(
-      references ? 'No references provider for this symbol' : 'This symbol cannot be renamed',
+      references ? "No references provider for this symbol" : "This symbol cannot be renamed",
     );
   }
 
@@ -1680,7 +1680,7 @@ class LanguageSession {
         range,
         message,
         severity: severity === undefined ? undefined : severity + 1,
-        code: typeof code === 'object' ? code?.value : code,
+        code: typeof code === "object" ? code?.value : code,
         source,
         tags,
         relatedInformation: relatedInformation?.map(
@@ -1692,7 +1692,7 @@ class LanguageSession {
       }),
     );
     this.send({
-      method: 'textDocument/publishDiagnostics',
+      method: "textDocument/publishDiagnostics",
       params: { uri, version: document.version, diagnostics },
     });
   }
@@ -1710,7 +1710,7 @@ class LanguageSession {
     );
     const baseline = workspaceBaseline(this.documents);
     const result: ActionEntry[] = [];
-    for (const { selector, provider, codeActionKinds } of this.providers.get('CodeActions') ?? []) {
+    for (const { selector, provider, codeActionKinds } of this.providers.get("CodeActions") ?? []) {
       if (!documentMatches(selector, document)) continue;
       if (
         only &&
@@ -1768,7 +1768,7 @@ class LanguageSession {
     const document = command?.document;
     if (!document || document !== this.editor?.document) return;
     const version = document.version;
-    const kind = typeof options?.kind === 'string' ? options.kind : 'source';
+    const kind = typeof options?.kind === "string" ? options.kind : "source";
     const only = new api.CodeActionKind(kind);
     const entries = api.CodeActionKind.Source.contains(only)
       ? await this.collectCodeActions(document, this.editor.selection, command.token, only)
@@ -1778,17 +1778,17 @@ class LanguageSession {
       ({ action }) => options?.preferred !== true || action.isPreferred,
     );
     if (!choices.length) {
-      command.result = { type: 'status', message: `No source actions available for ${kind}` };
+      command.result = { type: "status", message: `No source actions available for ${kind}` };
       return;
     }
-    const apply = typeof options?.apply === 'string' ? options.apply.toLowerCase() : 'never';
+    const apply = typeof options?.apply === "string" ? options.apply.toLowerCase() : "never";
     const selected =
-      apply === 'first' || (apply === 'ifsingle' && choices.length === 1)
+      apply === "first" || (apply === "ifsingle" && choices.length === 1)
         ? choices[0]
         : (
             await showQuickPick(
               choices.map((entry) => ({ label: entry.action.title, entry })),
-              { placeHolder: 'Select a source action' },
+              { placeHolder: "Select a source action" },
               command.token,
             )
           )?.entry;
@@ -1802,7 +1802,7 @@ class LanguageSession {
     const pending = this.codeActions.get(uri)?.get(id);
     const document = this.documents.get(uri);
     if (!pending || document?.version !== version)
-      throw new Error('Code action expired. Open Code Actions again.');
+      throw new Error("Code action expired. Open Code Actions again.");
     await this.applyCodeAction(document, version, pending, token);
   }
 
@@ -1818,11 +1818,11 @@ class LanguageSession {
       action = (await provider.resolveCodeAction(action, token)) ?? action;
     }
     if (action.disabled || token.isCancellationRequested || document.version !== version)
-      throw new Error('Code action expired');
+      throw new Error("Code action expired");
     const command = isCommand(action) ? action : action.command;
-    if (!action.edit && !command) throw new Error('The provider returned no edit or command');
+    if (!action.edit && !command) throw new Error("The provider returned no edit or command");
     if (action.edit) {
-      if (!(action.edit instanceof WorkspaceEdit)) throw TypeError('Expected a WorkspaceEdit');
+      if (!(action.edit instanceof WorkspaceEdit)) throw TypeError("Expected a WorkspaceEdit");
       await this.applyWorkspaceEdit(action.edit, baseline);
     }
     if (command) await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
@@ -1843,7 +1843,7 @@ class LanguageSession {
         : undefined;
     if (!owner || !origin)
       throw new Error(
-        'Workspace edits require an active extension command, code action or file rename',
+        "Workspace edits require an active extension command, code action or file rename",
       );
     const files = await workspaceFiles(edit, this.documents, baseline);
     if (!files.length) return;
@@ -1857,16 +1857,16 @@ class LanguageSession {
     );
     this.send({
       id,
-      method: 'dotdir/workspaceEdit',
+      method: "dotdir/workspaceEdit",
       params: {
         ...origin,
         files,
       },
     });
     const result = await ack;
-    if (!Array.isArray(result)) throw new Error(result?.error ?? 'Workspace edit was rejected');
+    if (!Array.isArray(result)) throw new Error(result?.error ?? "Workspace edit was rejected");
     for (const { uri, version, text } of result) {
-      await this.handle('textDocument/didChange', {
+      await this.handle("textDocument/didChange", {
         textDocument: { uri, version },
         contentChanges: [{ text }],
       });
@@ -1880,7 +1880,7 @@ class LanguageSession {
   }
 
   publishFileInterest(params: { active: boolean; create: boolean; delete: boolean }) {
-    this.send({ method: 'dotdir/renameListener', params });
+    this.send({ method: "dotdir/renameListener", params });
   }
   fileOperationEvent<T>(emitter: EventEmitter<T>): vscode.Event<T> {
     return (listener, receiver, subscriptions) => {
@@ -1909,7 +1909,7 @@ class LanguageSession {
       // Post-rename providers may need to resolve the old imports before the move.
       const dirty = [...this.documents.values()].filter((doc) => doc.isDirty);
       const documents = dirty.length ? dirty : [...this.documents.values()].slice(0, 1);
-      await Promise.all(documents.map((doc) => this.symbols(doc.uri, '', token)));
+      await Promise.all(documents.map((doc) => this.symbols(doc.uri, "", token)));
     }
 
     const paths = files.map(({ oldUri, newUri }: { oldUri: string; newUri: string }) => ({
@@ -1931,12 +1931,12 @@ class LanguageSession {
     for (const listener of emitter.listeners) {
       let dispatching = true;
       const waitUntil = (value: unknown) => {
-        if (!dispatching) throw new Error('waitUntil must be called during file event dispatch');
+        if (!dispatching) throw new Error("waitUntil must be called during file event dispatch");
         pending.push(
           Promise.resolve(value).then((edit) => {
             if (!(edit instanceof WorkspaceEdit)) return [];
             if (edit.operations.some((op) => !op.text))
-              throw new Error('File event participants must return text edits');
+              throw new Error("File event participants must return text edits");
             return workspaceFiles(edit, documents, baseline);
           }),
         );
@@ -1956,7 +1956,7 @@ class LanguageSession {
     try {
       const results = await Promise.race([Promise.allSettled(pending), cancelled]);
       return results.flatMap((result) => {
-        if (result.status === 'fulfilled') return result.value;
+        if (result.status === "fulfilled") return result.value;
         console.error(result.reason);
         return [];
       });
@@ -1982,17 +1982,17 @@ class LanguageSession {
       while (rename.tasks.length) {
         const results = await Promise.allSettled(rename.tasks.splice(0));
         for (const result of results)
-          if (result.status === 'rejected') console.error(result.reason);
+          if (result.status === "rejected") console.error(result.reason);
       }
     });
   }
 
   send(message: object) {
     if (this.disconnected) return;
-    const body = JSON.stringify({ jsonrpc: '2.0', ...message });
+    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
     const length = Buffer.byteLength(body);
     if (length > 64 * 1024 * 1024)
-      throw new Error('Extension message exceeds the 64 MiB transport limit');
+      throw new Error("Extension message exceeds the 64 MiB transport limit");
     protocol(`Content-Length: ${length}\r\n\r\n${body}`);
   }
 
@@ -2009,11 +2009,11 @@ class LanguageSession {
     let size: number | undefined;
     let queue = Promise.resolve();
     let commands = Promise.resolve();
-    process.stdin.on('data', (chunk) => {
+    process.stdin.on("data", (chunk) => {
       bytes = Buffer.concat([bytes, chunk]);
       while (true) {
         if (size === undefined) {
-          const end = bytes.indexOf('\r\n\r\n');
+          const end = bytes.indexOf("\r\n\r\n");
           if (end < 0) {
             if (bytes.length > 8192) process.exit(1);
             return;
@@ -2033,19 +2033,19 @@ class LanguageSession {
             this.editReplies.get(message.id)(message.result);
             this.editReplies.delete(message.id);
           }
-        } else if (message.method === 'dotdir/promptEvent') {
+        } else if (message.method === "dotdir/promptEvent") {
           visibleQuickInput?.receive?.(message.params);
-        } else if (message.method === 'dotdir/window') {
+        } else if (message.method === "dotdir/window") {
           receiveServiceFrame(message.params);
-        } else if (message.method === 'dotdir/cancelProgress') {
+        } else if (message.method === "dotdir/cancelProgress") {
           progressTasks.get(message.params.id)?.();
-        } else if (message.method === 'dotdir/messageChoice') {
+        } else if (message.method === "dotdir/messageChoice") {
           messageReplies.get(message.params.id)?.(message.params.choice);
-        } else if (message.method === 'dotdir/filesystem') {
+        } else if (message.method === "dotdir/filesystem") {
           void receiveFilesystem(servicePayload(message.params));
-        } else if (message.method === '$/cancelRequest') {
+        } else if (message.method === "$/cancelRequest") {
           this.requests.get(message.params.id)?.cancel();
-        } else if (message.method === 'exit') {
+        } else if (message.method === "exit") {
           process.exit();
         } else {
           // Commands may await a native save, which calls back into this host for
@@ -2053,13 +2053,13 @@ class LanguageSession {
           const dispatch = () =>
             this.dispatch(message, activateExtension).catch((error) => console.error(error));
           if (
-            message.method === 'dotdir/executeCommand' ||
-            message.method === 'dotdir/performCodeAction'
+            message.method === "dotdir/executeCommand" ||
+            message.method === "dotdir/performCodeAction"
           ) {
             commands = Promise.all([queue, commands]).then(dispatch);
           } else if (
-            message.method === 'textDocument/onTypeFormatting' ||
-            message.method === 'textDocument/linkedEditingRange'
+            message.method === "textDocument/onTypeFormatting" ||
+            message.method === "textDocument/linkedEditingRange"
           ) {
             // Start after preceding document changes, but let subsequent typing
             // invalidate a slow result while the provider is still running.
@@ -2078,8 +2078,8 @@ class LanguageSession {
         .catch((error: unknown) => console.error(error))
         .finally(() => process.exit());
     };
-    process.stdin.on('end', disconnect);
-    process.stdout.on('error', disconnect);
+    process.stdin.on("end", disconnect);
+    process.stdout.on("error", disconnect);
   }
 
   async dispatch(
@@ -2088,8 +2088,8 @@ class LanguageSession {
   ) {
     const token = id === undefined ? undefined : new CancellationTokenSource();
     if (token && id !== undefined) this.requests.set(id, token);
-    const isCommand = method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction';
-    if (isCommand && id === undefined) throw Error('Missing command request ID');
+    const isCommand = method === "dotdir/executeCommand" || method === "dotdir/performCodeAction";
+    if (isCommand && id === undefined) throw Error("Missing command request ID");
     if (isCommand && id !== undefined)
       this.commandRequest = {
         id,
@@ -2107,7 +2107,7 @@ class LanguageSession {
         this.send({ id, error: { code: -32603, message, data: { stack } } });
       } else
         this.send({
-          method: 'window/logMessage',
+          method: "window/logMessage",
           params: {
             type: 1,
             message: error instanceof Error ? (error.stack ?? error.message) : String(error),
@@ -2128,7 +2128,7 @@ class LanguageSession {
     queueMicrotask(() => {
       this.commandsQueued = false;
       this.send({
-        method: 'dotdir/commandsChanged',
+        method: "dotdir/commandsChanged",
         params: { commands: this.registeredCommands!() },
       });
     });
@@ -2136,7 +2136,7 @@ class LanguageSession {
 
   async activate(activateExtension?: ActivateExtension) {
     if (!this.activating) {
-      if (!activateExtension) throw Error('Missing extension activation handler');
+      if (!activateExtension) throw Error("Missing extension activation handler");
       this.activating = messageContext.run({ activating: true }, () =>
         Promise.resolve().then(() => activateExtension(this.request, this.context(this.request))),
       );
@@ -2145,7 +2145,7 @@ class LanguageSession {
         this.activated = true;
         this.publishCommands();
       } catch (error) {
-        this.send({ method: 'dotdir/activationFailed', params: errorDetails(error) });
+        this.send({ method: "dotdir/activationFailed", params: errorDetails(error) });
       }
     }
   }
@@ -2163,7 +2163,7 @@ class LanguageSession {
   async handle(...args: LanguageArgs) {
     const [method, params, providedToken, activateExtension] = args;
     const token = providedToken ?? new CancellationTokenSource().token;
-    if (method === 'initialize') {
+    if (method === "initialize") {
       this.request = params.initializationOptions;
       publishCommandCatalog();
       this.configuration = this.request.configuration;
@@ -2187,50 +2187,50 @@ class LanguageSession {
         },
       };
     }
-    if (method === 'dotdir/configurationChanged' || method === 'dotdir/userConfigurationChanged') {
-      this.setConfiguration(params, method === 'dotdir/userConfigurationChanged');
+    if (method === "dotdir/configurationChanged" || method === "dotdir/userConfigurationChanged") {
+      this.setConfiguration(params, method === "dotdir/userConfigurationChanged");
       return;
     }
-    if (method === 'dotdir/willSave') {
+    if (method === "dotdir/willSave") {
       const document = this.documents.get(params.textDocument.uri);
       if (document?.version !== params.textDocument.version) return [];
       return collectSaveEdits(document);
     }
-    if (method === 'dotdir/prepareCreate' || method === 'dotdir/prepareDelete') {
+    if (method === "dotdir/prepareCreate" || method === "dotdir/prepareDelete") {
       return this.prepareFileEdits(
-        method.endsWith('Create') ? this.willCreate : this.willDelete,
+        method.endsWith("Create") ? this.willCreate : this.willDelete,
         params.files.map((uri: string) => Uri.parse(uri)),
         token,
       );
     }
-    if (method === 'dotdir/didCreate' || method === 'dotdir/didDelete') {
-      (method.endsWith('Create') ? this.created : this.deleted).fire({
+    if (method === "dotdir/didCreate" || method === "dotdir/didDelete") {
+      (method.endsWith("Create") ? this.created : this.deleted).fire({
         files: params.files.map((uri: string) => Uri.parse(uri)),
       });
       return null;
     }
-    if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
-    if (method === 'dotdir/didRenameFiles') {
+    if (method === "dotdir/prepareRename") return this.prepareRename(params.files, token);
+    if (method === "dotdir/didRenameFiles") {
       const id = messageContext.getStore()?.command;
-      if (id === undefined) throw Error('Missing rename request ID');
+      if (id === undefined) throw Error("Missing rename request ID");
       return this.didRenameFiles(id, params.files);
     }
-    if (method === 'dotdir/restorePanel')
+    if (method === "dotdir/restorePanel")
       return restorePanel(params, () => this.activate(activateExtension));
-    if (method === 'dotdir/uriCallback') {
+    if (method === "dotdir/uriCallback") {
       await this.activate(activateExtension);
       return deliverCallback(params.extension, params.uri);
     }
-    if (method === 'dotdir/activate') return this.activate(activateExtension);
-    if (method === 'dotdir/closeVirtualDocument') {
+    if (method === "dotdir/activate") return this.activate(activateExtension);
+    if (method === "dotdir/closeVirtualDocument") {
       this.virtualViews.delete(params.view);
       return;
     }
-    if (method === 'shutdown') {
+    if (method === "shutdown") {
       await this.stop();
       return;
     }
-    if (method === 'textDocument/didOpen') {
+    if (method === "textDocument/didOpen") {
       const item = params.textDocument;
       const uri = Uri.parse(item.uri);
       const document = new TextDocument({ ...item, uri, fileName: uri.fsPath });
@@ -2268,10 +2268,10 @@ class LanguageSession {
       if (!liveEditors) this.visibleEditorsChanged.fire(this.visibleEditors());
       if (!liveEditors) this.active.fire(this.editor);
       this.publishEditorProviders();
-      this.send({ method: 'dotdir/documentReady', params: { uri: item.uri } });
+      this.send({ method: "dotdir/documentReady", params: { uri: item.uri } });
       return;
     }
-    if (method === 'textDocument/didChange') {
+    if (method === "textDocument/didChange") {
       const document = this.documents.get(params.textDocument.uri);
       if (!document || document.version >= params.textDocument.version) return;
       this.codeActions.delete(params.textDocument.uri);
@@ -2300,7 +2300,7 @@ class LanguageSession {
       refreshInteractions();
       return;
     }
-    if (method === 'textDocument/didSave') {
+    if (method === "textDocument/didSave") {
       const document = this.documents.get(params.textDocument.uri);
       if (document) {
         document.isDirty = false;
@@ -2308,7 +2308,7 @@ class LanguageSession {
       }
       return;
     }
-    if (method === 'textDocument/didClose') {
+    if (method === "textDocument/didClose") {
       const { uri } = params.textDocument;
       const document = this.documents.get(uri);
       const tab = this.tabs.get(uri);
@@ -2337,24 +2337,24 @@ class LanguageSession {
       if (activeChanged && !liveEditors) this.active.fire(this.editor);
       return;
     }
-    if (method === 'dotdir/executeCommand' || method === 'dotdir/performCodeAction') {
+    if (method === "dotdir/executeCommand" || method === "dotdir/performCodeAction") {
       await this.activating;
       const document = this.documents.get(params.textDocument.uri);
-      if (!document) throw new Error('The editor document is no longer open');
+      if (!document) throw new Error("The editor document is no longer open");
       const { anchor, active } = params;
       const selection = new Selection(anchor.line, anchor.character, active.line, active.character);
       const changed = this.editor?.document !== document;
       const request = this.commandRequest;
-      if (!request) throw Error('Missing command context');
+      if (!request) throw Error("Missing command context");
       request.document = document;
       this.editor = this.textEditor(document, selection);
       if (changed && !liveEditors) this.active.fire(this.editor);
-      if (method === 'dotdir/performCodeAction') await this.performCodeAction(params.action, token);
-      else if (params.command === 'dotdir.runLens' && params.lens)
+      if (method === "dotdir/performCodeAction") await this.performCodeAction(params.action, token);
+      else if (params.command === "dotdir.runLens" && params.lens)
         await this.runLens(document, params.lens);
-      else if (params.command === 'dotdir.colorPresentation') await chooseColor(this.editor, token);
+      else if (params.command === "dotdir.colorPresentation") await chooseColor(this.editor, token);
       else if (
-        params.command.startsWith('dotdir.hierarchy.') &&
+        params.command.startsWith("dotdir.hierarchy.") &&
         Object.hasOwn(hierarchyDirections, params.command.slice(17))
       )
         await browseHierarchy(
@@ -2376,7 +2376,7 @@ class LanguageSession {
       const result = request.result;
       return result && { ...result, documentVersion: document.version };
     }
-    if (method === 'dotdir/openNavigationTarget') {
+    if (method === "dotdir/openNavigationTarget") {
       const uri = Uri.parse(params.uri);
       if (!this.contentProviders.has(uri.scheme)) return false;
       const { line, character } = params.range.start;
@@ -2387,14 +2387,14 @@ class LanguageSession {
       });
       return true;
     }
-    if (method === 'dotdir/acceptInline') {
+    if (method === "dotdir/acceptInline") {
       const command = this.inlineCommands.get(params.id);
       this.inlineCommands.delete(params.id);
       if (command)
         await this.commands.executeCommand(command.command, ...(command.arguments ?? []));
       return null;
     }
-    if (method === 'textDocument/inlineCompletion') {
+    if (method === "textDocument/inlineCompletion") {
       await this.activating;
       const doc = this.documents.get(params.textDocument.uri);
       if (!doc) return [];
@@ -2405,7 +2405,7 @@ class LanguageSession {
         selectedCompletionInfo: undefined,
       };
       const results = [];
-      const providers = this.providers.get('InlineCompletionItem') ?? [];
+      const providers = this.providers.get("InlineCompletionItem") ?? [];
       for (const entry of providers) {
         if (!documentMatches(entry.selector, doc)) continue;
         const result = await entry.provider.provideInlineCompletionItems(
@@ -2419,15 +2419,15 @@ class LanguageSession {
         for (const item of result?.items ?? result ?? []) {
           const snippet =
             item.insertText != null &&
-            typeof item.insertText === 'object' &&
-            typeof item.insertText.value === 'string';
+            typeof item.insertText === "object" &&
+            typeof item.insertText.value === "string";
           let command;
           if (item.command) {
             const id = ++this.nextInline;
             this.inlineCommands.set(id, item.command);
             if (this.inlineCommands.size > 512)
               this.inlineCommands.delete(this.inlineCommands.keys().next().value!);
-            command = { title: '', command: 'dotdir.acceptInline', arguments: [id] };
+            command = { title: "", command: "dotdir.acceptInline", arguments: [id] };
           }
           results.push({
             insertText: snippet ? item.insertText.value : item.insertText,
@@ -2440,7 +2440,7 @@ class LanguageSession {
       }
       return results;
     }
-    if (method === 'dotdir/semanticTokens') {
+    if (method === "dotdir/semanticTokens") {
       await this.activating;
       const document = this.documents.get(params.textDocument.uri);
       const entry = document && this.semanticProvider(document);
@@ -2452,18 +2452,18 @@ class LanguageSession {
         return null;
       const { provider, legend, mode } = entry;
       const ticket = {};
-      if (mode === 'full') this.semanticRequests.set(document, ticket);
+      if (mode === "full") this.semanticRequests.set(document, ticket);
       const current = () =>
         !token.isCancellationRequested &&
         this.documents.get(params.textDocument.uri) === document &&
         document.version === params.version &&
         this.semanticGeneration === params.generation &&
-        (mode === 'range' || this.semanticRequests.get(document) === ticket);
+        (mode === "range" || this.semanticRequests.get(document) === ticket);
       if (!current()) return null;
       const previous = this.semanticCache.get(document);
       let value: { data: ArrayLike<number>; resultId?: string } | null | undefined;
-      if (mode === 'range') {
-        if (!params.range) throw Error('Expected semantic token range');
+      if (mode === "range") {
+        if (!params.range) throw Error("Expected semantic token range");
         value = await provider.provideDocumentRangeSemanticTokens(
           document,
           makeRange(params.range),
@@ -2488,15 +2488,15 @@ class LanguageSession {
             } else if (delta?.data) value = delta;
           } catch (error) {
             if (!current()) return null;
-            console.warn('Requesting full semantic tokens after failed incremental update', error);
+            console.warn("Requesting full semantic tokens after failed incremental update", error);
           }
         }
         if (!value) value = await provider.provideDocumentSemanticTokens(document, token);
       }
       if (!current()) return null;
       const data = Array.from(value?.data ?? []);
-      if (mode === 'full') {
-        if (typeof value?.resultId === 'string' && data.length % 5 === 0)
+      if (mode === "full") {
+        if (typeof value?.resultId === "string" && data.length % 5 === 0)
           this.semanticCache.set(document, {
             provider,
             generation: params.generation,
@@ -2507,25 +2507,25 @@ class LanguageSession {
       }
       return { language: document.languageId, legend, data };
     }
-    if (method === 'dotdir/visibleLenses') {
+    if (method === "dotdir/visibleLenses") {
       await this.activating;
       return this.visibleLenses(params, token);
     }
-    if (method === 'textDocument/inlayHint') {
+    if (method === "textDocument/inlayHint") {
       await this.activating;
       const hints = await this.inlayHints(params.textDocument.uri, makeRange(params.range), token);
       return hints.map((hint) => ({
         position: hint.position,
         kind: hint.kind,
         label:
-          typeof hint.label === 'string'
+          typeof hint.label === "string"
             ? hint.label
-            : hint.label.map((part: vscode.InlayHintLabelPart) => part.value).join(''),
+            : hint.label.map((part: vscode.InlayHintLabelPart) => part.value).join(""),
         paddingLeft: !!hint.paddingLeft,
         paddingRight: !!hint.paddingRight,
       }));
     }
-    if (method === 'textDocument/signatureHelp') {
+    if (method === "textDocument/signatureHelp") {
       await this.activating;
       const uri = params.textDocument.uri;
       const doc = this.documents.get(uri);
@@ -2555,7 +2555,7 @@ class LanguageSession {
         signature.parameters?.[signature.activeParameter ?? help.activeParameter ?? 0]?.label;
       const label = signature.label;
       const start =
-        typeof parameter === 'string' ? label.indexOf(parameter, label.indexOf('(') + 1) : -1;
+        typeof parameter === "string" ? label.indexOf(parameter, label.indexOf("(") + 1) : -1;
       const span = Array.isArray(parameter)
         ? parameter
         : start < 0
@@ -2563,27 +2563,27 @@ class LanguageSession {
           : [start, start + parameter.length];
       return { label, highlight: span?.map((offset) => Buffer.byteLength(label.slice(0, offset))) };
     }
-    if (method === 'dotdir/documentSymbols' || method === 'dotdir/workspaceSymbols') {
+    if (method === "dotdir/documentSymbols" || method === "dotdir/workspaceSymbols") {
       await this.activating;
-      if (method === 'dotdir/workspaceSymbols') this.symbolSearchToken = token;
+      if (method === "dotdir/workspaceSymbols") this.symbolSearchToken = token;
       return this.symbolRows(
-        method === 'dotdir/documentSymbols' ? Uri.parse(params.textDocument.uri) : undefined,
-        params.query ?? '',
+        method === "dotdir/documentSymbols" ? Uri.parse(params.textDocument.uri) : undefined,
+        params.query ?? "",
         token,
       );
     }
-    if (method === 'dotdir/resolveWorkspaceSymbol') {
+    if (method === "dotdir/resolveWorkspaceSymbol") {
       const entry = this.symbolsToResolve.get(params.id);
-      if (!entry) throw new Error('Search results changed. Search again.');
+      if (!entry) throw new Error("Search results changed. Search again.");
       const symbol =
         (await entry.provider.resolveWorkspaceSymbol(entry.symbol, token)) ?? entry.symbol;
-      if (!symbol.location?.range) throw new Error('The provider returned no symbol location');
+      if (!symbol.location?.range) throw new Error("The provider returned no symbol location");
       return { uri: symbol.location.uri.toString(), range: symbol.location.range };
     }
     if (
-      method === 'textDocument/implementation' ||
-      method === 'textDocument/declaration' ||
-      method === 'textDocument/typeDefinition'
+      method === "textDocument/implementation" ||
+      method === "textDocument/declaration" ||
+      method === "textDocument/typeDefinition"
     ) {
       await this.activating;
       const targets = await this.navigationTargets(
@@ -2599,15 +2599,15 @@ class LanguageSession {
       );
     }
     if (
-      method === 'textDocument/onTypeFormatting' ||
-      method === 'textDocument/linkedEditingRange'
+      method === "textDocument/onTypeFormatting" ||
+      method === "textDocument/linkedEditingRange"
     ) {
       await this.activating;
       const doc = this.documents.get(params.textDocument.uri);
       if (!doc) return null;
       const version = doc.version;
-      const format = method === 'textDocument/onTypeFormatting';
-      const kind = format ? 'OnTypeFormattingEdit' : 'LinkedEditingRange';
+      const format = method === "textDocument/onTypeFormatting";
+      const kind = format ? "OnTypeFormattingEdit" : "LinkedEditingRange";
       for (const item of this.providers.get(kind) ?? []) {
         if (
           !documentMatches(item.selector, doc) ||
@@ -2637,28 +2637,28 @@ class LanguageSession {
       }
       return null;
     }
-    if (method === 'textDocument/formatting' || method === 'textDocument/rangeFormatting') {
+    if (method === "textDocument/formatting" || method === "textDocument/rangeFormatting") {
       await this.activating;
       return this.formatDocument(
         params.textDocument.uri,
-        method === 'textDocument/rangeFormatting' ? makeRange(params.range) : undefined,
+        method === "textDocument/rangeFormatting" ? makeRange(params.range) : undefined,
         params.options,
         token,
       );
     }
     if (
-      method === 'textDocument/references' ||
-      method === 'textDocument/prepareRename' ||
-      method === 'dotdir/renameSymbol'
+      method === "textDocument/references" ||
+      method === "textDocument/prepareRename" ||
+      method === "dotdir/renameSymbol"
     ) {
       await this.activating;
       return this.symbolRequest(method, params, token);
     }
-    if (method === 'textDocument/codeAction') {
+    if (method === "textDocument/codeAction") {
       await this.activating;
       return this.listCodeActions(params, token);
     }
-    if (method === 'completionItem/resolve') {
+    if (method === "completionItem/resolve") {
       if (!params.data) return null;
       const { uri, list, index } = params.data;
       const batch = this.completionLists.get(uri);
@@ -2680,11 +2680,11 @@ class LanguageSession {
         ? resolved
         : null;
     }
-    if (method === 'dotdir/selectionRanges') {
+    if (method === "dotdir/selectionRanges") {
       const doc = this.documents.get(params.textDocument.uri);
       if (!doc) return [];
       const version = doc.version;
-      for (const { selector, provider: p } of this.providers.get('SelectionRange') ?? []) {
+      for (const { selector, provider: p } of this.providers.get("SelectionRange") ?? []) {
         if (!documentMatches(selector, doc)) continue;
         const result = await p.provideSelectionRanges(doc, [asPoint(params.position)], token);
         if (token.isCancellationRequested || doc.version !== version) return [];
@@ -2703,9 +2703,9 @@ class LanguageSession {
       return [];
     }
     if (
-      method !== 'textDocument/hover' &&
-      method !== 'textDocument/completion' &&
-      method !== 'textDocument/definition'
+      method !== "textDocument/hover" &&
+      method !== "textDocument/completion" &&
+      method !== "textDocument/definition"
     )
       return;
     const selected = providerKinds.get(method);
@@ -2715,11 +2715,11 @@ class LanguageSession {
     if (!document) return;
     const [kind, action] = selected;
     const position = new Position(params.position.line, params.position.character);
-    if (kind === 'Definition' && this.providers.has('DocumentLink')) {
+    if (kind === "Definition" && this.providers.has("DocumentLink")) {
       const link = await linkedDefinition(document, position, token);
       if (link) return link;
     }
-    if (kind === 'CompletionItem') this.completionLists.delete(params.textDocument.uri);
+    if (kind === "CompletionItem") this.completionLists.delete(params.textDocument.uri);
     for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
       if (!documentMatches(selector, document)) continue;
       let context: { triggerKind: number; triggerCharacter?: string } = {
@@ -2727,7 +2727,7 @@ class LanguageSession {
         triggerCharacter: params.context?.triggerCharacter,
       };
       if (
-        kind === 'CompletionItem' &&
+        kind === "CompletionItem" &&
         context.triggerKind === 1 &&
         !triggerCharacters.includes(context.triggerCharacter)
       ) {
@@ -2735,11 +2735,11 @@ class LanguageSession {
       }
       const result = await provider[action](document, position, token, context);
       if (result == null) continue;
-      if (kind !== 'CompletionItem') return languageResult(kind, result);
+      if (kind !== "CompletionItem") return languageResult(kind, result);
       const items = Array.isArray(result) ? result : result.items;
       const uri = params.textDocument.uri;
       const list = ++this.nextCompletionList;
-      const canResolve = typeof provider.resolveCompletionItem === 'function';
+      const canResolve = typeof provider.resolveCompletionItem === "function";
       if (canResolve)
         this.completionLists.set(uri, { id: list, provider, items, resolved: new Map() });
       return {
@@ -2761,40 +2761,40 @@ function languageResult(
   kind: string,
   result: vscode.Hover | vscode.Location | readonly (vscode.Location | vscode.LocationLink)[],
 ) {
-  if (kind === 'Hover' && 'contents' in result) {
+  if (kind === "Hover" && "contents" in result) {
     const contents = Array.isArray(result.contents) ? result.contents : [result.contents];
     return {
       contents: {
-        kind: 'markdown',
+        kind: "markdown",
         value: contents
           .map((item) => {
-            if (typeof item === 'string') return item;
-            return 'language' in item && item.language
+            if (typeof item === "string") return item;
+            return "language" in item && item.language
               ? `\n\`\`\`${item.language}\n${item.value}\n\`\`\`\n`
               : item.value;
           })
-          .join('\n\n'),
+          .join("\n\n"),
       },
       range: result.range,
     };
   }
-  if (kind === 'Definition' && !('contents' in result)) {
+  if (kind === "Definition" && !("contents" in result)) {
     const location = (item: vscode.Location | vscode.LocationLink) =>
-      'targetUri' in item
+      "targetUri" in item
         ? { ...item, targetUri: item.targetUri.toString() }
         : { uri: item.uri.toString(), range: item.range };
-    return 'uri' in result ? location(result) : result.map(location);
+    return "uri" in result ? location(result) : result.map(location);
   }
 }
 
 function wireCompletionItem(item: vscode.CompletionItem) {
-  const label = typeof item.label === 'string' ? item.label : item.label.label;
+  const label = typeof item.label === "string" ? item.label : item.label.label;
   const insertion = item.insertText;
-  const snippet = insertion != null && typeof insertion === 'object';
+  const snippet = insertion != null && typeof insertion === "object";
   const insertText = snippet ? insertion.value : insertion;
   const replacement = insertText ?? label;
   const textEdit =
-    item.range && 'inserting' in item.range
+    item.range && "inserting" in item.range
       ? { insert: item.range.inserting, replace: item.range.replacing, newText: replacement }
       : item.range && { range: item.range, newText: replacement };
   return {
@@ -2802,8 +2802,8 @@ function wireCompletionItem(item: vscode.CompletionItem) {
     kind: item.kind === undefined ? undefined : item.kind + 1,
     detail: item.detail,
     documentation:
-      typeof item.documentation === 'object'
-        ? { kind: 'markdown', value: item.documentation.value }
+      typeof item.documentation === "object"
+        ? { kind: "markdown", value: item.documentation.value }
         : item.documentation,
     insertText,
     insertTextFormat: snippet ? 2 : 1,

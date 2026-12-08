@@ -1,8 +1,8 @@
-import type * as vscode from 'vscode';
+import type * as vscode from "vscode";
 
-type Point = Pick<vscode.Position, 'line' | 'character'>;
+type Point = Pick<vscode.Position, "line" | "character">;
 
-export class Position implements Omit<vscode.Position, 'toJSON'> {
+export class Position implements Omit<vscode.Position, "toJSON"> {
   readonly line: number;
   readonly character: number;
   constructor(line: number, character: number) {
@@ -12,7 +12,7 @@ export class Position implements Omit<vscode.Position, 'toJSON'> {
       !Number.isSafeInteger(character) ||
       character < 0
     )
-      throw new RangeError('Invalid position');
+      throw new RangeError("Invalid position");
     this.line = line;
     this.character = character;
   }
@@ -38,11 +38,11 @@ export class Position implements Omit<vscode.Position, 'toJSON'> {
     line: number | { lineDelta?: number; characterDelta?: number } = 0,
     character = 0,
   ): Position {
-    if (typeof line === 'object') ({ lineDelta: line = 0, characterDelta: character = 0 } = line);
+    if (typeof line === "object") ({ lineDelta: line = 0, characterDelta: character = 0 } = line);
     return new Position(this.line + line, this.character + character);
   }
   with(line: number | Partial<Point> = this.line, character = this.character): Position {
-    if (typeof line === 'object') ({ line = this.line, character = this.character } = line);
+    if (typeof line === "object") ({ line = this.line, character = this.character } = line);
     return new Position(line, character);
   }
 }
@@ -84,7 +84,7 @@ export class Range {
     );
   }
   with(start?: Position | { start?: Position; end?: Position }, end?: Position): Range {
-    if (start && 'line' in start) return new Range(start, end ?? this.end);
+    if (start && "line" in start) return new Range(start, end ?? this.end);
     return new Range(start?.start ?? this.start, start?.end ?? end ?? this.end);
   }
   contains(value: Point | Range): boolean {

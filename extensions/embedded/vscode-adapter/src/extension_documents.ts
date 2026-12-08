@@ -1,8 +1,11 @@
-import type * as vscode from 'vscode';
-import { EventEmitter } from './events.js';
-import { windowEvent } from './extension_window.js';
-import { changeReason, windowRequest } from './extension_commands.js';
-import { Position, Range, Selection } from './positions.js';
+import type * as vscode from "vscode";
+import { commandProviders, publishCommandProviders } from "./command_providers";
+import { EventEmitter } from "./events";
+import { changeReason, windowRequest } from "./extension_commands";
+import { customChanges, customSaves } from "./extension_custom";
+import { publishTransfers } from "./extension_transfers";
+import { windowEvent } from "./extension_window";
+import { Position, Range, Selection } from "./positions";
 import {
   TextDocument,
   Uri,
@@ -10,12 +13,10 @@ import {
   current,
   languageSession,
   registerOwnedProvider,
-} from './vscode_host.js';
-import { customChanges, customSaves } from './extension_custom.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import { publishTransfers } from './extension_transfers.js';
-import { commandProviders, publishCommandProviders } from './command_providers.js';
-import { interactions, refreshInteractions } from './vscode_language.js';
+} from "./vscode_host";
+import { interactions, refreshInteractions } from "./vscode_language";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 // Both hosts use the native window as the authority for editable text and save results.
 let nextUntitledDocument = 0;
 type ManagedRef = WeakRef<TextDocument> & { lease?: number };
@@ -33,25 +34,25 @@ function closeManagedDocument(key: string, document = managedDocuments.get(key)?
 const documentRevisions = new WeakMap<vscode.TextDocument, string>();
 const collectedDocuments = new FinalizationRegistry<{ key: string; ref: ManagedRef }>(
   ({ key, ref }) => {
-    if (ref.lease) windowEvent({ kind: 'document', action: 'release', id: 0, lease: ref.lease });
+    if (ref.lease) windowEvent({ kind: "document", action: "release", id: 0, lease: ref.lease });
     if (managedDocuments.get(key) === ref) managedDocuments.delete(key);
   },
 );
 
 function getLanguages() {
-  return windowRequest<string[]>({ kind: 'document', action: 'languages' });
+  return windowRequest<string[]>({ kind: "document", action: "languages" });
 }
 async function setTextDocumentLanguage(document: vscode.TextDocument, language: string) {
-  if (document.isClosed) throw new Error('Document is closed');
+  if (document.isClosed) throw new Error("Document is closed");
   const snapshot = await windowRequest<DocumentSnapshot>({
-    kind: 'document',
-    action: 'setLanguage',
+    kind: "document",
+    action: "setLanguage",
     uri: document.uri.toString(),
     language,
   });
   return documentFromSnapshot(snapshot, document, true);
 }
-export type DocumentSnapshot = import('./generated.js').Snapshot & {
+export type DocumentSnapshot = import("./generated.js").Snapshot & {
   uri: string;
   revision: string;
   column?: vscode.ViewColumn;
@@ -67,7 +68,7 @@ function documentFromSnapshot(
   switching = false,
 ): TextDocument {
   if (existing && !(existing instanceof TextDocument))
-    throw new TypeError('Expected a managed text document');
+    throw new TypeError("Expected a managed text document");
   const uri = Uri.parse(snapshot.uri);
   const key = uri.toString();
   const document =
@@ -82,7 +83,7 @@ function documentFromSnapshot(
   documentRevisions.set(document, snapshot.revision);
   // LanguageSession applies incremental changes against its own synchronized version.
   if (!switching && languageSession?.documents.get(key) === document) return document;
-  const languageId = snapshot.languageId ?? 'plaintext';
+  const languageId = snapshot.languageId ?? "plaintext";
   const changedLanguage = document.languageId !== languageId;
   if (changedLanguage) (languageSession?.close ?? documentClosed).fire(document);
   const old = document.text,
@@ -97,7 +98,7 @@ function documentFromSnapshot(
     uri,
     fileName: snapshot.fileName,
     languageId,
-    isUntitled: uri.scheme === 'untitled',
+    isUntitled: uri.scheme === "untitled",
     isDirty: snapshot.isDirty,
   });
   if (range)
@@ -133,7 +134,7 @@ function registerTextDocumentContentProvider(
   scheme: string,
   provider: vscode.TextDocumentContentProvider,
 ) {
-  return registerOwnedProvider(commandContentProviders, scheme, provider, 'Content provider');
+  return registerOwnedProvider(commandContentProviders, scheme, provider, "Content provider");
 }
 
 async function transcode(
@@ -142,25 +143,25 @@ async function transcode(
   options: { encoding?: string; uri?: vscode.Uri } = {},
 ) {
   const result = await windowRequest<string>({
-    kind: 'document',
-    action: 'transcode',
+    kind: "document",
+    action: "transcode",
     encode,
-    content: encode ? content : Buffer.from(content).toString('base64'),
+    content: encode ? content : Buffer.from(content).toString("base64"),
     encoding: options.encoding,
     uri: options.uri?.toString(),
   });
-  return encode ? Uint8Array.from(Buffer.from(result, 'base64')) : result;
+  return encode ? Uint8Array.from(Buffer.from(result, "base64")) : result;
 }
 async function managedOpenTextDocument(
   value: string | vscode.Uri | { content?: string; language?: string; encoding?: string } = {},
   options: { encoding?: string } = {},
 ) {
   let uri, content, language;
-  if (typeof value === 'string') uri = Uri.file(value);
-  else if ('scheme' in value) uri = value;
+  if (typeof value === "string") uri = Uri.file(value);
+  else if ("scheme" in value) uri = value;
   else {
     uri = Uri.from({
-      scheme: 'untitled',
+      scheme: "untitled",
       path: `Untitled-${++nextUntitledDocument}`,
       query: String(process.pid),
     });
@@ -177,18 +178,18 @@ async function managedOpenTextDocument(
       uri,
       text,
       version: 1,
-      languageId: 'plaintext',
+      languageId: "plaintext",
     });
   }
   const snapshot = await windowRequest<DocumentSnapshot>({
-    kind: 'document',
-    action: 'open',
+    kind: "document",
+    action: "open",
     uri: uri.toString(),
     content,
     language,
     encoding:
       options.encoding ??
-      (typeof value === 'object' && 'encoding' in value ? value.encoding : undefined),
+      (typeof value === "object" && "encoding" in value ? value.encoding : undefined),
   });
   return documentFromSnapshot(snapshot);
 }
@@ -199,10 +200,10 @@ async function managedShowTextDocument(
   preserveFocus?: boolean,
 ) {
   const document = value instanceof TextDocument ? value : await managedOpenTextDocument(value);
-  if (typeof options === 'number') options = { viewColumn: options, preserveFocus };
+  if (typeof options === "number") options = { viewColumn: options, preserveFocus };
   const snapshot = await windowRequest<DocumentSnapshot>({
-    kind: 'document',
-    action: 'show',
+    kind: "document",
+    action: "show",
     uri: document.uri.toString(),
     column: options.viewColumn ?? -1,
     preview: options.preview !== false,
@@ -223,9 +224,9 @@ function snippetVariables(document: vscode.TextDocument, range: vscode.Range, in
   const line = range.start.line;
   return {
     TM_FILENAME: name,
-    TM_FILENAME_BASE: name.replace(/\.[^.]+$/, ''),
+    TM_FILENAME_BASE: name.replace(/\.[^.]+$/, ""),
     TM_FILEPATH: file,
-    TM_DIRECTORY: file.slice(0, -name.length).replace(/[\\/]$/, ''),
+    TM_DIRECTORY: file.slice(0, -name.length).replace(/[\\/]$/, ""),
     TM_LINE_INDEX: String(line),
     TM_LINE_NUMBER: String(line + 1),
     TM_CURRENT_LINE: document.lineAt(line).text,
@@ -244,19 +245,19 @@ async function insertSnippet(
   const document = this.document,
     uri = document.uri.toString();
   const fresh = await windowRequest<DocumentSnapshot | null>({
-    kind: 'document',
-    action: 'open',
+    kind: "document",
+    action: "open",
     uri,
   });
   if (!fresh || fresh.text !== document.getText()) return false;
   const editor = liveEditors?.visible.find((e) => e.document.uri.toString() === uri);
   const ranges = [locations ?? editor?.selections ?? this.selections]
     .flat()
-    .map((r) => ('start' in r ? r : new Range(r, r)));
+    .map((r) => ("start" in r ? r : new Range(r, r)));
   const entries = ranges.map((range, i) => ({ range, vars: snippetVariables(document, range, i) }));
   const updated = await windowRequest<DocumentSnapshot | null>({
-    kind: 'document',
-    action: 'snippet',
+    kind: "document",
+    action: "snippet",
     uri,
     revision: fresh.revision,
     source: snippet.value,
@@ -268,12 +269,12 @@ async function insertSnippet(
   return !!updated;
 }
 
-type EditorRef = Pick<vscode.TextEditor, 'document'>;
+type EditorRef = Pick<vscode.TextEditor, "document">;
 const optionSnapshots = new WeakMap<EditorRef, vscode.TextEditorOptions | undefined>();
 function setEditorOptions(editor: EditorRef, values: vscode.TextEditorOptions) {
   void windowRequest({
-    kind: 'document',
-    action: 'options',
+    kind: "document",
+    action: "options",
     uri: editor.document.uri.toString(),
     values,
   }).catch(console.error);
@@ -294,8 +295,8 @@ function editorOptions(editor: EditorRef): vscode.TextEditorOptions {
 }
 function revealRange(this: vscode.TextEditor, range: vscode.Range, alignment = 0) {
   void windowRequest({
-    kind: 'document',
-    action: 'reveal',
+    kind: "document",
+    action: "reveal",
     uri: this.document.uri.toString(),
     range,
     alignment,
@@ -332,8 +333,8 @@ function managedEditor(document: TextDocument, snapshot: DocumentSnapshot) {
       const edits = collectEditorEdits(document, callback);
       if (!edits.length) return true;
       const updated = await windowRequest<DocumentSnapshot | null>({
-        kind: 'document',
-        action: 'edit',
+        kind: "document",
+        action: "edit",
         uri: document.uri.toString(),
         revision: documentRevisions.get(document),
         edits,
@@ -347,10 +348,10 @@ function managedEditor(document: TextDocument, snapshot: DocumentSnapshot) {
 }
 
 async function managedSave(uri: vscode.Uri, saveAs = false, source?: TextDocument) {
-  if (uri.scheme !== 'file' && uri.scheme !== 'untitled') return undefined;
+  if (uri.scheme !== "file" && uri.scheme !== "untitled") return undefined;
   const target = await windowRequest<DocumentSnapshot | null>({
-    kind: 'document',
-    action: 'save',
+    kind: "document",
+    action: "save",
     uri: uri.toString(),
     saveAs,
   });
@@ -365,8 +366,8 @@ async function managedSave(uri: vscode.Uri, saveAs = false, source?: TextDocumen
 
 async function managedSaveAll(includeUntitled = false) {
   const uris = await windowRequest<string[]>({
-    kind: 'document',
-    action: 'dirty',
+    kind: "document",
+    action: "dirty",
     includeUntitled,
   });
   let saved = true;
@@ -388,11 +389,11 @@ async function pickPaths(
     canSelectFolders,
     canSelectMany,
   } = options;
-  if (defaultUri && defaultUri.scheme !== 'file')
-    throw new Error('Native pickers require a local defaultUri');
+  if (defaultUri && defaultUri.scheme !== "file")
+    throw new Error("Native pickers require a local defaultUri");
   const paths = await windowRequest<string[] | null>({
-    kind: 'document',
-    action: 'pickPaths',
+    kind: "document",
+    action: "pickPaths",
     save,
     directory: defaultUri?.fsPath,
     filters: filters ?? {},
@@ -454,11 +455,11 @@ class TabInputCustom {
 }
 
 const editorEvents = Object.fromEntries(
-  ['diff', 'options', 'active', 'visible', 'selection', 'ranges', 'tabs', 'groups', 'column'].map(
+  ["diff", "options", "active", "visible", "selection", "ranges", "tabs", "groups", "column"].map(
     (key) => [key, new EventEmitter()],
   ),
 );
-type Point = import('./generated.js').Position;
+type Point = import("./generated.js").Position;
 type LineSpan = { startLineNumber: number; endLineNumberExclusive: number };
 type LineChange = { original: LineSpan; modified: LineSpan };
 type Diff = {
@@ -515,7 +516,7 @@ const liveGroups = {
 };
 let liveEditors: { visible: Editor[]; active?: Editor } | undefined;
 let liveTabs = new Map<number, TabState>();
-const asPoint = (p: import('./generated.js').Position) => new Position(p.line, p.character);
+const asPoint = (p: import("./generated.js").Position) => new Position(p.line, p.character);
 const sameItems = <T>(a: T[], b: T[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 function legacyChanges(changes: LineChange[]) {
@@ -641,7 +642,7 @@ function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number 
           (s) => new Selection(asPoint(s.anchor), asPoint(s.active)),
         );
         editor.selection = selections[0];
-        Object.defineProperty(editor, 'selections', { configurable: true, value: selections });
+        Object.defineProperty(editor, "selections", { configurable: true, value: selections });
         pending.push(() =>
           editorEvents.selection.fire({ textEditor: editor, selections, kind: undefined }),
         );
@@ -706,7 +707,7 @@ function createTextEditorDecorationType(options: vscode.DecorationRenderOptions 
   return {
     key,
     dispose() {
-      if (decorationTypes.delete(key)) windowEvent({ kind: 'decorations', key });
+      if (decorationTypes.delete(key)) windowEvent({ kind: "decorations", key });
     },
   };
 }
@@ -719,14 +720,14 @@ function setDecorations(
     style = decorationTypes.get(key);
   if (!style) return;
   const ranges = entries.map((entry) => ({
-    range: 'range' in entry ? entry.range : entry,
-    hover: [('hoverMessage' in entry ? entry.hoverMessage : undefined) ?? []]
+    range: "range" in entry ? entry.range : entry,
+    hover: [("hoverMessage" in entry ? entry.hoverMessage : undefined) ?? []]
       .flat()
-      .map((m) => (typeof m === 'string' ? m : m.value))
-      .join('\n\n'),
+      .map((m) => (typeof m === "string" ? m : m.value))
+      .join("\n\n"),
   }));
   windowEvent({
-    kind: 'decorations',
+    kind: "decorations",
     key,
     uri: this.document.uri.toString(),
     data: {

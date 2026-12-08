@@ -7,8 +7,8 @@ version: 1.0.1
 runtime: declarative
 contributes:
   extensionAdapters:
-  - format: vsix
-    runtime: node
-    main: adapter.mjs
-    protocols:
-    - 3
+    - format: vsix
+      runtime: node
+      main: adapter.mjs
+      protocols:
+        - 3

@@ -1,14 +1,15 @@
-import type * as vscode from 'vscode';
-import { Uri, api, extensionMetadata, extensions, registered } from './vscode_host.js';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { Disposable, EventEmitter } from './events.js';
-import { filesystemRequest } from './vscode_fs.js';
-import { remoteCommands } from './extension_commands.js';
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import type * as vscode from "vscode";
+import { Disposable, EventEmitter } from "./events";
+import { remoteCommands } from "./extension_commands";
+import { filesystemRequest } from "./vscode_fs";
+import { Uri, api, extensionMetadata, extensions, registered } from "./vscode_host";
+
 // Fallback exports live in the consuming host. Installed packages always win.
 const bundledGit = new Map();
 function gitFallback(id: string) {
-  if (id !== 'vscode.git' && id !== 'vscode.git-base') return;
-  if (api.workspace.getConfiguration('dotdir.git').get<boolean>('enabled', true) === false) return;
+  if (id !== "vscode.git" && id !== "vscode.git-base") return;
+  if (api.workspace.getConfiguration("dotdir.git").get<boolean>("enabled", true) === false) return;
   if (!bundledGit.has(id)) {
     type GitExports = {
       readonly enabled: boolean;
@@ -22,9 +23,9 @@ function gitFallback(id: string) {
     const metadata = {
       id,
       extensionKind: 2,
-      extensionPath: '',
+      extensionPath: "",
       extensionUri: Uri.parse(`dotdir:/${id}`),
-      packageJSON: { publisher: 'vscode', name: id.slice(7), version: '1.0.0', isBuiltin: true },
+      packageJSON: { publisher: "vscode", name: id.slice(7), version: "1.0.0", isBuiltin: true },
       get isActive() {
         return !!exports;
       },
@@ -33,10 +34,10 @@ function gitFallback(id: string) {
       },
       activate() {
         return (pending ??= (async () => {
-          const service = id === 'vscode.git' ? await createGitService() : createGitBase();
+          const service = id === "vscode.git" ? await createGitService() : createGitBase();
           const enabled = () =>
-            id !== 'vscode.git' ||
-            api.workspace.getConfiguration('git').get<boolean>('enabled', true) !== false;
+            id !== "vscode.git" ||
+            api.workspace.getConfiguration("git").get<boolean>("enabled", true) !== false;
           let previous = enabled();
           api.workspace.onDidChangeConfiguration(() => {
             if (previous !== enabled()) changed.fire((previous = enabled()));
@@ -51,7 +52,7 @@ function gitFallback(id: string) {
               if (version !== 1) throw Error(`Unsupported Git API version ${version}`);
               return service;
             },
-            ...(id === 'vscode.git'
+            ...(id === "vscode.git"
               ? {
                   getGitPath: async () =>
                     (service as Awaited<ReturnType<typeof createGitService>>).git.path,
@@ -117,7 +118,7 @@ function createGitBase() {
           provider: p,
         }));
         items.push({
-          label: typeof options.urlLabel === 'string' ? options.urlLabel : 'Enter repository URL…',
+          label: typeof options.urlLabel === "string" ? options.urlLabel : "Enter repository URL…",
         });
         if (options.showRecentSources)
           for (const p of providers)
@@ -151,7 +152,7 @@ function createGitBase() {
       if (!branches?.length) return { url };
       const selected = await api.window.showQuickPick(branches, {
         title,
-        placeHolder: 'Select a branch',
+        placeHolder: "Select a branch",
       });
       return selected ? { url, branch: selected } : undefined;
     },
@@ -159,18 +160,18 @@ function createGitBase() {
 }
 
 const gitStatuses =
-  'INDEX_MODIFIED INDEX_ADDED INDEX_DELETED INDEX_RENAMED INDEX_COPIED MODIFIED DELETED UNTRACKED IGNORED INTENT_TO_ADD INTENT_TO_RENAME TYPE_CHANGED ADDED_BY_US ADDED_BY_THEM DELETED_BY_US DELETED_BY_THEM BOTH_ADDED BOTH_DELETED BOTH_MODIFIED'.split(
-    ' ',
+  "INDEX_MODIFIED INDEX_ADDED INDEX_DELETED INDEX_RENAMED INDEX_COPIED MODIFIED DELETED UNTRACKED IGNORED INTENT_TO_ADD INTENT_TO_RENAME TYPE_CHANGED ADDED_BY_US ADDED_BY_THEM DELETED_BY_US DELETED_BY_THEM BOTH_ADDED BOTH_DELETED BOTH_MODIFIED".split(
+    " ",
   );
 // Rust canonicalizes Windows roots to extended paths. Keep those for native
 // operations and expose ordinary drive/UNC paths to URI consumers.
 function gitDisplayPath(path: string) {
-  if (process.platform !== 'win32') return path;
-  return path.replace(/^\\\\\?\\UNC\\/i, '\\\\\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:)/, '');
+  if (process.platform !== "win32") return path;
+  return path.replace(/^\\\\\?\\UNC\\/i, "\\\\\\\\").replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
 }
 function gitContains(root: string, path: string) {
   const rel = relative(gitDisplayPath(root), gitDisplayPath(path));
-  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 type GitRef = { type: number; name: string };
 type RefQuery = {
@@ -180,7 +181,7 @@ type RefQuery = {
   count?: number;
   remote?: boolean;
 };
-type ChangeGroup = 'indexChanges' | 'mergeChanges' | 'workingTreeChanges';
+type ChangeGroup = "indexChanges" | "mergeChanges" | "workingTreeChanges";
 type GitSnapshot = {
   root: string;
   HEAD: GitRef;
@@ -195,7 +196,7 @@ type GitChange = {
   renameUri?: vscode.Uri;
   status: number;
 };
-type Repository = ReturnType<typeof gitRepository>['repo'];
+type Repository = ReturnType<typeof gitRepository>["repo"];
 function gitRepository(
   root: string,
   refresh: (operation?: Record<string, unknown>) => Promise<void>,
@@ -205,7 +206,7 @@ function gitRepository(
     committed = new EventEmitter<void>(),
     checkedOut = new EventEmitter<void>();
   const state = {
-    HEAD: { name: '', type: 0 } as GitRef,
+    HEAD: { name: "", type: 0 } as GitRef,
     refs: [] as GitRef[],
     remotes: [] as unknown[],
     submodules: [] as unknown[],
@@ -255,32 +256,32 @@ function gitRepository(
           root,
           relative(
             displayRoot,
-            resolve(displayRoot, gitDisplayPath(typeof p === 'string' ? p : p.fsPath)),
+            resolve(displayRoot, gitDisplayPath(typeof p === "string" ? p : p.fsPath)),
           ),
         ),
       ),
     });
   const filter = (refs: GitRef[], query: RefQuery = {}) => {
-    if (query.contains || (query.sort && query.sort !== 'alphabetically'))
-      throw Error('Unsupported Git ref query');
-    const patterns = [query.pattern ?? ''].flat();
+    if (query.contains || (query.sort && query.sort !== "alphabetically"))
+      throw Error("Unsupported Git ref query");
+    const patterns = [query.pattern ?? ""].flat();
     return refs.filter((r) => patterns.some((p) => r.name.startsWith(p))).slice(0, query.count);
   };
   const repo = {
     rootUri: Uri.file(displayRoot),
-    kind: 'repository',
+    kind: "repository",
     isUsingVirtualFileSystem: false,
     state,
     onDidCommit: committed.event,
     onDidCheckout: checkedOut.event,
     checkout: (branch: string) =>
-      refresh({ root, action: 'checkout', branch, current: state.HEAD.name }),
+      refresh({ root, action: "checkout", branch, current: state.HEAD.name }),
     status: () => refresh(),
-    add: (paths: (string | vscode.Uri)[]) => change('stage', paths),
-    revert: (paths: (string | vscode.Uri)[]) => change('unstage', paths),
+    add: (paths: (string | vscode.Uri)[]) => change("stage", paths),
+    revert: (paths: (string | vscode.Uri)[]) => change("unstage", paths),
     async commit(message: string, options: Record<string, unknown> = {}) {
-      if (Object.values(options).some(Boolean)) throw Error('Only staged commits are supported');
-      await refresh({ root, action: 'commit', message });
+      if (Object.values(options).some(Boolean)) throw Error("Only staged commits are supported");
+      await refresh({ root, action: "commit", message });
       committed.fire();
     },
     async getRefs(query: RefQuery) {
@@ -305,7 +306,7 @@ function gitRepository(
 }
 
 async function createGitService() {
-  const base = await extensionMetadata('vscode.git-base').activate();
+  const base = await extensionMetadata("vscode.git-base").activate();
   const opened = new EventEmitter<Repository>(),
     closed = new EventEmitter<Repository>();
   const records = new Map<string, ReturnType<typeof gitRepository>>(),
@@ -319,9 +320,9 @@ async function createGitService() {
     busy++;
     const result = queue
       .then(async () => {
-        if (current !== generation) throw Error('Git workspace changed');
+        if (current !== generation) throw Error("Git workspace changed");
         const snapshots = await filesystemRequest<GitSnapshot[]>({
-          kind: 'nativeGit',
+          kind: "nativeGit",
           folders: [...folders],
           ...operation,
         });
@@ -346,13 +347,13 @@ async function createGitService() {
     return result;
   }
   const warn = (error: unknown) =>
-    console.warn('Git refresh failed:', error instanceof Error ? error.message : error);
+    console.warn("Git refresh failed:", error instanceof Error ? error.message : error);
   api.workspace.onDidChangeWorkspaceFolders(() => {
     generation++;
     folders.clear();
     const folder = api.workspace.workspaceFolders?.[0]?.uri;
     for (const [root, { repo }] of records) {
-      if (folder?.scheme === 'file' && gitContains(root, folder.fsPath)) continue;
+      if (folder?.scheme === "file" && gitContains(root, folder.fsPath)) continue;
       records.delete(root);
       closed.fire(repo);
     }
@@ -365,16 +366,16 @@ async function createGitService() {
   return {
     refresh,
     ready: () => queue,
-    state: 'initialized',
+    state: "initialized",
     onDidChangeState: new EventEmitter<string>().event,
-    git: { path: 'git' },
+    git: { path: "git" },
     onDidOpenRepository: opened.event,
     onDidCloseRepository: closed.event,
     get repositories() {
       return [...records.values()].map((r) => r.repo);
     },
     getRepository(uri: vscode.Uri) {
-      if (uri?.scheme !== 'file') return null;
+      if (uri?.scheme !== "file") return null;
       return (
         this.repositories
           .filter((r) => gitContains(r.rootUri.fsPath, uri.fsPath))
@@ -382,7 +383,7 @@ async function createGitService() {
       );
     },
     async openRepository(uri: vscode.Uri) {
-      if (uri?.scheme !== 'file') return null;
+      if (uri?.scheme !== "file") return null;
       folders.add(uri.fsPath);
       await refresh();
       return this.getRepository(uri);
@@ -396,16 +397,16 @@ async function createGitService() {
 }
 
 const gitCommands = [
-  'git.api.getRepositories',
-  'git.api.getRepositoryState',
-  'git.api.getRemoteSources',
-  'git-base.api.getRemoteSources',
-  'git.refresh',
-  'git.stage',
-  'git.unstage',
+  "git.api.getRepositories",
+  "git.api.getRepositoryState",
+  "git.api.getRemoteSources",
+  "git-base.api.getRemoteSources",
+  "git.refresh",
+  "git.stage",
+  "git.unstage",
 ];
 function nativeGitCommand(id: string) {
-  const owner = id.startsWith('git-base.') ? 'vscode.git-base' : 'vscode.git';
+  const owner = id.startsWith("git-base.") ? "vscode.git-base" : "vscode.git";
   return (
     gitCommands.includes(id) &&
     !extensions.has(owner) &&
@@ -415,23 +416,23 @@ function nativeGitCommand(id: string) {
   );
 }
 async function runGitCommand(id: string, args: unknown[]) {
-  if (id.endsWith('.getRemoteSources')) {
-    if (id === 'git.api.getRemoteSources')
-      return api.commands.executeCommand('git-base.api.getRemoteSources', ...args);
-    return (await extensionMetadata('vscode.git-base').activate())
+  if (id.endsWith(".getRemoteSources")) {
+    if (id === "git.api.getRemoteSources")
+      return api.commands.executeCommand("git-base.api.getRemoteSources", ...args);
+    return (await extensionMetadata("vscode.git-base").activate())
       .getAPI(1)
       .pickRemoteSource(args[0]);
   }
-  const git = (await extensionMetadata('vscode.git').activate()).getAPI(1);
+  const git = (await extensionMetadata("vscode.git").activate()).getAPI(1);
   await git.ready();
-  if (id === 'git.refresh') return git.refresh();
-  if (id === 'git.api.getRepositories')
+  if (id === "git.refresh") return git.refresh();
+  if (id === "git.api.getRepositories")
     return git.repositories.map((r: Repository) => r.rootUri.toString());
-  if (id === 'git.api.getRepositoryState') {
-    if (typeof args[0] !== 'string') throw TypeError('Expected a repository URI');
+  if (id === "git.api.getRepositoryState") {
+    if (typeof args[0] !== "string") throw TypeError("Expected a repository URI");
     const state = git.getRepository(Uri.parse(args[0]))?.state;
     if (!state) return null;
-    const ref = (r: GitRef) => ({ ...r, type: ['Head', 'RemoteHead', 'Tag'][r.type] });
+    const ref = (r: GitRef) => ({ ...r, type: ["Head", "RemoteHead", "Tag"][r.type] });
     const changes = (items: GitChange[]) =>
       items.map((c) => ({
         uri: c.uri.toString(),
@@ -451,16 +452,16 @@ async function runGitCommand(id: string, args: unknown[]) {
   }
   const paths = new Map();
   for (const arg of args.flat()) {
-    const uri = arg && typeof arg === 'object' && 'resourceUri' in arg ? arg.resourceUri : arg;
-    if (!uri || typeof uri !== 'object' || !('fsPath' in uri) || typeof uri.fsPath !== 'string')
-      throw Error('Expected a file URI');
+    const uri = arg && typeof arg === "object" && "resourceUri" in arg ? arg.resourceUri : arg;
+    if (!uri || typeof uri !== "object" || !("fsPath" in uri) || typeof uri.fsPath !== "string")
+      throw Error("Expected a file URI");
     const repo = git.getRepository(uri);
-    if (!repo) throw Error('Select a file in an open Git repository');
+    if (!repo) throw Error("Select a file in an open Git repository");
     if (!paths.has(repo)) paths.set(repo, []);
     paths.get(repo).push(uri.fsPath);
   }
-  if (!paths.size) throw Error('Specify files to change');
-  for (const [repo, files] of paths) await repo[id === 'git.stage' ? 'add' : 'revert'](files);
+  if (!paths.size) throw Error("Specify files to change");
+  for (const [repo, files] of paths) await repo[id === "git.stage" ? "add" : "revert"](files);
 }
 
 export { gitCommands, gitFallback, nativeGitCommand, runGitCommand };

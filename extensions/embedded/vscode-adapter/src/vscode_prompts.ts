@@ -1,20 +1,21 @@
-import type * as vscode from 'vscode';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { EventEmitter } from './events.js';
-import { languageSession, messageContext, send } from './vscode_host.js';
-import { posix } from 'node:path';
-import { quickIcon } from './extension_icons.js';
+import { AsyncLocalStorage } from "node:async_hooks";
+import { posix } from "node:path";
+import type * as vscode from "vscode";
+import { EventEmitter } from "./events";
+import { quickIcon } from "./extension_icons";
+import { languageSession, messageContext, send } from "./vscode_host";
+
 // Quick inputs have one visible lifetime at a time. Extensions retain ownership
 // of items and buttons, including additional fields and duplicate labels.
 export type InputEvent = { id: number } & (
-  | { kind: 'hide' | 'accept' }
-  | { kind: 'value'; value: string }
-  | { kind: 'active' | 'selection'; ids: number[] }
-  | { kind: 'button'; item?: number; button: number }
+  | { kind: "hide" | "accept" }
+  | { kind: "value"; value: string }
+  | { kind: "active" | "selection"; ids: number[] }
+  | { kind: "button"; item?: number; button: number }
 );
 let visibleQuickInput: ExtensionQuickInput | undefined;
 let nextQuickInput = 0;
-const backButton = { iconPath: { id: 'arrow-left' }, tooltip: 'Back' };
+const backButton = { iconPath: { id: "arrow-left" }, tooltip: "Back" };
 class ThemeIcon {
   readonly id: string;
   readonly color?: vscode.ThemeColor;
@@ -22,8 +23,8 @@ class ThemeIcon {
     this.id = id;
     this.color = color;
   }
-  static File = new ThemeIcon('file');
-  static Folder = new ThemeIcon('folder');
+  static File = new ThemeIcon("file");
+  static Folder = new ThemeIcon("folder");
 }
 class CancellationTokenSource {
   cancelled = new EventEmitter<void>();
@@ -49,8 +50,8 @@ function transmitQuickInput(request: {
   command?: number;
   activating?: boolean;
 }) {
-  if (languageSession) languageSession.send({ method: 'dotdir/prompt', params: request });
-  else send({ type: 'prompt', request });
+  if (languageSession) languageSession.send({ method: "dotdir/prompt", params: request });
+  else send({ type: "prompt", request });
 }
 
 type Item = vscode.QuickPickItem & { resourceUri?: vscode.Uri };
@@ -74,12 +75,12 @@ class ExtensionQuickInput {
   declare onDidHide: vscode.Event<void>;
   declare onDidAccept: vscode.Event<void>;
   declare onDidChangeActive: vscode.Event<Item[]>;
-  kind: 'input' | 'pick';
+  kind: "input" | "pick";
   events: Record<string, EventEmitter<unknown>>;
   state: Partial<ExtensionQuickInput> &
     Partial<vscode.InputBox> &
     Partial<
-      Pick<vscode.QuickPick<Item>, 'matchOnDescription' | 'matchOnDetail' | 'keepScrollPosition'>
+      Pick<vscode.QuickPick<Item>, "matchOnDescription" | "matchOnDetail" | "keepScrollPosition">
     >;
   changed: Set<string>;
   keys: Map<object, number>;
@@ -91,15 +92,15 @@ class ExtensionQuickInput {
   managedValidation?: boolean;
   simple?: boolean;
   strings?: WeakSet<Item>;
-  constructor(kind: 'input' | 'pick') {
+  constructor(kind: "input" | "pick") {
     this.kind = kind;
     this.events = {};
     for (const name of [
-      'DidHide',
-      'DidAccept',
-      'DidChangeValue',
-      'DidTriggerButton',
-      ...(kind === 'pick' ? ['DidChangeActive', 'DidChangeSelection', 'DidTriggerItemButton'] : []),
+      "DidHide",
+      "DidAccept",
+      "DidChangeValue",
+      "DidTriggerButton",
+      ...(kind === "pick" ? ["DidChangeActive", "DidChangeSelection", "DidTriggerItemButton"] : []),
     ]) {
       const emitter = new EventEmitter();
       this.events[name] = emitter;
@@ -112,11 +113,11 @@ class ExtensionQuickInput {
       enabled: true,
       busy: false,
       ignoreFocusOut: false,
-      value: '',
+      value: "",
       placeholder: undefined,
       prompt: undefined,
       buttons: [],
-      ...(kind === 'pick'
+      ...(kind === "pick"
         ? {
             items: [],
             activeItems: [],
@@ -139,14 +140,14 @@ class ExtensionQuickInput {
           const previous = Reflect.get(this.state, key);
           Reflect.set(this.state, key, value);
           if (this.id) this.schedule(key);
-          if (key === 'value') this.events.DidChangeValue.fire(value);
+          if (key === "value") this.events.DidChangeValue.fire(value);
           if (
             this.id &&
-            (key === 'activeItems' || key === 'selectedItems') &&
+            (key === "activeItems" || key === "selectedItems") &&
             (previous.length !== value.length ||
               value.some((item: Item, i: number) => previous[i] !== item))
           ) {
-            this.events[key === 'activeItems' ? 'DidChangeActive' : 'DidChangeSelection'].fire(
+            this.events[key === "activeItems" ? "DidChangeActive" : "DidChangeSelection"].fire(
               value,
             );
           }
@@ -159,13 +160,13 @@ class ExtensionQuickInput {
     const id = this.id;
     if (!this.changed.size)
       queueMicrotask(() => {
-        if (this.id === id && this.changed.size) this.publish('update');
+        if (this.id === id && this.changed.size) this.publish("update");
       });
     this.changed.add(key);
   }
 
-  publish(op: 'show' | 'update') {
-    const all = op === 'show';
+  publish(op: "show" | "update") {
+    const all = op === "show";
     const fields = all ? Object.keys(this.state) : [...this.changed];
     this.changed.clear();
     const {
@@ -182,7 +183,7 @@ class ExtensionQuickInput {
     };
     const button = (b: vscode.QuickInputButton) => ({
       id: key(b),
-      label: b.tooltip || (b.iconPath && 'id' in b.iconPath && b.iconPath.id) || 'Action',
+      label: b.tooltip || (b.iconPath && "id" in b.iconPath && b.iconPath.id) || "Action",
       back: b === backButton,
       icon: quickIcon(b.iconPath),
       location: b.location,
@@ -196,11 +197,11 @@ class ExtensionQuickInput {
       active: activeItems.map(key),
       selected: selectedItems.map(key),
       validation:
-        typeof validationMessage === 'string'
+        typeof validationMessage === "string"
           ? { message: validationMessage, severity: 3 }
           : validationMessage,
     };
-    if (all || fields.includes('items')) {
+    if (all || fields.includes("items")) {
       // Release objects removed by dynamic providers.
       this.keys = new Map(
         [...items, ...buttons, ...items.flatMap((item) => item.buttons ?? [])].map((item) => [
@@ -211,9 +212,9 @@ class ExtensionQuickInput {
       state.rows = items.map((item) => ({
         id: key(item),
         label:
-          typeof item === 'string'
+          typeof item === "string"
             ? item
-            : item.label || posix.basename(item.resourceUri?.path ?? ''),
+            : item.label || posix.basename(item.resourceUri?.path ?? ""),
         resource: item.resourceUri?.path,
         description: item.description || (item.resourceUri && posix.dirname(item.resourceUri.path)),
         detail: item.detail,
@@ -243,12 +244,12 @@ class ExtensionQuickInput {
     // oxlint-disable-next-line typescript/no-this-alias
     visibleQuickInput = this;
     previous?.hide();
-    if (visibleQuickInput === this) this.publish('show');
+    if (visibleQuickInput === this) this.publish("show");
   }
 
   hide() {
     if (!this.id) return;
-    transmitQuickInput({ id: this.id, op: 'hide' });
+    transmitQuickInput({ id: this.id, op: "hide" });
     this.id = undefined;
     if (visibleQuickInput === this) visibleQuickInput = undefined;
     this.changed.clear();
@@ -265,7 +266,7 @@ class ExtensionQuickInput {
 
   handle(event: InputEvent) {
     if (event.id !== this.id) return;
-    if (event.kind === 'hide') {
+    if (event.kind === "hide") {
       this.hide();
       return;
     }
@@ -274,39 +275,39 @@ class ExtensionQuickInput {
       list.find((item) => this.keys.get(item) === id);
     const items = this.items ?? [];
     switch (event.kind) {
-      case 'value':
+      case "value":
         if (this.value !== event.value) {
           this.state.value = event.value;
           this.events.DidChangeValue.fire(this.value);
         }
         break;
-      case 'active':
-      case 'selection': {
-        const active = event.kind === 'active';
-        const name = active ? 'activeItems' : 'selectedItems';
+      case "active":
+      case "selection": {
+        const active = event.kind === "active";
+        const name = active ? "activeItems" : "selectedItems";
         const value = event.ids.map((id) => byId(items, id)).filter((item) => item !== undefined);
         if (value.length !== this[name].length || value.some((v, i) => v !== this[name][i])) {
           this.state[name] = value;
-          this.events[active ? 'DidChangeActive' : 'DidChangeSelection'].fire(value);
+          this.events[active ? "DidChangeActive" : "DidChangeSelection"].fire(value);
         }
         break;
       }
-      case 'accept':
+      case "accept":
         if (
           !this.managedValidation &&
           this.validationMessage &&
-          (typeof this.validationMessage === 'string' || this.validationMessage.severity === 3)
+          (typeof this.validationMessage === "string" || this.validationMessage.severity === 3)
         )
           return;
         this.events.DidAccept.fire(undefined);
         break;
-      case 'button': {
+      case "button": {
         const item = byId(items, event.item);
         const b = byId(item?.buttons ?? this.buttons, event.button);
         if (b) {
           if (b.toggle) {
             b.toggle.checked = !b.toggle.checked;
-            this.schedule(item === undefined ? 'buttons' : 'items');
+            this.schedule(item === undefined ? "buttons" : "items");
           }
           if (item === undefined) this.events.DidTriggerButton.fire(b);
           else this.events.DidTriggerItemButton.fire({ item, button: b });
@@ -356,13 +357,13 @@ function quickInputResult<T>(
 }
 
 function showInputBox(options: vscode.InputBoxOptions = {}, token?: vscode.CancellationToken) {
-  const input = new ExtensionQuickInput('input');
+  const input = new ExtensionQuickInput("input");
   input.managedValidation = true;
   Object.assign(input, {
     title: options.title,
     placeholder: options.placeHolder,
     prompt: options.prompt,
-    value: options.value ?? '',
+    value: options.value ?? "",
     valueSelection: options.valueSelection,
     password: !!options.password,
     ignoreFocusOut: !!options.ignoreFocusOut,
@@ -392,7 +393,7 @@ function showInputBox(options: vscode.InputBoxOptions = {}, token?: vscode.Cance
     const message = input.validationMessage;
     if (
       current === revision &&
-      !(message && (typeof message === 'string' || message.severity === 3))
+      !(message && (typeof message === "string" || message.severity === 3))
     )
       return { value: input.value };
   });
@@ -419,7 +420,7 @@ function showQuickPick(
   options: vscode.QuickPickOptions = {},
   token?: vscode.CancellationToken,
 ) {
-  const picker = new ExtensionQuickInput('pick');
+  const picker = new ExtensionQuickInput("pick");
   picker.simple = true;
   const strings = (picker.strings = new WeakSet<Item>());
   Object.assign(picker, {
@@ -444,7 +445,7 @@ function showQuickPick(
       if (picker.disposed) return;
       // Wrap strings so equal labels still have distinct row IDs.
       picker.items = result.map((item) => {
-        if (typeof item !== 'string') return item;
+        if (typeof item !== "string") return item;
         const row = { label: item };
         strings.add(row);
         return row;
@@ -464,11 +465,11 @@ function showQuickPick(
 }
 
 export {
+  backButton,
   CancellationTokenSource,
   ExtensionQuickInput,
-  ThemeIcon,
-  backButton,
   showInputBox,
   showQuickPick,
+  ThemeIcon,
   visibleQuickInput,
 };

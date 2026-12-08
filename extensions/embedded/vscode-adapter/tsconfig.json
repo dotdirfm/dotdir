@@ -6,13 +6,7 @@
     "strict": true,
     "erasableSyntaxOnly": true,
     "noEmit": true,
-    "types": [
-      "node"
-    ]
+    "types": ["node"]
   },
-  "include": [
-    "src",
-    "tests/contracts.ts",
-    ".types/vscode.d.ts"
-  ]
+  "include": ["src", "tests/contracts.ts", ".types/vscode.d.ts"]
 }

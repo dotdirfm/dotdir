@@ -1,4 +1,4 @@
-import type { Memento } from 'vscode';
+import type { Memento } from "vscode";
 
 type Change = { scope: string; key: string; value?: unknown };
 type Event = { extension: string } & (
@@ -6,9 +6,9 @@ type Event = { extension: string } & (
   | { change: Change }
 );
 type Request = (message: {
-  kind: 'storage';
+  kind: "storage";
   extension: string;
-  data: { action: 'snapshot' } | ({ action: 'update' } & Change);
+  data: { action: "snapshot" } | ({ action: "update" } & Change);
 }) => Promise<unknown>;
 
 const stores = new Map<string, ReturnType<typeof createStore>>();
@@ -39,7 +39,7 @@ function createStore() {
 export function receiveExtensionState(event: Event) {
   const store = stores.get(event.extension);
   if (!store) return;
-  if ('entries' in event) {
+  if ("entries" in event) {
     store.values.clear();
     for (const [scope, key, value] of event.entries) store.apply({ scope, key, value });
   } else store.apply(event.change);
@@ -52,7 +52,7 @@ export async function extensionMementos(
 ) {
   const store = stores.get(extension) ?? createStore();
   stores.set(extension, store);
-  await request({ kind: 'storage', extension, data: { action: 'snapshot' } });
+  await request({ kind: "storage", extension, data: { action: "snapshot" } });
   function memento(
     scope: () => string,
   ): Memento & { setKeysForSync(keys: readonly string[]): void } {
@@ -70,7 +70,7 @@ export async function extensionMementos(
         };
         store.pending.add(change);
         try {
-          await request({ kind: 'storage', extension, data: { action: 'update', ...change } });
+          await request({ kind: "storage", extension, data: { action: "update", ...change } });
         } finally {
           store.pending.delete(change);
         }
@@ -79,7 +79,7 @@ export async function extensionMementos(
     };
   }
   return {
-    globalState: memento(() => 'global'),
-    workspaceState: memento(() => `workspace:${workspace() ?? ''}`),
+    globalState: memento(() => "global"),
+    workspaceState: memento(() => `workspace:${workspace() ?? ""}`),
   };
 }

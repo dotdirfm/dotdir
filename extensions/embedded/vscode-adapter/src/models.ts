@@ -1,8 +1,9 @@
-import type * as vscode from 'vscode';
-import { providerTypes, remoteCommands, routeCommand } from './extension_commands.js';
-import { Disposable, EventEmitter, commandLog, runOwned } from './events.js';
-import { activatePackage, api, extensions } from './vscode_host.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
+import type * as vscode from "vscode";
+import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
+import { providerTypes, remoteCommands, routeCommand } from "./extension_commands";
+import { activatePackage, api, extensions } from "./vscode_host";
+import { CancellationTokenSource } from "./vscode_prompts";
+
 // Shared by both hosts. The command codec preserves prototypes and binary parts.
 class LanguageModelTextPart {
   declare value: string;
@@ -26,10 +27,10 @@ class LanguageModelDataPart {
   static image(data: Uint8Array, mime: string) {
     return new this(data, mime);
   }
-  static text(value: string, mime = 'text/plain') {
+  static text(value: string, mime = "text/plain") {
     return new this(new TextEncoder().encode(value), mime);
   }
-  static json(value: unknown, mime = 'application/json') {
+  static json(value: unknown, mime = "application/json") {
     return this.text(JSON.stringify(value), mime);
   }
 }
@@ -92,7 +93,7 @@ class LanguageModelChatMessage {
     Object.assign(this, {
       role,
       name,
-      content: typeof content === 'string' ? [new LanguageModelTextPart(content)] : content,
+      content: typeof content === "string" ? [new LanguageModelTextPart(content)] : content,
     });
   }
   static User(content: string | vscode.LanguageModelInputPart[], name?: string) {
@@ -110,13 +111,13 @@ class LanguageModelError extends Error {
     this.code = code;
   }
   static NoPermissions(m: string) {
-    return new this('NoPermissions', m);
+    return new this("NoPermissions", m);
   }
   static Blocked(m?: string) {
-    return new this('Blocked', m);
+    return new this("Blocked", m);
   }
   static NotFound(m?: string) {
-    return new this('NotFound', m);
+    return new this("NotFound", m);
   }
 }
 Object.assign(providerTypes, {
@@ -128,15 +129,15 @@ Object.assign(providerTypes, {
   LanguageModelToolResult,
   LanguageModelChatMessage,
   LanguageModelError,
-  LanguageModelChatMessageRole: { User: 1, Assistant: 2, 1: 'User', 2: 'Assistant' },
-  LanguageModelChatToolMode: { Auto: 1, Required: 2, 1: 'Auto', 2: 'Required' },
+  LanguageModelChatMessageRole: { User: 1, Assistant: 2, 1: "User", 2: "Assistant" },
+  LanguageModelChatToolMode: { Auto: 1, Required: 2, 1: "Auto", 2: "Required" },
 });
 const modelChanges = new EventEmitter<void>(),
   modelProviders = new Map<string, ModelCall>();
-const modelPrefix = '_dotdir.model.';
+const modelPrefix = "_dotdir.model.";
 function requireModelTrust() {
   if (!api.workspace.isTrusted)
-    throw LanguageModelError.NoPermissions('Trust this workspace before using language models.');
+    throw LanguageModelError.NoPermissions("Trust this workspace before using language models.");
 }
 function checkModelToken(token?: vscode.CancellationToken) {
   if (token?.isCancellationRequested) throw new api.CancellationError();
@@ -159,16 +160,16 @@ async function cancellableModel<T>(
 }
 type Info = Pick<
   vscode.LanguageModelChatInformation,
-  'id' | 'name' | 'family' | 'version' | 'maxInputTokens' | 'maxOutputTokens' | 'capabilities'
+  "id" | "name" | "family" | "version" | "maxInputTokens" | "maxOutputTokens" | "capabilities"
 > & { vendor: string };
 type Part = vscode.LanguageModelResponsePart;
 type Input = string | vscode.LanguageModelChatRequestMessage;
 type ModelRequest =
-  | ['list']
-  | ['cancel' | 'read', string]
-  | ['count', string, string, Input]
+  | ["list"]
+  | ["cancel" | "read", string]
+  | ["count", string, string, Input]
   | [
-      'start',
+      "start",
       string,
       string,
       vscode.LanguageModelChatMessage[],
@@ -186,19 +187,19 @@ type Pending = {
 function isInfo(value: unknown): value is Info {
   return (
     !!value &&
-    typeof value === 'object' &&
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'name' in value &&
-    typeof value.name === 'string' &&
-    'vendor' in value &&
-    typeof value.vendor === 'string' &&
-    'family' in value &&
-    typeof value.family === 'string' &&
-    'version' in value &&
-    typeof value.version === 'string' &&
-    'maxInputTokens' in value &&
-    typeof value.maxInputTokens === 'number'
+    typeof value === "object" &&
+    "id" in value &&
+    typeof value.id === "string" &&
+    "name" in value &&
+    typeof value.name === "string" &&
+    "vendor" in value &&
+    typeof value.vendor === "string" &&
+    "family" in value &&
+    typeof value.family === "string" &&
+    "version" in value &&
+    typeof value.version === "string" &&
+    "maxInputTokens" in value &&
+    typeof value.maxInputTokens === "number"
   );
 }
 function isPart(value: unknown): value is Part {
@@ -229,7 +230,7 @@ function registerModel(vendor: string, provider: vscode.LanguageModelChatProvide
   async function call(...request: ModelRequest) {
     const [op, id] = request;
     requireModelTrust();
-    if (op === 'list') {
+    if (op === "list") {
       const source = new CancellationTokenSource();
       try {
         const items =
@@ -254,8 +255,8 @@ function registerModel(vendor: string, provider: vscode.LanguageModelChatProvide
         source.dispose();
       }
     }
-    if (op === 'cancel') return forget(id);
-    if (op === 'read') {
+    if (op === "cancel") return forget(id);
+    if (op === "read") {
       const r = requests.get(id);
       if (!r) throw LanguageModelError.NotFound();
       touch(id, r);
@@ -271,14 +272,14 @@ function registerModel(vendor: string, provider: vscode.LanguageModelChatProvide
       if (r.done) forget(id);
       return batch;
     }
-    if (request[0] !== 'start' && request[0] !== 'count') throw LanguageModelError.NotFound();
+    if (request[0] !== "start" && request[0] !== "count") throw LanguageModelError.NotFound();
     const model = models.get(request[2]);
     if (!model || requests.has(id)) throw LanguageModelError.NotFound();
     const source = new CancellationTokenSource(),
       r: Pending = { source, parts: [], done: false };
     requests.set(id, r);
     touch(id, r);
-    if (request[0] === 'count') {
+    if (request[0] === "count") {
       try {
         return await cancellableModel(source.token, () =>
           provider.provideTokenCount(model, request[3], source.token),
@@ -287,7 +288,7 @@ function registerModel(vendor: string, provider: vscode.LanguageModelChatProvide
         forget(id);
       }
     }
-    if (op !== 'start') {
+    if (op !== "start") {
       forget(id);
       throw LanguageModelError.NotFound();
     }
@@ -336,7 +337,7 @@ function chatModel(info: Info, call: ModelCall) {
     checkModelToken(token);
     const id = globalThis.crypto.randomUUID();
     const sub = token?.onCancellationRequested(() => {
-      void call('cancel', id).catch(() => {});
+      void call("cancel", id).catch(() => {});
     });
     return { id, dispose: () => sub?.dispose() };
   }
@@ -345,8 +346,8 @@ function chatModel(info: Info, call: ModelCall) {
     async countTokens(input: Input, token?: vscode.CancellationToken) {
       const r = begin(token);
       try {
-        const count = await cancellableModel(token, () => call('count', r.id, info.id, input));
-        if (typeof count !== 'number') throw Error('Invalid model token count');
+        const count = await cancellableModel(token, () => call("count", r.id, info.id, input));
+        if (typeof count !== "number") throw Error("Invalid model token count");
         return count;
       } finally {
         r.dispose();
@@ -360,7 +361,7 @@ function chatModel(info: Info, call: ModelCall) {
       const r = begin(token);
       try {
         await cancellableModel(token, () =>
-          call('start', r.id, info.id, Array.from(messages), {
+          call("start", r.id, info.id, Array.from(messages), {
             modelOptions: options.modelOptions,
             tools: options.tools,
             toolMode: options.toolMode ?? 1,
@@ -377,20 +378,20 @@ function chatModel(info: Info, call: ModelCall) {
         error: unknown;
       async function read() {
         try {
-          const batch = await cancellableModel(token, () => call('read', r.id));
+          const batch = await cancellableModel(token, () => call("read", r.id));
           if (
             !batch ||
-            typeof batch !== 'object' ||
-            !('parts' in batch) ||
+            typeof batch !== "object" ||
+            !("parts" in batch) ||
             !Array.isArray(batch.parts) ||
             !batch.parts.every(isPart) ||
-            !('done' in batch) ||
-            typeof batch.done !== 'boolean'
+            !("done" in batch) ||
+            typeof batch.done !== "boolean"
           )
-            throw Error('Invalid model response');
+            throw Error("Invalid model response");
           history.push(...batch.parts);
           done = batch.done;
-          if ('error' in batch && batch.error) error = new Error(String(batch.error));
+          if ("error" in batch && batch.error) error = new Error(String(batch.error));
         } catch (e) {
           error = e;
           done = true;
@@ -440,11 +441,11 @@ const languageModels = {
     const result = [];
     for (const [vendor, call] of calls) {
       if (selector.vendor !== undefined && selector.vendor !== vendor) continue;
-      const items = await call('list');
-      if (!Array.isArray(items) || !items.every(isInfo)) throw Error('Invalid model catalog');
+      const items = await call("list");
+      if (!Array.isArray(items) || !items.every(isInfo)) throw Error("Invalid model catalog");
       for (const info of items) {
         if (
-          (['family', 'version', 'id'] as const).every(
+          (["family", "version", "id"] as const).every(
             (k) => selector[k] === undefined || selector[k] === info[k],
           )
         )
@@ -556,18 +557,18 @@ async function invokeTool(
         checkModelToken(source.token);
         const confirmation = prepared?.confirmationMessages;
         const detail =
-          typeof confirmation?.message === 'string'
+          typeof confirmation?.message === "string"
             ? confirmation.message
-            : (confirmation?.message?.value ?? '');
+            : (confirmation?.message?.value ?? "");
         const answer = await api.window.showWarningMessage(
-          `Allow ${owner ?? 'this extension'} to run ${name}?`,
-          { modal: true, detail: [confirmation?.title, detail].filter(Boolean).join('\n') },
-          'Allow',
-          'Cancel',
+          `Allow ${owner ?? "this extension"} to run ${name}?`,
+          { modal: true, detail: [confirmation?.title, detail].filter(Boolean).join("\n") },
+          "Allow",
+          "Cancel",
         );
         checkModelToken(source.token);
         requireModelTrust();
-        if (answer !== 'Allow') throw LanguageModelError.NoPermissions('Tool invocation declined');
+        if (answer !== "Allow") throw LanguageModelError.NoPermissions("Tool invocation declined");
         return tool.invoke(options, source.token);
       }),
     );
@@ -602,10 +603,10 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
       choices.push({ label: server.label, description: id, id, entry, revision, server });
   }
   if (!choices.length)
-    return api.window.showInformationMessage('No MCP server definitions in this host.');
+    return api.window.showInformationMessage("No MCP server definitions in this host.");
   const choice = await api.window.showQuickPick(
     choices,
-    { placeHolder: 'Inspect an MCP definition without starting it' },
+    { placeHolder: "Inspect an MCP definition without starting it" },
     token,
   );
   if (!choice) return;
@@ -614,7 +615,7 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
     requireModelTrust();
     checkModelToken(token);
     if (definitionProviders.get(id) !== entry || revision !== entry.revision)
-      throw new Error('MCP definitions changed. Reopen the list.');
+      throw new Error("MCP definitions changed. Reopen the list.");
   };
   valid();
   let resolved: vscode.McpServerDefinition | null | undefined = server;
@@ -622,9 +623,9 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
     if (
       (await api.window.showWarningMessage(
         `Allow ${entry.owner} to resolve ${server.label}?`,
-        'Allow',
-        'Cancel',
-      )) !== 'Allow'
+        "Allow",
+        "Cancel",
+      )) !== "Allow"
     )
       return;
     valid();
@@ -634,7 +635,7 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
     valid();
   }
   if (!resolved) return;
-  const type = resolved instanceof McpHttpServerDefinition ? 'HTTP' : 'stdio';
+  const type = resolved instanceof McpHttpServerDefinition ? "HTTP" : "stdio";
   return api.window.showInformationMessage(
     `${resolved.label} (${type}). Definition available. No connection started.`,
   );
@@ -644,7 +645,7 @@ Object.assign(languageModels, {
   invokeTool,
   registerMcpServerDefinitionProvider: registerDefinitions,
 });
-Object.defineProperty(languageModels, 'tools', {
+Object.defineProperty(languageModels, "tools", {
   enumerable: true,
   get() {
     if (!api.workspace.isTrusted) return [];

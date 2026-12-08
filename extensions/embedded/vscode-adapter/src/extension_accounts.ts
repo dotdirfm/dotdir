@@ -1,9 +1,10 @@
-import type * as vscode from 'vscode';
-import { Disposable, EventEmitter, commandLog } from './events.js';
-import { windowRequest } from './extension_commands.js';
-import { api } from './vscode_host.js';
-import { showQuickPick } from './vscode_prompts.js';
-import { createStatusBarItem } from './extension_window.js';
+import type * as vscode from "vscode";
+import { Disposable, EventEmitter, commandLog } from "./events";
+import { windowRequest } from "./extension_commands";
+import { createStatusBarItem } from "./extension_window";
+import { api } from "./vscode_host";
+import { showQuickPick } from "./vscode_prompts";
+
 // No session tokens or consent decisions are written to extension mementos.
 // Grants live only for this provider registration in this host.
 type AccountProvider = {
@@ -17,21 +18,21 @@ const accountProviders = new Map<string, AccountProvider>(),
 function secretStorage(extension: string) {
   const changed = new EventEmitter();
   const request = <T>(action: string, key: string, value?: string) => {
-    if (typeof key !== 'string' || (action === 'store' && typeof value !== 'string'))
-      throw new TypeError('Expected a string key and value');
-    return windowRequest<T>({ kind: 'secret', extension, action, key, value });
+    if (typeof key !== "string" || (action === "store" && typeof value !== "string"))
+      throw new TypeError("Expected a string key and value");
+    return windowRequest<T>({ kind: "secret", extension, action, key, value });
   };
   return {
     onDidChange: changed.event,
     async get(key: string) {
-      return (await request<string | null>('get', key)) ?? undefined;
+      return (await request<string | null>("get", key)) ?? undefined;
     },
     async store(key: string, value: string) {
-      await request('store', key, value);
+      await request("store", key, value);
       changed.fire({ key });
     },
     async delete(key: string) {
-      if (await request<boolean>('delete', key)) changed.fire({ key });
+      if (await request<boolean>("delete", key)) changed.fire({ key });
     },
   };
 }
@@ -63,15 +64,15 @@ function extensionAuthentication(extension: string) {
           const selected = await showQuickPick(
             sessions.map((s) => ({
               label: s.account.label,
-              description: s.scopes.join(', '),
+              description: s.scopes.join(", "),
               id: s.id,
             })),
             { title: `Sign out of ${label}` },
           );
           if (!selected || accountProviders.get(id) !== entry) return;
           if (
-            (await ask(`Sign out of ${label} as ${selected.label}?`, 'Sign Out', 'Cancel')) !==
-            'Sign Out'
+            (await ask(`Sign out of ${label} as ${selected.label}?`, "Sign Out", "Cancel")) !==
+            "Sign Out"
           )
             return;
           await provider.removeSession(selected.id);
@@ -80,7 +81,7 @@ function extensionAuthentication(extension: string) {
       );
       const status = commandLog.run(extension, () => createStatusBarItem(command, 2, 0));
       status.text = `$(account) ${label}`;
-      status.tooltip = 'Manage accounts';
+      status.tooltip = "Manage accounts";
       status.command = command;
       status.show();
       accountProviders.set(id, entry);
@@ -145,33 +146,33 @@ function extensionAuthentication(extension: string) {
         if (!options.createIfNone && !options.forceNewSession) return;
         if (
           (await ask(
-            `${extension} requests sign-in with ${info.label} (${requested.join(', ')}).`,
-            'Continue',
-            'Cancel',
-          )) !== 'Continue'
+            `${extension} requests sign-in with ${info.label} (${requested.join(", ")}).`,
+            "Continue",
+            "Cancel",
+          )) !== "Continue"
         )
-          throw new Error('Sign-in cancelled');
+          throw new Error("Sign-in cancelled");
         session = await provider.createSession(requested, { account: options.account });
-        if (!matches(session)) throw new Error('The selected account or scopes do not match');
+        if (!matches(session)) throw new Error("The selected account or scopes do not match");
       }
       const grant = key(session);
       const decision = await ask(
         `Allow ${extension} to use ${info.label} (${entry.owner}) as ${
           session.account.label
-        }? Permissions: ${session.scopes.join(', ') || 'account access'}`,
-        'Allow',
-        'Cancel',
+        }? Permissions: ${session.scopes.join(", ") || "account access"}`,
+        "Allow",
+        "Cancel",
       );
-      if (decision !== 'Allow' || accountProviders.get(id) !== entry) {
+      if (decision !== "Allow" || accountProviders.get(id) !== entry) {
         if (options.createIfNone || options.forceNewSession)
-          throw new Error('Account access cancelled');
+          throw new Error("Account access cancelled");
         return;
       }
       const current = (await provider.getSessions(requested, { account: session.account })).find(
         (s: vscode.AuthenticationSession) => key(s) === grant,
       );
       if (!current || accountProviders.get(id) !== entry)
-        throw new Error('Account changed during authorization');
+        throw new Error("Account changed during authorization");
       grants.add(grant);
       return current;
     },

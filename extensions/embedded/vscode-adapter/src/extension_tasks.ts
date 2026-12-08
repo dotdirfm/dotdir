@@ -1,9 +1,10 @@
-import type * as vscode from 'vscode';
-import { api, languageSession } from './vscode_host.js';
-import { basename, relative, sep } from 'node:path';
-import { Disposable, EventEmitter } from './events.js';
-import { CancellationTokenSource, showQuickPick } from './vscode_prompts.js';
-import { createTerminal, terminalClosed, terminalOpened } from './extension_window.js';
+import { basename, relative, sep } from "node:path";
+import type * as vscode from "vscode";
+import { Disposable, EventEmitter } from "./events";
+import { createTerminal, terminalClosed, terminalOpened } from "./extension_window";
+import { api, languageSession } from "./vscode_host";
+import { CancellationTokenSource, showQuickPick } from "./vscode_prompts";
+
 // Task definitions and provider-owned execution objects stay in their original host.
 // DotDir launches the process through its trusted terminal bridge.
 // Resolve common non-interactive task variables without running commands or
@@ -14,13 +15,13 @@ function customDefinition(task: vscode.Task) {
     api.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const editor = api.window.activeTextEditor;
   const file = editor?.document.uri.fsPath;
-  const paths = process.getBuiltinModule('node:path');
+  const paths = process.getBuiltinModule("node:path");
   const vars: Record<string, string | number | undefined> = {
     workspaceFolder: folder,
     workspaceFolderBasename: folder && basename(folder),
     cwd: folder ?? process.cwd(),
     pathSeparator: sep,
-    '/': sep,
+    "/": sep,
     userHome: process.env.HOME ?? process.env.USERPROFILE,
     file,
     fileBasename: file && basename(file),
@@ -32,24 +33,24 @@ function customDefinition(task: vscode.Task) {
   };
   function expand(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(expand);
-    if (value && typeof value === 'object')
+    if (value && typeof value === "object")
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expand(v)]));
-    if (typeof value !== 'string') return value;
+    if (typeof value !== "string") return value;
     return value.replace(/\$\{([^}]+)\}/g, (literal, key) => {
-      if (key === 'selectedText') return editor?.document.getText(editor.selection) ?? literal;
-      if (key.startsWith('env:')) return process.env[key.slice(4)] ?? '';
-      if (key.startsWith('config:'))
+      if (key === "selectedText") return editor?.document.getText(editor.selection) ?? literal;
+      if (key.startsWith("env:")) return process.env[key.slice(4)] ?? "";
+      if (key.startsWith("config:"))
         return (
           api.workspace
             .getConfiguration(undefined, (task.scope as vscode.WorkspaceFolder)?.uri)
             .get(key.slice(7)) ?? literal
         );
-      if (key.startsWith('workspaceFolder:'))
+      if (key.startsWith("workspaceFolder:"))
         return (
           api.workspace.workspaceFolders?.find((f) => f.name === key.slice(16))?.uri.fsPath ??
           literal
         );
-      if (key.startsWith('command:') || key.startsWith('input:'))
+      if (key.startsWith("command:") || key.startsWith("input:"))
         throw Error(`Interactive task variable unavailable: ${key}`);
       return Object.hasOwn(vars, key) ? String(vars[key] ?? literal) : literal;
     });
@@ -57,11 +58,11 @@ function customDefinition(task: vscode.Task) {
   const definition = expand(task.definition);
   if (
     !definition ||
-    typeof definition !== 'object' ||
-    !('type' in definition) ||
-    typeof definition.type !== 'string'
+    typeof definition !== "object" ||
+    !("type" in definition) ||
+    typeof definition.type !== "string"
   )
-    throw Error('Invalid task definition');
+    throw Error("Invalid task definition");
   return { ...definition, type: definition.type };
 }
 class CustomExecution {
@@ -130,22 +131,22 @@ class Task {
     definition: vscode.TaskDefinition,
     ...args:
       | [
-          scope: NonNullable<Task['scope']>,
+          scope: NonNullable<Task["scope"]>,
           name: string,
           source: string,
-          execution?: Task['execution'],
+          execution?: Task["execution"],
           problemMatchers?: string | string[],
         ]
       | [
           name: string,
           source: string,
-          execution?: Task['execution'],
+          execution?: Task["execution"],
           problemMatchers?: string | string[],
         ]
   ) {
     // The legacy overload omits scope and defaults to the workspace.
     const [scope, name, source, execution, problemMatchers = []] =
-      typeof args[0] === 'string' ? [2, ...args] : args;
+      typeof args[0] === "string" ? [2, ...args] : args;
     Object.assign(this, {
       definition,
       scope,
@@ -166,22 +167,22 @@ class TaskGroup {
   constructor(id: string, label: string) {
     Object.assign(this, { id, label });
   }
-  static Build = new TaskGroup('build', 'Build');
-  static Test = new TaskGroup('test', 'Test');
-  static Clean = new TaskGroup('clean', 'Clean');
-  static Rebuild = new TaskGroup('rebuild', 'Rebuild');
+  static Build = new TaskGroup("build", "Build");
+  static Test = new TaskGroup("test", "Test");
+  static Clean = new TaskGroup("clean", "Clean");
+  static Rebuild = new TaskGroup("rebuild", "Rebuild");
 }
 const taskProviders = new Map(),
   runningTasks = new Map(),
   taskOwners = new WeakMap();
 const taskEvents = Object.fromEntries(
-  ['StartTask', 'EndTask', 'StartTaskProcess', 'EndTaskProcess'].map((k) => [
+  ["StartTask", "EndTask", "StartTaskProcess", "EndTaskProcess"].map((k) => [
     k,
     new EventEmitter(),
   ]),
 );
 function taskTrust() {
-  if (!api.workspace.isTrusted) throw new Error('Tasks require a trusted workspace');
+  if (!api.workspace.isTrusted) throw new Error("Tasks require a trusted workspace");
 }
 async function withTaskToken<T>(fn: (token: vscode.CancellationToken) => T) {
   const source = new CancellationTokenSource();
@@ -193,26 +194,26 @@ async function withTaskToken<T>(fn: (token: vscode.CancellationToken) => T) {
 }
 function taskOptions(task: vscode.Task) {
   const e = task.execution,
-    o: vscode.ShellExecutionOptions = (e && 'options' in e ? e.options : undefined) ?? {};
+    o: vscode.ShellExecutionOptions = (e && "options" in e ? e.options : undefined) ?? {};
   let shellPath, shellArgs;
   if (e instanceof ProcessExecution) {
     shellPath = e.process;
     shellArgs = e.args;
   } else if (e instanceof ShellExecution) {
-    const windows = process.platform === 'win32';
-    shellPath = o.executable ?? (windows ? 'powershell.exe' : '/bin/sh');
+    const windows = process.platform === "win32";
+    shellPath = o.executable ?? (windows ? "powershell.exe" : "/bin/sh");
     const powershell = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i.test(shellPath);
     const quoted = (value: string | vscode.ShellQuotedString) => {
-      const s = typeof value === 'string' ? value : value.value;
+      const s = typeof value === "string" ? value : value.value;
       return powershell ? `'${s.replaceAll("'", "''")}'` : `'${s.replaceAll("'", "'\\''")}'`;
     };
     const line =
       e.commandLine ??
-      (powershell ? '& ' : '') + [e.command!, ...(e.args ?? [])].map(quoted).join(' ');
-    shellArgs = [...(o.shellArgs ?? (powershell ? ['-NoProfile', '-Command'] : ['-c'])), line];
-  } else throw new Error('This task needs a process or shell execution');
-  if (!shellPath || !shellArgs.every((a) => typeof a === 'string'))
-    throw new Error('Invalid task command');
+      (powershell ? "& " : "") + [e.command!, ...(e.args ?? [])].map(quoted).join(" ");
+    shellArgs = [...(o.shellArgs ?? (powershell ? ["-NoProfile", "-Command"] : ["-c"])), line];
+  } else throw new Error("This task needs a process or shell execution");
+  if (!shellPath || !shellArgs.every((a) => typeof a === "string"))
+    throw new Error("Invalid task command");
   return {
     name: task.name,
     shellPath,
@@ -287,7 +288,7 @@ const tasks = {
     try {
       terminal = createTerminal(options);
     } catch (error) {
-      if ('pty' in options) options.pty?.close();
+      if ("pty" in options) options.pty?.close();
       throw error;
     }
     const execution = {
@@ -324,18 +325,18 @@ async function pickTask(type: string) {
       detail: task.detail,
       task,
     })),
-    { title: 'Run Task' },
+    { title: "Run Task" },
   );
   if (choice) await tasks.executeTask(choice.task);
 }
 
 export {
   CustomExecution,
+  pickTask,
   ProcessExecution,
   ShellExecution,
   Task,
   TaskGroup,
-  pickTask,
   taskProviders,
   tasks,
 };

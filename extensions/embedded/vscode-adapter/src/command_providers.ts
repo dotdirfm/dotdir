@@ -1,25 +1,26 @@
-import type * as vscode from 'vscode';
-import { Disposable, commandLog } from './events.js';
-import { Uri, api, applyBackgroundText, current } from './vscode_host.js';
-import { LanguageSession, chooseColor, documentMatches } from './vscode_language.js';
-import { asPoint, documentRevisions, liveEditors } from './extension_documents.js';
-import { windowEvent } from './extension_window.js';
-import { CancellationTokenSource } from './vscode_prompts.js';
-import { browseHierarchy, hierarchyDirections } from './hierarchy.js';
-import { publishCommandCatalog } from './extension_commands.js';
+import type * as vscode from "vscode";
+import { Disposable, commandLog } from "./events";
+import { Uri, api, applyBackgroundText, current } from "./vscode_host";
+import { LanguageSession, chooseColor, documentMatches } from "./vscode_language";
+import { asPoint, documentRevisions, liveEditors } from "./extension_documents";
+import { windowEvent } from "./extension_window";
+import { CancellationTokenSource } from "./vscode_prompts";
+import { browseHierarchy, hierarchyDirections } from "./hierarchy";
+import { publishCommandCatalog } from "./extension_commands";
+
 // Keep callbacks, lazy results and command arguments in the activating process.
 // Each registration gets its own request cache, even for identical selectors.
 const commandProviders = new Map(),
   providerJobs = new Map();
 let nextProvider = 0,
-  publishedProviders = '[]';
+  publishedProviders = "[]";
 // Derive the public signatures (including overloads) from the pinned VS Code API.
 type Registrations = {
-  [K in keyof typeof vscode.languages as K extends `register${infer Kind}Provider`
-    ? Kind
-    : never]: (typeof vscode.languages)[K];
+  [
+    K in keyof typeof vscode.languages as K extends `register${infer Kind}Provider` ? Kind : never
+  ]: (typeof vscode.languages)[K];
 };
-type CommandRegistrations = Omit<Registrations, 'WorkspaceSymbol'> & {
+type CommandRegistrations = Omit<Registrations, "WorkspaceSymbol"> & {
   Configuration: typeof vscode.languages.setLanguageConfiguration;
   WorkspaceSymbol: (
     selector: vscode.DocumentSelector,
@@ -30,11 +31,11 @@ function commandProvider<K extends keyof CommandRegistrations>(kind: K): Command
 function commandProvider(kind: string) {
   return (selector: vscode.DocumentSelector, provider: object, ...args: unknown[]) => {
     const owner = commandLog.getStore() ?? current?.extensionId;
-    if (!owner) throw Error('Missing extension identity for editor provider');
+    if (!owner) throw Error("Missing extension identity for editor provider");
     const handle = ++nextProvider;
     const session = new LanguageSession(api, true);
     session.applyWorkspaceEdit = async (edit, baseline) => {
-      if (!(await applyBackgroundText(edit, baseline))) throw Error('Workspace edit rejected');
+      if (!(await applyBackgroundText(edit, baseline))) throw Error("Workspace edit rejected");
     };
     session.publishEditorProviders = () => publishCommandProviders();
     const entry = {
@@ -50,15 +51,15 @@ function commandProvider(kind: string) {
     // Decorations are refreshed by window snapshots outside the original request.
     // Keep the extension identity and the provider receiver for lazy callbacks.
     for (const method of [
-      'provideDocumentHighlights',
-      'provideDocumentLinks',
-      'resolveDocumentLink',
-      'provideFoldingRanges',
-      'provideDocumentColors',
-      'provideColorPresentations',
+      "provideDocumentHighlights",
+      "provideDocumentLinks",
+      "resolveDocumentLink",
+      "provideFoldingRanges",
+      "provideDocumentColors",
+      "provideColorPresentations",
     ]) {
       const callback = Reflect.get(provider, method);
-      if (typeof callback === 'function')
+      if (typeof callback === "function")
         entry.interactions[method] = (...args: unknown[]) =>
           commandLog.run(owner, () => Reflect.apply(callback, provider, args));
     }
@@ -73,7 +74,7 @@ function commandProvider(kind: string) {
     entry.dispose = dispose;
     try {
       registration =
-        kind === 'Configuration'
+        kind === "Configuration"
           ? session.configure(selector as string, provider)
           : session.register(kind, selector, provider, args);
       publishCommandProviders();
@@ -125,7 +126,7 @@ function publishCommandProviders() {
   const key = JSON.stringify(docs);
   if (key !== publishedProviders) {
     publishedProviders = key;
-    windowEvent({ kind: 'editorRegistrations', docs });
+    windowEvent({ kind: "editorRegistrations", docs });
   }
 }
 
@@ -140,9 +141,9 @@ type EditorRequest = { id: string } & (
       params: {
         command?: string;
         active?: Parameters<typeof asPoint>[0];
-        lens?: Parameters<LanguageSession['runLens']>[1];
-        action?: Parameters<LanguageSession['performCodeAction']>[0];
-      } & Partial<Parameters<LanguageSession['visibleLenses']>[0]>;
+        lens?: Parameters<LanguageSession["runLens"]>[1];
+        action?: Parameters<LanguageSession["performCodeAction"]>[0];
+      } & Partial<Parameters<LanguageSession["visibleLenses"]>[0]>;
     }
 );
 async function commandProviderRequest(event: EditorRequest) {
@@ -157,13 +158,13 @@ async function commandProviderRequest(event: EditorRequest) {
   providerJobs.set(id, { entry, source });
   try {
     const doc = entry?.session.documents.get(uri);
-    if (!doc || documentRevisions.get(doc) !== revision) throw Error('Editor registration expired');
+    if (!doc || documentRevisions.get(doc) !== revision) throw Error("Editor registration expired");
     const { session, owner } = entry;
     const token = source.token;
     const result = await commandLog.run(owner, async () => {
-      if (method === 'dotdir/executeCommand' && params.command?.startsWith('dotdir.hierarchy.')) {
-        if (!params.active) throw Error('Missing hierarchy position');
-        const direction = params.command.slice('dotdir.hierarchy.'.length);
+      if (method === "dotdir/executeCommand" && params.command?.startsWith("dotdir.hierarchy.")) {
+        if (!params.active) throw Error("Missing hierarchy position");
+        const direction = params.command.slice("dotdir.hierarchy.".length);
         if (!Object.hasOwn(hierarchyDirections, direction)) return null;
         // A picker can outlive another request on this registration.
         const request = Object.create(session);
@@ -177,10 +178,10 @@ async function commandProviderRequest(event: EditorRequest) {
         );
         return request.commandRequest.result ?? null;
       }
-      if (method === 'dotdir/executeCommand' && params.command === 'dotdir.colorPresentation') {
-        if (!params.active) throw Error('Missing color position');
+      if (method === "dotdir/executeCommand" && params.command === "dotdir.colorPresentation") {
+        if (!params.active) throw Error("Missing color position");
         const editor = liveEditors?.visible.find((e) => e.document === doc);
-        if (!editor) throw Error('Color editor closed');
+        if (!editor) throw Error("Color editor closed");
         return chooseColor(
           {
             document: doc,
@@ -190,31 +191,31 @@ async function commandProviderRequest(event: EditorRequest) {
           token,
         );
       }
-      if (method === 'dotdir/visibleLenses') {
+      if (method === "dotdir/visibleLenses") {
         // The desktop buffer can attach long after the extension opened the document.
         const { textDocument, generation, rows } = params;
         if (!textDocument || generation === undefined || !rows)
-          throw Error('Missing lens viewport');
+          throw Error("Missing lens viewport");
         const lenses = await session.visibleLenses(
           { textDocument, generation, rows, version: doc.version },
           token,
         );
         return lenses.map((lens: object) => ({ ...lens, version: params.version }));
       }
-      if (method === 'dotdir/executeCommand' && params.command === 'dotdir.runLens' && params.lens)
+      if (method === "dotdir/executeCommand" && params.command === "dotdir.runLens" && params.lens)
         return session.runLens(doc, { ...params.lens, version: doc.version });
-      if (method === 'dotdir/performCodeAction' && params.action)
+      if (method === "dotdir/performCodeAction" && params.action)
         return session.performCodeAction(params.action, token);
-      if (method === 'textDocument/codeAction' || method === 'dotdir/semanticTokens')
+      if (method === "textDocument/codeAction" || method === "dotdir/semanticTokens")
         params.version = doc.version;
       return session.handleWire(method, params, token);
     });
     if (!token.isCancellationRequested)
-      windowEvent({ kind: 'editorResult', id, result: result ?? null });
+      windowEvent({ kind: "editorResult", id, result: result ?? null });
   } catch (error) {
     if (!source.token.isCancellationRequested)
       windowEvent({
-        kind: 'editorResult',
+        kind: "editorResult",
         id,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -226,7 +227,7 @@ async function commandProviderRequest(event: EditorRequest) {
 
 // Listener ownership follows the activating extension, even in a shared host.
 const commandFileSessions = new Map<string, LanguageSession>(),
-  commandFileInterest = new Map<string, Parameters<LanguageSession['publishFileInterest']>[0]>();
+  commandFileInterest = new Map<string, Parameters<LanguageSession["publishFileInterest"]>[0]>();
 function dropCommandFiles(owner: string) {
   commandFileSessions.delete(owner);
   commandFileInterest.delete(owner);
@@ -236,7 +237,7 @@ function commandFileEvents() {
   function listen<T>(select: (session: LanguageSession) => vscode.Event<T>): vscode.Event<T> {
     return (...args) => {
       const owner = commandLog.getStore() ?? current?.extensionId;
-      if (!owner) throw Error('Missing extension identity for file listener');
+      if (!owner) throw Error("Missing extension identity for file listener");
       let session = commandFileSessions.get(owner);
       if (!session) {
         session = new LanguageSession(api, true);
@@ -262,21 +263,21 @@ function commandFileEvents() {
 }
 type FileOperation = { owner: string; id: string | null } & (
   | {
-      method: 'dotdir/prepareRename' | 'dotdir/didRenameFiles';
+      method: "dotdir/prepareRename" | "dotdir/didRenameFiles";
       files: { oldUri: string; newUri: string }[];
     }
   | {
       method:
-        | 'dotdir/prepareCreate'
-        | 'dotdir/didCreate'
-        | 'dotdir/prepareDelete'
-        | 'dotdir/didDelete';
+        | "dotdir/prepareCreate"
+        | "dotdir/didCreate"
+        | "dotdir/prepareDelete"
+        | "dotdir/didDelete";
       files: string[];
     }
 );
 async function commandFileOperation({ owner, id, method, files }: FileOperation) {
   const session = commandFileSessions.get(owner);
-  let edits: Awaited<ReturnType<LanguageSession['prepareFileEdits']>> = [];
+  let edits: Awaited<ReturnType<LanguageSession["prepareFileEdits"]>> = [];
   try {
     if (!session) return;
     await commandLog.run(owner, async () => {
@@ -284,7 +285,7 @@ async function commandFileOperation({ owner, id, method, files }: FileOperation)
       const timer = setTimeout(() => source.cancel(), 15000);
       try {
         const docs = new Map(api.workspace.textDocuments.map((doc) => [doc.uri.toString(), doc]));
-        if (method === 'dotdir/prepareRename' || method === 'dotdir/didRenameFiles') {
+        if (method === "dotdir/prepareRename" || method === "dotdir/didRenameFiles") {
           const paths = files.map(({ oldUri, newUri }) => ({
             oldUri: Uri.parse(oldUri),
             newUri: Uri.parse(newUri),
@@ -293,10 +294,10 @@ async function commandFileOperation({ owner, id, method, files }: FileOperation)
           edits = await session.prepareFileEdits(session.willRename, paths, source.token, docs);
         } else {
           const paths = files.map((uri) => {
-            if (typeof uri !== 'string') throw TypeError('Expected a file URI');
+            if (typeof uri !== "string") throw TypeError("Expected a file URI");
             return Uri.parse(uri);
           });
-          const create = method === 'dotdir/prepareCreate' || method === 'dotdir/didCreate';
+          const create = method === "dotdir/prepareCreate" || method === "dotdir/didCreate";
           if (!id) return (create ? session.created : session.deleted).fire({ files: paths });
           edits = await session.prepareFileEdits(
             create ? session.willCreate : session.willDelete,
@@ -313,7 +314,7 @@ async function commandFileOperation({ owner, id, method, files }: FileOperation)
   } catch (error) {
     console.error(error);
   } finally {
-    if (id) windowEvent({ kind: 'fileEdits', id, files: edits });
+    if (id) windowEvent({ kind: "fileEdits", id, files: edits });
   }
 }
 
