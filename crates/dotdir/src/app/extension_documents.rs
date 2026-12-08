@@ -43,7 +43,7 @@ pub(super) struct Requests {
     published: Vec<(Peer, Published)>,
     // An opened document can exist before the extension gives it a tab.
     hidden: HashMap<u64, Vec<(Peer, u64)>>,
-    saves: HashMap<u64, (Reply, crate::extension_window::PathPrompt)>,
+    pub(super) saves: HashMap<u64, (SaveReply, crate::extension_window::PathPrompt)>,
     // QuickJS subscription id per extension, keyed by the target document.
     pub(super) watches: HashMap<String, HashMap<u64, Watch>>,
 }
@@ -56,6 +56,26 @@ impl Requests {
 pub(super) struct Watch {
     pub(super) document: u64,
     pub(super) revision: Option<String>,
+}
+
+/// A deferred save reply. The caller's weak endpoint gates lifetime checks.
+pub(super) struct SaveReply {
+    peer: Peer,
+    reply: Box<dyn FnOnce(Value) + 'static>,
+}
+impl SaveReply {
+    pub(super) fn new(peer: Peer, reply: Box<dyn FnOnce(Value) + 'static>) -> Self {
+        Self { peer, reply }
+    }
+    fn peer(&self) -> &Peer {
+        &self.peer
+    }
+    fn live(&self) -> bool {
+        self.peer.strong_count() > 0
+    }
+    fn send(self, value: Value) {
+        (self.reply)(value);
+    }
 }
 
 impl Document {
@@ -160,8 +180,12 @@ impl DotDir {
             enabled,
         } = request
         {
-            let result =
-                Documents::new(self, window, cx).watch(extension, watch, uri.as_deref(), enabled);
+            let result = Documents::new(self, window, cx, peer.clone()).watch(
+                extension,
+                watch,
+                uri.as_deref(),
+                enabled,
+            );
             return match result {
                 Ok(value) => Reply { peer, id }.send(value),
                 Err(error) => Reply { peer, id }.error(error),
@@ -169,7 +193,10 @@ impl DotDir {
         }
         if !matches!(
             request,
-            Request::Snapshot { .. } | Request::Edit { .. } | Request::SetSelection { .. }
+            Request::Snapshot { .. }
+                | Request::Edit { .. }
+                | Request::SetSelection { .. }
+                | Request::Save { .. }
         ) {
             return Reply { peer, id }.error("Unsupported QuickJS document request");
         }
@@ -333,7 +360,7 @@ impl DotDir {
             return reply.error("Document watch is not available on this host");
         }
         let dispatched = {
-            let mut service = Documents::new(self, window, cx);
+            let mut service = Documents::new(self, window, cx, reply.peer.clone());
             document::dispatch(&mut service, &request)
         };
         if let Some(result) = dispatched {
@@ -811,25 +838,19 @@ impl DotDir {
                 revision,
                 edits,
             } => {
-                Documents::new(self, window, cx).apply_edits(
+                Documents::new(self, window, cx, reply.peer.clone()).apply_edits(
                     &uri,
                     &revision,
                     edits,
                     Box::new(move |value| reply.send(value)),
                 );
             }
-            Request::Save { save_as, .. } => {
-                let doc = &self.documents[&id];
-                if doc.saving() || self.extension_documents.saves.contains_key(&id) {
-                    reply.send(Value::Null)
-                } else if save_as || doc.untitled.is_some() {
-                    self.choose_document_destination(id, Some(reply), window, cx)
-                } else if !doc.dirty() {
-                    reply.send(doc.extension_snapshot(cx))
-                } else {
-                    self.save(id, window, cx);
-                    self.await_extension_save(id, reply)
-                }
+            Request::Save { uri, save_as } => {
+                Documents::new(self, window, cx, reply.peer.clone()).save(
+                    &uri,
+                    save_as,
+                    Box::new(move |value| reply.send(value)),
+                );
             }
             Request::WorkspaceText { .. }
             | Request::Folders { .. }
@@ -1004,7 +1025,7 @@ impl DotDir {
     pub(super) fn choose_document_destination(
         &mut self,
         id: u64,
-        reply: Option<Reply>,
+        reply: Option<SaveReply>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1017,7 +1038,7 @@ impl DotDir {
             .unwrap_or_else(|| self.cwd(self.active));
         let waiting = reply
             .as_ref()
-            .map(|r| crate::extension_window::PathPrompt::new(r.peer.clone()));
+            .map(|r| crate::extension_window::PathPrompt::new(r.peer().clone()));
         let picker = cx.prompt_for_new_path(
             &directory,
             doc.path.name_path().file_name().and_then(|s| s.to_str()),
@@ -1025,7 +1046,7 @@ impl DotDir {
         cx.spawn_in(window, async move |this, cx| {
             let choice = picker.await;
             drop(waiting);
-            if reply.as_ref().is_some_and(|r| r.peer.strong_count() == 0) {
+            if reply.as_ref().is_some_and(|r| !r.live()) {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1066,9 +1087,9 @@ impl DotDir {
         .detach();
     }
 
-    fn await_extension_save(&mut self, id: u64, reply: Reply) {
+    pub(super) fn await_extension_save(&mut self, id: u64, reply: SaveReply) {
         if self.documents.get(&id).is_some_and(|d| d.saving()) {
-            let waiting = crate::extension_window::PathPrompt::new(reply.peer.clone());
+            let waiting = crate::extension_window::PathPrompt::new(reply.peer().clone());
             self.extension_documents.saves.insert(id, (reply, waiting));
         } else {
             reply.send(Value::Null)

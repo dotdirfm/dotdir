@@ -436,6 +436,11 @@ globalThis.dotdir = Object.freeze({
         throw new Error('Invalid document selection');
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'setSelection', uri, range}});
     },
+    save(uri, saveAs) {
+      if (typeof uri !== 'string' || !uri || typeof saveAs !== 'boolean')
+        throw new Error('Invalid document save');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'save', uri, saveAs}});
+    },
     onDidChange(uri, callback) {
       if (typeof callback !== 'function') throw new Error('Expected a change callback');
       if (uri !== null && (typeof uri !== 'string' || !uri)) throw new Error('Invalid document URI');
@@ -1292,6 +1297,54 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("after"));
+    }
+    #[test]
+    fn documents_save_uses_the_shared_request_frame() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('save','Save',async ()=>{
+            const doc=await dotdir.documents.active();
+            const saved=await dotdir.documents.save(doc.uri,true);
+            return {message:saved?'saved':'not saved'};
+          });"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "test".into(),
+            "save".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "snapshot");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"uri":"file:///test","revision":"1:0","text":"saved","isDirty":true}
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "save");
+        assert_eq!(call.request["event"]["saveAs"], true);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"uri":"file:///test","revision":"1:0","text":"saved","isDirty":false}
+            }),
+        );
+        let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("saved"));
     }
     #[test]
     fn top_level_document_subscriptions_activate_with_the_first_command() {
