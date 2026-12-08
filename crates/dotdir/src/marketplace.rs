@@ -196,7 +196,7 @@ impl DotDir {
         }).detach();
     }
 
-    fn open_market_query(
+    pub(crate) fn open_market_query(
         &mut self,
         query: &str,
         entry: Option<Entry>,

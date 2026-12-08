@@ -244,6 +244,7 @@ pub(crate) struct Installed {
 
 #[derive(Default)]
 pub(crate) struct Market {
+    pub dismissed_grammars: HashSet<String>,
     pub dotdir_only: bool,
     pub updates_only: bool,
     pub update_revision: u64,

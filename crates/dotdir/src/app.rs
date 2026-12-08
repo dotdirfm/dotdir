@@ -9886,6 +9886,21 @@ Selected entries will be permanently removed from the archive."
         .detach();
     }
 
+    pub(crate) fn suggested_grammar(&self, id: u64) -> Option<&'static str> {
+        let doc = &self.documents[&id];
+        let policy = crate::policy::current();
+        if policy.error.is_some()
+            || policy.restricts_packages()
+            || policy.policy.distribution.extensions().is_err()
+        {
+            return None;
+        }
+        let package = self
+            .grammars
+            .recommendation(doc.path.name_path(), doc.requested_language())?;
+        (!self.market.dismissed_grammars.contains(package)).then_some(package)
+    }
+
     pub(crate) fn language_label(&self, id: u64) -> String {
         let doc = &self.documents[&id];
         let language = doc

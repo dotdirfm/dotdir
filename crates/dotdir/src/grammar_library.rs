@@ -128,7 +128,9 @@ pub(crate) fn register(directory: &Path, enabled: &[String]) -> Result<()> {
     let mut replacements = Vec::new();
     let mut errors = Vec::new();
     for (id, (_, root, m)) in packages {
-        if !enabled.contains(&id) || !m["contributes"]["treeSitterGrammars"].is_array() {
+        if !enabled.iter().any(|entry| entry.eq_ignore_ascii_case(&id))
+            || !m["contributes"]["treeSitterGrammars"].is_array()
+        {
             continue;
         }
         match load(&root, &id, &m) {
