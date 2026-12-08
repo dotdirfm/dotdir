@@ -38,7 +38,8 @@ const fileTypes = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 const fileProviders = new Map();
 const filesystemReplies = new Map();
 let nextFilesystemId = 0;
-function filesystemSend(message) {
+function filesystemSend(payload) {
+  const message = serviceFrame(payload);
   if (languageSession) languageSession.send({ method: 'dotdir/filesystem', params: message });
   else send({ type: 'filesystem', message });
 }
@@ -140,6 +141,7 @@ const workspaceFs = {
   isWritableFileSystem: scheme => scheme === 'file' || (fileProviders.has(scheme) ? !fileProviders.get(scheme).readonly : scheme === 'ext-logs' ? false : undefined),
 };
 
+const pendingFileCalls = new Set();
 async function receiveFilesystem(message) {
   const {op, id, params} = message;
   if (op === 'changed') return deliverChanges(message.changes);
@@ -161,13 +163,17 @@ async function receiveFilesystem(message) {
     else reply?.resolve(message.value);
     return;
   }
+  if (op === 'cancel') { pendingFileCalls.delete(id); return; }
   if (op !== 'call') return;
+  pendingFileCalls.add(id);
+  const active = () => pendingFileCalls.has(id);
   try {
     const uri = Uri.parse(params.uri);
     let record = fileProviders.get(uri.scheme);
     if (!record) {
       const owner = [...extensions.values()].find(ext => ext.metadata.packageJSON.activationEvents?.includes('onFileSystem:' + uri.scheme));
       if (owner) await activatePackage(owner);
+      if (!active()) return;
       record = fileProviders.get(uri.scheme);
     }
     if (!record) throw FileSystemError.Unavailable(uri);
@@ -177,6 +183,7 @@ async function receiveFilesystem(message) {
     let value;
     if (method === 'saveDocument') {
       const before = await providerCall(record, 'readFile', uri, []);
+      if (!active() || fileProviders.get(uri.scheme) !== record) throw FileSystemError.Unavailable(uri);
       if (createHash('sha256').update(before).digest('hex') !== params.digest)
         throw new Error('The file changed after it was opened. Your edits are still open.');
       await providerCall(record, 'writeFile', uri, [Buffer.from(params.data, 'base64'), {create:false, overwrite:true}]);
@@ -185,6 +192,7 @@ async function receiveFilesystem(message) {
       const entries = await providerCall(record, 'readDirectory', uri, []);
       value = [];
       for (let i = 0; i < entries.length; i += 16) {
+        if (!active() || fileProviders.get(uri.scheme) !== record) throw FileSystemError.Unavailable(uri);
         const listed = await Promise.all(entries.slice(i, i + 16).map(async ([name, type]) => {
           if (!name || name === '.' || name === '..' || /[/\\]/.test(name))
             throw new Error('Invalid filesystem entry: ' + name);
@@ -206,9 +214,11 @@ async function receiveFilesystem(message) {
       if (value.byteLength > params.limit) throw new Error('File exceeds the requested read limit');
       value = Buffer.from(value).toString('base64');
     }
-    filesystemSend({op:'result', id, value});
+    if (active()) filesystemSend({op:'result', id, value});
   } catch (error) {
-    filesystemSend({op:'result', id, error: String(error.message ?? error), code: error.code});
+    if (active()) filesystemSend({op:'result', id, error: String(error.message ?? error), code: error.code});
+  } finally {
+    pendingFileCalls.delete(id);
   }
 }
 

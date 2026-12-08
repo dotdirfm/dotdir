@@ -1303,6 +1303,7 @@ pub(crate) enum Reply {
         request: MessageRequest,
     },
     Filesystem {
+        #[serde(deserialize_with = "dotdir_extension_api::services::decode")]
         message: Value,
     },
     Context {
@@ -1903,7 +1904,9 @@ impl Process {
         let (input, requests) = mpsc::channel();
         let fs_input = input.clone();
         let filesystem = Endpoint::new(move |message| {
-            let _ = fs_input.send(Request::Filesystem { message });
+            let _ = fs_input.send(Request::Filesystem {
+                message: dotdir_extension_api::services::frame(message),
+            });
         });
         let scope = filesystem.git_scope.clone();
         let notify_write = notify.clone();

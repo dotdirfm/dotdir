@@ -2554,7 +2554,7 @@ impl Server {
         let fs_out = outgoing.clone();
         let filesystem = Endpoint::new(move |params| {
             let _ =
-                fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":params}));
+                fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":dotdir_extension_api::services::frame(params)}));
         });
         let git_scope = filesystem.git_scope.clone();
         let git_folder = root.to_owned();
@@ -2592,13 +2592,22 @@ impl Server {
                         if let Some(map) = &aliases {
                             map.read().unwrap().incoming(&mut message)
                         }
-                        if extension_host
-                            && message["method"] == "dotdir/filesystem"
-                            && fs_replies
+                        if extension_host && message["method"] == "dotdir/filesystem" {
+                            message["params"] = match dotdir_extension_api::services::decode(
+                                message["params"].take(),
+                            ) {
+                                Ok(payload) => payload,
+                                Err(error) => {
+                                    let _ = events.send(Event::Disconnected(error.to_string()));
+                                    break;
+                                }
+                            };
+                            if fs_replies
                                 .upgrade()
                                 .is_some_and(|fs| fs.receive_result(&mut message["params"]))
-                        {
-                            continue;
+                            {
+                                continue;
+                            }
                         }
                         if events.send(Event::Message(message)).is_err() {
                             break;

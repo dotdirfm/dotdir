@@ -1,6 +1,7 @@
 //! Bidirectional requests between a live VS Code host and DotDir filesystem mounts.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use dotdir_extension_api::services::FileRequest;
 use serde_json::Value;
 use std::sync::{
     Weak,
@@ -17,7 +18,13 @@ struct Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.upgrade() {
-            (owner.send)(json!({"op":"unwatch","scheme":self.scheme,"id":self.id}));
+            (owner.send)(
+                FileRequest::Unwatch {
+                    scheme: self.scheme.clone(),
+                    id: self.id,
+                }
+                .into_message(),
+            );
         }
     }
 }
@@ -101,6 +108,7 @@ impl Endpoint {
     }
 
     fn call(&self, params: Value, cancel: &CancelToken) -> Result<Value> {
+        ensure!(!cancel.is_cancelled(), "Filesystem operation cancelled");
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, recv) = mpsc::channel();
         {
@@ -111,7 +119,7 @@ impl Endpoint {
             );
             calls.insert(id, send);
         }
-        (self.send)(json!({"op":"call","id":id,"params":params}));
+        (self.send)(FileRequest::Call { id, params }.into_message());
         let deadline = Instant::now() + REQUEST_TIMEOUT;
         let result = loop {
             match recv.recv_timeout(Duration::from_millis(100)) {
@@ -135,7 +143,11 @@ impl Endpoint {
                 Err(_) => {}
             }
         };
-        self.calls.lock().unwrap().remove(&id);
+        // Completed replies and disconnects already removed their entries.
+        let abandoned = self.calls.lock().unwrap().remove(&id).is_some();
+        if abandoned {
+            (self.send)(FileRequest::Cancel { id }.into_message());
+        }
         result
     }
 }
@@ -327,7 +339,14 @@ impl Filesystems {
                         id,
                     },
                 );
-                (owner.send)(json!({"op":"watch","scheme":scheme,"uri":uri,"id":id}));
+                (owner.send)(
+                    FileRequest::Watch {
+                        scheme: scheme.into(),
+                        uri: uri.into(),
+                        id,
+                    }
+                    .into_message(),
+                );
             }
             Some("unwatch") => {
                 if let Some(id) = message["id"].as_u64() {
@@ -571,5 +590,47 @@ fn provider_changes_reach_subscribers_until_disconnect() -> Result<()> {
     assert_eq!(stop["id"], watch["id"]);
     files.handle_vscode_fs(owner, event)?;
     assert!(changes.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn cancelled_calls_ignore_late_replies_and_disconnect_settles_waiters() -> Result<()> {
+    let (tx, rx) = mpsc::channel();
+    let endpoint = Endpoint::new(move |m| tx.send(m).unwrap());
+    let cancel = CancelToken::new();
+    let start = |token: CancelToken| {
+        let host = endpoint.clone();
+        std::thread::spawn(move || host.call(json!({"method":"stat"}), &token))
+    };
+    let first = start(cancel.clone());
+    let call = rx.recv_timeout(Duration::from_secs(2))?;
+    cancel.cancel();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2))?,
+        json!({"op":"cancel","id":call["id"]})
+    );
+    assert!(
+        first
+            .join()
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled")
+    );
+    assert!(endpoint.call(Value::Null, &cancel).is_err());
+    assert!(rx.try_recv().is_err());
+    let next = start(CancelToken::new());
+    let second = rx.recv_timeout(Duration::from_secs(2))?;
+    assert_ne!(call["id"], second["id"]);
+    assert!(endpoint.receive_result(&mut json!({"op":"result","id":call["id"],"value":"late"})));
+    endpoint.disconnect();
+    assert!(
+        next.join()
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("disconnected")
+    );
+    assert!(endpoint.calls.lock().unwrap().is_empty());
     Ok(())
 }

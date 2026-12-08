@@ -8,7 +8,9 @@ use std::path::PathBuf;
 pub const VERSION: u32 = 1;
 
 pub fn frame(event: Value) -> Value {
-    json!({"protocol":VERSION,"event":event})
+    let mut frame = json!({"protocol":VERSION});
+    frame["event"] = event;
+    frame
 }
 
 pub fn decode<'de, T: serde::de::DeserializeOwned, D: Deserializer<'de>>(
@@ -174,4 +176,41 @@ fn version_is_required_before_dispatch_and_edits_preserve_revision() {
     assert!(decode::<Request, _>(json!({"protocol":VERSION+1,"event":edit})).is_err());
     let request: Request = decode(frame(edit.clone())).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap(), edit);
+}
+
+/// Requests sent to a registered filesystem provider. IDs are scoped to a
+/// transport, increase monotonically, and are never reused on that transport.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum FileRequest {
+    Call {
+        id: u64,
+        params: Value,
+    },
+    Cancel {
+        id: u64,
+    },
+    Watch {
+        id: u64,
+        scheme: String,
+        uri: String,
+    },
+    Unwatch {
+        id: u64,
+        scheme: String,
+    },
+}
+
+impl FileRequest {
+    pub fn into_message(self) -> Value {
+        // Move potentially large base64 file bodies into the transport.
+        if let Self::Call { id, params } = self {
+            let mut message = json!({"op":"call","id":id});
+            message["params"] = params;
+            message
+        } else {
+            serde_json::to_value(self)
+                .expect("filesystem control contains only strings and integers")
+        }
+    }
 }
