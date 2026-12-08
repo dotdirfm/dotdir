@@ -16,7 +16,6 @@ OutputBaseFilename=DotDir-Windows-x64-Setup
 SolidCompression=yes
 
 [Files]
-Source: "..\..\dist\windows\vscode-adapter\*"; DestDir: "{app}\vscode-adapter"; Flags: ignoreversion
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ignoreversion
@@ -30,6 +29,10 @@ Type: files; Name: "{app}\providers\dmg\dotdir-dmg.exe"
 Type: files; Name: "{app}\providers\dmg\extension.yaml"
 Type: dirifempty; Name: "{app}\providers\dmg"
 Type: dirifempty; Name: "{app}\providers"
+
+Type: files; Name: "{app}\vscode-adapter\adapter.mjs"
+Type: files; Name: "{app}\vscode-adapter\extension.yaml"
+Type: dirifempty; Name: "{app}\vscode-adapter"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.dotdirext\OpenWithProgids"; ValueType: none; ValueName: "DotDir.ExtensionPackage"; Flags: uninsdeletevalue

@@ -157,12 +157,9 @@ supplies the program. **Installed** means an enabled signed package supplies
 it. **Setup required** means neither is available. Declarative settings,
 themes and grammars can still be discovered without starting Node.
 
-Switching adapters leaves each extension's files, settings and enablement
-in place. With a working bundled copy, disable the downloaded update to
-roll back. Without one, install a compatible signed package from a trusted
-mirror or offline archive before removing the current version. Removing
-the adapter leaves the VSIX files installed. If startup reports an integrity
-failure, replace the damaged package or reinstall the desktop application.
+The desktop executable includes the adapter and its manifest. Disable a
+downloaded update to return to the embedded version. Switching keeps VSIX
+files, settings and enablement intact. Node is still required to run JavaScript.
 
 The [adapter packaging guide](../extensions/embedded/vscode-adapter/README.md)
 covers signing, service compatibility and the release sequence.

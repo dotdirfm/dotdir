@@ -1,17 +1,4 @@
-#[allow(dead_code)]
-#[path = "../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
-mod adapter;
 fn main() {
-    use sha2::{Digest, Sha256};
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let dir = out.join("vscode-adapter");
-    adapter::stage(&dir).unwrap();
-    println!("cargo:rerun-if-changed=../../extensions/embedded/vscode-adapter");
-    std::fs::write(
-        out.join("adapter.sha256"),
-        Sha256::digest(adapter::HOST.as_bytes()),
-    )
-    .unwrap();
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=windows.rc");
     println!("cargo:rerun-if-changed=../../packaging/windows/dotdir.ico");

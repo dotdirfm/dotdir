@@ -90,7 +90,6 @@ diffy = { version = "0.5.2", default-features = false }
 infer = { version = "0.19", default-features = false }
 
 [build-dependencies]
-sha2 = "0.10"
 cc = "1"
 # Also required by GPUI on every host. Keep available for Windows cross-builds.
 embed-resource = "3"

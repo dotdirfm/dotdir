@@ -26,7 +26,7 @@ use std::{
 
 #[path = "vscode_adapter.rs"]
 pub(crate) mod adapter;
-#[cfg(test)]
+#[allow(dead_code)]
 #[path = "../../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
 mod bundle;
 pub(crate) const API_VERSION: &str =

@@ -5,17 +5,11 @@ group of extensions. The Node process is the supervised executable. It runs
 either the command transport or the language transport, so stopping the process
 also stops the adapter. VSIX files retain their own identities and settings.
 
-The build assembles the JavaScript into one self-contained entry point. Both
-Cargo and the distribution packager stage the same two files, `extension.yaml`
-and `adapter.mjs`. The desktop executable contains the expected manifest and
-SHA-256 digest. It selects a common service protocol, verifies the program and
-runs a private snapshot of those bytes. The adapter checks the selected protocol
-before activation. Missing or incompatible resources fail closed.
-
-For local development use Cargo or `cargo dist debug`. When copying a packaged
-binary, keep the adjacent `vscode-adapter` directory with it. On macOS it lives
-in the app's Resources directory. A source checkout and Node installation are
-unnecessary for users who only use DotDir extensions without Node dependencies.
+The desktop executable embeds the manifest and the assembled JavaScript.
+The host checks protocol compatibility and runs a private temporary snapshot
+with Node. The session removes the snapshot on shutdown. No adjacent adapter
+directory is required. Enabled signed updates take precedence and are verified
+before execution.
 
 The manifest uses the portable declarative format. Only the desktop's approved
 adapter loader can execute the declared entry point. Merely contributing an
