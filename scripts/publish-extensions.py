@@ -5,6 +5,18 @@ from pathlib import Path
 def gh(*args):
     return subprocess.check_output(["gh", *args], text=True)
 
+def release_target(tag, sha):
+    # Passing --target for an older workflow revision can require extra GitHub
+    # permissions even when the exact release tag already exists.
+    refs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/git/matching-refs/tags/{tag}"))
+    for ref in refs:
+        if ref["ref"] == f"refs/tags/{tag}":
+            if ref["object"]["type"] != "commit" or ref["object"]["sha"] != sha:
+                raise ValueError(f"{tag} does not point directly to build {sha}")
+            return ["--verify-tag"]
+    return ["--target", sha]
+
+
 def main():
     root = Path("signed")
     files = sorted(p for p in root.rglob("*.dotdirext") if re.search(r"-(darwin-arm64|linux-x64|win32-x64)\.dotdirext$", p.name))
@@ -44,7 +56,7 @@ def main():
         key = Path(tmp)/"key"
         key.write_text(os.environ.pop("DOTDIR_UPDATE_KEY"))
         subprocess.run(["openssl","pkeyutl","-sign","-rawin","-inkey",key,"-in",index,"-out",sig],check=True)
-    gh("release","create",tag,"--target",os.environ["SOURCE_SHA"],"--latest=false","--title",f'{m["displayName"]} {version}',"--notes","Install from the .dir marketplace in DotDir. Open a .dotdirext file below to install it offline in DotDir.",index,sig,*files,*legacy)
+    gh("release","create",tag,*release_target(tag, os.environ["SOURCE_SHA"]),"--latest=false","--title",f'{m["displayName"]} {version}',"--notes","Install from the .dir marketplace in DotDir. Open a .dotdirext file below to install it offline in DotDir.",index,sig,*files,*legacy)
     print(tag)
 
 if __name__ == "__main__":
