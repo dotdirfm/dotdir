@@ -2164,14 +2164,6 @@ impl DotDir {
                     cx.notify()
                 }
             }
-            crate::extension_window::Event::CommentRule {
-                handle,
-                language,
-                comments,
-            } => {
-                self.comment_rules
-                    .update(peer, handle, comments.map(|value| (language, value)));
-            }
             crate::extension_window::Event::FileDecorations {
                 handle,
                 generation,
@@ -3735,7 +3727,6 @@ impl DotDir {
             }
         }
         self.output_channels.refresh();
-        self.comment_rules.refresh();
         if self
             .output_view
             .as_ref()
@@ -6064,7 +6055,6 @@ pub(crate) struct DotDir {
     interactions: language_interactions::State,
     decorations: Vec<extension_decorations::Layer>,
     pub native_git: native_git::NativeGit,
-    comment_rules: crate::extension_window::Registrations<(String, serde_json::Value)>,
     pub file_decorations: crate::file_decorations::State,
     pub extension_status: crate::extension_window::Items,
     pub extension_progress: crate::extension_progress::WindowProgress,
@@ -6379,7 +6369,6 @@ impl DotDir {
             interactions: Default::default(),
             decorations: vec![],
             native_git: Default::default(),
-            comment_rules: Default::default(),
             file_decorations: Default::default(),
             extension_status: Default::default(),
             extension_progress: Default::default(),

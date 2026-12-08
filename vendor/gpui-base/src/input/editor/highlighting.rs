@@ -88,6 +88,7 @@ pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;
 /// answer heuristically. `None` (no provider installed) means `Code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyntaxContext {
+    Regex,
     Code,
     String,
     Comment,

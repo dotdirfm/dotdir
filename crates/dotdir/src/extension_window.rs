@@ -174,11 +174,6 @@ pub(crate) enum Event {
         #[serde(flatten)]
         page: crate::app::timeline::Page,
     },
-    CommentRule {
-        handle: u64,
-        language: String,
-        comments: Option<Value>,
-    },
     FileDecorations {
         handle: u64,
         generation: u64,

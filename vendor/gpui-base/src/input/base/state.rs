@@ -452,7 +452,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) undo_manager: UndoManager,
     pub(super) inline_tokens: Option<Box<super::inline_tokens::InlineTokenStore>>,
     pub(super) pending_token: Option<super::InlineToken>,
-    history_revision: Option<(u64,u64,bool)>,
+    history_revision: Option<(u64, u64, bool)>,
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) inlay_color: Option<Hsla>,
@@ -1788,6 +1788,33 @@ impl<M: InputModeKind> InputBaseState<M> {
         &self.text
     }
 
+    pub(super) fn configured_word(&self, offset: usize) -> Option<Range<usize>> {
+        let rules = self.editing_rules()?;
+        let pattern = rules.word_pattern.as_ref()?;
+        let row = self.text.offset_to_point(offset).row;
+        let start = self.text.line_start_offset(row);
+        let line = self
+            .text
+            .slice(start..self.text.line_end_offset(row))
+            .to_string();
+        let m = pattern
+            .find_iter(&line)
+            .find(|m| !m.is_empty() && m.start() + start <= offset && offset <= m.end() + start)?;
+        Some(start + m.start()..start + m.end())
+    }
+
+    fn pair_context(&self, offset: usize) -> crate::input::SyntaxContext {
+        let context = M::editing_syntax_context(self, offset);
+        if context != crate::input::SyntaxContext::Code {
+            return context;
+        }
+        let Some(config) = &self.language_override else {
+            return context;
+        };
+        let start = self.text.floor_char_boundary(offset.saturating_sub(8192));
+        config.lexical_context(&self.text.slice(start..offset).to_string())
+    }
+
     fn editing_rules(&self) -> Option<Rc<crate::input::LanguageConfig>> {
         self.language_override
             .clone()
@@ -2343,7 +2370,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             {
                 continue;
             }
-            if not_in.contains(&M::editing_syntax_context(self, start)) {
+            if !not_in.is_empty() && not_in.contains(&self.pair_context(start)) {
                 continue;
             }
             return Some((open.len(), close.into()));
@@ -2393,7 +2420,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 {
                     continue;
                 }
-                let context = M::editing_syntax_context(self, cursor);
+                let context = self.pair_context(cursor);
                 let generated =
                     self.mode
                         .auto_closed_pairs()
@@ -2443,7 +2470,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                         .auto_closed_pairs()
                         .contains(start..off, off..off + close.len());
                     if self.is_escaped_at(start)
-                        || (!generated && not_in.contains(&M::editing_syntax_context(self, start)))
+                        || (!generated
+                            && !not_in.is_empty()
+                            && not_in.contains(&self.pair_context(start)))
                     {
                         return None;
                     }
@@ -2624,7 +2653,45 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let mut split = false;
                 if self.is_code_editor() && self.active_selection().is_empty() {
                     if let Some(rules) = self.editing_rules() {
-                        if self.mode.is_smart_indent()
+                        if !rules.enter_rules.is_empty() {
+                            let off = self.cursor();
+                            let row = self.text.offset_to_point(off).row;
+                            let before = self
+                                .text
+                                .slice(self.text.line_start_offset(row)..off)
+                                .to_string();
+                            let after = self
+                                .text
+                                .slice(off..self.text.line_end_offset(row))
+                                .to_string();
+                            let previous = if row == 0 {
+                                String::new()
+                            } else {
+                                self.text
+                                    .slice(
+                                        self.text.line_start_offset(row - 1)
+                                            ..self.text.line_end_offset(row - 1),
+                                    )
+                                    .to_string()
+                            };
+                            let tab = self.mode.tab_size();
+                            let unit = if tab.hard_tabs {
+                                "\t".to_owned()
+                            } else {
+                                " ".repeat(tab.tab_size as usize)
+                            };
+                            if let Some((text, caret)) =
+                                rules.enter(&before, &after, &previous, &unit)
+                            {
+                                self.replace_text_in_range_silent(None, &text, window, cx);
+                                self.set_cursor_to(off + caret);
+                                self.update_preferred_column();
+                                self.pause_blink_cursor(cx);
+                                split = true;
+                            }
+                        }
+                        if !split
+                            && self.mode.is_smart_indent()
                             && M::editing_syntax_context(self, self.cursor())
                                 == crate::input::SyntaxContext::Code
                         {
@@ -3849,11 +3916,17 @@ impl<M: InputModeKind> InputBaseState<M> {
         let (Some(layout), Some(bounds)) = (&self.last_layout, self.last_bounds) else {
             return Vec::new();
         };
-        layout.visible_buffer_lines.iter().copied().zip(layout.row_extents())
+        layout
+            .visible_buffer_lines
+            .iter()
+            .copied()
+            .zip(layout.row_extents())
             .filter_map(|(row, (top, height))| {
                 let y = bounds.top() + top;
-                (y < self.input_bounds.bottom() && y + height > self.input_bounds.top()).then_some(row)
-            }).collect()
+                (y < self.input_bounds.bottom() && y + height > self.input_bounds.top())
+                    .then_some(row)
+            })
+            .collect()
     }
 
     /// Current scroll offset of the editor viewport.
@@ -4397,7 +4470,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.cell_caret
     }
 
-    pub fn set_cell_caret(&mut self, caret: Option<crate::input::CellCaret>, cx: &mut Context<Self>) {
+    pub fn set_cell_caret(
+        &mut self,
+        caret: Option<crate::input::CellCaret>,
+        cx: &mut Context<Self>,
+    ) {
         if self.cell_caret != caret {
             self.cell_caret = caret;
             self.blink_cursor.update(cx, |blink, cx| {

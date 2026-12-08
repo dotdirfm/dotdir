@@ -40,6 +40,8 @@ fn rules(v: &Value) -> LanguageConfig {
                                 .filter_map(|v| match v.as_str()? {
                                     "string" => Some(SyntaxContext::String),
                                     "comment" => Some(SyntaxContext::Comment),
+                                    "regex" => Some(SyntaxContext::Regex),
+                                    "other" => Some(SyntaxContext::Code),
                                     _ => None,
                                 })
                                 .collect::<Vec<_>>(),
@@ -51,6 +53,36 @@ fn rules(v: &Value) -> LanguageConfig {
     }
     if let Some(chars) = v["autoCloseBefore"].as_str() {
         config.auto_close_before = chars.to_owned().into();
+    }
+    let pattern = |value: &Value| Regex::new(value.as_str()?).ok().map(Arc::new);
+    config.word_pattern = pattern(&v["wordPattern"]);
+    config.line_comment = v["comments"]["lineComment"]
+        .as_str()
+        .or_else(|| v["comments"]["lineComment"]["comment"].as_str())
+        .map(str::to_owned);
+    config.block_comment = pair(&v["comments"]["blockComment"]).map(|(a, b)| (a.into(), b.into()));
+    for rule in v["onEnterRules"].as_array().into_iter().flatten() {
+        let action = &rule["action"];
+        let Some(before) = pattern(&rule["beforeText"]) else {
+            continue;
+        };
+        let after = pattern(&rule["afterText"]);
+        let previous = pattern(&rule["previousLineText"]);
+        if (!rule["afterText"].is_null() && after.is_none())
+            || (!rule["previousLineText"].is_null() && previous.is_none())
+        {
+            continue;
+        }
+        config
+            .enter_rules
+            .push(gpui_kit::base::input::language_config::EnterRule {
+                before,
+                after,
+                previous,
+                indent: action["indentAction"].as_u64().unwrap_or_default(),
+                append: action["appendText"].as_str().unwrap_or_default().into(),
+                remove: action["removeText"].as_u64().unwrap_or_default() as usize,
+            });
     }
     let patterns = &v["indentationRules"];
     let compile = |key: &str| Regex::new(patterns[key].as_str()?).ok().map(Arc::new);
@@ -149,13 +181,13 @@ impl Links {
 impl Document {
     pub(super) fn refresh_editing(&mut self, cx: &mut App) {
         self.editing = Editing::default();
-        let config = self.services.buffers.iter().find_map(|b| {
-            b.providers
-                .borrow()
-                .language_configuration
-                .as_ref()
-                .map(rules)
-        });
+        let mut merged = serde_json::Map::new();
+        for buffer in &self.services.buffers {
+            if let Some(Value::Object(fields)) = &buffer.providers.borrow().language_configuration {
+                merged.extend(fields.clone());
+            }
+        }
+        let config = (!merged.is_empty()).then(|| rules(&Value::Object(merged)));
         self.input
             .update(cx, |e, _| e.set_document_language_config(config));
     }
@@ -342,6 +374,28 @@ mod tests {
         let mut invalid = tags();
         invalid["ranges"][1] = invalid["ranges"][0].clone();
         assert!(Links::parse(&text, 1, 5, invalid).is_none());
+    }
+    #[test]
+    fn programmatic_rules_reach_the_editor() {
+        let c = rules(
+            &json!({"wordPattern":"[a-z-]+","comments":{"lineComment":"#"},
+            "autoClosingPairs":[{"open":"[","close":"]","notIn":["string","comment","regex"]}],
+            "onEnterRules":[{"beforeText":"BEGIN$","afterText":"^END","action":{"indentAction":2,"appendText":"x"}}]}),
+        );
+        let excluded = &c.auto_closing_pairs.as_ref().unwrap()[0].not_in;
+        for text in ["# note", "let s = 'x", "return /[a/b]", "/* comment\nline"] {
+            assert!(excluded.contains(&c.lexical_context(text)), "{text}");
+        }
+        assert!(!excluded.contains(&c.lexical_context("x / y")));
+        assert_eq!(
+            c.enter("BEGIN", "END", "", "  "),
+            Some(("\n  x\n".into(), 4))
+        );
+        assert_eq!(c.enter("BEGIN", "other", "", "  "), None);
+        assert_eq!(
+            c.word_pattern.unwrap().find("one-two").unwrap().as_str(),
+            "one-two"
+        );
     }
     #[test]
     fn parses_document_rules() {
