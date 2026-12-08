@@ -90,7 +90,7 @@ const runtimeEnums = {
   IndentAction: enumValues(['None', 'Indent', 'IndentOutdent', 'Outdent']),
   TextDocumentChangeReason: enumValues(['Undo', 'Redo'], 1),
 };
-function changeReason(action: string) {
+function changeReason(action?: string) {
   if (action === 'undo') return runtimeEnums.TextDocumentChangeReason.Undo;
   if (action === 'redo') return runtimeEnums.TextDocumentChangeReason.Redo;
 }

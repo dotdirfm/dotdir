@@ -255,9 +255,7 @@ async function receiveTransfer(e: TransferEvent) {
     }
     return;
   }
-  const document = liveEditors?.visible.find(
-    (x: vscode.TextEditor) => x.document.uri.toString() === e.uri,
-  )?.document;
+  const document = liveEditors?.visible.find((x) => x.document.uri.toString() === e.uri)?.document;
   const providers = [...transferProviders].filter(
     (p) =>
       document &&

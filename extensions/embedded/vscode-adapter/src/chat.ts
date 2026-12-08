@@ -1,14 +1,79 @@
 import type * as vscode from 'vscode';
 import { MarkdownString, providerTypes } from './extension_commands.js';
-import { EventEmitter, commandLog } from './events.js';
+import { EventEmitter, commandLog, runOwned } from './events.js';
 import { cancellableModel, checkModelToken, languageModels, requireModelTrust } from './models.js';
 import { api, createWebviewPanel } from './vscode_host.js';
 import { CancellationTokenSource } from './vscode_prompts.js';
 // One conversation per panel. Only plain display strings and action indices
 // cross the webview boundary. Command arguments and model credentials stay here.
-const participants = new Map();
-class ChatRequestTurn {}
-class ChatResponseTurn {}
+type Model = Awaited<ReturnType<typeof languageModels.selectChatModels>>[number];
+type Request = {
+  prompt: string;
+  command?: string;
+  references: never[];
+  toolReferences: never[];
+  toolInvocationToken: object;
+  model?: Model;
+};
+type Part =
+  | ChatResponseMarkdownPart
+  | ChatResponseProgressPart
+  | ChatResponseAnchorPart
+  | ChatResponseReferencePart
+  | ChatResponseCommandButtonPart
+  | ChatResponseFileTreePart;
+type Stream = {
+  push(part: Part): void;
+  markdown(value: string | vscode.MarkdownString): void;
+  progress(value: string): void;
+  anchor(value: vscode.Uri | vscode.Location, title?: string): void;
+  reference(value: vscode.Uri | vscode.Location, icon?: vscode.IconPath): void;
+  button(command: vscode.Command): void;
+  filetree(items: vscode.ChatResponseFileTree[], base: vscode.Uri): void;
+};
+type Context = { history: (ChatRequestTurn | ChatResponseTurn)[] };
+type Handler = (
+  request: Request,
+  context: Context,
+  stream: Stream,
+  token: vscode.CancellationToken,
+) => vscode.ProviderResult<vscode.ChatResult>;
+type Participant = {
+  id: string;
+  requestHandler: Handler;
+  onDidReceiveFeedback: vscode.Event<vscode.ChatResultFeedback>;
+  dispose(): void;
+  followupProvider?: {
+    provideFollowups(
+      result: vscode.ChatResult,
+      context: Context,
+      token: vscode.CancellationToken,
+    ): vscode.ProviderResult<vscode.ChatFollowup[]>;
+  };
+};
+type Row = { name: string; text: string; actions: { label: string; index: number }[] };
+const participants = new Map<
+  string,
+  {
+    participant: Participant;
+    owner: string | undefined;
+    panels: Set<ReturnType<typeof createWebviewPanel>>;
+    feedback: EventEmitter<vscode.ChatResultFeedback>;
+  }
+>();
+class ChatRequestTurn {
+  declare prompt: string;
+  declare participant: string;
+  declare command?: string;
+  declare references: never[];
+  declare toolReferences: never[];
+}
+class ChatResponseTurn {
+  declare response: Part[];
+  declare result: vscode.ChatResult;
+  declare participant: string;
+  declare command?: string;
+}
 class ChatResponseMarkdownPart {
   declare value: vscode.MarkdownString;
   constructor(value: string | vscode.MarkdownString) {
@@ -23,16 +88,16 @@ class ChatResponseProgressPart {
 }
 class ChatResponseAnchorPart {
   declare value: vscode.Uri | vscode.Location;
-  declare title: string;
-  constructor(value: vscode.Uri | vscode.Location, title: string) {
+  declare title?: string;
+  constructor(value: vscode.Uri | vscode.Location, title?: string) {
     this.value = value;
     this.title = title;
   }
 }
 class ChatResponseReferencePart {
   declare value: vscode.Uri | vscode.Location;
-  declare iconPath: vscode.IconPath;
-  constructor(value: vscode.Uri | vscode.Location, iconPath: vscode.IconPath) {
+  declare iconPath?: vscode.IconPath;
+  constructor(value: vscode.Uri | vscode.Location, iconPath?: vscode.IconPath) {
     Object.assign(this, { value, iconPath });
   }
 }
@@ -60,12 +125,12 @@ Object.assign(providerTypes, {
   ChatResponseFileTreePart,
   ChatResultFeedbackKind: { Unhelpful: 0, Helpful: 1 },
 });
-function createParticipant(id: string, requestHandler: any) {
+function createParticipant(id: string, requestHandler: Handler) {
   if (participants.has(id)) throw new Error(`Duplicate chat participant ${id}`);
   const owner = commandLog.getStore(),
-    feedback = new EventEmitter(),
+    feedback = new EventEmitter<vscode.ChatResultFeedback>(),
     panels = new Set<ReturnType<typeof createWebviewPanel>>();
-  const participant = {
+  const participant: Participant = {
     id,
     requestHandler,
     onDidReceiveFeedback: feedback.event,
@@ -112,17 +177,18 @@ function openConversation(id: string) {
   requireModelTrust();
   const entry = participants.get(id);
   if (!entry) throw new Error(`Chat participant is unavailable: ${id}`);
-  return commandLog.run(entry.owner, () => {
+  const { participant } = entry;
+  return runOwned(entry.owner, () => {
     const panel = createWebviewPanel('dotdir.chat', `Chat · ${id}`, 1, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [],
     });
     entry.panels.add(panel);
-    const history: any[] = [],
-      rows: any[] = [],
-      actions: any[] = [];
-    let active: any,
+    const history: Context['history'] = [],
+      rows: Row[] = [],
+      actions: (() => unknown)[] = [];
+    let active: CancellationTokenSource | undefined,
       status = '',
       timer: ReturnType<typeof setTimeout> | undefined,
       closed = false;
@@ -140,53 +206,57 @@ function openConversation(id: string) {
       active?.cancel();
       entry.panels.delete(panel);
     });
-    async function ask(prompt: string, command?: any) {
+    async function ask(prompt: string, command?: string) {
       if (active || closed || !prompt.trim()) return;
       requireModelTrust();
       const source = (active = new CancellationTokenSource()),
         token = source.token;
-      const response: any[] = [],
+      const response: Part[] = [],
         row = { name: id, text: '', actions: [] as { label: string; index: number }[] };
       rows.push({ name: 'You', text: prompt, actions: [] }, row);
       status = 'Working…';
       render();
-      const add = (label: string, fn: (...args: any[]) => any) =>
+      const add = (label: string, fn: () => unknown) =>
         row.actions.push({ label, index: actions.push(fn) - 1 });
-      function push(part: any) {
+      function push(part: Part) {
         if (active !== source || token.isCancellationRequested) return;
-        const v = part.value;
-        if (part instanceof ChatResponseProgressPart) status = v;
-        else if (part instanceof ChatResponseMarkdownPart) row.text += v.value;
+
+        if (part instanceof ChatResponseProgressPart) status = part.value;
+        else if (part instanceof ChatResponseMarkdownPart) row.text += part.value.value;
         else if (part instanceof ChatResponseCommandButtonPart)
-          add(v.title, () => api.commands.executeCommand(v.command, ...(v.arguments ?? [])));
+          add(part.value.title, () =>
+            api.commands.executeCommand(part.value.command, ...(part.value.arguments ?? [])),
+          );
         else if (part instanceof ChatResponseFileTreePart) {
-          const tree = (items: any, indent = '') =>
+          const tree = (items: vscode.ChatResponseFileTree[], indent = ''): string =>
             items
-              .map((i: any) => `${indent}${i.name}\n${tree(i.children ?? [], `${indent}  `)}`)
+              .map((i) => `${indent}${i.name}\n${tree(i.children ?? [], `${indent}  `)}`)
               .join('');
-          row.text += `\n${tree(v)}`;
+          row.text += `\n${tree(part.value)}`;
         } else if (
           part instanceof ChatResponseAnchorPart ||
           part instanceof ChatResponseReferencePart
         ) {
-          const uri = v.uri ?? v;
+          const v = part.value;
+          const uri = 'uri' in v ? v.uri : v;
           add(
             (part instanceof ChatResponseAnchorPart ? part.title : undefined) ?? uri.toString(),
-            () => api.window.showTextDocument(uri, { selection: v.range }),
+            () =>
+              api.window.showTextDocument(uri, { selection: 'range' in v ? v.range : undefined }),
           );
         }
         if (!(part instanceof ChatResponseProgressPart)) response.push(part);
         schedule();
       }
-      const stream = {
+      const stream: Stream = {
         push,
-        markdown: (v: any) => push(new ChatResponseMarkdownPart(v)),
-        progress: (v: any) => push(new ChatResponseProgressPart(v)),
+        markdown: (v) => push(new ChatResponseMarkdownPart(v)),
+        progress: (v) => push(new ChatResponseProgressPart(v)),
         anchor: (...a: ConstructorParameters<typeof ChatResponseAnchorPart>) =>
           push(new ChatResponseAnchorPart(...a)),
         reference: (...a: ConstructorParameters<typeof ChatResponseReferencePart>) =>
           push(new ChatResponseReferencePart(...a)),
-        button: (v: any) => push(new ChatResponseCommandButtonPart(v)),
+        button: (v) => push(new ChatResponseCommandButtonPart(v)),
         filetree: (...a: ConstructorParameters<typeof ChatResponseFileTreePart>) =>
           push(new ChatResponseFileTreePart(...a)),
       };
@@ -195,7 +265,7 @@ function openConversation(id: string) {
         let model = models[0];
         if (models.length > 1) {
           const choice = await api.window.showQuickPick(
-            models.map((m: any) => ({ label: m.name, description: m.vendor, model: m })),
+            models.map((m) => ({ label: m.name, description: m.vendor, model: m })),
             { placeHolder: 'Choose a model' },
             token,
           );
@@ -203,7 +273,7 @@ function openConversation(id: string) {
             status = 'Cancelled';
             return;
           }
-          model = (choice as { model: unknown }).model;
+          model = choice.model;
         }
         checkModelToken(token);
         requireModelTrust();
@@ -217,7 +287,7 @@ function openConversation(id: string) {
         };
         const result =
           (await cancellableModel(token, () =>
-            entry.participant.requestHandler(request, { history: history.slice() }, stream, token),
+            participant.requestHandler(request, { history: history.slice() }, stream, token),
           )) ?? {};
         checkModelToken(token);
         history.push(
@@ -231,7 +301,7 @@ function openConversation(id: string) {
           Object.assign(new ChatResponseTurn(), { response, result, participant: id, command }),
         );
         status = result.errorDetails?.message ?? '';
-        const follow = entry.participant.followupProvider;
+        const follow = participant.followupProvider;
         if (follow) {
           const items = await cancellableModel(token, () =>
             follow.provideFollowups(result, { history: history.slice() }, token),
@@ -240,27 +310,37 @@ function openConversation(id: string) {
             if (!item.participant || item.participant === id)
               add(item.label ?? item.prompt, () => ask(item.prompt, item.command));
         }
-      } catch (e: any) {
-        status = token.isCancellationRequested ? 'Cancelled' : String(e.message ?? e);
+      } catch (e) {
+        status = token.isCancellationRequested
+          ? 'Cancelled'
+          : e instanceof Error
+            ? e.message
+            : String(e);
       } finally {
         source.dispose();
         active = undefined;
         render();
       }
     }
-    panel.webview.onDidReceiveMessage((message: any) =>
-      commandLog.run(entry.owner, async () => {
+    panel.webview.onDidReceiveMessage((message: unknown) =>
+      runOwned(entry.owner, async () => {
         try {
-          if (message?.stop) {
+          if (!message || typeof message !== 'object') return;
+          if ('stop' in message && message.stop) {
             active?.cancel();
             return;
           }
           requireModelTrust();
-          if (message?.ready) render();
-          else if (typeof message?.ask === 'string') await ask(message.ask);
-          else if (Number.isInteger(message?.action)) await actions[message.action]?.();
-        } catch (e: any) {
-          status = String(e.message ?? e);
+          if ('ready' in message && message.ready) render();
+          else if ('ask' in message && typeof message.ask === 'string') await ask(message.ask);
+          else if (
+            'action' in message &&
+            typeof message.action === 'number' &&
+            Number.isInteger(message.action)
+          )
+            await actions[message.action]?.();
+        } catch (e) {
+          status = e instanceof Error ? e.message : String(e);
           render();
         }
       }),

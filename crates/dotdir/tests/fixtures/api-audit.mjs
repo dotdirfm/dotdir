@@ -430,10 +430,14 @@
         await receiveWindow({kind:'fileOperation',owner,id,method:'dotdir/'+method,files});
         return replies.find(e=>e.id===id && e.kind==='fileEdits')?.files;
       }
-      const kind=method.replace(/^(prepare|did)|Files$/g,'');
-      const paths=kind==='Rename'?files.map(f=>({oldUri:v.Uri.parse(f.oldUri),newUri:v.Uri.parse(f.newUri)})):files.map(f=>v.Uri.parse(f));
-      if(!id)return languageSession[fileEmitters[kind]].fire({files:paths});
-      return languageSession.prepareFileEdits(languageSession['will'+kind],paths,new CancellationTokenSource().token,new Map([[uri,doc]]));
+      const previous = languageSession.documents;
+      languageSession.documents = new Map([[uri, doc]]);
+      try {
+        return await messageContext.run({command: 1}, () =>
+          languageSession.handle(`dotdir/${method}`, {files}));
+      } finally {
+        languageSession.documents = previous;
+      }
     };
     try {
       for(const kind of ['Create','Rename','Delete']){

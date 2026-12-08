@@ -66,3 +66,10 @@ python3 scripts/test-vscode-adapter.py
 The Python test uses disposable keys and profiles. See the
 [API audit and release guide](../../../docs/vscode-api-audit.md) for prerequisites
 and public delivery checks. Bump the adapter version before publishing changed bytes.
+
+The adapter and the [standalone Node hosts](../../../crates/dotdir/node-hosts/README.md)
+reject explicit `any` through Oxlint. Use the pinned VS Code declarations for provider
+contracts and narrow unknown values at runtime. Keep language request parameters
+in `src/protocol.ts` and add negative type checks in `tests/contracts.ts`.
+The method map checks internal calls. Incoming JSON still needs runtime checks
+where malformed values could cause incorrect behavior.

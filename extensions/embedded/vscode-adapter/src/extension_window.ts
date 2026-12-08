@@ -15,7 +15,7 @@ import {
   webviewPanels,
 } from './vscode_host.js';
 import { createStatusService } from './extension_status.js';
-import { Disposable, EventEmitter, commandLog } from './events.js';
+import { Disposable, EventEmitter, commandLog, runOwned } from './events.js';
 import {
   commandResponse,
   executeLocalCommand,
@@ -37,7 +37,7 @@ const serviceProtocol = 1;
 function serviceFrame<T>(event: T) {
   return { protocol: serviceProtocol, event };
 }
-function servicePayload(frame: any) {
+function servicePayload<T>(frame: { protocol: number; event: T }) {
   if (frame?.protocol !== serviceProtocol)
     throw Error(`Unsupported host service protocol ${frame?.protocol}`);
   return frame.event;
@@ -73,19 +73,23 @@ const ColorThemeKind = Object.freeze({
 });
 const windowChanges = new EventEmitter(),
   themeChanges = new EventEmitter();
-let currentWindowState = Object.freeze({ focused: false, active: false });
-let currentTheme = Object.freeze({ kind: ColorThemeKind.Dark }),
+let currentWindowState: Readonly<vscode.WindowState> = Object.freeze({
+  focused: false,
+  active: false,
+});
+let currentTheme: Readonly<vscode.ColorTheme> = Object.freeze({ kind: ColorThemeKind.Dark }),
   currentThemeName: string | undefined;
 let signalWindowReady: () => void;
 const initialWindow = new Promise<void>((resolve) => {
   signalWindowReady = resolve;
 });
 // Keep extension objects in their owning host. Only send display data and opaque handles.
-const reviewThreads = new Map();
+type ReviewThread = ReturnType<ReturnType<typeof createCommentController>['createCommentThread']>;
+const reviewThreads = new Map<number, { owner?: string; thread: ReviewThread }>();
 let nextReview = 0;
 function createCommentController(id: string, label: string) {
   const owner = commandLog.getStore(),
-    threads = new Set<any>();
+    threads = new Set<vscode.Disposable>();
   let disposed = false;
   return {
     id,
@@ -109,7 +113,7 @@ function createCommentController(id: string, label: string) {
               controller: id,
               label: thread.label || label,
               uri: uri.toString(),
-              range: (thread.range as any)?.toJSON?.() ?? thread.range,
+              range: thread.range,
               context: thread.contextValue,
               reply: thread.canReply !== false,
               resolved: state === 1,
@@ -166,7 +170,13 @@ function createCommentController(id: string, label: string) {
     },
   };
 }
-async function reviewAction(event: any) {
+async function reviewAction(event: {
+  handle: number;
+  expand?: boolean;
+  index?: number;
+  text?: string;
+  command?: string;
+}) {
   const entry = reviewThreads.get(event.handle);
   if (!entry) return;
   const { thread, owner } = entry;
@@ -174,7 +184,9 @@ async function reviewAction(event: any) {
     thread.collapsibleState = event.expand ? 1 : 0;
     return;
   }
-  const comment = thread.comments[event.index];
+  if (!event.command) return;
+  const command = event.command;
+  const comment = event.index === undefined ? undefined : thread.comments[event.index];
   if (event.index !== undefined && !comment) return;
   const arg =
     event.text !== undefined
@@ -183,11 +195,13 @@ async function reviewAction(event: any) {
         ? { thread, comment }
         : thread;
   try {
-    await commandLog.run(owner, () => executeLocalCommand(event.command, [arg]));
+    await runOwned(owner, () => executeLocalCommand(command, [arg]));
     if (event.text !== undefined)
       windowEvent({ kind: 'reviewSent', handle: event.handle, text: event.text });
-  } catch (error: any) {
-    commandLog.run(owner, () => api.window.showErrorMessage(String(error.message ?? error)));
+  } catch (error) {
+    runOwned(owner, () =>
+      api.window.showErrorMessage(error instanceof Error ? error.message : String(error)),
+    );
   }
 }
 
@@ -205,12 +219,15 @@ class TerminalLink {
     Object.assign(this, { startIndex, length, tooltip });
   }
 }
-const profiles = new Map(),
-  linkProviders = new Set<any>(),
-  linkHandles = new Map(),
-  profileRequests = new Map();
-let linkRequest: any,
+type Owned<T> = { owner?: string; provider: T };
+type Links = Owned<vscode.TerminalLinkProvider>;
+const profiles = new Map<string, Owned<vscode.TerminalProfileProvider>>(),
+  linkProviders = new Set<Links>(),
+  linkHandles = new Map<number, { entry: Links; link: vscode.TerminalLink }>(),
+  profileRequests = new Map<string, CancellationTokenSource>();
+let linkRequest: CancellationTokenSource | undefined,
   linkSerial = 0;
+
 function publishTerminalProviders() {
   if (!api.workspace.isTrusted) return;
   const titles = new Map();
@@ -251,7 +268,12 @@ function registerTerminalLinkProvider(provider: vscode.TerminalLinkProvider) {
     publishTerminalProviders();
   });
 }
-async function terminalProviderEvent(e: any) {
+async function terminalProviderEvent(
+  e:
+    | { action: 'profile'; profile: string }
+    | { action: 'activate'; handle: number }
+    | { action: 'lines'; id?: number | null; lines?: string[] | null; generation?: number },
+) {
   if (!api.workspace.isTrusted) return;
   if (e.action === 'profile') {
     const id = e.profile;
@@ -261,13 +283,13 @@ async function terminalProviderEvent(e: any) {
     try {
       if (!profiles.has(id)) {
         const record = [...extensions.values()].find((r) =>
-          r.metadata.packageJSON.contributes?.terminal?.profiles?.some((p: any) => p.id === id),
+          r.metadata.packageJSON.contributes?.terminal?.profiles?.some((p) => p.id === id),
         );
         await record?.metadata.activate();
       }
       const entry = profiles.get(id);
       if (!entry) throw Error(`No terminal profile provider for ${id}`);
-      const profile = await commandLog.run(entry.owner, () =>
+      const profile = await runOwned(entry.owner, () =>
         entry.provider.provideTerminalProfile(source.token),
       );
       if (profile && !source.token.isCancellationRequested && profiles.get(id) === entry)
@@ -283,21 +305,21 @@ async function terminalProviderEvent(e: any) {
   if (e.action === 'activate') {
     const h = linkHandles.get(e.handle);
     if (h && linkProviders.has(h.entry))
-      await commandLog.run(h.entry.owner, () => h.entry.provider.handleTerminalLink(h.link));
+      await runOwned(h.entry.owner, () => h.entry.provider.handleTerminalLink(h.link));
     return;
   }
   cancelLinks();
   const terminal = terminalList.find((t) => t.id === e.id);
-  if (!terminal) return;
+  if (!terminal || !e.lines) return;
   const source = (linkRequest = new CancellationTokenSource()),
     token = source.token;
   await Promise.all(
-    e.lines.map(async (line: string, row: any) => {
+    e.lines.map(async (line, row) => {
       if (!line.trim()) return;
       for (const entry of linkProviders) {
         if (token.isCancellationRequested) return;
         try {
-          const links = await commandLog.run(entry.owner, () =>
+          const links = await runOwned(entry.owner, () =>
             entry.provider.provideTerminalLinks({ terminal, line }, token),
           );
           if (token.isCancellationRequested || !linkProviders.has(entry)) return;
@@ -317,18 +339,59 @@ async function terminalProviderEvent(e: any) {
             });
           }
           if (items.length) terminalEvent('links', { generation: e.generation, row, items });
-        } catch (error: any) {
-          if (!token.isCancellationRequested) console.warn(error.message);
+        } catch (error) {
+          if (!token.isCancellationRequested)
+            console.warn(error instanceof Error ? error.message : error);
         }
       }
     }),
   );
 }
 
-function receiveServiceFrame(frame: any) {
+// Rust forwards these payloads as JSON. Keep the discriminant paired with
+// each handler's input so a change to a handler also updates both hosts.
+type Payloads = {
+  extensionState: Parameters<typeof receiveExtensionState>[0];
+  fileOperation: Parameters<typeof commandFileOperation>[0];
+  editorRequest: Parameters<typeof commandProviderRequest>[0];
+  terminalProvider: Parameters<typeof terminalProviderEvent>[0];
+  transfer: Parameters<typeof receiveTransfer>[0];
+  review: Parameters<typeof reviewAction>[0];
+  uriCallback: { extension: string; uri: string };
+  environment: { values: Record<string, unknown> };
+  registry: Parameters<typeof updateRegistry>[0];
+  timeline: Parameters<typeof receiveHistory>[0];
+  windowState: {
+    focused: boolean;
+    active: boolean;
+    themeKind: vscode.ColorThemeKind;
+    theme?: string;
+  };
+  fileDecorationPaths: { handle: number; generation: number; paths: string[] };
+  webview: { host: string; data: unknown };
+  custom: {
+    handle: number;
+    action: string;
+    snapshot?: import('./extension_documents.js').DocumentSnapshot;
+  };
+  terminals: Terminals;
+  diagnostics: Parameters<typeof acceptDiagnostics>[0];
+  editors: Parameters<typeof updateEditors>[0];
+  remoteCommands: { names: string[] };
+  invokeCommand: Parameters<typeof invokeRemote>[0];
+  documentResponse: { id: number; error?: string; value?: unknown };
+  commandResponse: Parameters<typeof commandResponse>[0];
+  statusClick: Parameters<typeof dispatchStatus>[0];
+};
+export type WindowMessage =
+  | Parameters<typeof receiveFolders>[0]
+  | {
+      [K in keyof Payloads]: { kind: K } & Payloads[K];
+    }[keyof Payloads];
+function receiveServiceFrame(frame: { protocol: number; event: WindowMessage }) {
   return receiveWindow(servicePayload(frame));
 }
-function receiveWindow(event: any) {
+function receiveWindow(event: WindowMessage) {
   if (event.kind === 'extensionState') return receiveExtensionState(event);
   if (event.kind === 'fileOperation') return commandFileOperation(event);
   if (event.kind === 'editorRequest') return commandProviderRequest(event);
@@ -359,7 +422,7 @@ function receiveWindow(event: any) {
   if (event.kind === 'webview') webviewPanels.get(event.host)?.(event.data);
   if (event.kind === 'custom') {
     const view = customViews.get(event.handle);
-    if (view && event.action === 'snapshot') {
+    if (view?.doc.text && event.action === 'snapshot' && event.snapshot) {
       documentFromSnapshot(event.snapshot, view.doc.document);
       publishCustom(view.doc);
     } else void customAction(event.handle, event.action);
@@ -368,7 +431,7 @@ function receiveWindow(event: any) {
   if (event.kind === 'diagnostics') acceptDiagnostics(event);
   if (event.kind === 'editors') updateEditors(event);
   if (event.kind === 'remoteCommands') {
-    const vendors = (names: any) =>
+    const vendors = (names: Iterable<string>) =>
       [...names]
         .filter((id) => id.startsWith(modelPrefix))
         .sort()
@@ -500,16 +563,32 @@ function createDiagnosticCollection(name = '') {
   };
 }
 
-type TerminalEvent = { nativePid?: number; exitStatus?: { code?: number } };
+type TerminalEvent = TerminalHandle;
+type ShellEvent = { line?: string; cwd?: string; data?: string; code?: number | null };
+type NativeTerminal = { id: number; request?: number | null; pid?: number | null };
+type TerminalSnapshot = NativeTerminal & {
+  name: string;
+  interacted: boolean;
+  cwd?: string | null;
+  events?: ShellEvent[] | null;
+  dimensions?: vscode.TerminalDimensions | null;
+  input?: string[] | null;
+};
+type Terminals = {
+  items: TerminalSnapshot[];
+  active?: number | null;
+  failed?: number;
+  ended?: (NativeTerminal & { code?: number })[];
+};
 const terminalOpened: EventEmitter<TerminalEvent> = new EventEmitter();
 const terminalClosed: EventEmitter<TerminalEvent> = new EventEmitter();
 const terminalActivated = new EventEmitter();
-const pendingTerminals = new Map(),
+const pendingTerminals = new Map<number, TerminalHandle>(),
   terminalEnvironments = new Map();
 let terminalList: ReturnType<typeof terminalHandle>[] = [],
-  activeTerminal: any,
+  activeTerminal: TerminalHandle | undefined,
   nextTerminal = 0;
-function terminalEvent(action: string, data: Record<string, any> = {}) {
+function terminalEvent(action: string, data: Record<string, unknown> = {}) {
   if (!api.workspace.isTrusted) throw new Error('Terminals require a trusted workspace');
   windowEvent({ kind: 'terminal', action, data });
 }
@@ -517,31 +596,31 @@ const terminalIntegrationChanged = new EventEmitter(),
   stateChanged = new EventEmitter(),
   shellStarted = new EventEmitter(),
   shellEnded = new EventEmitter();
-function execution(line: any, cwd: any, trusted = false) {
-  const readers = new Set<any>();
+function execution(line: string, cwd: vscode.Uri | undefined, trusted = false) {
+  const readers = new Set<(value: string) => void>();
   let done = false;
   const decoder = new TextDecoder();
   return {
     commandLine: { value: line, confidence: trusted ? 2 : 1, isTrusted: trusted },
     cwd,
     async *read() {
-      const queue: any[] = [];
+      const queue: string[] = [];
       let wake: (() => void) | undefined;
-      const push = (value: any) => {
+      const push = (value: string) => {
         if (value) queue.push(value);
         wake?.();
       };
       readers.add(push);
       try {
         while (!done || queue.length) {
-          if (queue.length) yield queue.shift();
+          if (queue.length) yield queue.shift()!;
           else await new Promise<void>((resolve) => (wake = resolve));
         }
       } finally {
         readers.delete(push);
       }
     },
-    output(data?: any) {
+    output(data?: Uint8Array) {
       const text = decoder.decode(data, { stream: !!data });
       for (const push of readers) push(text);
     },
@@ -551,23 +630,24 @@ function execution(line: any, cwd: any, trusted = false) {
     },
   };
 }
-function endShell(t: any, exitCode?: any) {
+function endShell(t: TerminalHandle, exitCode?: number) {
   const execution = t.running;
   if (!execution) return;
   t.running = undefined;
   execution.finish();
   shellEnded.fire({ terminal: t, shellIntegration: t.shellIntegration, execution, exitCode });
 }
-function updateShell(t: any, item: any) {
+function updateShell(t: TerminalHandle, item: TerminalSnapshot) {
   if (t.state.isInteractedWith !== !!item.interacted) {
-    t.state = { isInteractedWith: !!item.interacted };
+    t.state = { isInteractedWith: !!item.interacted, shell: t.creationOptions.shellPath };
     stateChanged.fire(t);
   }
   if (item.cwd && t.shellIntegration?.cwd?.fsPath !== item.cwd) {
-    const integration = t.shellIntegration ?? {
-      executeCommand(command: any, args: any[]) {
+    const integration: Integration = t.shellIntegration ?? {
+      cwd: undefined,
+      executeCommand(command: string, args?: readonly string[]) {
         if (!terminalList.includes(t)) throw Error('Terminal closed');
-        const quote = (s: any) => `'${String(s).replaceAll("'", "'\\''")}'`;
+        const quote = (s: string) => `'${String(s).replaceAll("'", "'\\''")}'`;
         const line = args ? [command, ...args].map(quote).join(' ') : command;
         const result = execution(line, this.cwd, true);
         t.queue.push(result);
@@ -589,20 +669,45 @@ function updateShell(t: any, item: any) {
     else endShell(t, e.code ?? undefined);
   }
 }
+type Execution = ReturnType<typeof execution>;
+type Integration = {
+  cwd: vscode.Uri | undefined;
+  executeCommand(command: string, args?: readonly string[]): Execution;
+};
+type Options = vscode.TerminalOptions & { pty?: vscode.Pseudoterminal };
 type TerminalHandle = {
   id?: number;
-  exitStatus?: { code?: number };
+  nativePid?: number;
+  request?: number;
+  name: string;
+  exitStatus: vscode.TerminalExitStatus | undefined;
   disposing?: boolean;
-  [key: string]: any;
+  state: vscode.TerminalState;
+  queue: Execution[];
+  running?: Execution;
+  shellIntegration: Integration | undefined;
+  creationOptions: Options;
+  processId: Promise<number | undefined>;
+  resolvePid(pid?: number): void;
+  show(preserveFocus?: boolean): void;
+  hide(): void;
+  sendText(text: string, shouldExecute?: boolean): void;
+  dispose(): void;
+  ptyClosed?: boolean;
+  ptyListeners?: vscode.Disposable[];
+  ptyCode?: number | void;
+  dimensions?: vscode.TerminalDimensions;
 };
-function terminalHandle(options: any, request?: any) {
-  let pid;
+function terminalHandle(options: Options, request?: number) {
+  let pid!: (value?: number) => void;
   const terminal: TerminalHandle = {
-    state: { isInteractedWith: false },
+    exitStatus: undefined,
+    shellIntegration: undefined,
+    state: { isInteractedWith: false, shell: options.shellPath },
     queue: [],
     name: options.name ?? options.shellPath ?? 'Terminal',
     creationOptions: options,
-    processId: new Promise<void>((resolve) => {
+    processId: new Promise<number | undefined>((resolve) => {
       pid = resolve;
     }),
     request,
@@ -625,7 +730,7 @@ function terminalHandle(options: any, request?: any) {
   };
   return terminal;
 }
-function stopPty(t: any) {
+function stopPty(t: TerminalHandle) {
   if (t.ptyClosed) return;
   t.ptyClosed = true;
   for (const d of t.ptyListeners ?? []) d.dispose();
@@ -635,10 +740,10 @@ function stopPty(t: any) {
     console.warn(error);
   }
 }
-function updatePty(t: any, item: any) {
+function updatePty(t: TerminalHandle, item: TerminalSnapshot) {
   const p = t.creationOptions.pty;
   if (!p || !item.dimensions || t.ptyClosed || t.disposing) return;
-  const send = (action: string, data: any) => {
+  const send = (action: string, data: Record<string, unknown>) => {
     if (!t.ptyClosed) terminalEvent(action, { id: t.id, request: t.request, ...data });
   };
   try {
@@ -647,7 +752,7 @@ function updatePty(t: any, item: any) {
       t.ptyListeners.push(p.onDidWrite((text: string) => send('ptyWrite', { text })));
       if (p.onDidClose)
         t.ptyListeners.push(
-          p.onDidClose((code: any) => {
+          p.onDidClose((code) => {
             t.ptyCode = code;
             send('ptyExit', { code: code ?? 0 });
           }),
@@ -657,7 +762,7 @@ function updatePty(t: any, item: any) {
       t.dimensions = item.dimensions;
       p.open(t.dimensions);
     } else if (
-      t.dimensions.columns !== item.dimensions.columns ||
+      t.dimensions?.columns !== item.dimensions.columns ||
       t.dimensions.rows !== item.dimensions.rows
     ) {
       t.dimensions = item.dimensions;
@@ -670,12 +775,18 @@ function updatePty(t: any, item: any) {
   }
 }
 function createTerminal(
-  name: string | Record<string, any>,
+  name?: string | Options,
   shellPath?: string,
   shellArgs?: readonly string[] | string,
 ) {
-  const options: Record<string, any> =
-    typeof name === 'object' ? name : { name, shellPath, shellArgs };
+  const options: Options =
+    typeof name === 'object'
+      ? name
+      : {
+          name,
+          shellPath,
+          shellArgs: typeof shellArgs === 'string' || !shellArgs ? shellArgs : [...shellArgs],
+        };
   if (options.pty && typeof options.pty.open !== 'function') throw Error('Invalid pseudoterminal');
   const cwd = options.cwd;
   if (cwd instanceof Uri && cwd.scheme !== 'file')
@@ -695,17 +806,17 @@ function createTerminal(
   pendingTerminals.set(request, terminal);
   return terminal;
 }
-function updateTerminals(event: any) {
+function updateTerminals(event: Terminals) {
   const previous = terminalList,
     oldActive = activeTerminal;
-  terminalList = event.items.map((item: any) => {
+  terminalList = event.items.map((item) => {
     const t =
       previous.find((t) => t.id === item.id) ??
-      pendingTerminals.get(item.request) ??
+      (item.request == null ? undefined : pendingTerminals.get(item.request)) ??
       terminalHandle({ name: item.name });
-    pendingTerminals.delete(item.request);
+    if (item.request != null) pendingTerminals.delete(item.request);
     t.id = item.id;
-    t.nativePid = item.pid;
+    t.nativePid = item.pid ?? undefined;
     t.name = item.name;
     t.resolvePid(item.pid ?? undefined);
     return t;
@@ -713,17 +824,17 @@ function updateTerminals(event: any) {
   activeTerminal = terminalList.find((t) => t.id === event.active);
   // A short process can exit before its first published terminal snapshot.
   for (const item of event.ended ?? []) {
-    const t = pendingTerminals.get(item.request);
+    const t = item.request == null ? undefined : pendingTerminals.get(item.request);
     if (!t) continue;
-    pendingTerminals.delete(item.request);
+    if (item.request != null) pendingTerminals.delete(item.request);
     t.id = item.id;
-    t.nativePid = item.pid;
-    t.resolvePid(item.pid);
+    t.nativePid = item.pid ?? undefined;
+    t.resolvePid(item.pid ?? undefined);
     previous.push(t);
     terminalOpened.fire(t);
   }
-  const failed = pendingTerminals.get(event.failed);
-  if (failed) pendingTerminals.delete(event.failed);
+  const failed = event.failed === undefined ? undefined : pendingTerminals.get(event.failed);
+  if (event.failed !== undefined) pendingTerminals.delete(event.failed);
   for (const t of [...previous, ...(failed ? [failed] : [])])
     if (!terminalList.includes(t)) {
       stopPty(t);
@@ -732,7 +843,7 @@ function updateTerminals(event: any) {
       t.queue = [];
       t.shellIntegration = undefined;
       t.resolvePid(undefined);
-      const ended = event.ended?.find((item: any) => item.id === t.id);
+      const ended = event.ended?.find((item) => item.id === t.id);
       t.exitStatus = {
         code: ended?.code,
         reason: t.disposing ? 4 : ended ? 2 : t === failed ? 0 : 3,
@@ -740,7 +851,7 @@ function updateTerminals(event: any) {
       terminalClosed.fire(t);
     }
   for (const t of terminalList) if (!previous.includes(t)) terminalOpened.fire(t);
-  terminalList.forEach((t, i: string | number) => {
+  terminalList.forEach((t, i) => {
     updateShell(t, event.items[i]);
     updatePty(t, event.items[i]);
   });

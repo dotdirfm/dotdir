@@ -91,3 +91,25 @@ registerHover('rust', { provideDefinition: () => undefined });
 provider('DocumentSemanticTokens')('rust', { provideDocumentSemanticTokens: () => undefined });
 // @ts-expect-error registration names come from the pinned VS Code declarations
 provider('Misspelled');
+
+declare const session: import('../src/vscode_language.js').LanguageSession;
+void session.handle('dotdir/prepareCreate', { files: ['file:///new'] });
+// @ts-expect-error a rename needs both the old and new URI
+void session.handle('dotdir/prepareRename', { files: ['file:///new'] });
+// @ts-expect-error incremental document changes need a version
+void session.handle('textDocument/didChange', {
+  textDocument: { uri: 'file:///a' },
+  contentChanges: [],
+});
+
+declare const receive: typeof import('../src/extension_window.js').receiveServiceFrame;
+// @ts-expect-error a terminal activation requires a link handle
+receive({ protocol: 1, event: { kind: 'terminalProvider', action: 'activate' } });
+declare const create: typeof import('../src/extension_window.js').createTerminal;
+create('shell').processId satisfies Promise<number | undefined>;
+// @ts-expect-error pseudoterminals need the actual PTY interface
+create({ name: 'shell', pty: true });
+declare const registerCustom: typeof import('../src/extension_custom.js').registerCustomEditorProvider;
+registerCustom('text', { resolveCustomTextEditor: () => undefined });
+// @ts-expect-error a binary editor needs a resolver as well as an opener
+registerCustom('binary', { openCustomDocument: () => undefined });

@@ -596,7 +596,7 @@ class TextDocument {
   validateRange(range: vscode.Range): Range {
     return new Range(this.validatePosition(range.start), this.validatePosition(range.end));
   }
-  offsetAt(position: vscode.Position) {
+  offsetAt(position: Pick<vscode.Position, 'line' | 'character'>) {
     if (position.line >= this.lineCount) return this.text.length;
     return (
       this.offsets[position.line] + Math.min(position.character, this.lines[position.line].length)
@@ -2367,8 +2367,10 @@ const api = {
         const editor = liveEditors?.active;
         const current = () =>
           editor && liveEditors?.active === editor ? editor.diffInformation?.[0] : undefined;
-        const pending = () =>
-          current() && (current().isStale || current().documentVersion !== editor.document.version);
+        const pending = () => {
+          const info = current();
+          return info && (info.isStale || info.documentVersion !== editor?.document.version);
+        };
         if (pending())
           await new Promise<void>((resolve) => {
             const finish = () => {
@@ -2392,8 +2394,10 @@ const api = {
     registerTextEditorCommand(
       id: string,
       callback: (
-        textEditor: vscode.TextEditor,
-        edit: vscode.TextEditorEdit,
+        targetEditor:
+          | NonNullable<typeof liveEditors>['visible'][number]
+          | ReturnType<typeof textEditor>,
+        edit: Pick<vscode.TextEditorEdit, 'replace' | 'insert' | 'delete'>,
         ...args: unknown[]
       ) => void,
       thisArg?: unknown,
@@ -2402,7 +2406,7 @@ const api = {
         const editor = api.window.activeTextEditor;
         if (!editor) return;
         let result;
-        const applied = editor.edit((builder: vscode.TextEditorEdit) => {
+        const applied = editor.edit((builder) => {
           result = callback.call(thisArg, editor, builder, ...args);
         });
         const [ok, value] = await Promise.all([applied, result]);
@@ -2455,15 +2459,19 @@ const api = {
         if (!isRecordArgument(target) || typeof target.path !== 'string')
           throw TypeError('Expected a custom editor path');
         return openCustom(id.slice(14), Uri.file(target.path), {
-          viewColumn: target.column,
-          preview: target.preview,
+          viewColumn: typeof target.column === 'number' ? target.column : undefined,
+          preview: typeof target.preview === 'boolean' ? target.preview : undefined,
           oppositeSource: target.oppositeSource,
         });
       }
       if (id === 'vscode.openWith') {
         const [resource, type] = args;
         const options = showOptions(args[2]);
-        if (type === 'default') return api.window.showTextDocument(resource, options);
+        if (type === 'default')
+          return api.window.showTextDocument(
+            typeof resource === 'string' ? resource : commandUri(resource),
+            options,
+          );
         if (typeof type !== 'string') throw TypeError('Expected a custom editor ID');
         return openCustom(
           type,
@@ -2502,7 +2510,10 @@ const api = {
         return;
       }
       if (id === 'vscode.open') {
-        await api.window.showTextDocument(args[0], showOptions(args[1]));
+        await api.window.showTextDocument(
+          typeof args[0] === 'string' ? args[0] : commandUri(args[0]),
+          showOptions(args[1]),
+        );
         return;
       }
       if (id === 'setContext') {
@@ -2521,7 +2532,7 @@ const api = {
         if (
           languageSession &&
           (id === 'vscode.executeWorkspaceSymbolProvider' ||
-            languageSession.documents.has(uri?.toString()))
+            (uri && languageSession.documents.has(uri.toString())))
         ) {
           return runProviderCommand(id, args);
         }
@@ -2753,6 +2764,7 @@ export function setCommandConfiguration(message: import('./protocol.js').Configu
 }
 
 export {
+  commandPosition,
   Position,
   Range,
   Selection,

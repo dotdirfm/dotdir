@@ -13,6 +13,10 @@ export class Disposable implements vscode.Disposable {
   }
 }
 
+export function runOwned<T>(owner: string | undefined, callback: () => T) {
+  return owner === undefined ? commandLog.exit(callback) : commandLog.run(owner, callback);
+}
+
 export class EventEmitter<T = unknown> implements vscode.EventEmitter<T> {
   readonly listeners = new Set<(value: T) => void>();
   readonly event: vscode.Event<T> = (listener, receiver, subscriptions) => {

@@ -25,6 +25,8 @@ test('Stream, follow up, cancel and isolate conversations',async()=>{
   p.followupProvider={provideFollowups:r=>r.metadata.ok?[{prompt:'again'}]:[]};
   host.openConversation('echo');host.openConversation('echo');
   const [a,b]=panels;
+  await a.send(null);
+  await a.send({ask:42});
   await a.send({ask:'first'});assert.equal(a.state.rows[1].text,'0 done');
   assert.equal(a.state.rows[1].actions[0].label,'example.txt');
   await a.send({action:1});assert.equal(a.state.rows[3].text,'2 done');

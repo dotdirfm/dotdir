@@ -110,11 +110,13 @@ function publishCommandProviders() {
     session.documents = next;
     session.send = ({ params }: { params: { uri: string } }) => {
       const doc = next.get(params.uri);
+      const revision = doc && documentRevisions.get(doc);
+      if (!revision) return;
       docs.push({
         handle,
         owner,
         uri: params.uri,
-        revision: documentRevisions.get(doc),
+        revision,
         providers: { ...params, willSave: false },
       });
     };
@@ -127,12 +129,29 @@ function publishCommandProviders() {
   }
 }
 
-async function commandProviderRequest(event: any) {
-  const { id, handle, uri, revision, method, params } = event;
+type EditorRequest = { id: string } & (
+  | { cancel: true }
+  | {
+      cancel?: false;
+      handle: number;
+      uri: string;
+      revision: string;
+      method: string;
+      params: {
+        command?: string;
+        active?: Parameters<typeof asPoint>[0];
+        lens?: Parameters<LanguageSession['runLens']>[1];
+        action?: Parameters<LanguageSession['performCodeAction']>[0];
+      } & Partial<Parameters<LanguageSession['visibleLenses']>[0]>;
+    }
+);
+async function commandProviderRequest(event: EditorRequest) {
+  const { id } = event;
   if (event.cancel) {
     providerJobs.get(id)?.source.cancel();
     return;
   }
+  const { handle, uri, revision, method, params } = event;
   const entry = commandProviders.get(handle);
   const source = new CancellationTokenSource();
   providerJobs.set(id, { entry, source });
@@ -143,38 +162,52 @@ async function commandProviderRequest(event: any) {
     const token = source.token;
     const result = await commandLog.run(owner, async () => {
       if (method === 'dotdir/executeCommand' && params.command?.startsWith('dotdir.hierarchy.')) {
+        if (!params.active) throw Error('Missing hierarchy position');
         const direction = params.command.slice('dotdir.hierarchy.'.length);
         if (!Object.hasOwn(hierarchyDirections, direction)) return null;
         // A picker can outlive another request on this registration.
         const request = Object.create(session);
         request.commandRequest = {};
-        await browseHierarchy(request, direction, doc, asPoint(params.active), token);
+        await browseHierarchy(
+          request,
+          direction as keyof typeof hierarchyDirections,
+          doc,
+          asPoint(params.active),
+          token,
+        );
         return request.commandRequest.result ?? null;
       }
       if (method === 'dotdir/executeCommand' && params.command === 'dotdir.colorPresentation') {
-        const editor = liveEditors?.visible.find((e: vscode.TextEditor) => e.document === doc);
+        if (!params.active) throw Error('Missing color position');
+        const editor = liveEditors?.visible.find((e) => e.document === doc);
         if (!editor) throw Error('Color editor closed');
         return chooseColor(
           {
             document: doc,
             selection: { active: asPoint(params.active) },
-            edit: (fn: Parameters<vscode.TextEditor['edit']>[0]) => editor.edit(fn),
+            edit: (fn) => editor.edit(fn),
           },
           token,
         );
       }
       if (method === 'dotdir/visibleLenses') {
         // The desktop buffer can attach long after the extension opened the document.
-        const lenses = await session.visibleLenses({ ...params, version: doc.version }, token);
+        const { textDocument, generation, rows } = params;
+        if (!textDocument || generation === undefined || !rows)
+          throw Error('Missing lens viewport');
+        const lenses = await session.visibleLenses(
+          { textDocument, generation, rows, version: doc.version },
+          token,
+        );
         return lenses.map((lens: object) => ({ ...lens, version: params.version }));
       }
-      if (method === 'dotdir/executeCommand' && params.command === 'dotdir.runLens')
+      if (method === 'dotdir/executeCommand' && params.command === 'dotdir.runLens' && params.lens)
         return session.runLens(doc, { ...params.lens, version: doc.version });
-      if (method === 'dotdir/performCodeAction')
+      if (method === 'dotdir/performCodeAction' && params.action)
         return session.performCodeAction(params.action, token);
       if (method === 'textDocument/codeAction' || method === 'dotdir/semanticTokens')
         params.version = doc.version;
-      return session.handle(method, params, token);
+      return session.handleWire(method, params, token);
     });
     if (!token.isCancellationRequested)
       windowEvent({ kind: 'editorResult', id, result: result ?? null });
@@ -192,74 +225,86 @@ async function commandProviderRequest(event: any) {
 }
 
 // Listener ownership follows the activating extension, even in a shared host.
-const commandFileSessions = new Map(),
-  commandFileInterest = new Map();
-const fileEmitters = { Create: 'created', Delete: 'deleted', Rename: 'renamed' } as const;
+const commandFileSessions = new Map<string, LanguageSession>(),
+  commandFileInterest = new Map<string, Parameters<LanguageSession['publishFileInterest']>[0]>();
 function dropCommandFiles(owner: string) {
   commandFileSessions.delete(owner);
   commandFileInterest.delete(owner);
   publishCommandCatalog();
 }
 function commandFileEvents() {
-  const events: Record<string, any> = {};
-  for (const [kind, did] of Object.entries(fileEmitters)) {
-    for (const [phase, field] of [
-      ['Will', `will${kind}`],
-      ['Did', did],
-    ]) {
-      events[`on${phase}${kind}Files`] = (...args: any[]) => {
-        const owner = commandLog.getStore() ?? current?.extensionId;
-        if (!owner) throw Error('Missing extension identity for file listener');
-        let session = commandFileSessions.get(owner);
-        if (!session) {
-          session = new LanguageSession(api, true);
-          commandFileSessions.set(owner, session);
-          session.send = ({ params }: { params: any }) => {
-            if (commandFileSessions.get(owner) !== session) return;
-            if (Object.values(params).some(Boolean)) commandFileInterest.set(owner, params);
-            else commandFileInterest.delete(owner);
-            publishCommandCatalog();
-          };
-        }
-        return session.fileOperationEvent(session[field])(...args);
-      };
-    }
+  function listen<T>(select: (session: LanguageSession) => vscode.Event<T>): vscode.Event<T> {
+    return (...args) => {
+      const owner = commandLog.getStore() ?? current?.extensionId;
+      if (!owner) throw Error('Missing extension identity for file listener');
+      let session = commandFileSessions.get(owner);
+      if (!session) {
+        session = new LanguageSession(api, true);
+        commandFileSessions.set(owner, session);
+        session.publishFileInterest = (params) => {
+          if (commandFileSessions.get(owner) !== session) return;
+          if (Object.values(params).some(Boolean)) commandFileInterest.set(owner, params);
+          else commandFileInterest.delete(owner);
+          publishCommandCatalog();
+        };
+      }
+      return select(session)(...args);
+    };
   }
-  return events;
+  return {
+    onWillCreateFiles: listen((s) => s.fileOperationEvent(s.willCreate)),
+    onWillDeleteFiles: listen((s) => s.fileOperationEvent(s.willDelete)),
+    onWillRenameFiles: listen((s) => s.fileOperationEvent(s.willRename)),
+    onDidCreateFiles: listen((s) => s.fileOperationEvent(s.created)),
+    onDidDeleteFiles: listen((s) => s.fileOperationEvent(s.deleted)),
+    onDidRenameFiles: listen((s) => s.fileOperationEvent(s.renamed)),
+  };
 }
-async function commandFileOperation({
-  owner,
-  id,
-  method,
-  files,
-}: {
-  owner: any;
-  id: any;
-  method: any;
-  files: any;
-}) {
+type FileOperation = { owner: string; id: string | null } & (
+  | {
+      method: 'dotdir/prepareRename' | 'dotdir/didRenameFiles';
+      files: { oldUri: string; newUri: string }[];
+    }
+  | {
+      method:
+        | 'dotdir/prepareCreate'
+        | 'dotdir/didCreate'
+        | 'dotdir/prepareDelete'
+        | 'dotdir/didDelete';
+      files: string[];
+    }
+);
+async function commandFileOperation({ owner, id, method, files }: FileOperation) {
   const session = commandFileSessions.get(owner);
-  let edits: any[] = [];
+  let edits: Awaited<ReturnType<LanguageSession['prepareFileEdits']>> = [];
   try {
     if (!session) return;
-    const kind = method.replace(/^dotdir\/(prepare|did)|Files$/g, '');
-    const paths =
-      kind === 'Rename'
-        ? files.map(({ oldUri, newUri }: { oldUri: any; newUri: any }) => ({
-            oldUri: Uri.parse(oldUri),
-            newUri: Uri.parse(newUri),
-          }))
-        : files.map((uri: string) => Uri.parse(uri));
     await commandLog.run(owner, async () => {
-      if (!id)
-        return session[fileEmitters[kind as keyof typeof fileEmitters]].fire({ files: paths });
       const source = new CancellationTokenSource();
       const timer = setTimeout(() => source.cancel(), 15000);
       try {
-        const docs = new Map(
-          api.workspace.textDocuments.map((doc: vscode.TextDocument) => [doc.uri.toString(), doc]),
-        );
-        edits = await session.prepareFileEdits(session[`will${kind}`], paths, source.token, docs);
+        const docs = new Map(api.workspace.textDocuments.map((doc) => [doc.uri.toString(), doc]));
+        if (method === 'dotdir/prepareRename' || method === 'dotdir/didRenameFiles') {
+          const paths = files.map(({ oldUri, newUri }) => ({
+            oldUri: Uri.parse(oldUri),
+            newUri: Uri.parse(newUri),
+          }));
+          if (!id) return session.renamed.fire({ files: paths });
+          edits = await session.prepareFileEdits(session.willRename, paths, source.token, docs);
+        } else {
+          const paths = files.map((uri) => {
+            if (typeof uri !== 'string') throw TypeError('Expected a file URI');
+            return Uri.parse(uri);
+          });
+          const create = method === 'dotdir/prepareCreate' || method === 'dotdir/didCreate';
+          if (!id) return (create ? session.created : session.deleted).fire({ files: paths });
+          edits = await session.prepareFileEdits(
+            create ? session.willCreate : session.willDelete,
+            paths,
+            source.token,
+            docs,
+          );
+        }
       } finally {
         clearTimeout(timer);
         source.dispose();

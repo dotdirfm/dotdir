@@ -51,7 +51,7 @@ function customDefinition(task: vscode.Task) {
         );
       if (key.startsWith('command:') || key.startsWith('input:'))
         throw Error(`Interactive task variable unavailable: ${key}`);
-      return Object.hasOwn(vars, key) ? (vars[key] ?? literal) : literal;
+      return Object.hasOwn(vars, key) ? String(vars[key] ?? literal) : literal;
     });
   }
   const definition = expand(task.definition);

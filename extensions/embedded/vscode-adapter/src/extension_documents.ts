@@ -30,7 +30,7 @@ function closeManagedDocument(key: string, document = managedDocuments.get(key)?
   Object.assign(document, { isClosed: true, isDirty: false });
   documentClosed.fire(document);
 }
-const documentRevisions = new WeakMap();
+const documentRevisions = new WeakMap<vscode.TextDocument, string>();
 const collectedDocuments = new FinalizationRegistry<{ key: string; ref: ManagedRef }>(
   ({ key, ref }) => {
     if (ref.lease) windowEvent({ kind: 'document', action: 'release', id: 0, lease: ref.lease });
@@ -118,8 +118,8 @@ function documentFromSnapshot(
   return document;
 }
 
-function knownTextDocuments(documents: any) {
-  const result = new Map();
+function knownTextDocuments(documents: Iterable<vscode.TextDocument>) {
+  const result = new Map<string, vscode.TextDocument>();
   for (const [key, ref] of managedDocuments) {
     const document = ref.deref();
     if (document && !document.isClosed) result.set(key, document);
@@ -194,7 +194,7 @@ async function managedOpenTextDocument(
 }
 
 async function managedShowTextDocument(
-  value: any,
+  value: TextDocument | Parameters<typeof managedOpenTextDocument>[0],
   options: vscode.TextDocumentShowOptions | vscode.ViewColumn = {},
   preserveFocus?: boolean,
 ) {
@@ -212,7 +212,7 @@ async function managedShowTextDocument(
   documentFromSnapshot(snapshot, document);
   return (
     liveEditors?.visible.find(
-      (e: any) => e.document.uri.toString() === snapshot.uri && e.viewColumn === snapshot.column,
+      (e) => e.document.uri.toString() === snapshot.uri && e.viewColumn === snapshot.column,
     ) ?? managedEditor(document, snapshot)
   );
 }
@@ -240,7 +240,7 @@ async function insertSnippet(
   snippet: vscode.SnippetString,
   locations: vscode.Position | vscode.Range | readonly vscode.Position[] | readonly vscode.Range[],
   options: { undoStopBefore?: boolean; undoStopAfter?: boolean; keepWhitespace?: boolean } = {},
-) {
+): Promise<boolean> {
   const document = this.document,
     uri = document.uri.toString();
   const fresh = await windowRequest<DocumentSnapshot | null>({
@@ -249,7 +249,7 @@ async function insertSnippet(
     uri,
   });
   if (!fresh || fresh.text !== document.getText()) return false;
-  const editor = liveEditors?.visible.find((e: any) => e.document.uri.toString() === uri);
+  const editor = liveEditors?.visible.find((e) => e.document.uri.toString() === uri);
   const ranges = [locations ?? editor?.selections ?? this.selections]
     .flat()
     .map((r) => ('start' in r ? r : new Range(r, r)));
@@ -268,8 +268,9 @@ async function insertSnippet(
   return !!updated;
 }
 
-const optionSnapshots = new WeakMap();
-function setEditorOptions(editor: any, values: any) {
+type EditorRef = Pick<vscode.TextEditor, 'document'>;
+const optionSnapshots = new WeakMap<EditorRef, vscode.TextEditorOptions | undefined>();
+function setEditorOptions(editor: EditorRef, values: vscode.TextEditorOptions) {
   void windowRequest({
     kind: 'document',
     action: 'options',
@@ -277,17 +278,16 @@ function setEditorOptions(editor: any, values: any) {
     values,
   }).catch(console.error);
 }
-function editorOptions(editor: any) {
+function editorOptions(editor: EditorRef): vscode.TextEditorOptions {
   const visible = liveEditors?.visible.find(
-    (e: any) => e.document.uri.toString() === editor.document.uri.toString(),
+    (e) => e.document.uri.toString() === editor.document.uri.toString(),
   );
   return new Proxy(
     { ...optionSnapshots.get(visible ?? editor) },
     {
       set(target, key, value) {
         setEditorOptions(editor, { [key]: value });
-        target[key] = value;
-        return true;
+        return Reflect.set(target, key, value);
       },
     },
   );
@@ -301,7 +301,7 @@ function revealRange(this: vscode.TextEditor, range: vscode.Range, alignment = 0
     alignment,
   }).catch(console.error);
 }
-function managedEditor(document: vscode.TextDocument, snapshot: DocumentSnapshot) {
+function managedEditor(document: TextDocument, snapshot: DocumentSnapshot) {
   const editor = {
     document,
     viewColumn: snapshot.column,
@@ -343,10 +343,10 @@ function managedEditor(document: vscode.TextDocument, snapshot: DocumentSnapshot
     },
   };
   optionSnapshots.set(editor, snapshot.options);
-  return editor;
+  return editor as typeof editor & { visibleRanges?: Range[]; diffInformation?: Diff[] };
 }
 
-async function managedSave(uri: vscode.Uri, saveAs = false, source?: any) {
+async function managedSave(uri: vscode.Uri, saveAs = false, source?: TextDocument) {
   if (uri.scheme !== 'file' && uri.scheme !== 'untitled') return undefined;
   const target = await windowRequest<DocumentSnapshot | null>({
     kind: 'document',
@@ -458,27 +458,70 @@ const editorEvents = Object.fromEntries(
     (key) => [key, new EventEmitter()],
   ),
 );
+type Point = import('./generated.js').Position;
+type LineSpan = { startLineNumber: number; endLineNumberExclusive: number };
+type LineChange = { original: LineSpan; modified: LineSpan };
+type Diff = {
+  isStale?: boolean;
+  original: vscode.Uri;
+  modified: vscode.Uri;
+  documentVersion: number;
+  changes: LineChange[];
+};
+type PaneItem = {
+  id: number;
+  label: string;
+  uri?: string;
+  viewType?: string;
+  webviewType?: string;
+  active: boolean;
+  dirty: boolean;
+  preview: boolean;
+  revision?: string;
+  snapshot?: DocumentSnapshot;
+  options?: vscode.TextEditorOptions;
+  selections?: { anchor: Point; active: Point }[];
+  ranges?: { start: Point; end: Point }[];
+  diff?: { original: string; modified: string; changes: LineChange[] };
+};
+type Tab = {
+  group: Group;
+  label: string;
+  isActive: boolean;
+  isDirty: boolean;
+  isPreview: boolean;
+  isPinned: boolean;
+  input?: { uri?: vscode.Uri; viewType?: string };
+};
+type Group = { viewColumn: number; tabs: Tab[]; activeTab?: Tab; isActive?: boolean };
+type Editor = ReturnType<typeof managedEditor>;
+type TabState = {
+  tab: Tab;
+  flags: string;
+  editor?: Editor;
+  diff?: string;
+  options?: string;
+  selection?: string;
+  ranges?: string;
+};
+function changesFor<T>() {
+  return { opened: [] as T[], closed: [] as T[], changed: [] as T[] };
+}
 const liveGroups = {
-  all: [] as any[],
-  activeTabGroup: undefined as any,
+  all: [] as Group[],
+  activeTabGroup: undefined as Group | undefined,
   onDidChangeTabs: editorEvents.tabs.event,
   onDidChangeTabGroups: editorEvents.groups.event,
 };
-let liveEditors: any;
-let liveTabs = new Map();
+let liveEditors: { visible: Editor[]; active?: Editor } | undefined;
+let liveTabs = new Map<number, TabState>();
 const asPoint = (p: import('./generated.js').Position) => new Position(p.line, p.character);
-const sameItems = (a: any, b: any) =>
-  a.length === b.length && a.every((v: any, i: string | number) => v === b[i]);
+const sameItems = <T>(a: T[], b: T[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-function legacyChanges(changes: any) {
-  const side = ({
-    startLineNumber: start,
-    endLineNumberExclusive: end,
-  }: {
-    startLineNumber: any;
-    endLineNumberExclusive: any;
-  }) => (start === end ? [start - 1, 0] : [start, end - 1]);
-  return changes.map((change: any) => {
+function legacyChanges(changes: LineChange[]) {
+  const side = ({ startLineNumber: start, endLineNumberExclusive: end }: LineSpan) =>
+    start === end ? [start - 1, 0] : [start, end - 1];
+  return changes.map((change) => {
     const [originalStartLineNumber, originalEndLineNumber] = side(change.original);
     const [modifiedStartLineNumber, modifiedEndLineNumber] = side(change.modified);
     return {
@@ -489,15 +532,15 @@ function legacyChanges(changes: any) {
     };
   });
 }
-function updateEditors({ panes, active }: { panes: any; active: any }) {
+function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number }) {
   const previous = liveEditors;
   if (!previous) liveGroups.all = [];
   const groups = liveGroups.all;
-  const next = new Map(),
-    visible = [],
-    pending = [];
-  const tabs = { opened: [] as any[], closed: [] as any[], changed: [] as any[] },
-    changes = { opened: [] as any[], closed: [] as any[], changed: [] as any[] };
+  const next = new Map<number, TabState>(),
+    visible: Editor[] = [],
+    pending: (() => void)[] = [];
+  const tabs = changesFor<Tab>(),
+    changes = changesFor<Group>();
   for (const [index, items] of panes.entries()) {
     let group = groups[index];
     if (!group) {
@@ -508,7 +551,15 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
     group.tabs = [];
     for (const item of items) {
       const old = liveTabs.get(item.id);
-      const tab = old?.tab ?? {};
+      const tab = old?.tab ?? {
+        group,
+        label: item.label,
+        isActive: item.active,
+        isDirty: item.dirty,
+        isPreview: item.preview,
+        isPinned: false,
+        input: undefined,
+      };
       const flags = JSON.stringify([
         index,
         group.tabs.length,
@@ -542,17 +593,9 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
         isPinned: false,
       });
       group.tabs.push(tab);
-      const state: {
-        tab: any;
-        flags: string;
-        editor?: any;
-        diff?: string;
-        options?: string;
-        selection?: string;
-        ranges?: string;
-      } = { tab, flags };
+      const state: TabState = { tab, flags };
       next.set(item.id, state);
-      if (!item.selections) continue;
+      if (!item.selections || !item.uri) continue;
       const synced = languageSession?.documents.get(item.uri);
       const document = item.snapshot
         ? documentFromSnapshot(
@@ -561,10 +604,10 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
               (old?.editor?.document.uri.toString() === item.uri ? old.editor.document : undefined),
           )
         : old?.editor?.document;
-      if (!document) continue;
+      if (!document || (!old?.editor && !item.snapshot)) continue;
       document.isDirty = item.dirty;
       const editor = (state.editor =
-        old?.editor?.document === document ? old.editor : managedEditor(document, item.snapshot));
+        old?.editor?.document === document ? old.editor : managedEditor(document, item.snapshot!));
       const column = index + 1;
       if (editor.viewColumn !== column && old?.editor)
         pending.push(() => editorEvents.column.fire({ textEditor: editor, viewColumn: column }));
@@ -595,7 +638,7 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
       state.ranges = JSON.stringify(item.ranges);
       if (state.selection !== old?.selection || editor !== old?.editor) {
         const selections = item.selections.map(
-          (s: any) => new Selection(asPoint(s.anchor), asPoint(s.active)),
+          (s) => new Selection(asPoint(s.anchor), asPoint(s.active)),
         );
         editor.selection = selections[0];
         Object.defineProperty(editor, 'selections', { configurable: true, value: selections });
@@ -604,14 +647,14 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
         );
       }
       if (state.ranges !== old?.ranges || editor !== old?.editor) {
-        const visibleRanges = (editor.visibleRanges = item.ranges.map(
-          (r: any) => new Range(asPoint(r.start), asPoint(r.end)),
+        const visibleRanges = (editor.visibleRanges = (item.ranges ?? []).map(
+          (r) => new Range(asPoint(r.start), asPoint(r.end)),
         ));
         pending.push(() => editorEvents.ranges.fire({ textEditor: editor, visibleRanges }));
       }
       visible.push(editor);
     }
-    const selected = group.tabs.find((t: any) => t.isActive);
+    const selected = group.tabs.find((t) => t.isActive);
     if (
       !changes.opened.includes(group) &&
       (group.activeTab !== selected ||
@@ -636,7 +679,9 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
   // Hidden tabs and duplicate editors still own the same document.
   const previousDocuments = tabDocuments;
   tabDocuments = new Set(
-    [...next.values()].map(({ tab }) => tab.input?.uri?.toString()).filter(Boolean),
+    [...next.values()]
+      .map(({ tab }) => tab.input?.uri?.toString())
+      .filter((uri): uri is string => !!uri),
   );
   for (const key of previousDocuments) if (!tabDocuments.has(key)) closeManagedDocument(key);
   liveGroups.activeTabGroup = groups[active];
@@ -666,7 +711,7 @@ function createTextEditorDecorationType(options: vscode.DecorationRenderOptions 
   };
 }
 function setDecorations(
-  this: vscode.TextEditor,
+  this: EditorRef,
   type: vscode.TextEditorDecorationType,
   entries: readonly vscode.Range[] | readonly vscode.DecorationOptions[],
 ) {
