@@ -1988,24 +1988,15 @@ impl DotDir {
                     if let Some(d) = self.documents.get_mut(&id) {
                         match result {
                             Ok(remote_edit) => {
-                                d.commit_save(version, hash);
                                 retargeted = d.path != target;
                                 if retargeted {
                                     self.language_servers.virtual_text(&d.path, None);
                                     d.clear_language_server(None, cx);
-                                    d.path = target.clone();
-                                    d.untitled = None;
                                 }
                                 for buffer in &d.services.buffers {
                                     buffer.save();
                                 }
-                                d.settings_draft_root = None;
-                                d.draft_cache.replace(None);
-                                d.remote_edit = remote_edit;
-                                // An edit and its Undo can both finish while a save is pending.
-                                d.reconcile_saved_text(cx);
-                                d.edited = d.dirty();
-                                d.last_disk_revision = None;
+                                d.complete_save(target, version, hash, remote_edit, cx);
                                 self.status = format!("Saved {}", d.path.display());
                                 if d.path.archive_member().is_some()
                                     && let Some(host) = d.path.host_path().map(Path::to_path_buf)
