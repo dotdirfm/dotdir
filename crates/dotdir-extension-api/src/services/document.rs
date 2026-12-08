@@ -1,9 +1,12 @@
 //! UI-independent document operations shared by extension transports.
 //! Implementations keep the live buffer, revision checks and undo guarantees
 //! desktop-side; this module only defines the seam and the shared dispatch.
-use crate::services::Request;
+use crate::services::{Edit, Request};
 use lsp_types::Range;
 use serde_json::Value;
+
+/// Delivers the deferred result of a revision-checked edit.
+pub type Reply = Box<dyn FnOnce(Value) + 'static>;
 
 pub trait Service {
     /// Read the active document (`uri: None`) or one open document.
@@ -18,13 +21,17 @@ pub trait Service {
         uri: Option<&str>,
         enabled: bool,
     ) -> Result<Value, String>;
+    /// Apply revision-checked edits. `reply` receives the new snapshot, or
+    /// `Value::Null` when the document is not open, the revision is stale or
+    /// the edit is otherwise rejected. The reply may run after this returns.
+    fn apply_edits(&mut self, uri: &str, revision: &str, edits: Vec<Edit>, reply: Reply);
 }
 
 /// Handle document requests that have no window, tab or dialog side effects.
 /// Returns `None` for requests that stay with the desktop host (open/show/save,
-/// window chrome, file-manager operations, and so on). Edits also stay with
-/// the transport because their response is deferred until the editor settles
-/// its dirty state.
+/// window chrome, file-manager operations, and so on). Edits are called
+/// directly because their reply is deferred until the editor settles its dirty
+/// state.
 pub fn dispatch(service: &mut dyn Service, request: &Request) -> Option<Result<Value, String>> {
     match request {
         Request::Snapshot { uri } => Some(service.snapshot(uri.as_deref())),
@@ -61,6 +68,10 @@ mod tests {
         ) -> Result<Value, String> {
             self.calls.push("watch");
             Ok(json!({"extension":extension,"id":id,"uri":uri,"enabled":enabled}))
+        }
+        fn apply_edits(&mut self, uri: &str, revision: &str, edits: Vec<Edit>, reply: Reply) {
+            self.calls.push("edit");
+            reply(json!({"uri":uri,"revision":revision,"edits":edits.len()}))
         }
     }
 
@@ -107,5 +118,21 @@ mod tests {
             .is_none()
         );
         assert_eq!(service.calls, ["snapshot", "setSelection"]);
+    }
+
+    #[test]
+    fn edits_reply_through_the_service_callback() {
+        let mut service = Fake::default();
+        let value = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sink = value.clone();
+        service.apply_edits(
+            "file:///test",
+            "1:0",
+            Vec::new(),
+            Box::new(move |reply| *sink.lock().unwrap() = Some(reply)),
+        );
+        let value = value.lock().unwrap();
+        assert_eq!(value.as_ref().unwrap()["revision"], "1:0");
+        assert_eq!(service.calls, ["edit"]);
     }
 }
