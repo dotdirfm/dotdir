@@ -961,7 +961,7 @@ mod tests {
         }).to_string())?;
         fs::write(
             ext.join("main.cjs"),
-            include_str!("../tests/fixtures/workspace-fs.cjs"),
+            include_str!("../../tests/fixtures/workspace-fs.cjs"),
         )?;
         let settings = vscode::Settings {
             enabled: vec!["fixture.fs".into()],

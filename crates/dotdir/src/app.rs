@@ -56,86 +56,46 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "appearance.rs"]
 mod appearance;
-#[path = "command_line.rs"]
 mod command_line;
-#[path = "file_launch.rs"]
 mod file_launch;
 use file_launch::LaunchTarget;
-#[path = "code_lenses.rs"]
 mod code_lenses;
-#[path = "comments.rs"]
 pub(crate) mod comments;
-#[path = "custom_editors.rs"]
 pub(crate) mod custom_editors;
-#[path = "desktop_update_ui.rs"]
 mod desktop_update_ui;
-#[path = "editor_assistance.rs"]
 mod editor_assistance;
-#[path = "extension_decorations.rs"]
 mod extension_decorations;
-#[path = "extension_documents.rs"]
 pub(crate) mod extension_documents;
-#[path = "extension_terminals.rs"]
 mod extension_terminals;
-#[path = "file_rules.rs"]
 pub(crate) mod file_rules;
-#[path = "floating.rs"]
 mod floating;
-#[path = "git_diff.rs"]
 pub(crate) mod git_diff;
-#[path = "inlay_hints.rs"]
 mod inlay_hints;
-#[path = "language_editing.rs"]
 mod language_editing;
-#[path = "language_interactions.rs"]
 mod language_interactions;
-#[path = "named_folders.rs"]
 mod named_folders;
-#[path = "native_git.rs"]
 pub(crate) mod native_git;
-#[path = "navigation.rs"]
 mod navigation;
-#[path = "node_ui.rs"]
 pub(crate) mod node_ui;
-#[path = "path_completion.rs"]
 mod path_completion;
-#[path = "prompt_ui.rs"]
 pub(crate) mod prompt_ui;
-#[path = "references.rs"]
 pub(crate) mod references;
-#[path = "resource_menus.rs"]
 pub(crate) mod resource_menus;
-#[path = "reviews.rs"]
 pub(crate) mod reviews;
-#[path = "save_participants.rs"]
 mod save_participants;
-#[path = "semantic_highlights.rs"]
 pub(crate) mod semantic_highlights;
-#[path = "settings_page.rs"]
 pub(crate) mod settings_page;
-#[path = "shell_prompt.rs"]
 mod shell_prompt;
-#[path = "source_control.rs"]
 pub(crate) mod source_control;
-#[path = "symbol_commands.rs"]
 mod symbol_commands;
-#[path = "timeline.rs"]
 pub(crate) mod timeline;
-#[path = "toolbar.rs"]
 pub(crate) mod toolbar;
-#[path = "transfers.rs"]
 pub(crate) mod transfers;
-#[path = "update_ui.rs"]
 mod update_ui;
-#[path = "vcs_gutter.rs"]
 mod vcs_gutter;
-#[path = "vim.rs"]
 mod vim;
-#[path = "webview_tabs.rs"]
 pub(crate) mod webview_tabs;
-#[path = "workspace_trust.rs"]
 mod workspace_trust;
 
 const VSCODE_RUNNING: &str = "Running VS Code extension…";
@@ -5581,11 +5541,8 @@ impl TabStripScroll {
     }
 }
 
-#[path = "processes.rs"]
 mod processes;
-#[path = "recovery.rs"]
 mod recovery;
-#[path = "temporary.rs"]
 mod temporary;
 impl Pane {
     fn restore_tabs(saved: SavedPane, next_id: &mut u64, workspace: Option<&Workspace>) -> Self {
@@ -6046,7 +6003,6 @@ impl Drop for ActivationScan {
     }
 }
 
-#[path = "document_store.rs"]
 mod document_store;
 
 pub(crate) struct DotDir {
@@ -12866,5 +12822,4 @@ mod tab_tests {
     }
 }
 
-#[path = "native_viewer.rs"]
 pub(crate) mod native_viewer;

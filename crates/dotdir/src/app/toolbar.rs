@@ -309,7 +309,7 @@ const ICON_SIZE: f32 = 16.;
 fn icon_offset(character: char) -> Option<f32> {
     static FONT: std::sync::LazyLock<Option<ttf_parser::Face<'static>>> =
         std::sync::LazyLock::new(|| {
-            ttf_parser::Face::parse(include_bytes!("../assets/codicons/codicon.ttf"), 0).ok()
+            ttf_parser::Face::parse(include_bytes!("../../assets/codicons/codicon.ttf"), 0).ok()
         });
     let face = FONT.as_ref()?;
     let id = face.glyph_index(character)?;
