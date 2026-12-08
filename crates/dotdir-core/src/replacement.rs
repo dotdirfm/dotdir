@@ -294,10 +294,12 @@ mod tests {
             b"preserved"
         );
         fs::hard_link(&path, dir.path().join("alias")).unwrap();
-        assert!(prepare(
-            &File::open(&path).unwrap(),
-            &tempfile::tempfile_in(dir.path()).unwrap()
-        )
-        .is_err());
+        assert!(
+            prepare(
+                &File::open(&path).unwrap(),
+                &tempfile::tempfile_in(dir.path()).unwrap()
+            )
+            .is_err()
+        );
     }
 }

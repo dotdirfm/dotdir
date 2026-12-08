@@ -21,8 +21,8 @@ impl ChangeWatch {
         recursive: bool,
         on_change: impl Fn() + Send + 'static,
     ) -> notify::Result<Self> {
-        use notify::event::{MetadataKind, ModifyKind};
         use notify::EventKind;
+        use notify::event::{MetadataKind, ModifyKind};
 
         let path = source.canonicalize()?;
         let watched_path = if recursive {

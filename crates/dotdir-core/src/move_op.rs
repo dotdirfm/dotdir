@@ -667,12 +667,14 @@ mod tests {
         fs::create_dir(&out).unwrap();
         fs::write(&src, "new").unwrap();
         fs::write(out.join("file"), "old").unwrap();
-        assert!(overwrite(&src, &out, &CancelToken::new(), &|event| {
-            if matches!(event, CopyEvent::PreparingMove { .. }) {
-                fs::rename(&src, tmp.path().join("elsewhere")).unwrap();
-            }
-        })
-        .is_err());
+        assert!(
+            overwrite(&src, &out, &CancelToken::new(), &|event| {
+                if matches!(event, CopyEvent::PreparingMove { .. }) {
+                    fs::rename(&src, tmp.path().join("elsewhere")).unwrap();
+                }
+            })
+            .is_err()
+        );
         assert_eq!(fs::read(out.join("file")).unwrap(), b"old");
     }
 
@@ -685,17 +687,20 @@ mod tests {
         assert!(publish_with_backup(&src, &dest, true, || panic!()).is_err());
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         fs::write(&src, "new").unwrap();
-        assert!(publish_with_backup(&src, &dest, true, || Err(
-            std::io::ErrorKind::PermissionDenied.into()
-        ))
-        .is_err());
+        assert!(
+            publish_with_backup(&src, &dest, true, || Err(
+                std::io::ErrorKind::PermissionDenied.into()
+            ))
+            .is_err()
+        );
         assert_eq!(fs::read(&dest).unwrap(), b"old");
-        assert!(tmp
-            .path()
-            .read_dir()
-            .unwrap()
-            .flatten()
-            .any(|e| fs::read(e.path().join("incoming")).is_ok_and(|v| v == b"new")));
+        assert!(
+            tmp.path()
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .any(|e| fs::read(e.path().join("incoming")).is_ok_and(|v| v == b"new"))
+        );
     }
 
     #[cfg(unix)]
@@ -834,12 +839,14 @@ mod tests {
         assert_eq!(fs::read(&src).unwrap(), b"new");
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         assert_eq!(out.path().read_dir().unwrap().count(), 1);
-        assert!(overwrite(&src, out.path(), &CancelToken::new(), &|event| {
-            if matches!(event, CopyEvent::Progress(p) if p.bytes_copied > 0) {
-                fs::write(&dest, "external edit").unwrap();
-            }
-        })
-        .is_err());
+        assert!(
+            overwrite(&src, out.path(), &CancelToken::new(), &|event| {
+                if matches!(event, CopyEvent::Progress(p) if p.bytes_copied > 0) {
+                    fs::write(&dest, "external edit").unwrap();
+                }
+            })
+            .is_err()
+        );
         assert_eq!(fs::read(&dest).unwrap(), b"external edit");
         assert_eq!(fs::read(&src).unwrap(), b"new");
         overwrite(&src, out.path(), &CancelToken::new(), &|_| {}).unwrap();
