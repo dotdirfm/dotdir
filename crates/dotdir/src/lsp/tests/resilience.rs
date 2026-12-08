@@ -13,6 +13,15 @@ fn start(mode: &'static str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>)
 }
 
 fn start_with(mode: &'static str, text: &str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>) {
+    let (temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, text).unwrap();
+    let buffer = attach(&mut servers, &root, &node, &script, mode, 1, &path, text);
+    (temp, servers, buffer)
+}
+
+fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     let node = crate::node_runtime::resolve(None, &[]).expect("Node.js 22.15 or newer is required");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -22,15 +31,31 @@ fn start_with(mode: &'static str, text: &str) -> (tempfile::TempDir, LanguageSer
         include_str!("../../../tests/fixtures/lsp-peer.cjs"),
     )
     .unwrap();
-    let path = root.join("main.fixture");
-    fs::write(&path, text).unwrap();
-    let mut servers = LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+    (temp, root, node, script)
+}
+
+fn servers_for(root: &Path) -> LanguageServers {
+    LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {})
+}
+
+fn attach(
+    servers: &mut LanguageServers,
+    root: &Path,
+    node: &Path,
+    script: &Path,
+    mode: &'static str,
+    id: u64,
+    path: &Path,
+    text: &str,
+) -> Rc<Buffer> {
     let project = Project {
         trusted: true,
-        root: root.clone(),
+        root: root.to_owned(),
         detached: None,
     };
-    let launch = || Launch {
+    let node = node.to_owned();
+    let script = script.to_owned();
+    let launch = move || Launch {
         protocol: Protocol::Standard,
         name: "fake-peer".into(),
         script: None,
@@ -41,7 +66,7 @@ fn start_with(mode: &'static str, text: &str) -> (tempfile::TempDir, LanguageSer
         }),
         options: json!({}),
     };
-    let buffer = servers
+    servers
         .attach_bundled(
             Registration {
                 id: "fixture-peer",
@@ -49,14 +74,13 @@ fn start_with(mode: &'static str, text: &str) -> (tempfile::TempDir, LanguageSer
             },
             None,
             project,
-            1,
-            &path,
+            id,
+            path,
             Rope::from(text),
             "fixture",
             launch,
         )
-        .expect("fake peer buffer");
-    (temp, servers, buffer)
+        .expect("fake peer buffer")
 }
 
 fn report(buffer: &Rc<Buffer>) -> anyhow::Result<async_channel::Receiver<Result<Value>>> {
@@ -238,4 +262,54 @@ fn fake_peer_without_open_close_skips_did_open() {
             .iter()
             .any(|event| event["method"] == "textDocument/didSave")
     );
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_replaces_an_older_view_of_the_same_uri() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "first").unwrap();
+    let first = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "incremental",
+        1,
+        &path,
+        "first",
+    );
+    let second = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "incremental",
+        2,
+        &path,
+        "second",
+    );
+    let events = reported(report(&second).unwrap());
+    let opens = events
+        .iter()
+        .filter(|event| event["method"] == "textDocument/didOpen")
+        .collect::<Vec<_>>();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[0]["params"]["textDocument"]["text"], "first");
+    assert_eq!(opens[1]["params"]["textDocument"]["text"], "second");
+    let close = events
+        .iter()
+        .position(|event| event["method"] == "textDocument/didClose")
+        .expect("didClose");
+    let second_open = events
+        .iter()
+        .position(|event| {
+            event["method"] == "textDocument/didOpen"
+                && event["params"]["textDocument"]["text"] == "second"
+        })
+        .expect("second didOpen");
+    assert!(close < second_open);
+    drop(first);
 }
