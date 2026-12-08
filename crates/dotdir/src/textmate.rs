@@ -31,20 +31,40 @@ impl Grammars {
             let source = crate::contributions::Source::package(id, root, manifest);
             sources.insert(id.clone(), source);
         }
-        // Load catalog defaults first, so individual scope overrides always win.
-        let mut registry = sources
-            .values()
-            .find_map(|source| {
-                let dir = source.groups["textMateCatalog"].as_str()?;
-                catalog(&source.root, dir)
-                    .map_err(|error| report(format!("{}: {error:#}", source.root.display())))
-                    .ok()
-            })
-            .unwrap_or_else(|| {
-                RegistryBuilder::without_bundled_assets()
-                    .build()
-                    .expect("empty registry")
-            });
+        // Fallback grammars use the same declarations and path checks as
+        // individual grammars. Batch them so parsing stays lazy and installing
+        // hundreds of languages doesn't copy the registry hundreds of times.
+        let mut defaults = std::collections::BTreeMap::new();
+        for source in sources.values() {
+            for rule in source.groups["grammars"].as_array().into_iter().flatten() {
+                if rule["fallback"] != true {
+                    continue;
+                }
+                let (Some(language), Some(path)) =
+                    (rule["language"].as_str(), rule["path"].as_str())
+                else {
+                    continue;
+                };
+                match grammar_bytes(&source.root, Path::new(path), rule) {
+                    Ok(bytes) => {
+                        defaults.insert(language, bytes);
+                    }
+                    Err(err) => report(format!("{}: {err:#}", source.root.join(path).display())),
+                }
+            }
+        }
+        let mut builder = RegistryBuilder::without_bundled_assets();
+        for (language, bytes) in defaults {
+            builder = builder
+                .grammar(language, bytes)
+                .expect("unique language keys");
+        }
+        let mut registry = builder.build().unwrap_or_else(|err| {
+            report(format!("Cannot load fallback grammars: {err}"));
+            RegistryBuilder::without_bundled_assets()
+                .build()
+                .expect("empty registry")
+        });
         for source in sources.into_values() {
             let root = source.root;
             let contributes = &source.groups;
@@ -70,6 +90,9 @@ impl Grammars {
                 }
             }
             for grammar in contributes["grammars"].as_array().into_iter().flatten() {
+                if grammar["fallback"] == true {
+                    continue;
+                }
                 let (Some(scope), Some(path)) =
                     (grammar["scopeName"].as_str(), grammar["path"].as_str())
                 else {
@@ -262,34 +285,29 @@ impl Grammars {
     }
 }
 
-// Keep catalog bytes in memory, like single grammar contributions. Lazy parsing
-// then never follows paths from an untrusted index after validation or uninstall.
-fn catalog(root: &Path, dir: &str) -> Result<Registry> {
-    let dir = root.join(dir).canonicalize()?;
-    ensure!(dir.starts_with(root), "Catalog outside extension");
-    let read = |name: &str| -> Result<Vec<u8>> {
-        ensure!(!name.contains(['/', '\\', ':']), "Invalid grammar name");
-        let file = dir.join(format!("{name}.json")).canonicalize()?;
-        ensure!(file.starts_with(&dir), "Grammar outside catalog");
-        Ok(fs::read(file)?)
-    };
-    let index: Value = serde_json::from_slice(&read("index")?)?;
-    ensure!(index["version"] == 1, "Unsupported grammar catalog");
-    let mut builder = RegistryBuilder::without_bundled_assets();
-    for name in index["grammars"]
-        .as_object()
-        .context("Missing grammar index")?
-        .keys()
-    {
-        builder = builder.grammar(name, read(name)?)?;
-    }
-    Ok(builder.build()?)
-}
-
 fn grammar_bytes(root: &Path, relative: &Path, contribution: &Value) -> Result<Vec<u8>> {
     let file = root.join(relative).canonicalize()?;
     ensure!(file.starts_with(root), "Grammar is outside extension");
     let bytes = fs::read(file)?;
+    // Ordinary JSON grammars can retain their original bytes. Only parse
+    // metadata here. The registry compiles patterns on first use.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Metadata {
+        scope_name: String,
+        inject_to: Option<Value>,
+    }
+    if let Ok(meta) = serde_json::from_slice::<Metadata>(&bytes) {
+        ensure!(
+            contribution["scopeName"] == meta.scope_name,
+            "Grammar scope differs from manifest"
+        );
+        if contribution.get("injectTo").is_none()
+            || contribution.get("injectTo") == meta.inject_to.as_ref()
+        {
+            return Ok(bytes);
+        }
+    }
     let mut value: Value = if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<')
         || bytes.starts_with(b"bplist")
     {
@@ -613,16 +631,22 @@ mod tests {
     }
 
     #[test]
-    fn empty_profile_and_invalid_catalog_are_safe() {
+    fn empty_profile_and_outside_grammar_are_safe() {
         let root = tempfile::tempdir().unwrap();
         let empty = Grammars::discover(root.path(), |e| panic!("{e}"));
         assert!(!empty.has_language("xml"));
-        fs::write(
-            root.path().join("index.json"),
-            r#"{"version":1,"grammars":{"../outside":{}}}"#,
-        )
-        .unwrap();
-        assert!(catalog(root.path(), ".").is_err());
+        let outside = root.path().join("outside.json");
+        fs::write(&outside, r#"{"scopeName":"source.example"}"#).unwrap();
+        let package = root.path().join("package");
+        fs::create_dir(&package).unwrap();
+        assert!(
+            grammar_bytes(
+                &package,
+                Path::new("../outside.json"),
+                &json!({"scopeName":"source.example"})
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -90,7 +90,6 @@ pub(crate) fn loose<'a>(directory: &Path, policy: &Snapshot) -> BTreeMap<String,
                     | "configurationDefaults"
                     | "languages"
                     | "grammars"
-                    | "textMateCatalog"
                     | "semanticTokenScopes"
                     | "semanticTokenTypes"
                     | "semanticTokenModifiers"
