@@ -262,3 +262,27 @@ pub(crate) fn git_request(
         .recv::<Result<serde_json::Value, String>>()?
         .map_err(|e| anyhow::anyhow!(e))
 }
+
+#[test]
+#[ignore = "Set DOTDIR_PUBLIC_ADAPTER to the published package for this platform"]
+fn install_published_adapter() -> Result<()> {
+    let profile = tempfile::tempdir()?;
+    let dir = profile.path().join("extensions");
+    let archive = std::env::var("DOTDIR_PUBLIC_ADAPTER")?;
+    let installed = crate::open_vsx::install_from_vsix(Path::new(&archive), &dir)?;
+    let mut settings = super::Settings::default();
+    settings.enabled.push(ID.into());
+    let (_, catalog) = super::discover_with_catalog(&dir, &settings);
+    assert_eq!(catalog.vscode_adapter, Some(installed.root.canonicalize()?));
+    let script = select_program(catalog.vscode_adapter.as_deref(), None)?;
+    assert_eq!(fs::read(script)?, super::bundle::HOST.as_bytes());
+    settings.enabled.clear();
+    assert!(
+        super::discover_with_catalog(&dir, &settings)
+            .1
+            .vscode_adapter
+            .is_none()
+    );
+    assert!(program(None).is_ok());
+    Ok(())
+}
