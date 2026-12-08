@@ -39,6 +39,7 @@ impl DotDir {
         self.pending_extensions.clear();
         self.extension_host = None;
         self.quickjs_endpoints.clear();
+        self.extension_documents.watches.clear();
         // Legacy extension.yaml packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
         if crate::policy::current().restricts_packages() {
