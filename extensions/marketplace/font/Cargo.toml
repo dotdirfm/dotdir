@@ -1,12 +1,12 @@
 [package]
-name="dotdir-font"
-version="1.0.3"
-edition.workspace=true
-license="MIT"
+name = "dotdir-font"
+version = "1.0.3"
+edition.workspace = true
+license = "MIT"
 [dependencies]
-anyhow.workspace=true
-serde_json.workspace=true
-base64="0.22"
-ttf-parser="0.25"
-tiny-skia="0.11"
-oxifont-webfont={version="0.2.2",features=["woff1","woff2"]}
+anyhow.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+ttf-parser = "0.25"
+tiny-skia = "0.11"
+oxifont-webfont = { version = "0.2.2", features = ["woff1", "woff2"] }

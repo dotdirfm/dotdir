@@ -1,11 +1,11 @@
 [package]
 name = "dotdir-git"
-version="1.0.0"
+version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-serde.workspace=true
-dotdir-provider-api={path="../../../crates/dotdir-provider-api"}
+serde.workspace = true
+dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
 anyhow.workspace = true
 serde_json.workspace = true
 trash = "5"
