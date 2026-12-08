@@ -6,15 +6,23 @@ interface WebviewServices {
   createInterface: typeof import('node:readline').createInterface;
   EventEmitter: typeof import('./events.js').EventEmitter;
   commandLog: typeof import('./events.js').commandLog;
-  extensions: Map<string, { metadata: { extensionUri: vscode.Uri; packageJSON: any } }>;
-  ownerId(): string;
+  extensions: Map<
+    string,
+    {
+      metadata: {
+        extensionUri: vscode.Uri;
+        packageJSON: { contributes?: { views?: Record<string, { id: string; name: string }[]> } };
+      };
+    }
+  >;
+  ownerId(): string | undefined;
   getApi(): {
     workspace: { isTrusted: boolean; workspaceFolders?: readonly vscode.WorkspaceFolder[] };
     window: { showErrorMessage(message: string): unknown };
     commands: {
       registerCommand(
         name: string,
-        handler: (...args: any[]) => unknown,
+        handler: (options?: { preserveFocus?: boolean }) => unknown,
         receiver?: unknown,
       ): vscode.Disposable;
     };
@@ -26,6 +34,46 @@ interface WebviewServices {
   registerOwnedProvider: typeof import('./vscode_host.js').registerOwnedProvider;
   quickIcon: typeof import('./extension_icons.js').quickIcon;
 }
+export type PanelRestore = {
+  extension: string;
+  viewType: string;
+  title: string;
+  column: vscode.ViewColumn;
+  state?: unknown;
+  restore: string;
+};
+type PanelEvent =
+  | { event: 'saveState' | 'message'; value: unknown }
+  | { event: 'state'; active: boolean; visible: boolean; column: vscode.ViewColumn }
+  | { event: 'focus'; active: boolean }
+  | { event: 'closed' | 'fallback' | 'requestClose' | 'ready' };
+function isPanelEvent(value: unknown): value is PanelEvent {
+  if (!value || typeof value !== 'object' || !('event' in value)) return false;
+  switch (value.event) {
+    case 'state':
+      return (
+        'active' in value &&
+        typeof value.active === 'boolean' &&
+        'visible' in value &&
+        typeof value.visible === 'boolean' &&
+        'column' in value &&
+        Number.isInteger(value.column)
+      );
+    case 'focus':
+      return 'active' in value && typeof value.active === 'boolean';
+    case 'message':
+    case 'saveState':
+      return 'value' in value;
+    case 'closed':
+    case 'fallback':
+    case 'requestClose':
+    case 'ready':
+      return true;
+    default:
+      return false;
+  }
+}
+type PanelMessage = { kind: string } & Record<string, unknown>;
 export function createWebviewService({
   childProcess,
   createInterface,
@@ -41,8 +89,8 @@ export function createWebviewService({
   registerOwnedProvider,
   quickIcon,
 }: WebviewServices) {
-  const webviewPanels = new Map();
-  async function restorePanel(data: any, activate: () => Promise<unknown>) {
+  const webviewPanels = new Map<string, (event: unknown) => void>();
+  async function restorePanel(data: PanelRestore, activate: () => Promise<unknown>) {
     const { extension, viewType, title, column, state, restore } = data;
     let panel: ReturnType<typeof createWebviewPanel> | undefined;
     try {
@@ -58,7 +106,10 @@ export function createWebviewService({
       panel?.dispose();
     }
   }
-  const webviewSerializers = new Map();
+  const webviewSerializers = new Map<
+    string,
+    { owner: string | undefined; provider: vscode.WebviewPanelSerializer }
+  >();
   const serializerListeners = new Set<() => void>();
   function registerWebviewPanelSerializer(
     viewType: string,
@@ -79,17 +130,17 @@ export function createWebviewService({
   function createWebviewPanel(
     viewType: string,
     title: string,
-    column: any,
-    options: Record<string, any> = {},
-    restoration?: any,
+    column: vscode.ViewColumn | { viewColumn: vscode.ViewColumn; preserveFocus?: boolean },
+    options: vscode.WebviewOptions & vscode.WebviewPanelOptions & { dotdirCustom?: number } = {},
+    restoration?: PanelRestore,
   ) {
     const custom = options.dotdirCustom;
     const owner = ownerId();
-    const root = extensions.get(owner)?.metadata.extensionUri;
+    const root = owner ? extensions.get(owner)?.metadata.extensionUri : undefined;
     const host = panelUUID().replaceAll('-', '');
     const origin = process.platform === 'win32' ? 'http://dotdir.' + host : 'dotdir://' + host;
     const messages = new EventEmitter(),
-      changed = new EventEmitter(),
+      changed = new EventEmitter<vscode.WebviewPanelOnDidChangeViewStateEvent>(),
       closed = new EventEmitter<void>();
     let savedState = restoration?.state;
     let iconPath: vscode.IconPath | undefined;
@@ -107,11 +158,11 @@ export function createWebviewService({
       disposed = false,
       ready = false,
       active = false,
-      queue: any[] = [],
-      viewColumn = column?.viewColumn ?? column;
-    const sendToTab = (action: string, data: Record<string, any> = {}) =>
+      queue: PanelMessage[] = [],
+      viewColumn = typeof column === 'object' ? column.viewColumn : column;
+    const sendToTab = (action: string, data: Record<string, unknown> = {}) =>
       windowEvent({ kind: 'webview', host, action, ...data });
-    const write = (data: any) => {
+    const write = (data: PanelMessage) => {
       if (embedded) {
         const { kind, ...body } = data;
         if (launched) sendToTab(kind, body);
@@ -121,7 +172,7 @@ export function createWebviewService({
       if (embedded && launched && !disposed && owner)
         sendToTab('serializer', {
           owner,
-          serializable: webviewSerializers.get(viewType)?.owner === owner,
+          serializable: !!owner && webviewSerializers.get(viewType)?.owner === owner,
           value: savedState,
         });
     };
@@ -142,7 +193,7 @@ export function createWebviewService({
         title,
         html,
         scripts: !!options.enableScripts,
-        roots: roots.filter((r: any) => r?.scheme === 'file').map((r: any) => r.fsPath),
+        roots: roots.flatMap((r) => (r?.scheme === 'file' ? [r.fsPath] : [])),
       };
       if (embedded) {
         sendToTab('open', {
@@ -180,10 +231,10 @@ export function createWebviewService({
         }
         receive(event);
       });
-      write(config);
+      if (processHandle.stdin.writable) processHandle.stdin.write(JSON.stringify(config) + '\n');
     }
-    function receive(event: any) {
-      if (disposed) return;
+    function receive(event: unknown) {
+      if (disposed || !isPanelEvent(event)) return;
       if (event.event === 'saveState' && options.enableScripts) {
         savedState = event.value;
         if (embedded) sendToTab('saveState', { value: savedState });
@@ -252,7 +303,7 @@ export function createWebviewService({
         return Uri.parse(origin + '/resource' + url.pathname + url.search + url.hash);
       },
       onDidReceiveMessage: messages.event,
-      async postMessage(value: any) {
+      async postMessage(value: unknown) {
         if (disposed || !options.enableScripts) return false;
         const item = { kind: 'post', value: JSON.parse(JSON.stringify(value)) };
         if (ready) write(item);
@@ -290,7 +341,7 @@ export function createWebviewService({
       },
       onDidDispose: closed.event,
       onDidChangeViewState: changed.event,
-      reveal(column: any, preserveFocus: any) {
+      reveal(column?: vscode.ViewColumn, preserveFocus?: boolean) {
         if (disposed) return;
         if (!embedded) viewColumn = column ?? viewColumn;
         launch();
@@ -311,17 +362,18 @@ export function createWebviewService({
         changed.dispose();
       },
     };
-    webviewPanels.set(host, (event: any) => commandLog.run(owner, () => receive(event)));
+    webviewPanels.set(host, (event: unknown) =>
+      owner ? commandLog.run(owner, () => receive(event)) : commandLog.exit(() => receive(event)),
+    );
     queueMicrotask(launch);
     return panel as typeof panel & { requestClose?: () => void };
   }
 
   // A contributed sidebar webview gets one reusable panel tab in DotDir.
   function registerWebviewViewProvider(id: string, provider: vscode.WebviewViewProvider) {
-    const owner = extensions.get(ownerId());
+    const owner = extensions.get(ownerId() ?? '');
     const views = Object.values(owner!.metadata.packageJSON.contributes?.views ?? {}).flat();
-    const title =
-      (views as { id: string; name: string }[]).find((view) => view.id === id)?.name ?? id;
+    const title = views.find((view) => view.id === id)?.name ?? id;
     let panel: ReturnType<typeof createWebviewPanel> | undefined;
     const focus = getApi().commands.registerCommand(id + '.focus', async (options) => {
       if (panel) return panel.reveal(undefined, options?.preserveFocus);
@@ -354,7 +406,7 @@ export function createWebviewService({
         },
         onDidChangeVisibility: visibility.event,
         onDidDispose: current.onDidDispose,
-        show: (preserve: any) => current.reveal(undefined, preserve),
+        show: (preserve?: boolean) => current.reveal(undefined, preserve),
       };
       try {
         await provider.resolveWebviewView(view, { state: undefined }, source.token);

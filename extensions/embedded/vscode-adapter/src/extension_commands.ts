@@ -32,7 +32,7 @@ class SnippetString {
     this.value += '$' + number;
     return this;
   }
-  #nested(value: any) {
+  #nested(value: string | ((snippet: SnippetString) => void)) {
     const child = new SnippetString();
     child.#next = this.#next;
     if (typeof value === 'function') value(child);
@@ -40,16 +40,16 @@ class SnippetString {
     this.#next = child.#next;
     return child.value;
   }
-  appendPlaceholder(value: any, number = this.#next++) {
+  appendPlaceholder(value: string | ((snippet: SnippetString) => void), number = this.#next++) {
     this.value += '${' + number + ':' + this.#nested(value) + '}';
     return this;
   }
-  appendChoice(values: any, number = this.#next++) {
-    const choices = values.map((value: any) => value.replace(/[\\,|]/g, '\\$&'));
+  appendChoice(values: string[], number = this.#next++) {
+    const choices = values.map((value) => value.replace(/[\\,|]/g, '\\$&'));
     this.value += '${' + number + '|' + choices.join(',') + '|}';
     return this;
   }
-  appendVariable(name: string, fallback: any) {
+  appendVariable(name: string, fallback?: string | ((snippet: SnippetString) => void)) {
     this.value += '${' + name + (fallback === undefined ? '' : ':' + this.#nested(fallback)) + '}';
     return this;
   }
@@ -147,7 +147,7 @@ const providerTypes = {
   },
   InlineCompletionList: class InlineCompletionList {
     declare items: vscode.InlineCompletionItem[];
-    constructor(items: any[] = []) {
+    constructor(items: vscode.InlineCompletionItem[] = []) {
       this.items = items;
     }
   },
@@ -165,13 +165,13 @@ const providerTypes = {
     constructor(value: string) {
       this.value = value;
     }
-    append(value: any) {
+    append(value: string) {
       return new CodeActionKind([this.value, value].filter(Boolean).join('.'));
     }
-    contains(kind: any) {
+    contains(kind: vscode.CodeActionKind) {
       return !this.value || kind.value === this.value || kind.value.startsWith(this.value + '.');
     }
-    intersects(kind: any) {
+    intersects(kind: vscode.CodeActionKind) {
       return this.contains(kind) || kind.contains(this);
     }
   },
@@ -277,16 +277,33 @@ const providerTypes = {
     constructor(
       name: string,
       kind: vscode.SymbolKind,
-      container: any,
-      location: any,
+      container: string,
+      location: vscode.Location,
+    );
+    constructor(
+      name: string,
+      kind: vscode.SymbolKind,
+      range: vscode.Range,
+      uri?: vscode.Uri,
       containerName?: string,
+    );
+    constructor(
+      name: string,
+      kind: vscode.SymbolKind,
+      container: string | vscode.Range,
+      location?: vscode.Location | vscode.Uri,
+      containerName = '',
     ) {
-      if (container instanceof Range) {
-        this.containerName = containerName!;
-        this.location = new api.Location(location, container);
-      } else {
+      if (typeof container === 'string') {
+        if (!location || !('range' in location)) throw TypeError('Expected a symbol location');
         this.containerName = container;
         this.location = location;
+      } else {
+        const uri =
+          location && 'scheme' in location ? location : api.window.activeTextEditor?.document.uri;
+        if (!uri) throw Error('A symbol requires a URI when no editor is active');
+        this.containerName = containerName;
+        this.location = new api.Location(uri, container);
       }
       Object.assign(this, { name, kind });
     }
@@ -328,9 +345,9 @@ const providerTypes = {
     }
   },
   CompletionList: class CompletionList {
-    declare items: any;
+    declare items: vscode.CompletionItem[];
     declare isIncomplete: boolean;
-    constructor(items: any[] = [], isIncomplete = false) {
+    constructor(items: vscode.CompletionItem[] = [], isIncomplete = false) {
       Object.assign(this, { items, isIncomplete });
     }
   },
@@ -456,9 +473,27 @@ function publishCommandCatalog() {
 
 // Encode objects as entries so ordinary extension properties cannot be mistaken
 // for transport tags. Positions and URIs regain their methods in the other host.
-function pack(value: unknown): any {
+type Packed =
+  | null
+  | boolean
+  | number
+  | string
+  | Packed[]
+  | { type: 'undefined' }
+  | { type: 'uri' | 'bytes'; value: string }
+  | { type: 'position'; value: [number, number] }
+  | { type: 'selection' | 'range'; value: [Packed, Packed] }
+  | { type: 'workspaceEdit'; value: Packed }
+  | { type: 'object'; name?: string; value: [string, Packed][] };
+function pack(value: unknown): Packed {
   if (value === undefined) return { type: 'undefined' };
-  if (value === null || ['string', 'boolean', 'number'].includes(typeof value)) return value;
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  )
+    return value;
   if (value instanceof Uri) return { type: 'uri', value: value.toString() };
   if (value instanceof Position) return { type: 'position', value: [value.line, value.character] };
   if (value instanceof Selection)
@@ -475,49 +510,68 @@ function pack(value: unknown): any {
         value.operations.map((op) => (op.text ? { entries: [...op.text.values()] } : op)),
       ),
     };
-  const name = Object.keys(providerTypes).find(
-    (k) =>
-      typeof (providerTypes as Record<string, any>)[k] === 'function' &&
-      value instanceof (providerTypes as Record<string, any>)[k],
-  );
+  const name = Object.entries(providerTypes).find(
+    ([, ctor]) => typeof ctor === 'function' && value instanceof ctor,
+  )?.[0];
   return {
     type: 'object',
     name: name ?? (value instanceof TextEdit ? 'TextEdit' : undefined),
     value: Object.entries(value).map(([k, v]) => [k, pack(v)]),
   };
 }
-function unpack(data: any): any {
+function unpack(data: unknown): unknown {
   if (data === null || typeof data !== 'object') return data;
   if (Array.isArray(data)) return data.map(unpack);
-  const v = data.value;
+  if (!('type' in data)) throw Error('Missing extension command result type');
+  const v = 'value' in data ? data.value : undefined;
+  const invalid = () => new TypeError('Invalid extension command result: ' + String(data.type));
+
   switch (data.type) {
     case 'undefined':
       return undefined;
     case 'uri':
+      if (typeof v !== 'string') throw invalid();
       return Uri.parse(v);
     case 'position':
+      if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isInteger)) throw invalid();
       return new Position(v[0], v[1]);
     case 'range':
-      return new Range(...v.map(unpack));
-    case 'selection':
-      return new Selection(...v.map(unpack));
+    case 'selection': {
+      if (!Array.isArray(v) || v.length !== 2) throw invalid();
+      const [a, b] = v.map(unpack);
+      if (!(a instanceof Position && b instanceof Position)) throw invalid();
+      return data.type === 'range' ? new Range(a, b) : new Selection(a, b);
+    }
     case 'bytes':
+      if (typeof v !== 'string') throw invalid();
       return Uint8Array.from(Buffer.from(v, 'base64'));
     case 'workspaceEdit': {
       const edit = new WorkspaceEdit();
-      for (const op of unpack(v)) {
+      const operations = unpack(v);
+      if (!Array.isArray(operations)) throw invalid();
+      for (const op of operations) {
+        if (!op || typeof op !== 'object') throw invalid();
         if (op.entries) for (const [uri, edits] of op.entries) edit.set(uri, edits);
         else edit.operations.push(op);
       }
       return edit;
     }
     case 'object': {
-      const obj = Object.fromEntries(v.map(([k, x]: any) => [k, unpack(x)]));
+      if (!Array.isArray(v)) throw invalid();
+      const obj = Object.fromEntries(
+        v.map((pair: unknown) => {
+          if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string')
+            throw invalid();
+          return [pair[0], unpack(pair[1])];
+        }),
+      );
+      const name = 'name' in data ? data.name : undefined;
       const ctor =
-        data.name === 'TextEdit'
+        name === 'TextEdit'
           ? TextEdit
-          : Object.hasOwn(providerTypes, data.name) &&
-            (providerTypes as Record<string, any>)[data.name];
+          : typeof name === 'string' &&
+            Object.hasOwn(providerTypes, name) &&
+            Reflect.get(providerTypes, name);
       if (typeof ctor === 'function') Object.setPrototypeOf(obj, ctor.prototype);
       return obj;
     }
@@ -525,7 +579,7 @@ function unpack(data: any): any {
       throw new Error('Unsupported extension command result');
   }
 }
-function windowRequest<T = any>(event: Record<string, any>): Promise<T> {
+function windowRequest<T = unknown>(event: Record<string, unknown> & { kind: string }): Promise<T> {
   if (event.kind === 'document') {
     const owner =
       commandLog.getStore() ??
@@ -543,7 +597,7 @@ function windowRequest<T = any>(event: Record<string, any>): Promise<T> {
     }
   });
 }
-function routeCommand(command: any, args: any[], uri: vscode.Uri) {
+function routeCommand(command: string, args: unknown[], uri?: vscode.Uri) {
   return windowRequest({
     kind: 'route',
     command,
@@ -552,25 +606,36 @@ function routeCommand(command: any, args: any[], uri: vscode.Uri) {
     path: uri?.scheme === 'file' ? uri.fsPath : undefined,
   });
 }
-async function invokeRemote(event: any) {
+async function invokeRemote(event: { command: string; args: unknown; id: number }) {
   try {
-    const value = await executeLocalCommand(event.command, unpack(event.args));
+    const args = unpack(event.args);
+    if (!Array.isArray(args)) throw TypeError('Expected extension command arguments');
+    const value = await executeLocalCommand(event.command, args);
     windowEvent({ kind: 'result', id: event.id, value: pack(value) });
-  } catch (error: any) {
-    windowEvent({ kind: 'result', id: event.id, error: String(error.message ?? error) });
+  } catch (error) {
+    windowEvent({
+      kind: 'result',
+      id: event.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
-async function executeLocalCommand(id: string, args: any[]) {
+async function executeLocalCommand(id: string, args: unknown[]) {
   if (languageSession && Object.hasOwn(providerCommands, id)) return runProviderCommand(id, args);
   let entry = registered.get(id);
   if (!entry && contributed.has(id)) {
-    await activatePackage(contributed.get(id), extensions.get(commandLog.getStore()));
+    await activatePackage(contributed.get(id), extensions.get(commandLog.getStore() ?? ''));
     entry = registered.get(id);
   }
   if (!entry) throw new Error('Unsupported command ' + id);
   return commandLog.run(entry.owner.metadata.id, () => entry.callback(...args));
 }
-function commandResponse(event: any) {
+function commandResponse(event: {
+  id: number;
+  error?: string;
+  missing?: boolean;
+  value?: unknown;
+}) {
   const pending = windowRequests.get(event.id);
   if (!pending) return;
   windowRequests.delete(event.id);

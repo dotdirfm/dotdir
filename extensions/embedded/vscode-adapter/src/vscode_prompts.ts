@@ -46,7 +46,7 @@ function transmitQuickInput(request: {
   op: string;
   state?: unknown;
   fields?: string[];
-  command?: string;
+  command?: number;
   activating?: boolean;
 }) {
   if (languageSession) languageSession.send({ method: 'dotdir/prompt', params: request });

@@ -15,9 +15,9 @@ import {
 import { CancellationTokenSource } from './vscode_prompts.js';
 // Provider objects, prepared clipboard values and file readers stay in their host.
 class DataTransferItem {
-  declare value: any;
+  declare value: unknown;
 
-  constructor(value: any) {
+  constructor(value: unknown) {
     this.value = value;
   }
   async asString() {
@@ -28,22 +28,22 @@ class DataTransferItem {
   }
 }
 class DataTransfer {
-  #entries: [string, DataTransferItem][] = [];
+  #entries: [string, vscode.DataTransferItem][] = [];
   get size() {
     return this.#entries.length;
   }
   get(mime: string) {
     return this.#entries.find(([key]) => key === mime.toLowerCase())?.[1];
   }
-  set(mime: string, item: DataTransferItem) {
+  set(mime: string, item: vscode.DataTransferItem) {
     const key = mime.toLowerCase();
     this.#entries = this.#entries.filter(([k]) => k !== key);
     this.add(key, item);
   }
-  add(mime: string, item: any) {
+  add(mime: string, item: vscode.DataTransferItem) {
     this.#entries.push([mime.toLowerCase(), item]);
   }
-  forEach(fn: (...args: any[]) => any, self: any) {
+  forEach(fn: Parameters<vscode.DataTransfer['forEach']>[0], self?: unknown) {
     for (const [key, item] of this) fn.call(self, item, key, this);
   }
   [Symbol.iterator]() {
@@ -56,13 +56,13 @@ class DocumentDropOrPasteEditKind {
   constructor(value: string) {
     this.value = value;
   }
-  append(...parts: any[]) {
+  append(...parts: string[]) {
     return new DocumentDropOrPasteEditKind([this.value, ...parts].filter(Boolean).join('.'));
   }
-  contains(other: any) {
+  contains(other: vscode.DocumentDropOrPasteEditKind) {
     return !this.value || this.value === other.value || other.value.startsWith(this.value + '.');
   }
-  intersects(other: any) {
+  intersects(other: vscode.DocumentDropOrPasteEditKind) {
     return this.contains(other) || other.contains(this);
   }
   static Empty = new DocumentDropOrPasteEditKind('');
@@ -91,31 +91,71 @@ const transferTypes = {
   DocumentDropOrPasteEditKind,
   DocumentPasteTriggerKind: { Automatic: 0, PasteAs: 1 },
 };
-const transferProviders = new Set<any>(),
-  transferJobs = new Map();
-let transferClipboard: any,
+type Paste = {
+  mode: 'paste';
+  provider: vscode.DocumentPasteEditProvider;
+  metadata: vscode.DocumentPasteProviderMetadata;
+};
+type Drop = {
+  mode: 'drop';
+  provider: vscode.DocumentDropEditProvider;
+  metadata?: vscode.DocumentDropEditProviderMetadata;
+};
+type Registration = (Paste | Drop) & { selector: vscode.DocumentSelector; owner: string };
+type Offer = {
+  owner: string;
+  edit: vscode.DocumentDropEdit;
+  resolve: () => Promise<vscode.DocumentDropEdit>;
+};
+type Point = import('./generated.js').Position;
+type TransferEvent = { id: string } & (
+  | { mode: 'cancel' }
+  | { mode: 'resolve'; index: number }
+  | {
+      mode: 'copy' | 'paste' | 'drop';
+      uri: string;
+      ranges: { start: Point; end: Point }[];
+      text: string;
+      paths?: string[];
+      copy?: string | null;
+    }
+);
+const transferProviders = new Set<Registration>();
+const transferJobs = new Map<
+  string,
+  {
+    source: CancellationTokenSource;
+    ranges: Range[];
+    document?: vscode.TextDocument;
+    offers: Offer[];
+    docs: Map<string, vscode.TextDocument>;
+    baseline: ReturnType<typeof workspaceBaseline>;
+  }
+>();
+let transferClipboard:
+    | { id: string; source: CancellationTokenSource; ready: Promise<DataTransfer> }
+    | undefined,
   transferPublished = '';
 function publishTransfers() {
   if (!transferProviders.size && !transferPublished) return;
-  const docs = (liveEditors?.visible ?? []).map(({ document }: { document: any }) => ({
-    uri: document.uri.toString(),
-    modes: [...transferProviders]
-      .filter((p) => documentScore(p.selector, document) > 0)
-      .map((p) => p.mode),
-  }));
+  const docs = (liveEditors?.visible ?? []).map(
+    ({ document }: { document: vscode.TextDocument }) => ({
+      uri: document.uri.toString(),
+      modes: [...transferProviders]
+        .filter((p) => documentScore(p.selector, document) > 0)
+        .map((p) => p.mode),
+    }),
+  );
   const key = JSON.stringify(docs);
   if (key !== transferPublished) {
     transferPublished = key;
     windowEvent({ kind: 'transferProviders', docs });
   }
 }
-function registerTransfer(
-  mode: string,
-  selector: vscode.DocumentSelector,
-  provider: any,
-  metadata: Record<string, any> = {},
-) {
-  const p = { mode, selector, provider, metadata, owner: commandLog.getStore() };
+function registerTransfer(selector: vscode.DocumentSelector, registration: Paste | Drop) {
+  const owner = commandLog.getStore();
+  if (!owner) throw Error('Missing extension identity for transfer provider');
+  const p = { ...registration, selector, owner };
   transferProviders.add(p);
   publishTransfers();
   return new Disposable(() => {
@@ -123,13 +163,16 @@ function registerTransfer(
     publishTransfers();
   });
 }
-const transferLanguages = {
-  registerDocumentPasteEditProvider: (...args: [vscode.DocumentSelector, any, any]) =>
-    registerTransfer('paste', ...args),
-  registerDocumentDropEditProvider: (...args: [vscode.DocumentSelector, any, any]) =>
-    registerTransfer('drop', ...args),
+const transferLanguages: Pick<
+  typeof vscode.languages,
+  'registerDocumentPasteEditProvider' | 'registerDocumentDropEditProvider'
+> = {
+  registerDocumentPasteEditProvider: (selector, provider, metadata) =>
+    registerTransfer(selector, { mode: 'paste', provider, metadata }),
+  registerDocumentDropEditProvider: (selector, provider, metadata) =>
+    registerTransfer(selector, { mode: 'drop', provider, metadata }),
 };
-function acceptsTransfer(types: any, data: any) {
+function acceptsTransfer(types: readonly string[] | undefined, data: DataTransfer) {
   return (
     !types ||
     types.some((type: string) => {
@@ -144,7 +187,7 @@ function acceptsTransfer(types: any, data: any) {
     })
   );
 }
-function transferData(text: string, paths: string[]) {
+function transferData(text: string, paths: string[] = []) {
   const data = new DataTransfer();
   data.set('text/plain', new DataTransferItem(text));
   if (paths?.length) {
@@ -170,7 +213,7 @@ function transferData(text: string, paths: string[]) {
   }
   return data;
 }
-async function receiveTransfer(e: any) {
+async function receiveTransfer(e: TransferEvent) {
   const { id, mode } = e;
   const existing = transferJobs.get(id);
   if (mode === 'cancel') {
@@ -183,16 +226,15 @@ async function receiveTransfer(e: any) {
     if (!existing) return;
     const { source, ranges, document, offers, baseline, docs } = existing;
     try {
-      const { p, edit } = offers[e.index];
-      const resolve =
-        p.mode === 'paste'
-          ? p.provider.resolveDocumentPasteEdit
-          : p.provider.resolveDocumentDropEdit;
-      const resolved =
-        (await commandLog.run(p.owner, () => resolve?.call(p.provider, edit, source.token))) ??
-        edit;
+      if (!document || !offers[e.index]) throw Error('Transfer offer is no longer available');
+      const offer = offers[e.index];
+      const resolved = await commandLog.run(offer.owner, offer.resolve);
       const changes = new WorkspaceEdit();
-      if (resolved.additionalEdit?.operations.some((op: any) => !op.text))
+      if (
+        resolved.additionalEdit &&
+        (!(resolved.additionalEdit instanceof WorkspaceEdit) ||
+          resolved.additionalEdit.operations.some((op: { text?: unknown }) => !op.text))
+      )
         throw Error('File operations in transfer edits are unavailable');
       // Providers may reuse their edit. Keep the insertion local to this request.
       for (const [uri, edits] of resolved.additionalEdit?.entries() ?? []) changes.set(uri, edits);
@@ -203,14 +245,18 @@ async function receiveTransfer(e: any) {
       }
       const files = await workspaceFiles(changes, docs, baseline);
       if (!source.token.isCancellationRequested) windowEvent({ kind: 'transferResult', id, files });
-    } catch (error: any) {
+    } catch (error) {
       if (!source.token.isCancellationRequested)
-        windowEvent({ kind: 'transferResult', id, error: String(error.message ?? error) });
+        windowEvent({
+          kind: 'transferResult',
+          id,
+          error: error instanceof Error ? error.message : String(error),
+        });
     }
     return;
   }
   const document = liveEditors?.visible.find(
-    (x: any) => x.document.uri.toString() === e.uri,
+    (x: vscode.TextEditor) => x.document.uri.toString() === e.uri,
   )?.document;
   const providers = [...transferProviders].filter(
     (p) =>
@@ -218,7 +264,7 @@ async function receiveTransfer(e: any) {
       p.mode === (mode === 'copy' ? 'paste' : mode) &&
       documentScore(p.selector, document) > 0,
   );
-  const ranges = e.ranges.map((r: any) => new Range(asPoint(r.start), asPoint(r.end)));
+  const ranges = e.ranges.map((r) => new Range(asPoint(r.start), asPoint(r.end)));
   const data = transferData(e.text, e.paths);
   const source = new CancellationTokenSource(),
     token = source.token;
@@ -227,11 +273,12 @@ async function receiveTransfer(e: any) {
     const ready = (async () => {
       for (const p of providers) {
         try {
+          if (!document || p.mode !== 'paste') continue;
           await commandLog.run(p.owner, () =>
             p.provider.prepareDocumentPaste?.(document, ranges, data, token),
           );
-        } catch (error: any) {
-          console.warn(error.message);
+        } catch (error) {
+          console.warn(error);
         }
       }
       return data;
@@ -243,7 +290,7 @@ async function receiveTransfer(e: any) {
     knownTextDocuments(languageSession?.documents.values() ?? []).map((d) => [d.uri.toString(), d]),
   );
   if (document) docs.set(e.uri, document);
-  const offers: any[] = [];
+  const offers: Offer[] = [];
   transferJobs.set(id, {
     source,
     ranges,
@@ -257,38 +304,49 @@ async function receiveTransfer(e: any) {
   }
   for (const p of providers) {
     if (token.isCancellationRequested) return;
-    if (
-      !acceptsTransfer(
-        mode === 'paste' ? p.metadata.pasteMimeTypes : p.metadata.dropMimeTypes,
-        data,
-      )
-    )
-      continue;
+    if (!document) continue;
+    const types = p.mode === 'paste' ? p.metadata?.pasteMimeTypes : p.metadata?.dropMimeTypes;
+    if (!acceptsTransfer(types, data)) continue;
     try {
-      const result = await commandLog.run(p.owner, () =>
-        mode === 'paste'
-          ? p.provider.provideDocumentPasteEdits(
-              document,
-              ranges,
-              data,
-              { only: undefined, triggerKind: 0 },
-              token,
-            )
-          : p.provider.provideDocumentDropEdits(document, ranges[0].start, data, token),
-      );
-      for (const edit of [].concat(result ?? [])) offers.push({ p, edit });
-    } catch (error: any) {
-      console.warn(error.message);
+      if (p.mode === 'paste') {
+        const edits = await commandLog.run(p.owner, () =>
+          p.provider.provideDocumentPasteEdits?.(
+            document,
+            ranges,
+            data,
+            { only: undefined, triggerKind: 0 },
+            token,
+          ),
+        );
+        for (const edit of [edits ?? []].flat())
+          offers.push({
+            owner: p.owner,
+            edit,
+            resolve: async () => (await p.provider.resolveDocumentPasteEdit?.(edit, token)) ?? edit,
+          });
+      } else if (ranges.length) {
+        const edits = await commandLog.run(p.owner, () =>
+          p.provider.provideDocumentDropEdits(document, ranges[0].start, data, token),
+        );
+        for (const edit of [edits ?? []].flat())
+          offers.push({
+            owner: p.owner,
+            edit,
+            resolve: async () => (await p.provider.resolveDocumentDropEdit?.(edit, token)) ?? edit,
+          });
+      }
+    } catch (error) {
+      console.warn(error);
     }
   }
   if (!token.isCancellationRequested)
     windowEvent({
       kind: 'transferOffers',
       id,
-      offers: offers.map(({ p, edit }) => ({
-        title: edit.title || p.owner,
+      offers: offers.map(({ owner, edit }) => ({
+        title: edit.title || owner,
         kind: edit.kind?.value,
-        yields: edit.yieldTo?.map((k: any) => k.value) ?? [],
+        yields: edit.yieldTo?.map((k) => k.value) ?? [],
       })),
     });
 }

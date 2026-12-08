@@ -13,7 +13,7 @@ class FileSystemError extends Error {
   declare name: string;
   declare code: string;
 
-  constructor(message: any, code = 'Unknown') {
+  constructor(message: unknown, code = 'Unknown') {
     super(String(message ?? code));
     this.name = this.code = code;
   }
@@ -37,15 +37,42 @@ class FileSystemError extends Error {
   }
 }
 const fileTypes = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
-const fileProviders = new Map();
+type FileProvider = {
+  watches: Map<number, vscode.Disposable>;
+  provider: vscode.FileSystemProvider;
+  readonly: boolean;
+  watch?: vscode.Disposable;
+};
+type Change = { type: number; uri: string };
+type FileCall = { uri: string } & (
+  | { method: 'stat' | 'readDirectory' | 'createDirectory' | 'panelDirectory' }
+  | { method: 'readFile'; limit?: number }
+  | { method: 'saveDocument'; data: string; digest: string }
+  | { method: 'writeFile'; data: string; options?: { create?: boolean; overwrite?: boolean } }
+  | { method: 'delete'; options?: { recursive?: boolean; useTrash?: boolean } }
+  | { method: 'rename' | 'copy'; target: string; options?: { overwrite?: boolean } }
+);
+type FileMessage =
+  | { op: 'changed'; changes: Change[] }
+  | { op: 'watch'; id: number; scheme: string; uri: string }
+  | { op: 'unwatch'; id: number; scheme: string }
+  | { op: 'result'; id: number; error?: string; code?: string; value?: unknown }
+  | { op: 'cancel'; id: number }
+  | { op: 'call'; id: number; params: FileCall };
+const fileProviders = new Map<string, FileProvider>();
+function fileErrorCode(error: unknown) {
+  return error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
+}
 const filesystemReplies = new Map();
 let nextFilesystemId = 0;
-function filesystemSend(payload: any) {
+function filesystemSend(payload: Record<string, unknown>) {
   const message = serviceFrame(payload);
   if (languageSession) languageSession.send({ method: 'dotdir/filesystem', params: message });
   else send({ type: 'filesystem', message });
 }
-function filesystemRequest<T = any>(params: any): Promise<T> {
+function filesystemRequest<T = unknown>(params: Record<string, unknown>): Promise<T> {
   const id = ++nextFilesystemId;
   return new Promise((resolve, reject) => {
     filesystemReplies.set(id, { resolve, reject });
@@ -64,18 +91,13 @@ function registerFileSystemProvider(
     fileProviders.has(scheme)
   )
     throw new Error('Unavailable filesystem scheme: ' + scheme);
-  const record: {
-    watches: Map<number, vscode.Disposable>;
-    provider: vscode.FileSystemProvider;
-    readonly: boolean;
-    watch?: vscode.Disposable;
-  } = { watches: new Map(), provider, readonly: !!options.isReadonly };
+  const record: FileProvider = { watches: new Map(), provider, readonly: !!options.isReadonly };
   fileProviders.set(scheme, record);
   filesystemSend({ op: 'register', scheme, readonly: record.readonly });
   const listener = provider.onDidChangeFile?.((events) => {
     const changes = events
-      .filter((e: any) => e.uri.scheme === scheme)
-      .map((e: any) => ({ type: e.type, uri: e.uri.toString() }));
+      .filter((e) => e.uri.scheme === scheme)
+      .map((e) => ({ type: e.type, uri: e.uri.toString() }));
     if (!changes.length) return;
     deliverChanges(changes);
     filesystemSend({ op: 'changed', scheme, changes });
@@ -92,8 +114,9 @@ function registerFileSystemProvider(
   };
 }
 
-const fileKind = (info: any) =>
-  info.isDirectory() ? 2 : info.isFile() ? 1 : info.isSymbolicLink() ? 64 : 0;
+const fileKind = (
+  info: Pick<import('node:fs').Stats, 'isDirectory' | 'isFile' | 'isSymbolicLink'>,
+) => (info.isDirectory() ? 2 : info.isFile() ? 1 : info.isSymbolicLink() ? 64 : 0);
 const localProvider = {
   async stat(uri: vscode.Uri) {
     const link = await localFiles.lstat(uri.fsPath);
@@ -106,7 +129,7 @@ const localProvider = {
     };
   },
   readFile: (uri: vscode.Uri) => localFiles.readFile(uri.fsPath),
-  async readDirectory(uri: vscode.Uri) {
+  async readDirectory(uri: vscode.Uri): Promise<[string, vscode.FileType][]> {
     return (await localFiles.readdir(uri.fsPath, { withFileTypes: true })).map((entry) => [
       entry.name,
       fileKind(entry),
@@ -119,18 +142,18 @@ const localProvider = {
   async createDirectory(uri: vscode.Uri) {
     await localFiles.mkdir(uri.fsPath, { recursive: true });
   },
-  async delete(uri: vscode.Uri, { recursive }: { recursive: any }) {
+  async delete(uri: vscode.Uri, { recursive }: { recursive: boolean }) {
     if (!recursive && (await localFiles.lstat(uri.fsPath)).isDirectory())
       await localFiles.rmdir(uri.fsPath);
     else await localFiles.rm(uri.fsPath, { recursive: !!recursive });
   },
-  async copy(uri: vscode.Uri, target: any, { overwrite = false }) {
+  async copy(uri: vscode.Uri, target: vscode.Uri, { overwrite = false }) {
     if (!overwrite) {
       try {
         await localFiles.lstat(target.fsPath);
         throw FileSystemError.FileExists(target);
-      } catch (error: any) {
-        if (error.code !== 'ENOENT') throw error;
+      } catch (error) {
+        if (fileErrorCode(error) !== 'ENOENT') throw error;
       }
     }
     await localFiles.cp(uri.fsPath, target.fsPath, {
@@ -142,72 +165,120 @@ const localProvider = {
   },
 };
 
-async function providerCall(record: any, method: string, uri: vscode.Uri, args: any[]) {
-  const provider = record.provider;
-  if (!['stat', 'readDirectory', 'readFile'].includes(method) && record.readonly)
-    throw FileSystemError.NoPermissions(uri);
-  if (typeof provider[method] !== 'function')
-    throw FileSystemError.Unavailable(method + ' on ' + uri);
-  return provider[method](uri, ...args);
+type Operations = Pick<
+  vscode.FileSystemProvider,
+  'stat' | 'readFile' | 'readDirectory' | 'writeFile' | 'delete' | 'createDirectory' | 'copy'
+> &
+  Partial<Pick<vscode.FileSystemProvider, 'rename'>>;
+function requireWritable(record: { readonly?: boolean }, uri: vscode.Uri) {
+  if (record.readonly) throw FileSystemError.NoPermissions(uri);
 }
-
-async function workspaceFileCall(method: string, uri: vscode.Uri, ...args: any[]) {
+function transfer(
+  provider: Operations,
+  method: 'copy' | 'rename',
+  uri: vscode.Uri,
+  target: vscode.Uri,
+  overwrite: boolean,
+) {
+  if (!provider[method]) throw FileSystemError.Unavailable(method + ' on ' + uri);
+  return provider[method](uri, target, { overwrite });
+}
+async function workspaceFileCall<T>(
+  uri: vscode.Uri,
+  call: FileCall,
+  run: (p: Operations) => T | PromiseLike<T>,
+): Promise<T> {
   try {
-    if (['rename', 'copy'].includes(method) && uri.scheme !== args[0].scheme)
+    if ('target' in call && uri.scheme !== Uri.parse(call.target).scheme)
       throw FileSystemError.Unavailable('Transfer between filesystem schemes');
-    if (method === 'delete' && args[0]?.useTrash)
+    if (call.method === 'delete' && call.options?.useTrash)
       throw FileSystemError.Unavailable('Trash is unavailable through workspace.fs');
-    const local = uri.scheme === 'file';
-    const record = local ? { provider: localProvider } : fileProviders.get(uri.scheme);
-    if (record && (!local || localProvider[method as keyof typeof localProvider]))
-      return await providerCall(record, method, uri, args);
-    const data = method === 'writeFile' ? Buffer.from(args[0]).toString('base64') : undefined;
-    const target = ['rename', 'copy'].includes(method) ? args[0].toString() : undefined;
-    const options = method === 'delete' ? args[0] : args[1];
-    const result = await filesystemRequest({ method, uri: uri.toString(), target, data, options });
-    return method === 'readFile' ? Buffer.from(result, 'base64') : result;
-  } catch (e: any) {
-    const code = (
-      {
-        ENOENT: 'FileNotFound',
-        EEXIST: 'FileExists',
-        EACCES: 'NoPermissions',
-        EPERM: 'NoPermissions',
-        ENOTDIR: 'FileNotADirectory',
-        EISDIR: 'FileIsADirectory',
-      } as Record<string, string>
-    )[e.code];
-    if (code) throw new FileSystemError(e.message, code);
-    throw e;
+    const record = fileProviders.get(uri.scheme);
+    if (record) {
+      if (!['stat', 'readDirectory', 'readFile'].includes(call.method))
+        requireWritable(record, uri);
+      return await run(record.provider);
+    }
+    if (uri.scheme === 'file' && call.method !== 'rename') return await run(localProvider);
+    return await filesystemRequest<T>(call);
+  } catch (error) {
+    const codes: Record<string, string> = {
+      ENOENT: 'FileNotFound',
+      EEXIST: 'FileExists',
+      EACCES: 'NoPermissions',
+      EPERM: 'NoPermissions',
+      ENOTDIR: 'FileNotADirectory',
+      EISDIR: 'FileIsADirectory',
+    };
+    const code = codes[fileErrorCode(error) ?? ''];
+    if (code) throw new FileSystemError(error instanceof Error ? error.message : error, code);
+    throw error;
   }
 }
-
 const workspaceFs = {
-  stat: (uri: vscode.Uri) => workspaceFileCall('stat', uri),
-  readDirectory: (uri: vscode.Uri) => workspaceFileCall('readDirectory', uri),
-  readFile: (uri: vscode.Uri) => workspaceFileCall('readFile', uri),
-  writeFile: (uri: vscode.Uri, data: any) =>
-    workspaceFileCall('writeFile', uri, data, { create: true, overwrite: true }),
-  createDirectory: (uri: vscode.Uri) => workspaceFileCall('createDirectory', uri),
-  delete: (uri: vscode.Uri, options: Record<string, any> = {}) =>
-    workspaceFileCall('delete', uri, options),
-  rename: (uri: vscode.Uri, target: any, options: Record<string, any> = {}) =>
-    workspaceFileCall('rename', uri, target, options),
-  copy: (uri: vscode.Uri, target: any, options: Record<string, any> = {}) =>
-    workspaceFileCall('copy', uri, target, options),
+  stat: (uri: vscode.Uri) =>
+    workspaceFileCall(uri, { method: 'stat', uri: uri.toString() }, (p) => p.stat(uri)),
+  readDirectory: (uri: vscode.Uri) =>
+    workspaceFileCall(uri, { method: 'readDirectory', uri: uri.toString() }, (p) =>
+      p.readDirectory(uri),
+    ),
+  async readFile(uri: vscode.Uri) {
+    const value = await workspaceFileCall<Uint8Array | string>(
+      uri,
+      { method: 'readFile', uri: uri.toString() },
+      (p) => p.readFile(uri),
+    );
+    return typeof value === 'string' ? Buffer.from(value, 'base64') : value;
+  },
+  writeFile(uri: vscode.Uri, data: Uint8Array) {
+    const options = { create: true, overwrite: true };
+    return workspaceFileCall(
+      uri,
+      {
+        method: 'writeFile',
+        uri: uri.toString(),
+        get data() {
+          return Buffer.from(data).toString('base64');
+        },
+        options,
+      },
+      (p) => p.writeFile(uri, data, options),
+    );
+  },
+  createDirectory: (uri: vscode.Uri) =>
+    workspaceFileCall(uri, { method: 'createDirectory', uri: uri.toString() }, (p) =>
+      p.createDirectory(uri),
+    ),
+  delete: (uri: vscode.Uri, options: { recursive?: boolean; useTrash?: boolean } = {}) =>
+    workspaceFileCall(uri, { method: 'delete', uri: uri.toString(), options }, (p) =>
+      p.delete(uri, { recursive: !!options.recursive }),
+    ),
+  rename: (uri: vscode.Uri, target: vscode.Uri, options: { overwrite?: boolean } = {}) =>
+    workspaceFileCall(
+      uri,
+      { method: 'rename', uri: uri.toString(), target: target.toString(), options },
+      (p) => transfer(p, 'rename', uri, target, !!options.overwrite),
+    ),
+  copy: (uri: vscode.Uri, target: vscode.Uri, options: { overwrite?: boolean } = {}) =>
+    workspaceFileCall(
+      uri,
+      { method: 'copy', uri: uri.toString(), target: target.toString(), options },
+      (p) => transfer(p, 'copy', uri, target, !!options.overwrite),
+    ),
   isWritableFileSystem: (scheme: string) =>
     scheme === 'file' ||
     (fileProviders.has(scheme)
-      ? !fileProviders.get(scheme).readonly
+      ? !fileProviders.get(scheme)!.readonly
       : scheme === 'ext-logs'
         ? false
         : undefined),
 };
 
 const pendingFileCalls = new Set();
-async function receiveFilesystem(message: any) {
-  const { op, id, params } = message;
+async function receiveFilesystem(message: FileMessage) {
+  const { op } = message;
   if (op === 'changed') return deliverChanges(message.changes);
+  const { id } = message;
   if (op === 'watch' || op === 'unwatch') {
     const record = fileProviders.get(message.scheme);
     if (!record) return;
@@ -231,6 +302,7 @@ async function receiveFilesystem(message: any) {
     return;
   }
   if (op !== 'call') return;
+  const { params } = message;
   pendingFileCalls.add(id);
   const active = () => pendingFileCalls.has(id);
   try {
@@ -245,38 +317,31 @@ async function receiveFilesystem(message: any) {
       record = fileProviders.get(uri.scheme);
     }
     if (!record) throw FileSystemError.Unavailable(uri);
-    const { method, options = {} } = params;
-    const args =
-      method === 'writeFile'
-        ? [Buffer.from(params.data, 'base64'), options]
-        : params.target
-          ? [Uri.parse(params.target), options]
-          : method === 'delete'
-            ? [options]
-            : [];
+    const { method } = params;
     let value;
     if (method === 'saveDocument') {
-      const before = await providerCall(record, 'readFile', uri, []);
+      const before = await record.provider.readFile(uri);
       if (!active() || fileProviders.get(uri.scheme) !== record)
         throw FileSystemError.Unavailable(uri);
       if (createHash('sha256').update(before).digest('hex') !== params.digest)
         throw new Error('The file changed after it was opened. Your edits are still open.');
-      await providerCall(record, 'writeFile', uri, [
-        Buffer.from(params.data, 'base64'),
-        { create: false, overwrite: true },
-      ]);
+      requireWritable(record, uri);
+      await record.provider.writeFile(uri, Buffer.from(params.data, 'base64'), {
+        create: false,
+        overwrite: true,
+      });
     } else if (method === 'panelDirectory') {
       record.watch ??= record.provider.watch?.(Uri.from({ scheme: uri.scheme, path: '/' }), {
         recursive: true,
         excludes: [],
       });
-      const entries = await providerCall(record, 'readDirectory', uri, []);
+      const entries = await record.provider.readDirectory(uri);
       value = [];
       for (let i = 0; i < entries.length; i += 16) {
         if (!active() || fileProviders.get(uri.scheme) !== record)
           throw FileSystemError.Unavailable(uri);
         const listed = await Promise.all(
-          entries.slice(i, i + 16).map(async ([name, type]: any) => {
+          entries.slice(i, i + 16).map(async ([name, type]) => {
             if (!name || name === '.' || name === '..' || /[/\\]/.test(name))
               throw new Error('Invalid filesystem entry: ' + name);
             let info;
@@ -296,20 +361,62 @@ async function receiveFilesystem(message: any) {
         value.push(...listed);
       }
     } else {
-      value = await providerCall(record, method, uri, args);
-      if (method === 'stat') {
-        const { type, size, ctime, mtime, permissions } = value;
-        value = { type, size, ctime, mtime, permissions };
+      const provider = record.provider;
+      switch (method) {
+        case 'stat': {
+          const { type, size, ctime, mtime, permissions } = await provider.stat(uri);
+          value = { type, size, ctime, mtime, permissions };
+          break;
+        }
+        case 'readDirectory':
+          value = await provider.readDirectory(uri);
+          break;
+        case 'readFile': {
+          const bytes = await provider.readFile(uri);
+          if (params.limit !== undefined && bytes.byteLength > params.limit)
+            throw Error('File exceeds the requested read limit');
+          value = Buffer.from(bytes).toString('base64');
+          break;
+        }
+        case 'createDirectory':
+          requireWritable(record, uri);
+          await provider.createDirectory(uri);
+          break;
+        case 'delete':
+          requireWritable(record, uri);
+          await provider.delete(uri, { recursive: !!params.options?.recursive });
+          break;
+        case 'writeFile':
+          requireWritable(record, uri);
+          await provider.writeFile(uri, Buffer.from(params.data, 'base64'), {
+            create: !!params.options?.create,
+            overwrite: !!params.options?.overwrite,
+          });
+          break;
+        case 'rename':
+        case 'copy':
+          requireWritable(record, uri);
+          await transfer(
+            provider,
+            method,
+            uri,
+            Uri.parse(params.target),
+            !!params.options?.overwrite,
+          );
+          break;
+        default:
+          throw FileSystemError.Unavailable('Unknown filesystem operation');
       }
     }
-    if (method === 'readFile') {
-      if (value.byteLength > params.limit) throw new Error('File exceeds the requested read limit');
-      value = Buffer.from(value).toString('base64');
-    }
     if (active()) filesystemSend({ op: 'result', id, value });
-  } catch (error: any) {
+  } catch (error) {
     if (active())
-      filesystemSend({ op: 'result', id, error: String(error.message ?? error), code: error.code });
+      filesystemSend({
+        op: 'result',
+        id,
+        error: error instanceof Error ? error.message : String(error),
+        code: fileErrorCode(error),
+      });
   } finally {
     pendingFileCalls.delete(id);
   }
@@ -345,12 +452,17 @@ class RelativePattern {
   }
 }
 
-function searchRoots(pattern: any) {
+function searchRoots(pattern: vscode.GlobPattern) {
   if (typeof pattern !== 'string') return [pattern.baseUri ?? Uri.file(pattern.base)];
   return (api.workspace.workspaceFolders ?? []).map((folder) => folder.uri);
 }
 
-function matchesUri(root: vscode.Uri, pattern: any, uri: vscode.Uri, directory = false) {
+function matchesUri(
+  root: vscode.Uri,
+  pattern: vscode.GlobPattern,
+  uri: vscode.Uri,
+  directory = false,
+) {
   const base = typeof pattern === 'string' ? root : (pattern.baseUri ?? Uri.file(pattern.base));
   if (base.scheme !== uri.scheme || base.authority !== uri.authority) return false;
   const path = posix.relative(base.path || '/', uri.path);
@@ -368,7 +480,7 @@ async function findFiles(
   maxResults = Infinity,
   token: vscode.CancellationToken,
 ) {
-  const defaults = api.workspace.getConfiguration('files').get('exclude');
+  const defaults = api.workspace.getConfiguration('files').get<Record<string, unknown>>('exclude');
   const exclusions =
     exclude === undefined
       ? Object.entries({ '**/.git': true, ...defaults })
@@ -381,11 +493,11 @@ async function findFiles(
   for (const root of searchRoots(include)) {
     const pending = [root];
     while (pending.length && found.length < maxResults && !token?.isCancellationRequested) {
-      const dir = pending.pop();
+      const dir = pending.pop()!;
       let entries;
       try {
         entries = await workspaceFs.readDirectory(dir);
-      } catch (error: any) {
+      } catch (error) {
         if (
           [
             'ENOENT',
@@ -396,7 +508,7 @@ async function findFiles(
             'FileNotADirectory',
             'NoPermissions',
             'Unavailable',
-          ].includes(error.code)
+          ].includes(fileErrorCode(error) ?? '')
         )
           continue;
         throw error;
@@ -411,7 +523,7 @@ async function findFiles(
         else if (!directory && matchesUri(root, include, uri)) {
           const type =
             kind === fileTypes.SymbolicLink
-              ? (await workspaceFs.stat(uri).catch(() => ({}))).type
+              ? ((await workspaceFs.stat(uri).catch(() => undefined))?.type ?? 0)
               : kind;
           if (type & fileTypes.File) found.push(uri);
         }
@@ -422,20 +534,20 @@ async function findFiles(
 }
 
 const virtualWatchers = new Set<(type: number, uri: vscode.Uri) => void>();
-function deliverChanges(changes: any[] = []) {
+function deliverChanges(changes: Change[] = []) {
   for (const event of changes) {
     const uri = Uri.parse(event.uri);
     for (const handler of virtualWatchers) handler(event.type, uri);
   }
 }
-function startWatch(record: any, uri: vscode.Uri) {
+function startWatch(record: FileProvider, uri: vscode.Uri) {
   try {
     return record.provider.watch?.(uri, { recursive: true, excludes: [] });
   } catch (error) {
     console.error(error);
   }
 }
-function subscribeWatch(root: vscode.Uri, callback: (...args: any[]) => any) {
+function subscribeWatch(root: vscode.Uri, callback: (type: number, uri: vscode.Uri) => void) {
   const id = ++nextFilesystemId;
   const scheme = root.scheme;
   const record = fileProviders.get(scheme);
@@ -457,9 +569,9 @@ function createFileSystemWatcher(
   ignoreChange: boolean,
   ignoreDelete: boolean,
 ) {
-  const create = new EventEmitter<any>(),
-    change = new EventEmitter<any>(),
-    remove = new EventEmitter<any>();
+  const create = new EventEmitter<vscode.Uri>(),
+    change = new EventEmitter<vscode.Uri>(),
+    remove = new EventEmitter<vscode.Uri>();
   const locations = searchRoots(pattern);
   const roots = locations
     .filter((uri: vscode.Uri) => uri.scheme === 'file')

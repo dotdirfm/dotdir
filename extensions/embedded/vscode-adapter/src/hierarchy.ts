@@ -4,50 +4,97 @@ import { documentMatches } from './vscode_language.js';
 // Keep the original objects in this host. Language clients attach private
 // protocol data to them that cannot survive a trip through JSON.
 class HierarchyItem {
-  declare kind: any;
+  declare kind: vscode.SymbolKind;
   declare name: string;
   declare detail: string;
   declare uri: vscode.Uri;
   declare range: vscode.Range;
-  declare selectionRange: any;
+  declare selectionRange: vscode.Range;
 
   constructor(
-    kind: any,
+    kind: vscode.SymbolKind,
     name: string,
     detail: string,
     uri: vscode.Uri,
     range: vscode.Range,
-    selectionRange: any,
+    selectionRange: vscode.Range,
   ) {
     Object.assign(this, { kind, name, detail, uri, range, selectionRange });
   }
 }
 const hierarchyDirections = {
-  'incoming-calls': [
-    'CallHierarchy',
-    'provideCallHierarchyIncomingCalls',
-    'from',
-    'Incoming calls',
-  ],
-  'outgoing-calls': ['CallHierarchy', 'provideCallHierarchyOutgoingCalls', 'to', 'Outgoing calls'],
-  supertypes: ['TypeHierarchy', 'provideTypeHierarchySupertypes', null, 'Supertypes'],
-  subtypes: ['TypeHierarchy', 'provideTypeHierarchySubtypes', null, 'Subtypes'],
+  'incoming-calls': ['CallHierarchy', 'Incoming calls'],
+  'outgoing-calls': ['CallHierarchy', 'Outgoing calls'],
+  supertypes: ['TypeHierarchy', 'Supertypes'],
+  subtypes: ['TypeHierarchy', 'Subtypes'],
+} as const;
+type Owner = {
+  selector?: vscode.DocumentSelector;
+  provider: vscode.CallHierarchyProvider | vscode.TypeHierarchyProvider;
 };
-
+type NodeEntry = {
+  owner: Owner;
+  item: vscode.CallHierarchyItem | vscode.TypeHierarchyItem;
+  sites?: vscode.Location[];
+};
+type Session = {
+  providers: ReadonlyMap<string, ReadonlySet<Owner>>;
+  commandRequest: { result?: unknown };
+  goToLocations(uri: null, position: null, locations: vscode.Location[], mode: 'goto'): unknown;
+};
+async function expandNode(
+  { owner, item }: NodeEntry,
+  direction: keyof typeof hierarchyDirections,
+  token: vscode.CancellationToken,
+): Promise<NodeEntry[]> {
+  const p = owner.provider;
+  if (hierarchyDirections[direction][0] === 'CallHierarchy') {
+    if (!('prepareCallHierarchy' in p)) return [];
+    if (direction === 'incoming-calls')
+      return ((await p.provideCallHierarchyIncomingCalls(item, token)) ?? []).map(
+        ({ from, fromRanges }) => ({
+          owner,
+          item: from,
+          sites: (fromRanges ?? []).map((range) => ({ uri: from.uri, range })),
+        }),
+      );
+    if (direction === 'outgoing-calls')
+      return ((await p.provideCallHierarchyOutgoingCalls(item, token)) ?? []).map(
+        ({ to, fromRanges }) => ({
+          owner,
+          item: to,
+          sites: (fromRanges ?? []).map((range) => ({ uri: item.uri, range })),
+        }),
+      );
+    return [];
+  }
+  if (!('prepareTypeHierarchy' in p)) return [];
+  const children =
+    direction === 'supertypes'
+      ? await p.provideTypeHierarchySupertypes(item, token)
+      : await p.provideTypeHierarchySubtypes(item, token);
+  return (children ?? []).map((item) => ({ owner, item }));
+}
 async function browseHierarchy(
-  session: any,
+  session: Session,
   direction: keyof typeof hierarchyDirections,
   document: vscode.TextDocument,
   position: vscode.Position,
   token: vscode.CancellationToken,
   pick = showQuickPick,
 ) {
-  const [kind, expand, edge, title] = hierarchyDirections[direction];
+  const [kind, title] = hierarchyDirections[direction];
   const providers = session.providers.get(kind);
-  const roots = [];
+  const roots: NodeEntry[] = [];
   for (const owner of providers ?? []) {
     if (!documentMatches(owner.selector, document)) continue;
-    const result = await owner.provider['prepare' + kind](document, position, token);
+    const provider = owner.provider;
+    let result;
+    if (kind === 'CallHierarchy' && 'prepareCallHierarchy' in provider)
+      result = await provider.prepareCallHierarchy(document, position, token);
+    else if (kind === 'TypeHierarchy' && 'prepareTypeHierarchy' in provider)
+      result = await provider.prepareTypeHierarchy(document, position, token);
+    else continue;
     if (token.isCancellationRequested) return;
     for (const item of [result ?? []].flat()) roots.push({ owner, item });
   }
@@ -55,20 +102,13 @@ async function browseHierarchy(
     session.commandRequest.result = { type: 'status', message: 'No hierarchy at the cursor.' };
     return;
   }
-  const row = (node: any) => ({
+  const row = (node: NodeEntry) => ({
     label: node.item.name,
     description: node.item.detail,
-    detail: node.item.uri.fsPath + ':' + (node.item.selectionRange.start.line + 1),
+    detail: `${node.item.uri.fsPath}:${node.item.selectionRange.start.line + 1}`,
     node,
   });
   // A page starts with either a node to expand or the prepared root rows.
-  type NodeEntry = {
-    owner: {
-      provider: import('vscode').CallHierarchyProvider | import('vscode').TypeHierarchyProvider;
-    };
-    item: import('vscode').CallHierarchyItem | import('vscode').TypeHierarchyItem;
-    sites?: import('vscode').Location[];
-  };
   type Row = {
     label: string;
     description?: string;
@@ -86,34 +126,21 @@ async function browseHierarchy(
       const page = stack.at(-1)!;
       if (!page.rows) {
         const { owner, item } = page.node!;
-        if (!providers.has(owner)) return;
-        const children =
-          (await (
-            owner.provider as unknown as Record<
-              string,
-              (item: NodeEntry['item'], token: vscode.CancellationToken) => Promise<any[]>
-            >
-          )[expand!](item, token)) ?? [];
-        if (token.isCancellationRequested || !providers.has(owner)) return;
-        page.title = title + ' · ' + item.name + ' (' + children.length + ')';
+        if (!providers?.has(owner)) return;
+        const children = await expandNode(page.node!, direction, token);
+        if (token.isCancellationRequested || !providers?.has(owner)) return;
+        page.title = `${title} · ${item.name} (${children.length})`;
         page.rows = [
-          { label: 'Open ' + item.name, location: { uri: item.uri, range: item.selectionRange } },
+          { label: `Open ${item.name}`, location: { uri: item.uri, range: item.selectionRange } },
         ];
         for (const location of page.node!.sites ?? []) {
           page.rows.push({
-            label: 'Open call at line ' + (location.range.start.line + 1),
+            label: `Open call at line ${location.range.start.line + 1}`,
             detail: location.uri.fsPath,
             location,
           });
         }
-        for (const child of children) {
-          const target = edge ? child[edge] : child;
-          const sites = (child.fromRanges ?? []).map((range: vscode.Range) => ({
-            uri: edge === 'from' ? target.uri : item.uri,
-            range,
-          }));
-          page.rows.push(row({ owner, item: target, sites }));
-        }
+        page.rows.push(...children.map(row));
         if (stack.length > 2 || roots.length > 1) page.rows.push({ label: 'Back', back: true });
       }
       const choice = await pick(

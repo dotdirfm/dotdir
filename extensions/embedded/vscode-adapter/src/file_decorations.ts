@@ -23,7 +23,7 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
     generation = 0;
   const pending = new Map(),
     results = new Map();
-  function emit(action: string, data: Record<string, any> = {}) {
+  function emit(action: string, data: Record<string, unknown> = {}) {
     windowEvent({ kind: 'fileDecorations', handle, action, generation, ...data });
   }
   function publish() {
@@ -89,7 +89,7 @@ function registerFileDecorationProvider(provider: vscode.FileDecorationProvider)
     }
     return false;
   }
-  function paths(event: any) {
+  function paths(event: { generation: number; paths: string[] }) {
     if (event.generation !== generation) return;
     const previous = visible;
     visible = new Set(event.paths);

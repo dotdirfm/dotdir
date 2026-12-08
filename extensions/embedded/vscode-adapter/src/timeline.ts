@@ -7,48 +7,72 @@ import { basename } from 'node:path';
 import { quickIcon } from './extension_icons.js';
 // Keep provider instances, opaque cursors and command arguments in their owning host.
 class TimelineItem {
-  declare label: string;
-  declare resourceUri: vscode.Uri;
+  declare label?: string;
+  declare resourceUri?: vscode.Uri;
   declare timestamp: number;
 
-  constructor(resource: string, timestamp: number) {
+  constructor(resource: string | vscode.Uri, timestamp: number) {
     if (typeof resource === 'string') this.label = resource;
     else this.resourceUri = resource;
     this.timestamp = timestamp;
   }
 }
 const TimelineTriggerKind = Object.freeze({ Invoke: 1, Automatic: 2, 1: 'Invoke', 2: 'Automatic' });
-const histories = new Map();
+type Source = {
+  id: string;
+  label: string;
+  owner: string | undefined;
+  schemes: readonly string[];
+  items: Map<number, vscode.TimelineItem>;
+  cursor?: string;
+  pending?: CancellationTokenSource;
+} & (
+  | { workspace: true; provider: vscode.WorkspaceTimelineProvider }
+  | { workspace: false; provider: vscode.TimelineProvider }
+);
+type HistoryEvent = { view: number } & (
+  | { action: 'open'; workspace: boolean; uri?: string | null }
+  | { action: 'close' }
+  | { action: 'more'; handle: number }
+  | { action: 'run'; handle: number; key: number; command?: string }
+);
+const histories = new Map<number, Source>();
 let historyHandle = 0,
   historyItem = 0,
-  historyView: any;
+  historyView: { id: number; workspace: boolean; uri?: vscode.Uri } | undefined;
+function withOwner<T>(owner: string | undefined, callback: () => T): T {
+  return owner === undefined ? commandLog.exit(callback) : commandLog.run(owner, callback);
+}
 function registerTimeline(
   id: string,
   label: string,
-  schemes: any,
-  provider: any,
-  workspace: boolean,
+  schemes: string | readonly string[],
+  registration: vscode.WorkspaceTimelineProvider | vscode.TimelineProvider,
 ) {
   const handle = ++historyHandle;
-  const source = {
+  const owner = commandLog.getStore();
+  const source: Source = {
     id,
     label,
-    schemes: [].concat(schemes),
-    provider,
-    workspace,
-    owner: commandLog.getStore(),
+    owner,
+    schemes: typeof schemes === 'string' ? [schemes] : schemes,
     items: new Map(),
+    ...('provideWorkspaceTimeline' in registration
+      ? { workspace: true, provider: registration }
+      : { workspace: false, provider: registration }),
   };
   histories.set(handle, source);
-  const change = workspace ? provider.onDidChangeWorkspaceTimeline : provider.onDidChangeTimeline;
-  const listener = change?.((uris: vscode.Uri[]) => {
+  const change = source.workspace
+    ? source.provider.onDidChangeWorkspaceTimeline
+    : source.provider.onDidChangeTimeline;
+  const listener = change?.((uris: vscode.Uri | vscode.Uri[] | void) => {
     if (
       !historyView ||
-      (!workspace &&
+      (!source.workspace &&
         uris != null &&
         !([] as vscode.Uri[])
           .concat(uris)
-          .some((u) => u.toString() === historyView.uri?.toString()))
+          .some((u) => u.toString() === historyView?.uri?.toString()))
     )
       return;
     void readHistory(handle, false, TimelineTriggerKind.Automatic);
@@ -61,13 +85,13 @@ function registerTimeline(
     if (historyView) windowEvent({ kind: 'timeline', view: historyView.id, handle, remove: true });
   });
 }
-function cancelHistory(source: any) {
+function cancelHistory(source: Source) {
   const pending = source.pending;
   source.pending = undefined;
   pending?.cancel();
   pending?.dispose();
 }
-async function readHistory(handle: number, more: boolean, triggerKind: number) {
+async function readHistory(handle: number, more: boolean, triggerKind: vscode.TimelineTriggerKind) {
   const source = histories.get(handle),
     view = historyView;
   if (!source || !view || source.workspace !== view.workspace) return;
@@ -77,7 +101,7 @@ async function readHistory(handle: number, more: boolean, triggerKind: number) {
   cancelHistory(source);
   const token = new CancellationTokenSource();
   source.pending = token;
-  const publish = (data: any) =>
+  const publish = (data: Record<string, unknown>) =>
     windowEvent({
       kind: 'timeline',
       view: view.id,
@@ -89,10 +113,12 @@ async function readHistory(handle: number, more: boolean, triggerKind: number) {
   publish({ busy: true });
   try {
     const options = { limit: 50, triggerKind, cursor: more ? source.cursor : undefined };
-    const page = await commandLog.run(source.owner, () =>
+    const page = await withOwner(source.owner, () =>
       source.workspace
         ? source.provider.provideWorkspaceTimeline(options, token.token)
-        : source.provider.provideTimeline(view.uri, options, token.token),
+        : view.uri
+          ? source.provider.provideTimeline(view.uri, options, token.token)
+          : undefined,
     );
     if (source.pending !== token) return;
     if (!more) source.items.clear();
@@ -111,7 +137,7 @@ async function readHistory(handle: number, more: boolean, triggerKind: number) {
         label: item.label ?? basename(item.resourceUri?.path ?? ''),
         timestamp: item.timestamp,
         description: item.description,
-        tooltip: item.tooltip?.value ?? item.tooltip,
+        tooltip: typeof item.tooltip === 'string' ? item.tooltip : item.tooltip?.value,
         icon: quickIcon(item.iconPath),
         context: item.contextValue,
         action: !!item.command,
@@ -124,7 +150,7 @@ async function readHistory(handle: number, more: boolean, triggerKind: number) {
     token.dispose();
   }
 }
-function receiveHistory(event: any) {
+function receiveHistory(event: HistoryEvent) {
   if (event.action === 'open' || event.action === 'close') {
     if (event.action === 'close' && historyView?.id !== event.view) return;
     historyView = undefined;
@@ -144,16 +170,16 @@ function receiveHistory(event: any) {
     }
     return;
   }
-  if (event.view !== historyView?.id) return;
+  if (!historyView || event.view !== historyView.id) return;
   if (event.action === 'more')
     return void readHistory(event.handle, true, TimelineTriggerKind.Invoke);
   const source = histories.get(event.handle),
     item = source?.items.get(event.key);
-  if (!item) return;
+  if (!source || !item) return;
   const command = event.command ?? item.command?.command;
   if (!command) return;
-  const args = event.command ? [item, historyView.uri, source.id] : (item.command.arguments ?? []);
-  void commandLog.run(source.owner, async () => {
+  const args = event.command ? [item, historyView.uri, source.id] : (item.command?.arguments ?? []);
+  void withOwner(source.owner, async () => {
     try {
       await api.commands.executeCommand(command, ...args);
     } catch (error) {

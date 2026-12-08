@@ -6,31 +6,37 @@ import { showQuickPick } from './vscode_prompts.js';
 import { createStatusBarItem } from './extension_window.js';
 // No session tokens or consent decisions are written to extension mementos.
 // Grants live only for this provider registration in this host.
-const accountProviders = new Map(),
+type AccountProvider = {
+  info: vscode.AuthenticationProviderInformation;
+  provider: vscode.AuthenticationProvider;
+  grants: Set<string>;
+  owner: string;
+};
+const accountProviders = new Map<string, AccountProvider>(),
   accountChanges = new EventEmitter();
 function secretStorage(extension: string) {
   const changed = new EventEmitter();
-  const request = (action: string, key: string, value?: any) => {
+  const request = <T>(action: string, key: string, value?: string) => {
     if (typeof key !== 'string' || (action === 'store' && typeof value !== 'string'))
       throw new TypeError('Expected a string key and value');
-    return windowRequest({ kind: 'secret', extension, action, key, value });
+    return windowRequest<T>({ kind: 'secret', extension, action, key, value });
   };
   return {
     onDidChange: changed.event,
     async get(key: string) {
-      return (await request('get', key)) ?? undefined;
+      return (await request<string | null>('get', key)) ?? undefined;
     },
     async store(key: string, value: string) {
       await request('store', key, value);
       changed.fire({ key });
     },
     async delete(key: string) {
-      if (await request('delete', key)) changed.fire({ key });
+      if (await request<boolean>('delete', key)) changed.fire({ key });
     },
   };
 }
 function extensionAuthentication(extension: string) {
-  const ask = (...args: [string, ...any[]]) =>
+  const ask = (...args: [string, ...string[]]) =>
     commandLog.run(extension, () => api.window.showInformationMessage(...args));
   return {
     onDidChangeSessions: accountChanges.event,
@@ -43,7 +49,7 @@ function extensionAuthentication(extension: string) {
       if (accountProviders.has(id))
         throw new Error('Authentication provider already registered: ' + id);
       const info = { id, label },
-        grants = new Set();
+        grants = new Set<string>();
       const entry = { info, provider, grants, owner: extension };
       const notify = () => {
         grants.clear();
@@ -95,11 +101,15 @@ function extensionAuthentication(extension: string) {
       const entry = accountProviders.get(id);
       if (!entry) throw new Error('No authentication provider for ' + id);
       const sessions = await entry.provider.getSessions(undefined, {});
-      return [...new Map(sessions.map((s: any) => [s.account.id, s.account])).values()];
+      return [
+        ...new Map(
+          sessions.map((s: vscode.AuthenticationSession) => [s.account.id, s.account]),
+        ).values(),
+      ];
     },
     async getSession(
       id: string,
-      scopes: any,
+      scopes: readonly string[],
       options: vscode.AuthenticationGetSessionOptions = {},
     ) {
       const entry = accountProviders.get(id);
@@ -109,23 +119,26 @@ function extensionAuthentication(extension: string) {
       }
       const { provider, grants, info } = entry;
       const requested = [...new Set(scopes)].sort();
-      const key = (s: any) =>
+      const key = (s: vscode.AuthenticationSession) =>
         JSON.stringify([extension, s.account.id, s.id, requested, [...s.scopes].sort()]);
-      const matches = (s: any) =>
+      const matches = (s: vscode.AuthenticationSession) =>
         (!options.account || options.account.id === s.account.id) &&
         requested.every((scope) => s.scopes.includes(scope));
       const sessions = (await provider.getSessions(requested, { account: options.account })).filter(
         matches,
       );
       if (!options.forceNewSession && !options.clearSessionPreference) {
-        const allowed = sessions.find((s: any) => grants.has(key(s)));
+        const allowed = sessions.find((s: vscode.AuthenticationSession) => grants.has(key(s)));
         if (allowed) return allowed;
       }
       if (options.silent) return;
       let session = options.forceNewSession ? undefined : sessions[0];
       if (session && sessions.length > 1) {
         const choice = await showQuickPick(
-          sessions.map((s: any) => ({ label: s.account.label, session: s })),
+          sessions.map((s: vscode.AuthenticationSession) => ({
+            label: s.account.label,
+            session: s,
+          })),
           { title: 'Choose account for ' + extension },
         );
         if (!choice) return;
@@ -165,7 +178,7 @@ function extensionAuthentication(extension: string) {
         return;
       }
       const current = (await provider.getSessions(requested, { account: session.account })).find(
-        (s: any) => key(s) === grant,
+        (s: vscode.AuthenticationSession) => key(s) === grant,
       );
       if (!current || accountProviders.get(id) !== entry)
         throw new Error('Account changed during authorization');

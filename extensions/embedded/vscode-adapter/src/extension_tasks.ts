@@ -8,14 +8,14 @@ import { createTerminal, terminalClosed, terminalOpened } from './extension_wind
 // DotDir launches the process through its trusted terminal bridge.
 // Resolve common non-interactive task variables without running commands or
 // mutating the definition retained by the provider for subsequent executions.
-function customDefinition(task: any) {
+function customDefinition(task: vscode.Task) {
   const folder =
     (task.scope as vscode.WorkspaceFolder)?.uri?.fsPath ??
     api.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const editor = api.window.activeTextEditor;
   const file = editor?.document.uri.fsPath;
   const paths = process.getBuiltinModule('node:path');
-  const vars: Record<string, any> = {
+  const vars: Record<string, string | number | undefined> = {
     workspaceFolder: folder,
     workspaceFolderBasename: folder && basename(folder),
     cwd: folder ?? process.cwd(),
@@ -30,7 +30,7 @@ function customDefinition(task: any) {
     relativeFile: file && folder && relative(folder, file),
     lineNumber: editor?.selection && editor.selection.active.line + 1,
   };
-  function expand(value: unknown): any {
+  function expand(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(expand);
     if (value && typeof value === 'object')
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expand(v)]));
@@ -54,12 +54,20 @@ function customDefinition(task: any) {
       return Object.hasOwn(vars, key) ? (vars[key] ?? literal) : literal;
     });
   }
-  return expand(task.definition);
+  const definition = expand(task.definition);
+  if (
+    !definition ||
+    typeof definition !== 'object' ||
+    !('type' in definition) ||
+    typeof definition.type !== 'string'
+  )
+    throw Error('Invalid task definition');
+  return { ...definition, type: definition.type };
 }
 class CustomExecution {
-  declare callback: (...args: any[]) => any;
+  declare callback: ConstructorParameters<typeof vscode.CustomExecution>[0];
 
-  constructor(callback: (...args: any[]) => any) {
+  constructor(callback: ConstructorParameters<typeof vscode.CustomExecution>[0]) {
     this.callback = callback;
   }
 }
@@ -68,7 +76,11 @@ class ProcessExecution {
   declare args: string[];
   declare options: vscode.ProcessExecutionOptions;
 
-  constructor(process: string, args: any[] = [], options: vscode.ProcessExecutionOptions) {
+  constructor(
+    process: string,
+    args: string[] | vscode.ProcessExecutionOptions = [],
+    options: vscode.ProcessExecutionOptions = {},
+  ) {
     if (!Array.isArray(args)) {
       options = args;
       args = [];
@@ -171,7 +183,7 @@ const taskEvents = Object.fromEntries(
 function taskTrust() {
   if (!api.workspace.isTrusted) throw new Error('Tasks require a trusted workspace');
 }
-async function withTaskToken(fn: (...args: any[]) => any) {
+async function withTaskToken<T>(fn: (token: vscode.CancellationToken) => T) {
   const source = new CancellationTokenSource();
   try {
     return await fn(source.token);
@@ -179,9 +191,9 @@ async function withTaskToken(fn: (...args: any[]) => any) {
     source.dispose();
   }
 }
-function taskOptions(task: any) {
+function taskOptions(task: vscode.Task) {
   const e = task.execution,
-    o = e?.options ?? {};
+    o: vscode.ShellExecutionOptions = (e && 'options' in e ? e.options : undefined) ?? {};
   let shellPath, shellArgs;
   if (e instanceof ProcessExecution) {
     shellPath = e.process;
@@ -190,7 +202,7 @@ function taskOptions(task: any) {
     const windows = process.platform === 'win32';
     shellPath = o.executable ?? (windows ? 'powershell.exe' : '/bin/sh');
     const powershell = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i.test(shellPath);
-    const quoted = (value: any) => {
+    const quoted = (value: string | vscode.ShellQuotedString) => {
       const s = typeof value === 'string' ? value : value.value;
       return powershell
         ? "'" + s.replaceAll("'", "''") + "'"
@@ -198,10 +210,10 @@ function taskOptions(task: any) {
     };
     const line =
       e.commandLine ??
-      (powershell ? '& ' : '') + [e.command, ...(e.args ?? [])].map(quoted).join(' ');
+      (powershell ? '& ' : '') + [e.command!, ...(e.args ?? [])].map(quoted).join(' ');
     shellArgs = [...(o.shellArgs ?? (powershell ? ['-NoProfile', '-Command'] : ['-c'])), line];
   } else throw new Error('This task needs a process or shell execution');
-  if (!shellPath || !shellArgs.every((a: any) => typeof a === 'string'))
+  if (!shellPath || !shellArgs.every((a) => typeof a === 'string'))
     throw new Error('Invalid task command');
   return {
     name: task.name,

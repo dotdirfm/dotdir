@@ -57,3 +57,37 @@ declare const range: import('../src/positions.js').Range;
 doc.validateRange(range) satisfies vscode.Range;
 // @ts-expect-error a position requires both line and character
 doc.validatePosition({ line: 1 });
+
+declare const fs: typeof import('../src/vscode_fs.js').workspaceFs;
+declare const registerTree: typeof import('../src/extension_trees.js').createTreeView;
+declare const windowRequest: typeof import('../src/extension_commands.js').windowRequest;
+declare const prefs: typeof import('../src/vscode_configuration.js').getConfiguration;
+declare const uri: vscode.Uri;
+fs satisfies vscode.FileSystem;
+fs.readFile(uri) satisfies Promise<Uint8Array>;
+// @ts-expect-error a write requires bytes
+fs.writeFile(uri, 'text');
+registerTree<number>('sample', {
+  // @ts-expect-error a provider must return children of the registered element type
+  treeDataProvider: { getChildren: () => ['wrong'], getTreeItem: () => ({}) },
+});
+// @ts-expect-error an unspecified reply must be narrowed before use
+windowRequest({ kind: 'document' }).then((reply) => reply.text);
+// @ts-expect-error settings updates require a supported configuration target
+prefs(undefined, {}, {}, {}, undefined, undefined).update('test', true, 'global');
+// @ts-expect-error restoring a webview requires its identity and destination
+const missingPanel: Extract<Request, { type: 'restore_panel' }> = {
+  type: 'restore_panel',
+  extension: 'sample',
+};
+void missingPanel;
+
+declare const provider: typeof import('../src/command_providers.js').commandProvider;
+const registerHover = provider('Hover');
+registerHover('rust', { provideHover: () => undefined });
+// @ts-expect-error a definition provider cannot be registered as a hover provider
+registerHover('rust', { provideDefinition: () => undefined });
+// @ts-expect-error semantic tokens require a legend as well as a provider
+provider('DocumentSemanticTokens')('rust', { provideDocumentSemanticTokens: () => undefined });
+// @ts-expect-error registration names come from the pinned VS Code declarations
+provider('Misspelled');

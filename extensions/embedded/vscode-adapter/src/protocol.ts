@@ -5,17 +5,20 @@ type Message<K extends WireRequest['type']> = Extract<WireRequest, { type: K }>;
 export type Configuration = Omit<Message<'initialize'>, 'type'>;
 
 // The language host adds activation context to the shared package descriptor.
-export type Activation = CommandPackage & {
-  dependencies?: CommandPackage[];
-  configurationOverrides: Configuration['overrides'];
-};
+export type Activation = CommandPackage &
+  Pick<Configuration, 'isTrusted' | 'restrictedConfigurations' | 'storage' | 'configuration'> & {
+    workspaceOverrides?: Configuration['overrides'];
+    excludedWorkspaceKeys?: string[];
+    dependencies?: CommandPackage[];
+    configurationOverrides: Configuration['overrides'];
+  };
 
 // Rust forwards these service-specific JSON values without interpreting them.
 // Narrow only those payloads here. All other fields come from the wire types.
 type Payloads = {
   window: { event: { protocol: number; event: { kind: string; retiring?: boolean } } };
   prompt_event: { event: InputEvent };
-  restore_panel: { extension: string };
+  restore_panel: import('./extension_webviews.js').PanelRestore;
 };
 
 export type Request =

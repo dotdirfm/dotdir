@@ -7,7 +7,11 @@ const item = name => new Item(1,name,'',{fsPath:name},{},{start:{line:3}});
 test('multiple type roots preserve provider identity across levels',async()=>{
   const [a,b,c,d]=['a','b','c','d'].map(item);
   const children=new Map([[b,[c]],[c,[d]],[d,[]]]);
-  const provider={prepareTypeHierarchy:()=>[a,b],provideTypeHierarchySubtypes:node=>children.get(node)};
+  const provider={
+    prepareCallHierarchy:()=>assert.fail('wrong hierarchy for dual provider'),
+    prepareTypeHierarchy:()=>[a,b],
+    provideTypeHierarchySubtypes:node=>children.get(node),
+  };
   const session={providers:new Map([['TypeHierarchy',new Set([{provider}])]]),goToLocations:(_,__,locations)=>locations};
   const choices=['b','c','Back','c','d','Open d'];
   const result=await browse(session,'subtypes',{},null,{},rows=>{const label=choices.shift();return rows.find(r=>r.label===label)});

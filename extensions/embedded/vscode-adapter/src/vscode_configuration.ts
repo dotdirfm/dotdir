@@ -1,22 +1,33 @@
 import { isDeepStrictEqual } from 'node:util';
 
+import type * as vscode from 'vscode';
+type Settings = Record<string, unknown>;
+type Target = vscode.ConfigurationTarget | boolean | null | undefined;
+type Update = (key: string, value: unknown, target: Target, language?: string) => Promise<void>;
+function isRecord(value: unknown): value is Settings {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 function changedWorkspaceSettings(
-  previous: Record<string, any> = {},
-  next: Record<string, any> = {},
-  emitter: any,
-  defaults: any,
-  overrides: any,
-  restricted: any,
-  workspace?: any,
+  previous: Settings = {},
+  next: Settings = {},
+  emitter: { fire(event: vscode.ConfigurationChangeEvent): void },
+  defaults: Settings = {},
+  overrides: Settings = {},
+  restricted: string[] = [],
+  workspace?: Settings,
 ) {
-  const changes: any[] = [];
-  function compare(old: any, current: any, languages?: any) {
+  const changes: { key: string; languages?: string[] }[] = [];
+  function compare(old: Settings, current: Settings, languages?: string[]) {
     for (const key of new Set([...Object.keys(old), ...Object.keys(current)])) {
       if (isDeepStrictEqual(old[key], current[key])) continue;
       if (!languages && key.startsWith('[') && key.endsWith(']')) {
-        compare(old[key] ?? {}, current[key] ?? {}, key.slice(1, -1).split(']['));
+        compare(
+          isRecord(old[key]) ? old[key] : {},
+          isRecord(current[key]) ? current[key] : {},
+          key.slice(1, -1).split(']['),
+        );
       } else {
-        const effective = (layer: any, lang: any) =>
+        const effective = (layer: Settings, lang?: string) =>
           getConfiguration(
             key,
             defaults,
@@ -28,7 +39,7 @@ function changedWorkspaceSettings(
           ).get('');
         if (
           (languages ?? [undefined]).some(
-            (lang: any) => !isDeepStrictEqual(effective(previous, lang), effective(next, lang)),
+            (lang) => !isDeepStrictEqual(effective(previous, lang), effective(next, lang)),
           )
         ) {
           changes.push({ key, languages });
@@ -39,10 +50,14 @@ function changedWorkspaceSettings(
   compare(previous, next);
   if (!changes.length) return false;
   emitter.fire({
-    affectsConfiguration(section: string, scope: { languageId?: string }) {
+    affectsConfiguration(section: string, scope?: vscode.ConfigurationScope) {
       return changes.some(
         ({ key, languages }) =>
-          (!scope?.languageId || !languages || languages.includes(scope.languageId)) &&
+          (!scope ||
+            !('languageId' in scope) ||
+            !scope.languageId ||
+            !languages ||
+            languages.includes(scope.languageId)) &&
           (section === key || key.startsWith(section + '.') || section.startsWith(key + '.')),
       );
     },
@@ -50,7 +65,7 @@ function changedWorkspaceSettings(
   return true;
 }
 
-function configurationUpdate(key: string, value: any, target: any, language: string) {
+function configurationUpdate(key: string, value: unknown, target: Target, language?: string) {
   if (![undefined, null, false, true, 1, 2, 3].includes(target)) {
     throw new Error('Invalid configuration target');
   }
@@ -62,18 +77,16 @@ function configurationUpdate(key: string, value: any, target: any, language: str
 
 function getConfiguration(
   section: string | undefined,
-  defaults: Record<string, any> = {},
-  overrides: Record<string, any> = {},
-  workspace: Record<string, any> = {},
-  language: string,
-  update: any,
-  restricted: any[] = [],
-): Record<string, any> {
-  const isRecord = (value: any) =>
-    value !== null && typeof value === 'object' && !Array.isArray(value);
+  defaults: Settings = {},
+  overrides: Settings = {},
+  workspace: Settings = {},
+  language: string | undefined,
+  update: Update | undefined,
+  restricted: string[] = [],
+): vscode.WorkspaceConfiguration {
   // Keep the user and default layers intact, including their language-specific values.
   if (restricted.length) {
-    const allowed = (entries: any, prefix: string): Record<string, any> => {
+    const allowed = (entries: Settings, prefix: string): Settings => {
       const result = [];
       for (const [key, value] of Object.entries(entries)) {
         const name = prefix + key;
@@ -88,7 +101,9 @@ function getConfiguration(
     };
     workspace = allowed(workspace, '');
   }
-  const merge = (prior: any, next: any) => {
+  function merge(prior: Settings, next: Settings): Settings;
+  function merge(prior: unknown, next: unknown): unknown;
+  function merge(prior: unknown, next: unknown): unknown {
     if (!isRecord(prior) || !isRecord(next)) return structuredClone(next);
     const merged = { ...prior };
     for (const [key, value] of Object.entries(next)) {
@@ -100,11 +115,11 @@ function getConfiguration(
       });
     }
     return merged;
-  };
-  const languageValues = (layer: any) => {
+  }
+  const languageValues = (layer: Settings) => {
     if (!language) return {};
     const single = '[' + language + ']';
-    let result: Record<string, any> = {};
+    let result: Settings = {};
     for (const [key, block] of Object.entries(layer)) {
       if (
         key !== single &&
@@ -119,7 +134,7 @@ function getConfiguration(
     return isRecord(layer[single]) ? merge(result, layer[single]) : result;
   };
 
-  const values = Object.create(null);
+  const values: Settings = Object.create(null);
   const layers = [defaults, overrides, workspace];
   const scoped = layers.map(languageValues);
   for (const layer of [...layers, ...scoped]) {
@@ -149,7 +164,7 @@ function getConfiguration(
       return value;
     }
     const prefix = key ? key + '.' : '';
-    const result: Record<string, any> = {};
+    const result: Settings = {};
     for (const [name, value] of Object.entries(values)) {
       if (!name.startsWith(prefix)) continue;
       const parts = name.slice(prefix.length).split('.');
@@ -157,8 +172,8 @@ function getConfiguration(
       const last = parts.pop();
       let object = result;
       for (const part of parts) {
-        if (!Object.hasOwn(object, part) || !isRecord(object[part])) object[part] = {};
-        object = object[part];
+        const nested = object[part];
+        object = Object.hasOwn(object, part) && isRecord(nested) ? nested : (object[part] = {});
       }
       object[last!] = structuredClone(value);
     }
@@ -169,7 +184,7 @@ function getConfiguration(
   const result = Object.assign(Object.create(null), valueFor(section ?? ''));
   Object.defineProperties(result, {
     get: {
-      value: (key: string, fallback: any) => {
+      value: (key: string, fallback: unknown) => {
         const value = valueFor(keyFor(key));
         return value === undefined ? fallback : value;
       },
@@ -201,8 +216,10 @@ function getConfiguration(
       },
     },
     update: {
-      value: (key: string, value: any, target: any, overrideInLanguage: any) =>
-        update(keyFor(key), value, target, overrideInLanguage ? language : undefined),
+      value: (key: string, value: unknown, target?: Target, overrideInLanguage?: boolean) =>
+        update
+          ? update(keyFor(key), value, target, overrideInLanguage ? language : undefined)
+          : Promise.reject(new Error('Configuration is read-only')),
     },
   });
   return result;

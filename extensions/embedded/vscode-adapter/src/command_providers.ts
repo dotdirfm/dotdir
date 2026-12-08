@@ -13,8 +13,22 @@ const commandProviders = new Map(),
   providerJobs = new Map();
 let nextProvider = 0,
   publishedProviders = '[]';
+// Derive the public signatures (including overloads) from the pinned VS Code API.
+type Registrations = {
+  [K in keyof typeof vscode.languages as K extends `register${infer Kind}Provider`
+    ? Kind
+    : never]: (typeof vscode.languages)[K];
+};
+type CommandRegistrations = Omit<Registrations, 'WorkspaceSymbol'> & {
+  Configuration: typeof vscode.languages.setLanguageConfiguration;
+  WorkspaceSymbol: (
+    selector: vscode.DocumentSelector,
+    provider: vscode.WorkspaceSymbolProvider,
+  ) => vscode.Disposable;
+};
+function commandProvider<K extends keyof CommandRegistrations>(kind: K): CommandRegistrations[K];
 function commandProvider(kind: string) {
-  return (selector: vscode.DocumentSelector, provider: any, ...args: any[]) => {
+  return (selector: vscode.DocumentSelector, provider: object, ...args: unknown[]) => {
     const owner = commandLog.getStore() ?? current?.extensionId;
     if (!owner) throw Error('Missing extension identity for editor provider');
     const handle = ++nextProvider;
@@ -30,7 +44,7 @@ function commandProvider(kind: string) {
       selector,
       provider,
       session,
-      interactions: {} as Record<string, (...args: any[]) => any>,
+      interactions: {} as Record<string, (...args: unknown[]) => unknown>,
       dispose: undefined as (() => void) | undefined,
     };
     // Decorations are refreshed by window snapshots outside the original request.
@@ -43,9 +57,10 @@ function commandProvider(kind: string) {
       'provideDocumentColors',
       'provideColorPresentations',
     ]) {
-      if (typeof provider[method] === 'function')
-        entry.interactions[method] = (...args: any[]) =>
-          commandLog.run(owner, () => provider[method](...args));
+      const callback = Reflect.get(provider, method);
+      if (typeof callback === 'function')
+        entry.interactions[method] = (...args: unknown[]) =>
+          commandLog.run(owner, () => Reflect.apply(callback, provider, args));
     }
     commandProviders.set(handle, entry);
     let registration: { dispose(): void } | undefined;
@@ -71,7 +86,13 @@ function commandProvider(kind: string) {
 }
 
 function publishCommandProviders() {
-  const docs: any[] = [];
+  const docs: {
+    handle: number;
+    owner: string;
+    uri: string;
+    revision: string;
+    providers: Record<string, unknown>;
+  }[] = [];
   for (const { handle, owner, selector, session } of commandProviders.values()) {
     const next = new Map();
     for (const { document } of liveEditors?.visible ?? []) {
@@ -87,7 +108,7 @@ function publishCommandProviders() {
         session.completionLists.delete(uri);
       }
     session.documents = next;
-    session.send = ({ params }: { params: any }) => {
+    session.send = ({ params }: { params: { uri: string } }) => {
       const doc = next.get(params.uri);
       docs.push({
         handle,
@@ -131,13 +152,13 @@ async function commandProviderRequest(event: any) {
         return request.commandRequest.result ?? null;
       }
       if (method === 'dotdir/executeCommand' && params.command === 'dotdir.colorPresentation') {
-        const editor = liveEditors?.visible.find((e: any) => e.document === doc);
+        const editor = liveEditors?.visible.find((e: vscode.TextEditor) => e.document === doc);
         if (!editor) throw Error('Color editor closed');
         return chooseColor(
           {
             document: doc,
             selection: { active: asPoint(params.active) },
-            edit: (fn: (...args: any[]) => any) => editor.edit(fn),
+            edit: (fn: Parameters<vscode.TextEditor['edit']>[0]) => editor.edit(fn),
           },
           token,
         );
@@ -145,7 +166,7 @@ async function commandProviderRequest(event: any) {
       if (method === 'dotdir/visibleLenses') {
         // The desktop buffer can attach long after the extension opened the document.
         const lenses = await session.visibleLenses({ ...params, version: doc.version }, token);
-        return lenses.map((lens: any) => ({ ...lens, version: params.version }));
+        return lenses.map((lens: object) => ({ ...lens, version: params.version }));
       }
       if (method === 'dotdir/executeCommand' && params.command === 'dotdir.runLens')
         return session.runLens(doc, { ...params.lens, version: doc.version });
@@ -157,9 +178,13 @@ async function commandProviderRequest(event: any) {
     });
     if (!token.isCancellationRequested)
       windowEvent({ kind: 'editorResult', id, result: result ?? null });
-  } catch (error: any) {
+  } catch (error) {
     if (!source.token.isCancellationRequested)
-      windowEvent({ kind: 'editorResult', id, error: String(error.message ?? error) });
+      windowEvent({
+        kind: 'editorResult',
+        id,
+        error: error instanceof Error ? error.message : String(error),
+      });
   } finally {
     providerJobs.delete(id);
     source.dispose();

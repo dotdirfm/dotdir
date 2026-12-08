@@ -73,7 +73,7 @@ class SemanticTokensLegend {
   declare tokenTypes: string[];
   declare tokenModifiers: string[];
 
-  constructor(tokenTypes: string[], tokenModifiers: any[] = []) {
+  constructor(tokenTypes: string[], tokenModifiers: string[] = []) {
     Object.assign(this, { tokenTypes, tokenModifiers });
   }
 }
@@ -292,20 +292,51 @@ function documentMatches(
 }
 
 // Keep background provider work tied to the visible document and its revision.
-const interactions = new Map();
-let highlightStyle: any;
-let linkStyle: any;
-function matchingProviders(kind: string, doc: vscode.TextDocument) {
+type InteractionProviders = {
+  Color: vscode.DocumentColorProvider;
+  DocumentLink: vscode.DocumentLinkProvider;
+  FoldingRange: vscode.FoldingRangeProvider;
+  DocumentHighlight: vscode.DocumentHighlightProvider;
+};
+const interactionMethods = {
+  Color: ['provideDocumentColors', 'provideColorPresentations'],
+  DocumentLink: ['provideDocumentLinks'],
+  FoldingRange: ['provideFoldingRanges'],
+  DocumentHighlight: ['provideDocumentHighlights'],
+} satisfies { [K in keyof InteractionProviders]: (keyof InteractionProviders[K])[] };
+type Interaction = {
+  key: string;
+  editor: Pick<vscode.TextEditor, 'setDecorations'>;
+  colors: vscode.TextEditorDecorationType[];
+  links: { p: vscode.DocumentLinkProvider; link: vscode.DocumentLink }[];
+  source: CancellationTokenSource;
+  cursor?: CancellationTokenSource;
+  position?: vscode.Position;
+};
+const interactions = new Map<string, Interaction>();
+let highlightStyle: vscode.TextEditorDecorationType;
+let linkStyle: vscode.TextEditorDecorationType;
+function matchingProviders<K extends keyof InteractionProviders>(
+  kind: K,
+  doc: vscode.TextDocument,
+): InteractionProviders[K][] {
+  const valid = (provider: unknown): provider is InteractionProviders[K] =>
+    provider != null &&
+    interactionMethods[kind].every(
+      (method) => typeof Reflect.get(Object(provider), method) === 'function',
+    );
   if (!languageSession)
     return [...commandProviders.values()]
       .filter((p) => p.kind === kind && documentMatches(p.selector, doc))
-      .map((p) => p.interactions);
+      .map((p) => p.interactions)
+      .filter(valid);
   return [...(languageSession.providers.get(kind) ?? [])]
     .filter((p) => documentMatches(p.selector, doc))
-    .map((p) => p.provider);
+    .map((p) => p.provider)
+    .filter(valid);
 }
-function paintColors(state: any, entries: any) {
-  const groups = new Map();
+function paintColors(state: Interaction, entries: vscode.ColorInformation[]) {
+  const groups = new Map<string, { color: vscode.Color; ranges: vscode.DecorationOptions[] }>();
   for (const { range, color } of entries) {
     const channels = [color.red, color.green, color.blue, color.alpha];
     if (!channels.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) continue;
@@ -319,7 +350,7 @@ function paintColors(state: any, entries: any) {
         )
         .join('');
     if (!groups.has(hex)) groups.set(hex, { color, ranges: [] });
-    groups.get(hex).ranges.push({ range, hoverMessage: hex });
+    groups.get(hex)!.ranges.push({ range, hoverMessage: hex });
   }
   for (const [backgroundColor, { color, ranges }] of groups) {
     const light = color.red * 0.299 + color.green * 0.587 + color.blue * 0.114 > 0.5;
@@ -332,11 +363,16 @@ function paintColors(state: any, entries: any) {
   }
 }
 
-async function chooseColor(editor: any, token: vscode.CancellationToken) {
+async function chooseColor(
+  editor: Pick<vscode.TextEditor, 'document' | 'edit'> & {
+    selection: Pick<vscode.Selection, 'active'>;
+  },
+  token: vscode.CancellationToken,
+) {
   const doc = editor.document,
     version = doc.version,
     position = editor.selection.active;
-  const current = (p: any) =>
+  const current = (p: vscode.DocumentColorProvider) =>
     !token.isCancellationRequested &&
     doc.version === version &&
     matchingProviders('Color', doc).includes(p);
@@ -365,7 +401,7 @@ async function chooseColor(editor: any, token: vscode.CancellationToken) {
   if (!choice || !current(choice.p)) return;
   const { format, range } = choice;
   const primary = format.textEdit ?? { range, newText: format.label };
-  await editor.edit((builder: any) => {
+  await editor.edit((builder) => {
     for (const edit of [primary, ...(format.additionalTextEdits ?? [])])
       builder.replace(edit.range, edit.newText);
   });
@@ -387,7 +423,7 @@ function refreshInteractions(force = false) {
     if (languageSession && languageSession.documents.get(uri) !== doc) continue;
     if (
       !interactions.has(uri) &&
-      !['Color', 'DocumentLink', 'DocumentHighlight', 'FoldingRange'].some(
+      !(['Color', 'DocumentLink', 'DocumentHighlight', 'FoldingRange'] as const).some(
         (kind) => matchingProviders(kind, doc).length,
       )
     )
@@ -395,15 +431,20 @@ function refreshInteractions(force = false) {
     visible.add(uri);
     const revision = documentRevisions.get(doc);
     const key = JSON.stringify([revision, doc.version]);
-    let state = interactions.get(uri);
-    if (force || state?.key !== key) {
+    let state: Interaction | undefined = interactions.get(uri);
+    if (!state || force || state.key !== key) {
       state?.source.cancel();
       state?.cursor?.cancel();
-      state?.colors.forEach((style: any) => style.dispose());
+      state?.colors.forEach((style) => style.dispose());
       state = { key, editor, colors: [], source: new CancellationTokenSource(), links: [] };
       interactions.set(uri, state);
+      const active = state;
       const token = state.source.token;
-      const run = async (kind: string, provide: any, apply: any) => {
+      const run = async <K extends keyof InteractionProviders, T>(
+        kind: K,
+        provide: (p: InteractionProviders[K], token: vscode.CancellationToken) => Promise<T[]>,
+        apply: (entries: T[]) => void,
+      ) => {
         await new Promise((done) => setTimeout(done, 50));
         if (token.isCancellationRequested) return;
         const values = [];
@@ -420,18 +461,17 @@ function refreshInteractions(force = false) {
       const version = doc.version;
       void run(
         'Color',
-        async (p: any, t: any) => (await p.provideDocumentColors(doc, t)) ?? [],
-        (entries: any) => paintColors(state, entries),
+        async (p, t) => (await p.provideDocumentColors(doc, t)) ?? [],
+        (entries) => paintColors(active, entries),
       );
       void run(
         'DocumentLink',
-        async (p: any, t: any) =>
-          ((await p.provideDocumentLinks(doc, t)) ?? []).map((link: any) => ({ p, link })),
-        (links: any) => {
-          state.links = links;
+        async (p, t) => ((await p.provideDocumentLinks(doc, t)) ?? []).map((link) => ({ p, link })),
+        (links) => {
+          active.links = links;
           editor.setDecorations(
             linkStyle,
-            links.map(({ link }: { link: any }) => ({
+            links.map(({ link }) => ({
               range: link.range,
               hoverMessage: link.tooltip,
             })),
@@ -440,13 +480,13 @@ function refreshInteractions(force = false) {
       );
       void run(
         'FoldingRange',
-        async (p: any, t: any) => (await p.provideFoldingRanges(doc, {}, t)) ?? [],
-        (ranges: any) => {
+        async (p, t) => (await p.provideFoldingRanges(doc, {}, t)) ?? [],
+        (ranges) => {
           windowEvent({
             kind: 'folds',
             uri,
             revision,
-            ranges: ranges.map((r: any) => [r.start, r.end]),
+            ranges: ranges.map((r) => [r.start, r.end]),
           });
         },
       );
@@ -459,7 +499,7 @@ function refreshInteractions(force = false) {
     const version = doc.version;
     setTimeout(async () => {
       if (token.isCancellationRequested) return;
-      let hits = [];
+      let hits: vscode.DocumentHighlight[] = [];
       for (const provider of matchingProviders('DocumentHighlight', doc)) {
         try {
           hits = (await provider.provideDocumentHighlights(doc, position, token)) ?? [];
@@ -471,7 +511,7 @@ function refreshInteractions(force = false) {
       if (!token.isCancellationRequested && doc.version === version)
         editor.setDecorations(
           highlightStyle,
-          hits.map((h: any) => h.range),
+          hits.map((h) => h.range),
         );
     }, 100);
   }
@@ -479,7 +519,7 @@ function refreshInteractions(force = false) {
     if (!visible.has(uri)) {
       state.source.cancel();
       state.cursor?.cancel();
-      state.colors.forEach((style: any) => style.dispose());
+      state.colors.forEach((style) => style.dispose());
       state.editor.setDecorations(highlightStyle, []);
       state.editor.setDecorations(linkStyle, []);
       windowEvent({ kind: 'folds', uri, ranges: [] });
@@ -494,7 +534,8 @@ async function linkedDefinition(
 ) {
   const state = interactions.get(document.uri.toString());
   const version = document.version;
-  for (const { p, link } of state?.links ?? []) {
+  if (!state) return;
+  for (const { p, link } of state.links) {
     if (!makeRange(link.range).contains(position) || position.isEqual(link.range.end)) continue;
     const resolved = link.target ? link : ((await p.resolveDocumentLink?.(link, token)) ?? link);
     if (
@@ -516,6 +557,11 @@ async function linkedDefinition(
   }
 }
 
+type Activation = import('./protocol.js').Activation;
+type ActivateExtension = (
+  request: Activation,
+  context: ReturnType<typeof extensionStorageContext>,
+) => Promise<void>;
 class LanguageSession {
   declare commands: any;
   declare tabGroup: any;
@@ -524,9 +570,9 @@ class LanguageSession {
   declare disconnected: boolean;
   declare commandRequest: any;
   declare commandsQueued: boolean;
-  declare activating: any;
+  declare activating: Promise<void> | undefined;
   declare activated: boolean;
-  declare request: any;
+  declare request: Activation;
   declare configuration: any;
   declare editor: any;
 
@@ -702,7 +748,7 @@ class LanguageSession {
       get selections() {
         return [this.selection];
       },
-      async edit(callback: (...args: any[]) => any) {
+      async edit(callback: Parameters<typeof collectEditorEdits>[1]) {
         const command = session.commandRequest;
         if (!command || session.editor !== this || command.document !== document) return false;
         const edits = collectEditorEdits(document, callback);
@@ -809,7 +855,7 @@ class LanguageSession {
           session.configurationOverrides,
           session.request?.workspaceOverrides ?? {},
           scope?.languageId ?? session.documents.get((scope?.uri ?? scope)?.toString())?.languageId,
-          (key: string, value: any, target: any, language: string) =>
+          (key, value, target, language) =>
             session.updateConfiguration(key, value, target, language),
           session.request?.excludedWorkspaceKeys ??
             (session.request?.isTrusted ? [] : session.request?.restrictedConfigurations),
@@ -868,13 +914,13 @@ class LanguageSession {
         ...transferLanguages,
         getLanguages,
         setTextDocumentLanguage,
-        registerWorkspaceSymbolProvider: (provider: any) =>
+        registerWorkspaceSymbolProvider: (provider: vscode.WorkspaceSymbolProvider) =>
           this.register('WorkspaceSymbol', undefined, provider, []),
         match: documentScore,
         createDiagnosticCollection,
         getDiagnostics,
         onDidChangeDiagnostics: diagnosticChanges.event,
-        setLanguageConfiguration: (language: string, configuration: any) =>
+        setLanguageConfiguration: (language: string, configuration: vscode.LanguageConfiguration) =>
           this.configure(language, configuration),
         createLanguageStatusItem,
       },
@@ -882,8 +928,11 @@ class LanguageSession {
         get: (target, key) => {
           if (Object.hasOwn(target, key)) return target[key as keyof typeof target];
           if (typeof key === 'string' && /^register[A-Z]\w*Provider$/.test(key)) {
-            return (selector: vscode.DocumentSelector | undefined, provider: any, ...args: any[]) =>
-              this.register(key.slice(8, -8), selector, provider, args);
+            return (
+              selector: vscode.DocumentSelector | undefined,
+              provider: object,
+              ...args: unknown[]
+            ) => this.register(key.slice(8, -8), selector, provider, args);
           }
         },
       },
@@ -899,7 +948,7 @@ class LanguageSession {
     });
   }
 
-  context(request: any) {
+  context(request: Activation) {
     return extensionStorageContext(
       request.storage,
       request.extension,
@@ -1036,7 +1085,12 @@ class LanguageSession {
     this.publishEditorProviders();
   }
 
-  async updateConfiguration(key: string, value: any, target: any, language: string) {
+  async updateConfiguration(
+    key: string,
+    value: unknown,
+    target: vscode.ConfigurationTarget | boolean | null | undefined,
+    language?: string,
+  ) {
     const { global, update: params } = configurationUpdate(key, value, target, language);
     const id = 'configuration:' + ++this.nextEdit;
     const ack = new Promise<any>((resolve) => this.editReplies.set(id, resolve));
@@ -1051,11 +1105,11 @@ class LanguageSession {
   }
 
   async goToLocations(
-    _uri: any,
-    _position: any,
-    locations: any,
+    _uri: unknown,
+    _position: unknown,
+    locations: readonly vscode.Location[],
     multiple: string,
-    noResultsMessage: any,
+    noResultsMessage?: string,
   ) {
     const command = this.commandRequest;
     if (!command)
@@ -1064,11 +1118,11 @@ class LanguageSession {
       command.result = { type: 'status', message: noResultsMessage ?? 'No locations found.' };
       return;
     }
-    const local = locations.filter((location: any) => location.uri?.scheme === 'file');
+    const local = locations.filter((location) => location.uri?.scheme === 'file');
     if (!local.length) throw new Error('DotDir source navigation requires a file URI');
     let location = local[0];
     if (local.length > 1 && multiple !== 'goto') {
-      const items = local.map((location: any) => ({
+      const items = local.map((location) => ({
         label: basename(location.uri.fsPath),
         description: String(location.range.start.line + 1),
         detail: location.uri.fsPath,
@@ -1079,7 +1133,7 @@ class LanguageSession {
         matchOnDetail: true,
       });
       if (!choice) return;
-      location = (choice as { location: vscode.Location }).location;
+      location = choice.location;
     }
     command.result = {
       type: 'goToLocation',
@@ -1091,21 +1145,22 @@ class LanguageSession {
     return [...this.documents.values()].map((document) => ({ document, viewColumn: 1 }));
   }
 
-  configure(language: string, configuration: any) {
-    const rules: Record<string, any> = {};
-    for (const key of ['comments', 'brackets', 'autoCloseBefore']) {
+  configure(
+    language: string,
+    configuration: vscode.LanguageConfiguration & { autoCloseBefore?: string },
+  ) {
+    const rules: Record<string, unknown> = {};
+    for (const key of ['comments', 'brackets', 'autoCloseBefore'] as const) {
       if (configuration[key] !== undefined) rules[key] = configuration[key];
     }
     if (configuration.wordPattern) rules.wordPattern = editingPattern(configuration.wordPattern);
     if (configuration.autoClosingPairs) {
       const names = ['other', 'comment', 'string', 'regex'];
-      rules.autoClosingPairs = configuration.autoClosingPairs.map((pair: any) =>
-        pair.notIn
-          ? { ...pair, notIn: pair.notIn.map((value: any) => names[value] ?? value) }
-          : pair,
+      rules.autoClosingPairs = configuration.autoClosingPairs.map((pair) =>
+        pair.notIn ? { ...pair, notIn: pair.notIn.map((value) => names[value] ?? value) } : pair,
       );
     }
-    const patterns = (object: any) =>
+    const patterns = (object: object) =>
       Object.fromEntries(
         Object.entries(object).map(([key, value]) => [key, editingPattern(value)]),
       );
@@ -1121,23 +1176,39 @@ class LanguageSession {
     });
   }
 
-  register(
+  register<P extends object>(
     kind: string,
     selector: vscode.DocumentSelector | undefined,
-    provider: any,
-    args: any[],
+    provider: P & {
+      onDidChangeCodeLenses?: vscode.Event<unknown>;
+      onDidChangeFoldingRanges?: vscode.Event<unknown>;
+      onDidChangeSemanticTokens?: vscode.Event<unknown>;
+      onDidChangeInlayHints?: vscode.Event<unknown>;
+    },
+    args: unknown[],
   ) {
     const providers = this.providers.get(kind) ?? new Set();
     this.providers.set(kind, providers);
-    const metadata = kind === 'SignatureHelp' && typeof args[0] === 'object' ? args[0] : undefined;
+    const first = args[0];
+    const metadata =
+      kind === 'SignatureHelp' && first && typeof first === 'object' && 'triggerCharacters' in first
+        ? first
+        : undefined;
     const semantic = kind === 'DocumentRangeSemanticTokens' || kind === 'DocumentSemanticTokens';
     const item = {
       selector,
       provider,
       legend: semantic ? args[0] : undefined,
-      codeActionKinds: kind === 'CodeActions' ? args[0]?.providedCodeActionKinds : undefined,
+      codeActionKinds:
+        kind === 'CodeActions' &&
+        first &&
+        typeof first === 'object' &&
+        'providedCodeActionKinds' in first
+          ? first.providedCodeActionKinds
+          : undefined,
       triggerCharacters: metadata ? (metadata.triggerCharacters ?? []) : args,
-      retriggerCharacters: metadata?.retriggerCharacters ?? [],
+      retriggerCharacters:
+        metadata && 'retriggerCharacters' in metadata ? (metadata.retriggerCharacters ?? []) : [],
     };
     providers.add(item);
     const refreshTokens = () => {
@@ -1698,7 +1769,7 @@ class LanguageSession {
       await Promise.all(documents.map((doc) => this.symbols(doc.uri, '', token)));
     }
 
-    const paths = files.map(({ oldUri, newUri }: { oldUri: any; newUri: any }) => ({
+    const paths = files.map(({ oldUri, newUri }: { oldUri: string; newUri: string }) => ({
       oldUri: Uri.parse(oldUri),
       newUri: Uri.parse(newUri),
     }));
@@ -1751,10 +1822,10 @@ class LanguageSession {
     }
   }
 
-  async didRenameFiles(id: string, files: any) {
+  async didRenameFiles(id: number, files: readonly { oldUri: string; newUri: string }[]) {
     if (!this.renamed.listeners.size) return;
     const event = {
-      files: files.map(({ oldUri, newUri }: { oldUri: any; newUri: any }) => ({
+      files: files.map(({ oldUri, newUri }: { oldUri: string; newUri: string }) => ({
         oldUri: Uri.parse(oldUri),
         newUri: Uri.parse(newUri),
       })),
@@ -1790,7 +1861,7 @@ class LanguageSession {
     }));
   }
 
-  start(activateExtension: (request: any, context: any) => Promise<void>) {
+  start(activateExtension: ActivateExtension) {
     let bytes = Buffer.alloc(0);
     let size: any;
     let queue = Promise.resolve();
@@ -1870,7 +1941,7 @@ class LanguageSession {
 
   async dispatch(
     { id, method, params }: { id: any; method: any; params: any },
-    activateExtension: any,
+    activateExtension: ActivateExtension,
   ) {
     const token = id === undefined ? undefined : new CancellationTokenSource();
     if (token) this.requests.set(id, token);
@@ -1916,8 +1987,9 @@ class LanguageSession {
     });
   }
 
-  async activate(activateExtension: any) {
+  async activate(activateExtension?: ActivateExtension) {
     if (!this.activating) {
+      if (!activateExtension) throw Error('Missing extension activation handler');
       this.activating = messageContext.run({ activating: true }, () =>
         Promise.resolve().then(() => activateExtension(this.request, this.context(this.request))),
       );
@@ -1935,7 +2007,7 @@ class LanguageSession {
     method: string,
     params: any,
     token: vscode.CancellationToken = new CancellationTokenSource().token,
-    activateExtension?: any,
+    activateExtension?: ActivateExtension,
   ) {
     if (method === 'initialize') {
       this.request = params.initializationOptions;
@@ -1982,8 +2054,11 @@ class LanguageSession {
       return null;
     }
     if (method === 'dotdir/prepareRename') return this.prepareRename(params.files, token);
-    if (method === 'dotdir/didRenameFiles')
-      return this.didRenameFiles(messageContext.getStore().command, params.files);
+    if (method === 'dotdir/didRenameFiles') {
+      const id = messageContext.getStore()?.command;
+      if (id === undefined) throw Error('Missing rename request ID');
+      return this.didRenameFiles(id, params.files);
+    }
     if (method === 'dotdir/restorePanel')
       return restorePanel(params, () => this.activate(activateExtension));
     if (method === 'dotdir/uriCallback') {

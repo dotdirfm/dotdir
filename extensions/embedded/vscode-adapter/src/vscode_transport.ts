@@ -54,14 +54,12 @@ export function startTransport() {
       'dotdir.colorPresentation',
       ...Object.keys(hierarchyDirections).map((id) => 'dotdir.hierarchy.' + id),
     ];
-    languageSession.start(async (request: Activation, context: unknown) => {
+    languageSession.start(async (request: Activation, context) => {
       updateEnvironment(request.configurationOverrides);
-      installPackages([request, ...(request.dependencies ?? [])]);
+      const [record, ...dependencies] = installPackages([request, ...(request.dependencies ?? [])]);
       publishCommandCatalog();
-      for (const dep of request.dependencies ?? []) {
-        extensions.get(dep.extension).context = languageSession!.context({ ...request, ...dep });
-      }
-      const record = extensions.get(request.extension);
+      for (const dep of dependencies)
+        dep.context = languageSession!.context({ ...request, ...dep.request });
       record.context = context;
       setCurrentExtension(request.extension);
       await activatePackage(record);

@@ -179,8 +179,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const protocol = process.stdout.write.bind(process.stdout);
 const send = (message: unknown) => protocol(JSON.stringify(message) + '\n');
 
-function errorDetails(error: any) {
-  const message = String(error?.message ?? error);
+function errorDetails(reason: unknown) {
+  const error =
+    reason && typeof reason === 'object'
+      ? (reason as { message?: unknown; stack?: unknown })
+      : undefined;
+  const message = String(error?.message ?? reason);
   const stack =
     typeof error?.stack === 'string'
       ? error.stack.split('\n').slice(1).join('\n').slice(0, 8192)
@@ -218,11 +222,25 @@ process.on('unhandledRejection', (reason) =>
   console.error('Unhandled extension rejection:', reason),
 );
 
-function desktopCommandArguments(args: any[]) {
+function desktopCommandArguments(args: unknown[]) {
   const item = args[0];
-  if (args.length !== 1 || typeof item?.$dotdirMenuUri !== 'string') return args;
+  if (
+    args.length !== 1 ||
+    !item ||
+    typeof item !== 'object' ||
+    !('$dotdirMenuUri' in item) ||
+    typeof item.$dotdirMenuUri !== 'string'
+  )
+    return args;
   const uri = Uri.parse(item.$dotdirMenuUri);
-  return item.selection ? [uri, item.selection.map((value: any) => Uri.parse(value))] : [uri];
+  if (!('selection' in item) || !Array.isArray(item.selection)) return [uri];
+  return [
+    uri,
+    item.selection.map((value: unknown) => {
+      if (typeof value !== 'string') throw TypeError('Expected a selection URI');
+      return Uri.parse(value);
+    }),
+  ];
 }
 
 class Uri {
@@ -302,10 +320,13 @@ class Uri {
 }
 
 function localization() {
-  return extensions.get(commandLog.getStore() ?? current?.extensionId)?.request.localization;
+  return extensions.get(commandLog.getStore() ?? current?.extensionId ?? '')?.request.localization;
 }
 
-function translate(messageOrOptions: any, ...args: any[]) {
+function translate(
+  messageOrOptions: string | { message: string; comment?: string | string[]; args?: object },
+  ...args: unknown[]
+) {
   const options =
     typeof messageOrOptions === 'string'
       ? {
@@ -318,25 +339,38 @@ function translate(messageOrOptions: any, ...args: any[]) {
   const key = note ? message + '/' + note : message;
   const messages = localization()?.bundle?.messages;
   const text = messages && Object.hasOwn(messages, key) ? messages[key] : message;
-  return text.replace(/\{([^{}]+)\}/g, (placeholder: any, name: string) =>
-    Object.hasOwn(values, name) ? String(values[name]) : placeholder,
+  return text.replace(/\{([^{}]+)\}/g, (placeholder: string, name: string) =>
+    Object.hasOwn(values, name) ? String(Reflect.get(values, name)) : placeholder,
   );
 }
 
 // Only an index crosses the process boundary. MessageItem objects (including
 // extension-owned fields) stay alive in the originating JavaScript context.
-const messageContext = new AsyncLocalStorage<any>();
+const messageContext = new AsyncLocalStorage<{
+  command?: number;
+  activating?: boolean;
+  rename?: {
+    id: number;
+    baseline: ReturnType<typeof workspaceBaseline>;
+    tasks: Promise<unknown>[];
+  };
+}>();
 const messageReplies = new Map();
 let nextMessage = 0;
 
-async function showMessage(severity: string, message: any, ...items: any[]) {
+async function showMessage(
+  severity: string,
+  message: string,
+  ...items: (string | vscode.MessageItem | vscode.MessageOptions)[]
+) {
   let detail;
-  if (items.length && typeof items[0] !== 'string' && typeof items[0]?.title !== 'string') {
-    detail = items.shift()?.detail;
+  if (items.length && typeof items[0] !== 'string' && !('title' in items[0])) {
+    detail = items[0].detail;
+    items.shift();
   }
   if (typeof message !== 'string') throw new TypeError('Expected a notification message');
   const actions = items.map((item) => {
-    const title = typeof item === 'string' ? item : item?.title;
+    const title = typeof item === 'string' ? item : 'title' in item ? item.title : undefined;
     if (typeof title !== 'string') throw new TypeError('Expected a notification action title');
     return title;
   });
@@ -364,15 +398,34 @@ async function showMessage(severity: string, message: any, ...items: any[]) {
 }
 
 const progressLocations = Object.freeze({ SourceControl: 1, Window: 10, Notification: 15 });
-const progressTasks = new Map();
+const progressTasks = new Map<number, () => void>();
 let nextProgress = 0;
 
-function sendProgress(request: any) {
+function sendProgress(
+  request: { id: number } & (
+    | {
+        kind: 'begin';
+        notification: boolean;
+        cancellable: boolean;
+        title: string;
+        command?: number;
+        activating: boolean;
+      }
+    | { kind: 'report'; message: string; percent?: number }
+    | { kind: 'end' }
+  ),
+) {
   if (languageSession) languageSession.send({ method: 'dotdir/progress', params: request });
   else send({ type: 'progress', request });
 }
 
-async function withProgress(options: vscode.ProgressOptions, task: any) {
+async function withProgress<T>(
+  options: vscode.ProgressOptions,
+  task: (
+    progress: vscode.Progress<{ message?: string; increment?: number }>,
+    token: vscode.CancellationToken,
+  ) => Thenable<T>,
+) {
   const id = ++nextProgress;
   const source = new CancellationTokenSource();
   const context = messageContext.getStore();
@@ -400,10 +453,10 @@ async function withProgress(options: vscode.ProgressOptions, task: any) {
       });
     return await task(
       {
-        report(step: any) {
+        report(step) {
           if (!progressTasks.has(id)) return;
           if (typeof step.message === 'string') message = step.message;
-          if (Number.isFinite(step.increment))
+          if (typeof step.increment === 'number' && Number.isFinite(step.increment))
             percent = Math.max(0, Math.min(100, (percent ?? 0) + step.increment));
           if (repository)
             repository(
@@ -426,11 +479,11 @@ async function withProgress(options: vscode.ProgressOptions, task: any) {
 
 let nextChannel = 0;
 const logLevels = Object.freeze(enumValues(['Off', 'Trace', 'Debug', 'Info', 'Warning', 'Error']));
-function createOutputChannel(name: string, options: any) {
+function createOutputChannel(name: string, options?: string | { log: true }) {
   const owner = commandLog.getStore() ?? current?.extensionId ?? 'Extension';
   const handle = ++nextChannel;
   let disposed = false;
-  function emit(action: string, fields: Record<string, any> = {}) {
+  function emit(action: string, fields: Record<string, unknown> = {}) {
     if (!disposed) windowEvent({ kind: 'output', handle, action, ...fields });
   }
   emit('create', { name, owner });
@@ -439,13 +492,13 @@ function createOutputChannel(name: string, options: any) {
     emit('append', { text });
     commandLog.run(owner, () => console.error('[' + name + ']', text.trimEnd()));
   }
-  const channel: Record<string, any> = {
+  const channel = {
     name,
     append,
-    appendLine: (value: any) => append(value + '\n'),
+    appendLine: (value: string) => append(value + '\n'),
     clear: () => emit('replace', { text: '' }),
     replace: (text: string) => emit('replace', { text }),
-    show(columnOrPreserveFocus: vscode.ViewColumn, preserveFocus = false) {
+    show(columnOrPreserveFocus?: vscode.ViewColumn | boolean, preserveFocus = false) {
       emit('show', {
         preserveFocus:
           typeof columnOrPreserveFocus === 'boolean' ? columnOrPreserveFocus : preserveFocus,
@@ -457,21 +510,25 @@ function createOutputChannel(name: string, options: any) {
       disposed = true;
     },
   };
-  if (options?.log) {
-    Object.defineProperty(channel, 'logLevel', { get: () => hostLevel });
-    channel.onDidChangeLogLevel = logChanged.event;
-    for (const [level, severity] of Object.entries({
-      trace: 1,
-      debug: 2,
-      info: 3,
-      warn: 4,
-      error: 5,
-    })) {
-      channel[level] = (...args: any[]) => {
-        if (channel.logLevel !== logLevels.Off && severity >= channel.logLevel)
+  if (typeof options === 'object' && options.log) {
+    const log =
+      (level: string, severity: number) =>
+      (...args: unknown[]) => {
+        if (hostLevel !== logLevels.Off && severity >= hostLevel)
           channel.appendLine('[' + level + '] ' + formatLog(...args));
       };
-    }
+    return {
+      ...channel,
+      get logLevel() {
+        return hostLevel;
+      },
+      onDidChangeLogLevel: logChanged.event,
+      trace: log('trace', 1),
+      debug: log('debug', 2),
+      info: log('info', 3),
+      warn: log('warn', 4),
+      error: log('error', 5),
+    };
   }
   return channel;
 }
@@ -601,12 +658,12 @@ class TextDocument {
   }
 }
 
-const extensions = new Map();
+const extensions = new Map<string, ExtensionRecord>();
 const registered = new Map();
 const contributed = new Map();
 /** @type {Partial<import('./protocol.js').Configuration>} */
 let commandConfiguration: Partial<import('./protocol.js').Configuration> = {};
-let commandWorkspaceValues: Record<string, any> = {};
+let commandWorkspaceValues: Record<string, unknown> = {};
 const commandFoldersChanged = new EventEmitter();
 const commandConfigurationChanged = new EventEmitter();
 const configurationReplies = new Map();
@@ -615,7 +672,7 @@ const configurationReplies = new Map();
 // removes or reorders the first visible folder.
 const trustGranted = new EventEmitter();
 let folderOverride: vscode.WorkspaceFolder[] | undefined,
-  pendingFolders: any,
+  pendingFolders: object | undefined,
   grants: string[] = [];
 function projectRoot() {
   return languageSession ? languageSession.folders[0]?.uri.fsPath : workspaceDirectory;
@@ -648,7 +705,12 @@ function fireFolderDiff(old: vscode.WorkspaceFolder[], next: vscode.WorkspaceFol
     removed = difference(old, next);
   if (added.length || removed.length) commandFoldersChanged.fire({ added, removed });
 }
-function receiveFolders(event: any) {
+function receiveFolders(
+  event: { root: string } & (
+    | { kind: 'grantTrust' }
+    | { kind: 'folders'; grants: string[]; folders?: { path: string; name: string }[] | null }
+  ),
+) {
   if (event.root !== projectRoot()) return;
   if (event.kind === 'grantTrust') {
     const settings = languageSession?.request ?? commandConfiguration;
@@ -660,13 +722,11 @@ function receiveFolders(event: any) {
   }
   grants = event.grants;
   const old = visibleFolders();
-  folderOverride = event.folders?.map(
-    ({ path, name }: { path: any; name: any }, index: number) => ({
-      uri: Uri.file(path),
-      name,
-      index,
-    }),
-  );
+  folderOverride = event.folders?.map(({ path, name }, index) => ({
+    uri: Uri.file(path),
+    name,
+    index,
+  }));
   fireFolderDiff(old, visibleFolders());
 }
 function updateWorkspaceFolders(
@@ -711,7 +771,7 @@ function updateWorkspaceFolders(
   )
     return false;
   const token = (pendingFolders = {});
-  windowRequest({
+  windowRequest<Parameters<typeof receiveFolders>[0]>({
     kind: 'document',
     action: 'folders',
     root,
@@ -732,7 +792,8 @@ function updateWorkspaceFolders(
   return true;
 }
 
-function setCommandWorkspace(directory: any, values: any) {
+function setCommandWorkspace(root: string | null | undefined, values: Record<string, unknown>) {
+  const directory = root ?? undefined;
   const previous = commandWorkspaceValues;
   const oldFolders = visibleFolders();
   const changedRoot = workspaceDirectory !== directory;
@@ -757,11 +818,11 @@ function setCommandWorkspace(directory: any, values: any) {
 }
 
 async function updateCommandConfiguration(
-  directory: any,
+  directory: string | undefined,
   key: string,
-  value: any,
-  target: any,
-  language: string,
+  value: unknown,
+  target: vscode.ConfigurationTarget | boolean | null | undefined,
+  language?: string,
 ) {
   const { global, update } = configurationUpdate(key, value, target, language);
   if (!global && !directory) throw new Error('No local workspace folder');
@@ -775,7 +836,7 @@ async function updateCommandConfiguration(
     throw new Error('This setting requires a trusted workspace');
   }
   const id = ++nextEdit;
-  const reply = new Promise<{ error?: string; values: any }>((resolve) =>
+  const reply = new Promise<{ error?: string; values: Record<string, unknown> }>((resolve) =>
     configurationReplies.set(id, resolve),
   );
   send({
@@ -790,12 +851,14 @@ async function updateCommandConfiguration(
 }
 
 const registryChanged = new EventEmitter();
-let registry: any, registryKey: string | undefined;
+type Metadata = ExtensionRecord['metadata'];
+let registry: Map<string, Metadata> | undefined, registryKey: string | undefined;
 // Registry publication and installing local packages can happen in either order.
 // Never expose stale exports after removal, replacement or a trust transition.
-function matchingPackage(entry: any) {
+function matchingPackage(entry: Metadata) {
   const local = extensions.get(entry.id);
-  return local?.request.root === entry.extensionPath &&
+  return local &&
+    local.request.root === entry.extensionPath &&
     local.metadata.packageJSON.version === entry.packageJSON.version
     ? local
     : undefined;
@@ -806,20 +869,23 @@ function extensionMetadata(id: string) {
   const entry = registry.get(id);
   return entry ? (matchingPackage(entry)?.metadata ?? entry) : gitFallback(id);
 }
-async function activateOptionalPackage(entry: any) {
+async function activateOptionalPackage(entry: Metadata) {
   if (!entry.packageJSON.main) return;
   if (!languageSession) throw Error(entry.id + ' is outside this extension host');
-  const packages = await windowRequest({
+  const packages = await windowRequest<import('./generated.js').CommandPackage[]>({
     kind: 'optionalPackage',
     extension: entry.id,
     node: process.versions.node,
   });
-  if (registry.get(entry.id) !== entry) throw Error(entry.id + ' changed during activation');
+  if (registry?.get(entry.id) !== entry) throw Error(entry.id + ' changed during activation');
   for (const pkg of packages) {
-    const visible = registry.get(pkg.extension);
+    const visible = registry?.get(pkg.extension);
     if (
       !visible ||
       visible.extensionPath !== pkg.root ||
+      !pkg.localization.packageJson ||
+      typeof pkg.localization.packageJson !== 'object' ||
+      !('version' in pkg.localization.packageJson) ||
       visible.packageJSON.version !== pkg.localization.packageJson.version ||
       (extensions.has(pkg.extension) && !matchingPackage(visible))
     )
@@ -827,34 +893,40 @@ async function activateOptionalPackage(entry: any) {
   }
   for (const pkg of packages) {
     if (extensions.has(pkg.extension)) continue;
-    installPackages([pkg]);
-    extensions.get(pkg.extension).optional = true;
-    extensions.get(pkg.extension).context = languageSession.context({
+    const [installed] = installPackages([pkg]);
+    installed.optional = true;
+    installed.context = languageSession.context({
       ...languageSession.request,
       ...pkg,
     });
   }
   publishCommandCatalog();
-  return activatePackage(extensions.get(entry.id), extensions.get(commandLog.getStore()));
+  return activatePackage(extensions.get(entry.id), extensions.get(commandLog.getStore() ?? ''));
 }
-function updateRegistry({ entries, retiring }: { entries: any; retiring: any }) {
+function updateRegistry({
+  entries,
+  retiring,
+}: {
+  entries: { id: string; root: string; packageJSON: Manifest }[];
+  retiring?: boolean;
+}) {
   const key = JSON.stringify(entries);
   if (key === registryKey) return;
   const notify = registry !== undefined || retiring;
   registryKey = key;
   registry = new Map(
-    entries.map(({ id, root, packageJSON }: { id: any; root: any; packageJSON: any }) => {
-      const entry = {
+    entries.map(({ id, root, packageJSON }) => {
+      const entry: Metadata = {
         id,
         packageJSON,
         extensionPath: root,
         extensionUri: Uri.file(root),
         extensionKind: 2,
         get isActive() {
-          return registry.get(id) === entry && !!matchingPackage(entry)?.active;
+          return registry?.get(id) === entry && !!matchingPackage(entry)?.active;
         },
         get exports() {
-          return this.isActive ? matchingPackage(entry).exports : undefined;
+          return this.isActive ? matchingPackage(entry)?.exports : undefined;
         },
         activate: () => activateOptionalPackage(entry),
       };
@@ -866,43 +938,77 @@ function updateRegistry({ entries, retiring }: { entries: any; retiring: any }) 
     publishTerminalProviders();
 }
 
+type Manifest = {
+  main?: string;
+  version?: string;
+  activationEvents?: string[];
+  extensionDependencies?: string[];
+  contributes?: {
+    walkthroughs?: {
+      id: string;
+      title: string;
+      description?: string;
+      steps?: { title: string; description?: string }[];
+    }[];
+    commands?: { command: string }[];
+    views?: Record<string, { id: string; name: string }[]>;
+    terminal?: { profiles?: { id: string; title: string }[] };
+    customEditors?: { viewType: string }[];
+    languageModelTools?: {
+      name: string;
+      modelDescription?: string;
+      displayName?: string;
+      inputSchema?: object;
+      tags?: string[];
+    }[];
+  };
+};
 interface ExtensionRecord {
   request: import('./generated.js').CommandPackage;
   active: boolean;
   waiting: Set<ExtensionRecord>;
-  metadata?: any;
+  metadata: Omit<vscode.Extension<unknown>, 'packageJSON'> & { packageJSON: Manifest };
+  activating?: Promise<unknown>;
   exports?: unknown;
-  apiUrl?: string;
-  rootUrl?: string;
+  optional?: boolean;
+  context?: ReturnType<typeof extensionStorageContext>;
+  customContext?: ReturnType<typeof extensionStorageContext> &
+    Awaited<ReturnType<typeof extensionMementos>>;
+  deactivate?: () => Promise<void>;
+  apiUrl: string;
+  rootUrl: string;
 }
 function installPackages(packages: import('./generated.js').CommandPackage[]) {
-  for (const request of packages) {
+  return packages.map((request) => {
     const id = request.extension;
-    const manifest = request.localization.packageJson as {
-      contributes?: { commands?: { command: string }[] };
-      activationEvents?: string[];
-    };
-    const record: ExtensionRecord = { request, active: false, waiting: new Set<ExtensionRecord>() };
-    record.metadata = {
-      id,
-      packageJSON: manifest,
-      extensionPath: request.root,
-      extensionUri: Uri.file(request.root),
-      extensionKind: 2,
-      get isActive() {
-        return record.active;
+    const manifest = request.localization.packageJson;
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+      throw TypeError('Invalid extension manifest: ' + id);
+    const record: ExtensionRecord = {
+      request,
+      active: false,
+      waiting: new Set(),
+      apiUrl: pathToFileURL(resolve(request.root, '.dotdir-vscode-api.cjs')).href,
+      rootUrl: pathToFileURL(request.root + sep).href,
+      metadata: {
+        id,
+        packageJSON: manifest,
+        extensionPath: request.root,
+        extensionUri: Uri.file(request.root),
+        extensionKind: 2,
+        get isActive() {
+          return record.active;
+        },
+        get exports() {
+          return record.exports;
+        },
+        activate: () => activatePackage(record, extensions.get(commandLog.getStore() ?? '')),
       },
-      get exports() {
-        return record.exports;
-      },
-      activate: () => activatePackage(record, extensions.get(commandLog.getStore())),
     };
     extensions.set(id, record);
-    record.apiUrl = pathToFileURL(resolve(request.root, '.dotdir-vscode-api.cjs')).href;
-    record.rootUrl = pathToFileURL(request.root + sep).href;
     const scoped =
-      (callback: (...args: any[]) => any) =>
-      (...args: any[]) =>
+      <A extends unknown[], R>(callback: (...args: A) => R) =>
+      (...args: A) =>
         commandLog.run(id, () => callback(...args));
     const language = request.localization;
     apiModules.set(record.apiUrl, {
@@ -950,19 +1056,24 @@ function installPackages(packages: import('./generated.js').CommandPackage[]) {
         },
       },
     });
-    for (const command of manifest.contributes?.commands ?? []) {
+    for (const command of record.metadata.packageJSON.contributes?.commands ?? []) {
       if (!contributed.has(command.command)) contributed.set(command.command, record);
     }
-    for (const event of manifest.activationEvents ?? []) {
+    for (const event of record.metadata.packageJSON.activationEvents ?? []) {
       if (event.startsWith('onCommand:') && !contributed.has(event.slice(10))) {
         contributed.set(event.slice(10), record);
       }
     }
-  }
+    return record;
+  });
 }
 
 // Include activation() calls made in parallel as well as manifest dependencies.
-function waitsFor(record: any, target: any, visited = new Set()): boolean {
+function waitsFor(
+  record: ExtensionRecord,
+  target: ExtensionRecord,
+  visited = new Set<ExtensionRecord>(),
+): boolean {
   if (record === target) return true;
   if (visited.has(record)) return false;
   visited.add(record);
@@ -971,7 +1082,12 @@ function waitsFor(record: any, target: any, visited = new Set()): boolean {
 
 // A later registration can throw before subscriptions.push(a(), b()) runs.
 // Track ownership even when the extension never receives the disposable.
-function registerOwnedProvider(registry: any, key: string, provider: any, label: string) {
+function registerOwnedProvider<T>(
+  registry: Map<string, { owner: string | undefined; provider: T }>,
+  key: string,
+  provider: T,
+  label: string,
+) {
   if (registry.has(key)) throw Error(label + ' already registered for ' + key);
   const entry = { owner: commandLog.getStore(), provider };
   registry.set(key, entry);
@@ -980,7 +1096,11 @@ function registerOwnedProvider(registry: any, key: string, provider: any, label:
   });
 }
 
-async function activatePackage(record: any, caller?: any) {
+async function activatePackage(
+  record: ExtensionRecord | undefined,
+  caller?: ExtensionRecord,
+): Promise<unknown> {
+  if (!record) throw Error('Extension is unavailable in this host');
   if (record.active) return record.exports;
   if (caller?.activating && waitsFor(record, caller)) {
     throw new Error(
@@ -1044,7 +1164,16 @@ function commandWorkspace() {
   const path = workspaceDirectory;
   return path ? { uri: Uri.file(path), name: basename(path) || path, index: 0 } : undefined;
 }
-let current: any;
+type Snapshot = import('./generated.js').Snapshot;
+type Job = {
+  extensionId: string;
+  id: number;
+  started: number;
+  edits: Map<number, (snapshot: Snapshot | null) => void>;
+  transactions: Promise<unknown>[];
+  editor?: ReturnType<typeof textEditor>;
+};
+let current: Job | { extensionId: string; editor?: never; id?: never } | undefined;
 let nextEdit = 0;
 
 function editorState(snapshot: import('./generated.js').Snapshot) {
@@ -1077,9 +1206,13 @@ class TextEdit {
 
 // Save listeners run in registration order. Stage their edits on a private copy
 // so later listeners see earlier changes while the editor remains free to accept typing.
-const willSave = new EventEmitter();
+const willSave = new EventEmitter<vscode.TextDocumentWillSaveEvent>();
 const saveListenerFailures = new WeakMap();
-function onWillSave(listener: (...args: any[]) => any, receiver: any, subscriptions: any) {
+function onWillSave(
+  listener: (event: vscode.TextDocumentWillSaveEvent) => unknown,
+  receiver?: unknown,
+  subscriptions?: vscode.Disposable[],
+) {
   const publish = () => {
     if (languageSession) languageSession.publishEditorProviders();
     else send({ type: 'save_listeners', active: willSave.listeners.size > 0 });
@@ -1094,7 +1227,7 @@ function onWillSave(listener: (...args: any[]) => any, receiver: any, subscripti
   return disposable;
 }
 
-async function collectSaveEdits(source: any) {
+async function collectSaveEdits(source?: TextDocument) {
   if (!source || !willSave.listeners.size) return [];
   let document = source;
   const batches = [];
@@ -1105,7 +1238,7 @@ async function collectSaveEdits(source: any) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) break;
     let accepting = true;
-    const pending: any[] = [];
+    const pending: Promise<unknown>[] = [];
     let timer;
     try {
       const version = document.version;
@@ -1113,7 +1246,7 @@ async function collectSaveEdits(source: any) {
         const returned = listener({
           document,
           reason: api.TextDocumentSaveReason.Manual,
-          waitUntil(value: any) {
+          waitUntil(value: Thenable<unknown>) {
             if (!accepting)
               throw new Error('waitUntil must be called during onWillSaveTextDocument dispatch');
             const promise = Promise.resolve(value);
@@ -1147,13 +1280,13 @@ async function collectSaveEdits(source: any) {
         return document.offsetAt(position);
       };
       const sorted = edits
-        .map(({ range, newText }: { range: any; newText: any }) => ({
+        .map(({ range, newText }: { range: vscode.Range; newText: string }) => ({
           start: offset(range.start),
           end: offset(range.end),
           newText,
           range,
         }))
-        .sort((a: any, b: any) => a.start - b.start || a.end - b.end);
+        .sort((a, b) => a.start - b.start || a.end - b.end);
       let end = 0;
       const pieces = [];
       for (const edit of sorted) {
@@ -1164,7 +1297,10 @@ async function collectSaveEdits(source: any) {
       }
       pieces.push(document.text.slice(end));
       batches.push(
-        sorted.map(({ range, newText }: { range: any; newText: any }) => ({ range, newText })),
+        sorted.map(({ range, newText }: { range: vscode.Range; newText: string }) => ({
+          range,
+          newText,
+        })),
       );
       document = new TextDocument({ ...document, text: pieces.join(''), version: version + 1 });
       document.isDirty = true;
@@ -1178,9 +1314,23 @@ async function collectSaveEdits(source: any) {
   return batches;
 }
 
+type EditMetadata = vscode.WorkspaceEditEntryMetadata;
+type Change =
+  | { range: vscode.Range; newText: string; snippet?: never }
+  | { range: vscode.Range; snippet: vscode.SnippetString; newText?: never };
+type EditEntry = Change | [Change, EditMetadata?];
+type EditGroup = Map<string, [vscode.Uri, EditEntry[]]>;
+type CreateOptions = NonNullable<Parameters<vscode.WorkspaceEdit['createFile']>[1]>;
+type RenameOptions = NonNullable<Parameters<vscode.WorkspaceEdit['renameFile']>[2]>;
+type DeleteOptions = NonNullable<Parameters<vscode.WorkspaceEdit['deleteFile']>[1]>;
+type FileOperation = { uri: vscode.Uri; metadata?: EditMetadata; text?: never } & (
+  | { kind: 'create'; newUri?: never; options?: CreateOptions }
+  | { kind: 'delete'; newUri?: never; options?: DeleteOptions }
+  | { kind: 'rename'; newUri: vscode.Uri; options?: RenameOptions }
+);
 class WorkspaceEdit {
-  documents = new Map();
-  operations: any[] = [];
+  documents: EditGroup = new Map();
+  operations: ({ text: EditGroup } | FileOperation)[] = [];
   get size() {
     return this.documents.size;
   }
@@ -1188,11 +1338,11 @@ class WorkspaceEdit {
     return this.documents.has(uri.toString());
   }
   get(uri: vscode.Uri) {
-    return (this.documents.get(uri.toString())?.[1] ?? []).map((entry: any) =>
+    return (this.documents.get(uri.toString())?.[1] ?? []).map((entry) =>
       Array.isArray(entry) ? entry[0] : entry,
     );
   }
-  set(uri: vscode.Uri, edits: any[]) {
+  set(uri: vscode.Uri, edits: readonly EditEntry[] | undefined) {
     const key = uri.toString();
     if (edits == null) {
       this.documents.delete(key);
@@ -1204,56 +1354,76 @@ class WorkspaceEdit {
       if (!group.has(key)) group.set(key, [uri, []]);
       for (const entry of edits)
         if (entry) {
-          this.documents.get(key)[1].push(entry);
-          group.get(key)[1].push(entry);
+          this.documents.get(key)![1].push(entry);
+          group.get(key)![1].push(entry);
         }
     }
   }
   entries() {
-    return [...this.documents.values()].map(([uri]) => [uri, this.get(uri)]);
+    return [...this.documents.values()].map(([uri]): [vscode.Uri, Change[]] => [
+      uri,
+      this.get(uri),
+    ]);
   }
-  replace(uri: vscode.Uri, range: vscode.Range, text: string, metadata?: any) {
+  replace(uri: vscode.Uri, range: vscode.Range, text: string, metadata?: EditMetadata) {
     const edit = TextEdit.replace(range, text);
     this.set(uri, [metadata ? [edit, metadata] : edit]);
   }
-  insert(uri: vscode.Uri, position: vscode.Position, text: string, metadata: any) {
+  insert(uri: vscode.Uri, position: vscode.Position, text: string, metadata?: EditMetadata) {
     this.replace(uri, new Range(position, position), text, metadata);
   }
-  delete(uri: vscode.Uri, range: vscode.Range, metadata: any) {
+  delete(uri: vscode.Uri, range: vscode.Range, metadata?: EditMetadata) {
     this.replace(uri, range, '', metadata);
   }
-  createFile(uri: vscode.Uri, options: any, metadata: any) {
+  createFile(uri: vscode.Uri, options?: CreateOptions, metadata?: EditMetadata) {
     this.operations.push({ kind: 'create', uri, options, metadata });
   }
-  renameFile(uri: vscode.Uri, newUri: any, options: any, metadata: any) {
+  renameFile(
+    uri: vscode.Uri,
+    newUri: vscode.Uri,
+    options?: RenameOptions,
+    metadata?: EditMetadata,
+  ) {
     this.operations.push({ kind: 'rename', uri, newUri, options, metadata });
   }
-  deleteFile(uri: vscode.Uri, options: any, metadata: any) {
+  deleteFile(uri: vscode.Uri, options?: DeleteOptions, metadata?: EditMetadata) {
     this.operations.push({ kind: 'delete', uri, options, metadata });
   }
 }
 
-function workspaceBaseline(documents: any) {
+type Documents = ReadonlyMap<string, vscode.TextDocument>;
+function workspaceBaseline(documents: Documents) {
   return {
     started: Date.now(),
     versions: new Map([...documents].map(([uri, doc]) => [uri, doc.version])),
   };
 }
 
-async function applyBackgroundText(edit: any, baseline?: any) {
-  if (!edit.operations?.every((op: any) => op.text)) return false;
+async function applyBackgroundText(
+  edit: WorkspaceEdit,
+  baseline?: ReturnType<typeof workspaceBaseline>,
+) {
+  if (!edit.operations?.every((op) => op.text)) return false;
   const documents = knownTextDocuments(languageSession?.documents.values() ?? []);
   const docs = new Map(documents.map((d) => [d.uri.toString(), d]));
   const files = await workspaceFiles(edit, docs, baseline ?? workspaceBaseline(docs));
-  return !files.length || windowRequest({ kind: 'document', action: 'workspaceText', files });
+  return (
+    !files.length || windowRequest<boolean>({ kind: 'document', action: 'workspaceText', files })
+  );
 }
 
-async function workspaceFiles(edit: any, documents: any, baseline: any) {
+async function workspaceFiles(
+  edit: WorkspaceEdit,
+  documents: Documents,
+  baseline: ReturnType<typeof workspaceBaseline>,
+) {
   const files = [];
   // Resolve a later text edit against the result of the preceding operations,
   // including descendants of renamed directories, before anything is written.
-  const history: any[] = [];
-  function projected(key: string) {
+  const history: { uri: string; newUri?: string; bytes?: Buffer }[] = [];
+  function projected(
+    key: string,
+  ): { uri: Uri; bytes?: never } | { bytes: Buffer; uri?: never } | undefined {
     for (let i = history.length - 1; i >= 0; i--) {
       const step = history[i];
       if (step.newUri && (key === step.newUri || key.startsWith(step.newUri + '/'))) {
@@ -1270,8 +1440,8 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
     try {
       await lstat(file.uri.fsPath);
       return true;
-    } catch (error: any) {
-      if (error.code === 'ENOENT') return false;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
       throw error;
     }
   }
@@ -1281,8 +1451,9 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
         throw new Error('This file operation requires confirmation');
       if (op.uri.scheme !== 'file' || (op.newUri && op.newUri.scheme !== 'file'))
         throw new Error('File operations require local files');
-      const { contents, ...options } = op.options ?? {};
-      const bytes = contents?.data instanceof Function ? await contents.data() : contents;
+      const { contents, ...options }: CreateOptions & RenameOptions & DeleteOptions =
+        op.options ?? {};
+      const bytes = contents && 'data' in contents ? await contents.data() : contents;
       files.push({
         kind: op.kind,
         uri: op.uri.toString(),
@@ -1304,23 +1475,25 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
     for (const [uri, entries] of op.text.values()) {
       if (uri.scheme !== 'file') throw new Error('Workspace edits require local files');
       const key = uri.toString();
-      const edits = entries.map((entry: any) => {
-        const [item, metadata] = Array.isArray(entry) ? entry : [entry];
-        if (
-          metadata?.needsConfirmation ||
-          !item?.range ||
-          (typeof item.newText !== 'string' && typeof item.snippet?.value !== 'string')
-        ) {
-          throw new Error('Unsupported workspace edit in ' + uri.fsPath);
-        }
-        return { range: item.range, newText: item.newText, snippet: item.snippet?.value };
-      });
+      const edits = entries.map(
+        (entry): { range: vscode.Range; newText?: string; snippet?: string } => {
+          const [item, metadata] = Array.isArray(entry) ? entry : [entry];
+          if (
+            metadata?.needsConfirmation ||
+            !item?.range ||
+            (typeof item.newText !== 'string' && typeof item.snippet?.value !== 'string')
+          ) {
+            throw new Error('Unsupported workspace edit in ' + uri.fsPath);
+          }
+          return { range: item.range, newText: item.newText, snippet: item.snippet?.value };
+        },
+      );
       if (!edits.length) continue;
       const file = projected(key);
       if (!file) throw new Error('Workspace edit target no longer exists: ' + key);
       const original = file.uri?.toString();
-      const open = documents.get(original);
-      if (open?.version !== baseline.versions.get(original))
+      const open = original === undefined ? undefined : documents.get(original);
+      if (open?.version !== (original === undefined ? undefined : baseline.versions.get(original)))
         throw new Error('Document changed: ' + original);
       const source = file.bytes ?? open?.getText() ?? (await readFile(file.uri!.fsPath));
       if (file.uri && !open) {
@@ -1328,11 +1501,11 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
         if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started)
           throw new Error('File changed: ' + file.uri.fsPath);
       }
-      if (edits.some((e: any) => e.snippet !== undefined)) {
+      if (edits.some((e) => e.snippet !== undefined)) {
         const doc = new TextDocument({ uri, text: source.toString(), version: 1 });
         for (const [i, e] of edits.entries())
           if (e.snippet !== undefined) {
-            e.newText = await windowRequest({
+            e.newText = await windowRequest<string>({
               kind: 'document',
               action: 'expandSnippet',
               source: e.snippet,
@@ -1345,14 +1518,12 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
       if (edit.operations.length > 1) {
         const doc = new TextDocument({ uri, text: source.toString(), version: 1 });
         let result = doc.text;
-        const offsets = edits.map((e: any) => ({
+        const offsets: { start: number; end: number; text: string }[] = edits.map((e) => ({
           start: doc.offsetAt(e.range.start),
           end: doc.offsetAt(e.range.end),
-          text: e.newText,
+          text: e.newText!,
         }));
-        for (const e of offsets
-          .sort((a: any, b: any) => a.start - b.start || a.end - b.end)
-          .reverse())
+        for (const e of offsets.sort((a, b) => a.start - b.start || a.end - b.end).reverse())
           result = result.slice(0, e.start) + e.text + result.slice(e.end);
         history.push({ uri: key, bytes: Buffer.from(result) });
       }
@@ -1361,16 +1532,19 @@ async function workspaceFiles(edit: any, documents: any, baseline: any) {
   return files;
 }
 
-function collectEditorEdits(document: vscode.TextDocument, callback: (...args: any[]) => any) {
-  const edits: any[] = [];
+function collectEditorEdits(
+  document: vscode.TextDocument,
+  callback: (builder: Pick<vscode.TextEditorEdit, 'replace' | 'insert' | 'delete'>) => void,
+) {
+  const edits: { start: vscode.Position; end: vscode.Position; text: string }[] = [];
   const add = (range: vscode.Range, text: string) => {
     if (typeof text !== 'string') throw new TypeError('Expected replacement text');
     const eol = document.eol === 2 ? '\r\n' : '\n';
     edits.push({ start: range.start, end: range.end, text: text.replace(/\r?\n/g, eol) });
   };
   callback({
-    replace(range: Position | vscode.Range, text: string) {
-      add(range instanceof Position ? new Range(range, range) : range, text);
+    replace(range: vscode.Position | vscode.Range, text: string) {
+      add('line' in range ? new Range(range, range) : range, text);
     },
     insert(position: vscode.Position, text: string) {
       add(new Range(position, position), text);
@@ -1382,7 +1556,7 @@ function collectEditorEdits(document: vscode.TextDocument, callback: (...args: a
   return edits;
 }
 
-function textEditor(job: any, snapshot: any) {
+function textEditor(job: Job, snapshot: Snapshot) {
   return {
     ...editorState(snapshot),
     setDecorations,
@@ -1397,7 +1571,7 @@ function textEditor(job: any, snapshot: any) {
     get selections(): Selection[] {
       return [this.selection];
     },
-    async edit(callback: (...args: any[]) => any) {
+    async edit(callback: Parameters<typeof collectEditorEdits>[1]) {
       if (current !== job) return false;
       const edits = collectEditorEdits(this.document, callback);
       if (!edits.length) return true;
@@ -1439,6 +1613,33 @@ async function deliverCallback(extension: string, raw: string, cold = false) {
     return false;
   }
 }
+function isRecordArgument(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function showOptions(
+  value: unknown,
+): vscode.TextDocumentShowOptions | vscode.ViewColumn | undefined {
+  if (value == null) return;
+  if (typeof value === 'number') return value;
+  if (isRecordArgument(value)) return value;
+  throw TypeError('Expected editor options or a view column');
+}
+function commandPosition(value: unknown): Position {
+  if (value instanceof Position) return value;
+  if (
+    isRecordArgument(value) &&
+    typeof value.line === 'number' &&
+    typeof value.character === 'number'
+  )
+    return new Position(value.line, value.character);
+  throw TypeError('Expected a document position');
+}
+function commandUri(value: unknown): Uri {
+  if (value instanceof Uri) return value;
+  if (isRecordArgument(value) && typeof value.scheme === 'string')
+    return Uri.parse(value.toString());
+  throw TypeError('Expected a URI');
+}
 async function commandHoverResults(uri: vscode.Uri, position: vscode.Position) {
   const document = await managedOpenTextDocument(uri);
   const source = new CancellationTokenSource();
@@ -1466,10 +1667,26 @@ const EditSessionIdentityMatch = Object.freeze({
   50: 'Partial',
   100: 'Complete',
 });
-const identityProviders = new Map();
-const identityListeners = new Set<(...args: any[]) => void>();
+type IdentityProvider = {
+  provideEditSessionIdentity(
+    folder: vscode.WorkspaceFolder,
+    token: vscode.CancellationToken,
+  ): vscode.ProviderResult<string>;
+  provideEditSessionIdentityMatch(
+    previous: string,
+    current: string,
+    token: vscode.CancellationToken,
+  ): vscode.ProviderResult<number>;
+};
+type IdentityEvent = {
+  workspaceFolder: vscode.WorkspaceFolder;
+  token: vscode.CancellationToken;
+  waitUntil(value: Thenable<unknown>): void;
+};
+const identityProviders = new Map<string, { provider: IdentityProvider }>();
+const identityListeners = new Set<(event: IdentityEvent) => void>();
 
-function registerIdentity(scheme: string, provider: any) {
+function registerIdentity(scheme: string, provider: IdentityProvider) {
   const key = scheme.toLowerCase();
   if (identityProviders.has(key))
     throw new Error('Identity provider already registered for ' + key);
@@ -1480,8 +1697,12 @@ function registerIdentity(scheme: string, provider: any) {
   });
 }
 
-function beforeIdentity(listener: (...args: any[]) => any, receiver: any, subscriptions: any) {
-  const invoke = (event: any) => listener.call(receiver, event);
+function beforeIdentity(
+  listener: (event: IdentityEvent) => void,
+  receiver?: unknown,
+  subscriptions?: vscode.Disposable[],
+) {
+  const invoke = (event: IdentityEvent) => listener.call(receiver, event);
   identityListeners.add(invoke);
   const disposable = new Disposable(() => identityListeners.delete(invoke));
   subscriptions?.push(disposable);
@@ -1489,12 +1710,12 @@ function beforeIdentity(listener: (...args: any[]) => any, receiver: any, subscr
 }
 
 async function requestIdentity(
-  resource: any,
-  previous: any,
+  resource?: vscode.Uri | vscode.WorkspaceFolder,
+  previous?: string,
   token = new CancellationTokenSource().token,
 ) {
   const folder = resource
-    ? api.workspace.getWorkspaceFolder(resource.uri ?? resource)
+    ? api.workspace.getWorkspaceFolder('uri' in resource ? resource.uri : resource)
     : api.workspace.workspaceFolders?.[0];
   if (!folder) return;
   const key = folder.uri.scheme.toLowerCase();
@@ -1512,13 +1733,13 @@ async function requestIdentity(
   const run = async () => {
     for (const listener of Array.from(identityListeners)) {
       current();
-      const pending: any[] = [];
+      const pending: Promise<unknown>[] = [];
       let open = true;
       try {
         listener({
           workspaceFolder: folder,
           token,
-          waitUntil(value: any) {
+          waitUntil(value: Thenable<unknown>) {
             if (!open) throw new Error('Call waitUntil during event delivery');
             pending.push(Promise.resolve(value));
           },
@@ -1554,10 +1775,11 @@ const defaultShell =
   process.env.SHELL ?? (process.platform === 'win32' ? 'powershell.exe' : '/bin/sh');
 let hostShell = defaultShell,
   hostLevel = logLevels.Info;
-function updateEnvironment(values: Record<string, any> = {}) {
-  const shell = values['dotdir.shell'] || defaultShell;
+function updateEnvironment(values: Record<string, unknown> = {}) {
+  const shell =
+    (typeof values['dotdir.shell'] === 'string' && values['dotdir.shell']) || defaultShell;
   const level = ['off', 'trace', 'debug', 'info', 'warning', 'error'].indexOf(
-    values['dotdir.extensionLogLevel'],
+    String(values['dotdir.extensionLogLevel']),
   );
   const next = level < 0 ? logLevels.Info : level;
   const shellDiff = shell !== hostShell,
@@ -1641,8 +1863,8 @@ const api = {
   TextEditorChangeKind: { Addition: 1, Deletion: 2, Modification: 3 },
   DocumentLink: class {
     declare range: vscode.Range;
-    declare target: any;
-    constructor(range: vscode.Range, target: any) {
+    declare target?: vscode.Uri;
+    constructor(range: vscode.Range, target?: vscode.Uri) {
       Object.assign(this, { range, target });
     }
   },
@@ -1650,31 +1872,31 @@ const api = {
     declare ranges: vscode.Range[];
     declare wordPattern: RegExp | undefined;
 
-    constructor(ranges: vscode.Range[], wordPattern: RegExp) {
+    constructor(ranges: vscode.Range[], wordPattern?: RegExp) {
       Object.assign(this, { ranges, wordPattern });
     }
   },
   DocumentHighlightKind: enumValues(['Text', 'Read', 'Write']),
   DocumentHighlight: class {
     declare range: vscode.Range;
-    declare kind: any;
+    declare kind: vscode.DocumentHighlightKind;
     constructor(range: vscode.Range, kind = 0) {
       Object.assign(this, { range, kind });
     }
   },
   FoldingRangeKind: enumValues(['Comment', 'Imports', 'Region'], 1),
   FoldingRange: class {
-    declare start: any;
-    declare end: any;
-    declare kind: any;
-    constructor(start: any, end: any, kind: any) {
+    declare start: number;
+    declare end: number;
+    declare kind?: vscode.FoldingRangeKind;
+    constructor(start: number, end: number, kind?: vscode.FoldingRangeKind) {
       Object.assign(this, { start, end, kind });
     }
   },
   SelectionRange: class {
     declare range: vscode.Range;
-    declare parent: any;
-    constructor(range: vscode.Range, parent: any) {
+    declare parent?: vscode.SelectionRange;
+    constructor(range: vscode.Range, parent?: vscode.SelectionRange) {
       Object.assign(this, { range, parent });
     }
   },
@@ -1683,16 +1905,16 @@ const api = {
   SemanticTokensBuilder,
   CallHierarchyItem: class extends HierarchyItem {},
   CallHierarchyIncomingCall: class {
-    declare from: any;
-    declare fromRanges: any;
-    constructor(from: any, fromRanges: any) {
+    declare from: vscode.CallHierarchyItem;
+    declare fromRanges: vscode.Range[];
+    constructor(from: vscode.CallHierarchyItem, fromRanges: vscode.Range[]) {
       Object.assign(this, { from, fromRanges });
     }
   },
   CallHierarchyOutgoingCall: class {
-    declare to: any;
-    declare fromRanges: any;
-    constructor(to: any, fromRanges: any) {
+    declare to: vscode.CallHierarchyItem;
+    declare fromRanges: vscode.Range[];
+    constructor(to: vscode.CallHierarchyItem, fromRanges: vscode.Range[]) {
       Object.assign(this, { to, fromRanges });
     }
   },
@@ -1717,7 +1939,7 @@ const api = {
     registerCodeLensProvider: commandProvider('CodeLens'),
     registerDocumentLinkProvider: commandProvider('DocumentLink'),
     registerCompletionItemProvider: commandProvider('CompletionItem'),
-    registerWorkspaceSymbolProvider: (provider: any) =>
+    registerWorkspaceSymbolProvider: (provider: vscode.WorkspaceSymbolProvider) =>
       commandProvider('WorkspaceSymbol')('*', provider),
     registerDocumentFormattingEditProvider: commandProvider('DocumentFormattingEdit'),
     registerDocumentRangeFormattingEditProvider: commandProvider('DocumentRangeFormattingEdit'),
@@ -1827,7 +2049,7 @@ const api = {
       return localization()?.locale ?? 'en';
     },
     clipboard: {
-      readText: () => windowRequest({ kind: 'document', action: 'readClipboard' }),
+      readText: () => windowRequest<string>({ kind: 'document', action: 'readClipboard' }),
       async writeText(value: string) {
         if (typeof value !== 'string') throw new TypeError('Expected clipboard text');
         await windowRequest({ kind: 'document', action: 'writeClipboard', value });
@@ -1835,7 +2057,11 @@ const api = {
     },
     async openExternal(uri: vscode.Uri) {
       if (!['http', 'https', 'mailto'].includes(uri.scheme)) return false;
-      return windowRequest({ kind: 'document', action: 'openExternal', value: uri.toString() });
+      return windowRequest<boolean>({
+        kind: 'document',
+        action: 'openExternal',
+        value: uri.toString(),
+      });
     },
     async asExternalUri(uri: vscode.Uri) {
       if (uri.scheme === 'dotdir') {
@@ -1911,17 +2137,26 @@ const api = {
     onDidCloseTerminal: terminalClosed.event,
     onDidChangeActiveTerminal: terminalActivated.event,
     withProgress,
-    showInformationMessage: (...args: [string, ...any[]]) => showMessage('info', ...args),
-    showWarningMessage: (...args: [string, ...any[]]) => showMessage('warning', ...args),
-    showErrorMessage: (...args: [string, ...any[]]) => showMessage('error', ...args),
+    showInformationMessage: (
+      ...args: [string, ...(string | vscode.MessageItem | vscode.MessageOptions)[]]
+    ) => showMessage('info', ...args),
+    showWarningMessage: (
+      ...args: [string, ...(string | vscode.MessageItem | vscode.MessageOptions)[]]
+    ) => showMessage('warning', ...args),
+    showErrorMessage: (
+      ...args: [string, ...(string | vscode.MessageItem | vscode.MessageOptions)[]]
+    ) => showMessage('error', ...args),
     createInputBox: () => new ExtensionQuickInput('input'),
     createQuickPick: () => new ExtensionQuickInput('pick'),
     createTreeView,
-    registerTreeDataProvider: (id: string, treeDataProvider: any) =>
+    registerTreeDataProvider: <T>(id: string, treeDataProvider: vscode.TreeDataProvider<T>) =>
       createTreeView(id, { treeDataProvider }),
     showInputBox,
     showQuickPick,
-    async showWorkspaceFolderPick(options: any, token: vscode.CancellationToken) {
+    async showWorkspaceFolderPick(
+      options?: vscode.WorkspaceFolderPickOptions,
+      token?: vscode.CancellationToken,
+    ) {
       const folders = api.workspace.workspaceFolders ?? [];
       if (!folders.length || token?.isCancellationRequested) return undefined;
       const single: import('vscode').QuickPickOptions & { canPickMany: false } = {
@@ -1939,8 +2174,8 @@ const api = {
       );
       return (picked as { folder: vscode.WorkspaceFolder } | undefined)?.folder;
     },
-    showOpenDialog: (options: any) => pickPaths(false, options),
-    showSaveDialog: (options: any) => pickPaths(true, options),
+    showOpenDialog: (options?: vscode.OpenDialogOptions) => pickPaths(false, options),
+    showSaveDialog: (options?: vscode.SaveDialogOptions) => pickPaths(true, options),
     showTextDocument: managedShowTextDocument,
     createTextEditorDecorationType,
     createStatusBarItem,
@@ -1950,7 +2185,7 @@ const api = {
     registerWebviewPanelSerializer,
     registerWebviewViewProvider,
     registerFileDecorationProvider,
-    registerUriHandler: (handler: any) =>
+    registerUriHandler: (handler: vscode.UriHandler) =>
       registerOwnedProvider(uriHandlers, commandLog.getStore()!, handler, 'URI handler'),
     tabGroups: liveGroups,
     onDidChangeTextEditorDiffInformation: editorEvents.diff.event,
@@ -1979,12 +2214,21 @@ const api = {
     },
     registerEditSessionIdentityProvider: registerIdentity,
     onWillCreateEditSessionIdentity: beforeIdentity,
-    registerTimelineProvider: (id: string, label: string, schemes: any, p: any) =>
-      registerTimeline(id, label, schemes, p, false),
-    registerWorkspaceTimelineProvider: (id: string, label: string, p: any) =>
-      registerTimeline(id, label, [], p, true),
-    encode: (content: any, options: any) => transcode(true, content, options),
-    decode: (content: any, options: any) => transcode(false, content, options),
+    registerTimelineProvider: (
+      id: string,
+      label: string,
+      schemes: string | readonly string[],
+      p: vscode.TimelineProvider,
+    ) => registerTimeline(id, label, schemes, p),
+    registerWorkspaceTimelineProvider: (
+      id: string,
+      label: string,
+      p: vscode.WorkspaceTimelineProvider,
+    ) => registerTimeline(id, label, [], p),
+    encode: (content: string, options?: Parameters<typeof transcode>[2]) =>
+      transcode(true, content, options),
+    decode: (content: Uint8Array, options?: Parameters<typeof transcode>[2]) =>
+      transcode(false, content, options),
     registerTextDocumentContentProvider,
     openTextDocument: managedOpenTextDocument,
     save: (uri: vscode.Uri) => managedSave(uri),
@@ -2030,11 +2274,11 @@ const api = {
       return includeWorkspaceFolder ? posix.join(folder.name, path) : path;
     },
     getWorkspaceFolder: containingFolder,
-    applyEdit(edit: any) {
+    applyEdit(edit: WorkspaceEdit) {
       const job = current;
       if (
         !job?.editor &&
-        edit.operations?.every((op: any) => op.text) &&
+        edit.operations?.every((op) => op.text) &&
         ![...customViews.values()].some((v) => v.doc.text && edit.has(v.doc.uri))
       ) {
         return applyBackgroundText(edit).catch((error) => {
@@ -2075,11 +2319,11 @@ const api = {
       return transaction;
     },
     onDidChangeConfiguration: commandConfigurationChanged.event,
-    getConfiguration(section?: string, scope?: any) {
+    getConfiguration(section?: string, scope?: vscode.ConfigurationScope) {
       const document = current?.editor?.document;
-      const uri = scope?.uri ?? scope;
+      const uri = scope && 'uri' in scope ? scope.uri : scope;
       const language =
-        scope?.languageId ??
+        (scope && 'languageId' in scope ? scope.languageId : undefined) ??
         (uri && uri.toString() === document?.uri?.toString() ? document.languageId : undefined);
       return getConfiguration(
         section,
@@ -2093,8 +2337,12 @@ const api = {
     },
   },
   commands: {
-    registerCommand(id: string, callback: (...args: any[]) => any, thisArg?: any) {
-      const owner = extensions.get(commandLog.getStore() ?? current?.extensionId);
+    registerCommand<A extends unknown[], R>(
+      id: string,
+      callback: (...args: A) => R,
+      thisArg?: unknown,
+    ) {
+      const owner = extensions.get(commandLog.getStore() ?? current?.extensionId ?? '');
       if (!owner || registered.has(id) || typeof callback !== 'function') {
         throw new Error('Cannot register command ' + id);
       }
@@ -2114,10 +2362,10 @@ const api = {
     },
     registerDiffInformationCommand(
       id: string,
-      callback: (...args: any[]) => any,
-      thisArg: any,
+      callback: (...args: unknown[]) => unknown,
+      thisArg?: unknown,
     ): Disposable {
-      return api.commands.registerCommand(id, async (...args: any[]) => {
+      return api.commands.registerCommand(id, async (...args: unknown[]) => {
         const editor = liveEditors?.active;
         const current = () =>
           editor && liveEditors?.active === editor ? editor.diffInformation?.[0] : undefined;
@@ -2148,15 +2396,15 @@ const api = {
       callback: (
         textEditor: vscode.TextEditor,
         edit: vscode.TextEditorEdit,
-        ...args: any[]
+        ...args: unknown[]
       ) => void,
-      thisArg: any,
+      thisArg?: unknown,
     ): Disposable {
-      return api.commands.registerCommand(id, async (...args: any[]) => {
+      return api.commands.registerCommand(id, async (...args: unknown[]) => {
         const editor = api.window.activeTextEditor;
         if (!editor) return;
         let result;
-        const applied = editor.edit((builder: any) => {
+        const applied = editor.edit((builder: vscode.TextEditorEdit) => {
           result = callback.call(thisArg, editor, builder, ...args);
         });
         const [ok, value] = await Promise.all([applied, result]);
@@ -2180,7 +2428,7 @@ const api = {
         ...new Set([...contributed.keys(), ...registered.keys(), ...remoteCommands, ...builtins]),
       ].filter((id) => !filterInternal || !id.startsWith('_'));
     },
-    async executeCommand(id: string, ...args: any[]): Promise<any> {
+    async executeCommand(id: string, ...args: unknown[]): Promise<unknown> {
       if (marketplaceCommands.has(id)) {
         const action = marketplaceCommands.get(id);
         const query = args[0] ?? '';
@@ -2204,15 +2452,26 @@ const api = {
         return requestIdentity(...(args as Parameters<typeof requestIdentity>));
       if (nativeGitCommand(id)) return runGitCommand(id, args);
       if (id === 'workbench.action.openWalkthrough') return openWalkthrough(args[0]);
-      if (id.startsWith('dotdir.custom.'))
-        return openCustom(id.slice(14), Uri.file(args[0].path), {
-          viewColumn: args[0].column,
-          preview: args[0].preview,
-          oppositeSource: args[0].oppositeSource,
+      if (id.startsWith('dotdir.custom.')) {
+        const target = args[0];
+        if (!isRecordArgument(target) || typeof target.path !== 'string')
+          throw TypeError('Expected a custom editor path');
+        return openCustom(id.slice(14), Uri.file(target.path), {
+          viewColumn: target.column,
+          preview: target.preview,
+          oppositeSource: target.oppositeSource,
         });
+      }
       if (id === 'vscode.openWith') {
-        if (args[1] === 'default') return api.window.showTextDocument(args[0], args[2]);
-        return openCustom(args[1], args[0], args[2]);
+        const [resource, type] = args;
+        const options = showOptions(args[2]);
+        if (type === 'default') return api.window.showTextDocument(resource, options);
+        if (typeof type !== 'string') throw TypeError('Expected a custom editor ID');
+        return openCustom(
+          type,
+          commandUri(resource),
+          typeof options === 'number' ? { viewColumn: options } : options,
+        );
       }
       if (id.startsWith('dotdir.chat.')) return openConversation(id.slice(12));
       if (id.startsWith('dotdir.mcp.')) return inspectDefinitions(undefined, id.slice(11));
@@ -2225,11 +2484,14 @@ const api = {
         return open();
       }
       if (id === 'vscode.diff') {
-        const [original, modified, title, options] = args;
+        const original = commandUri(args[0]),
+          modified = commandUri(args[1]),
+          title = args[2],
+          options = args[3];
         for (const [index, uri] of [original, modified].entries()) {
           await api.window.showTextDocument(uri, {
             viewColumn: index + 1,
-            preview: options?.preview !== false,
+            preview: !isRecordArgument(options) || options.preview !== false,
           });
         }
         await windowRequest({
@@ -2242,7 +2504,7 @@ const api = {
         return;
       }
       if (id === 'vscode.open') {
-        await api.window.showTextDocument(args[0], args[1]);
+        await api.window.showTextDocument(args[0], showOptions(args[1]));
         return;
       }
       if (id === 'setContext') {
@@ -2265,7 +2527,7 @@ const api = {
         ) {
           return runProviderCommand(id, args);
         }
-        let result = emptyProviderResult(id);
+        let result: unknown = emptyProviderResult(id);
         if (remoteCommands.has(id)) {
           const value = await routeCommand(id, args, uri);
           if (value !== missingCommand) result = value;
@@ -2278,7 +2540,7 @@ const api = {
         ) {
           return [
             ...(Array.isArray(result) ? result : []),
-            ...(await commandHoverResults(uri, args[1])),
+            ...(await commandHoverResults(uri, commandPosition(args[1]))),
           ];
         }
         return result;
@@ -2295,7 +2557,7 @@ const api = {
       }
       const uri =
         args.find((a) => a instanceof Uri) ??
-        args.find((a) => a?.uri instanceof Uri)?.uri ??
+        args.find((a): a is { uri: Uri } => isRecordArgument(a) && a.uri instanceof Uri)?.uri ??
         api.window.activeTextEditor?.document.uri;
       if (
         remoteCommands.has(id) &&
@@ -2341,13 +2603,14 @@ if (languageSession && process.platform === 'win32') {
   syncBuiltinESMExports();
 }
 const apiKey = Symbol.for('dotdir.vscode.api');
-const apiModules = ((globalThis as any)[apiKey] = new Map());
+const apiModules = new Map<string, object>();
+Reflect.set(globalThis, apiKey, apiModules);
 registerHooks({
   resolve(name, context, next) {
     if (name !== 'vscode') return next(name, context);
     const owner =
       [...extensions.values()].find((record) => context.parentURL?.startsWith(record.rootUrl)) ??
-      extensions.get(commandLog.getStore() ?? current?.extensionId);
+      extensions.get(commandLog.getStore() ?? current?.extensionId ?? '');
     if (!owner) return next(name, context);
     return { url: owner.apiUrl, format: 'commonjs', shortCircuit: true };
   },
@@ -2362,7 +2625,7 @@ registerHooks({
   },
 });
 
-async function disposeSubscriptions(subscriptions: any) {
+async function disposeSubscriptions(subscriptions: vscode.Disposable[]) {
   for (const disposable of subscriptions.reverse()) {
     try {
       await disposable.dispose();
@@ -2375,8 +2638,12 @@ async function disposeSubscriptions(subscriptions: any) {
 // Both hosts share extension storage. Command hosts can change workspace
 // without reactivating the extension, so resolve workspace paths on access.
 const storageWorkspaces = new WeakMap();
-function extensionStorageContext(base: string, extension: string, workspace: any) {
-  const hash = (value: any) => createHash('sha256').update(value).digest('hex');
+function extensionStorageContext(
+  base: string,
+  extension: string,
+  workspace: () => string | undefined,
+) {
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
   const globalStoragePath = resolve(base, hash(extension));
   const logPath = resolve(globalStoragePath, 'logs');
   mkdirSync(logPath, { recursive: true });
@@ -2398,7 +2665,7 @@ function extensionStorageContext(base: string, extension: string, workspace: any
   return context;
 }
 
-async function loadExtension(record: any) {
+async function loadExtension(record: ExtensionRecord) {
   const { request, metadata, context } = record;
   const root = realpathSync.native(request.root);
   const require = createRequire(resolve(root, 'package.json'));
@@ -2424,7 +2691,7 @@ async function loadExtension(record: any) {
       request.extension,
       storageWorkspaces.get(activationContext),
     );
-    Object.assign(activationContext, state, {
+    const activatedContext = Object.assign(activationContext, state, {
       secrets: secretStorage(request.extension),
       environmentVariableCollection: terminalEnvironment(request.extension),
       extension: metadata,
@@ -2433,7 +2700,7 @@ async function loadExtension(record: any) {
       extensionUri: metadata.extensionUri,
       asAbsolutePath: (path: string) => resolve(root, path),
     });
-    record.customContext = activationContext;
+    record.customContext = activatedContext;
     exports = await extension.activate?.(activationContext);
   } catch (error) {
     await disposeSubscriptions(subscriptions);
@@ -2452,8 +2719,8 @@ async function loadExtension(record: any) {
   };
 }
 
-async function run(request: any) {
-  const job: Record<string, any> = {
+async function run(request: import('./generated.js').Invocation) {
+  const job: Job = {
     id: request.id,
     started: Date.now(),
     extensionId: request.extension,
@@ -2545,15 +2812,16 @@ export {
 };
 // Present contributed walkthrough actions in the native picker. Only offer
 // argument-free commands declared by the extension that owns the walkthrough.
-async function openWalkthrough(target: any) {
-  const key = typeof target === 'string' ? target : target?.category;
-  const owner = extensions.get(commandLog.getStore());
+async function openWalkthrough(target: unknown) {
+  const key =
+    typeof target === 'string' ? target : isRecordArgument(target) ? target.category : undefined;
+  const owner = extensions.get(commandLog.getStore() ?? '');
   const contributions = owner?.metadata.packageJSON.contributes;
   const tour = contributions?.walkthroughs?.find(
-    (item: any) => key === item.id || key === owner.metadata.id + '#' + item.id,
+    (item) => key === item.id || key === owner?.metadata.id + '#' + item.id,
   );
   if (!tour) throw Error('Unknown walkthrough ' + key);
-  const commands = new Set((contributions.commands ?? []).map((item: any) => item.command));
+  const commands = new Set((contributions?.commands ?? []).map((item) => item.command));
   const items = [];
   for (const step of tour.steps ?? []) {
     const text = step.description ?? '';
@@ -2581,7 +2849,9 @@ export function commandRunning() {
 }
 
 /** @param {Extract<import('./protocol.js').Request, {type:'ack'}>} message */
-export function acknowledgeEdit(message: any) {
+export function acknowledgeEdit(
+  message: Extract<import('./protocol.js').Request, { type: 'ack' }>,
+) {
   if (current?.id !== message.id) return;
   const finish = current.edits.get(message.serial);
   current.edits.delete(message.serial);

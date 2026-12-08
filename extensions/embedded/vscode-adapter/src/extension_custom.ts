@@ -112,7 +112,8 @@ async function backupCustom(doc: CustomState) {
 }
 async function loadCustom(entry: any, type: string, uri: vscode.Uri, key: string) {
   const { provider, owner } = entry;
-  const context = extensions.get(owner).customContext;
+  const context = extensions.get(owner)?.customContext;
+  if (!context) throw Error('Custom editor extension is not active: ' + owner);
   const storage = context.globalState,
     backupKey = 'dotdir.backup.' + key;
   const text = !!provider.resolveCustomTextEditor;
@@ -157,10 +158,10 @@ async function openCustom(
   if (!customProviders.has(type)) {
     const owner = [...extensions.values()].find((record) =>
       record.metadata.packageJSON.contributes?.customEditors?.some(
-        (editor: any) => editor.viewType === type,
+        (editor) => editor.viewType === type,
       ),
     );
-    if (owner) await activatePackage(owner, extensions.get(commandLog.getStore()));
+    if (owner) await activatePackage(owner, extensions.get(commandLog.getStore() ?? ''));
   }
   const entry = customProviders.get(type);
   if (!entry) throw Error('Custom editor unavailable: ' + type);
@@ -347,12 +348,12 @@ async function applyCustomText(edit: any) {
     (v) => v.doc.text && v.doc.uri.toString() === uri.toString(),
   )?.doc;
   if (!doc) return false;
-  const updated = await windowRequest({
+  const updated = await windowRequest<import('./extension_documents.js').DocumentSnapshot | null>({
     kind: 'document',
     action: 'edit',
     uri: uri.toString(),
     revision: documentRevisions.get(doc.document),
-    edits: collectEditorEdits(doc.document, (builder: string) => {
+    edits: collectEditorEdits(doc.document, (builder) => {
       for (const edit of edits) builder.replace(edit.range, edit.newText);
     }),
   });

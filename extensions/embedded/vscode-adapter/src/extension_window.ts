@@ -34,7 +34,7 @@ import { modelChanges, modelPrefix } from './models.js';
 // Both hosts use the same window protocol. Function and command arguments stay
 // in their originating process until a user actually invokes the status item.
 const serviceProtocol = 1;
-function serviceFrame(event: any) {
+function serviceFrame<T>(event: T) {
   return { protocol: serviceProtocol, event };
 }
 function servicePayload(frame: any) {
@@ -42,7 +42,7 @@ function servicePayload(frame: any) {
     throw Error(`Unsupported host service protocol ${frame?.protocol}`);
   return frame.event;
 }
-function windowEvent(payload: any) {
+function windowEvent(payload: Record<string, unknown>) {
   const event = serviceFrame(payload);
   if (languageSession) languageSession.send({ method: 'dotdir/window', params: event });
   else send({ type: 'window', event });
@@ -390,11 +390,24 @@ function receiveWindow(event: any) {
     void dispatchStatus(event)?.catch((error) => console.error('Status action failed:', error));
 }
 // Collections remain available for closed files until their owner clears them.
-const diagnosticCollections = new Set<any>();
-const foreignDiagnostics = new Map();
+type DiagnosticMap = Map<string, readonly vscode.Diagnostic[]>;
+type DiagnosticEntry = [vscode.Uri, readonly vscode.Diagnostic[] | undefined];
+type WirePoint = import('./generated.js').Position;
+type WireRange = { start: WirePoint; end: WirePoint };
+type WireDiagnostic = Pick<vscode.Diagnostic, 'message' | 'severity' | 'source' | 'tags'> & {
+  range: WireRange;
+  code?: string | number;
+  relatedInformation?: { message: string; location: { uri: string; range: WireRange } }[];
+};
+const diagnosticCollections = new Set<DiagnosticMap>();
+const foreignDiagnostics: DiagnosticMap = new Map();
 const diagnosticChanges = new EventEmitter();
 const ownDiagnostics = (uri: string) => [...diagnosticCollections].flatMap((c) => c.get(uri) ?? []);
-function getDiagnostics(uri?: vscode.Uri | string): any {
+function getDiagnostics(): [vscode.Uri, vscode.Diagnostic[]][];
+function getDiagnostics(uri: vscode.Uri | string): vscode.Diagnostic[];
+function getDiagnostics(
+  uri?: vscode.Uri | string,
+): vscode.Diagnostic[] | [vscode.Uri, vscode.Diagnostic[]][] {
   if (uri) {
     const key = uri.toString();
     return [...ownDiagnostics(key), ...(foreignDiagnostics.get(key) ?? [])];
@@ -404,18 +417,18 @@ function getDiagnostics(uri?: vscode.Uri | string): any {
     ...[...diagnosticCollections].flatMap((c) => [...c.keys()]),
   ]);
   return [...keys]
-    .map((key) => [Uri.parse(key), getDiagnostics(key)])
+    .map((key): [vscode.Uri, vscode.Diagnostic[]] => [Uri.parse(key), getDiagnostics(key)])
     .filter(([, items]) => items.length);
 }
-function acceptDiagnostics({ uri, items }: { uri: any; items: any }) {
-  const values = items.map((d: any) =>
+function acceptDiagnostics({ uri, items }: { uri: string; items: WireDiagnostic[] }) {
+  const values = items.map((d) =>
     Object.assign(
       new api.Diagnostic(new Range(d.range.start, d.range.end), d.message, d.severity),
       {
         source: d.source,
         tags: d.tags,
         code: d.code,
-        relatedInformation: d.relatedInformation?.map((i: any) => ({
+        relatedInformation: d.relatedInformation?.map((i) => ({
           message: i.message,
           location: {
             uri: Uri.parse(i.location.uri),
@@ -430,9 +443,9 @@ function acceptDiagnostics({ uri, items }: { uri: any; items: any }) {
   diagnosticChanges.fire({ uris: [Uri.parse(uri)] });
 }
 function createDiagnosticCollection(name = '') {
-  const values = new Map();
+  const values: DiagnosticMap = new Map();
   diagnosticCollections.add(values);
-  function update(entries: any) {
+  function update(entries: readonly DiagnosticEntry[]) {
     if (!diagnosticCollections.has(values)) return;
     const changed = new Set<string>();
     for (const [uri, items] of entries) {
@@ -455,7 +468,7 @@ function createDiagnosticCollection(name = '') {
           source,
           code: typeof code === 'object' ? code?.value : code,
           tags,
-          relatedInformation: relatedInformation?.map((i: any) => ({
+          relatedInformation: relatedInformation?.map((i) => ({
             message: i.message,
             location: { uri: i.location.uri.toString(), range: i.location.range },
           })),
@@ -465,10 +478,11 @@ function createDiagnosticCollection(name = '') {
     }
     if (changed.size) diagnosticChanges.fire({ uris: [...changed].map((key) => Uri.parse(key)) });
   }
-  const clear = () => update([...values.keys()].map((key) => [key, undefined]));
+  const clear = () => update([...values.keys()].map((key) => [Uri.parse(key), undefined]));
   return {
     name,
-    set: (uri: vscode.Uri, items: any) => update(Array.isArray(uri) ? uri : [[uri, items]]),
+    set: (uri: vscode.Uri | readonly DiagnosticEntry[], items?: readonly vscode.Diagnostic[]) =>
+      update('scheme' in uri ? [[uri, items]] : uri),
     get: (uri: vscode.Uri) => values.get(uri.toString()),
     has: (uri: vscode.Uri) => values.has(uri.toString()),
     delete: (uri: vscode.Uri) => update([[uri, undefined]]),
@@ -477,10 +491,10 @@ function createDiagnosticCollection(name = '') {
       clear();
       diagnosticCollections.delete(values);
     },
-    *[Symbol.iterator]() {
+    *[Symbol.iterator](): Generator<[vscode.Uri, readonly vscode.Diagnostic[]]> {
       for (const [key, items] of values) yield [Uri.parse(key), items];
     },
-    forEach(fn: (...args: any[]) => any, that: any) {
+    forEach(fn: Parameters<vscode.DiagnosticCollection['forEach']>[0], that?: unknown) {
       for (const [uri, items] of this) fn.call(that, uri, items, this);
     },
   };
@@ -734,27 +748,43 @@ function updateTerminals(event: any) {
 }
 function terminalEnvironment(extension: string) {
   if (terminalEnvironments.has(extension)) return terminalEnvironments.get(extension);
-  const values = new Map();
+  const values = new Map<string, vscode.EnvironmentVariableMutator>();
   const sync = () =>
     windowEvent({
       kind: 'terminal',
       action: 'environment',
       data: { extension, values: [...values] },
     });
-  const set = (type: number, key: string, value: string, options?: any) => {
+  const set = (
+    type: vscode.EnvironmentVariableMutatorType,
+    key: string,
+    value: string,
+    options: vscode.EnvironmentVariableMutatorOptions = {},
+  ) => {
     values.set(key, { type, value, options });
     sync();
   };
   const collection = {
     persistent: false,
+    description: undefined as string | vscode.MarkdownString | undefined,
     get: (key: string) => values.get(key),
     [Symbol.iterator]: () => values.entries(),
-    forEach(fn: (...args: any[]) => any, that: any) {
+    forEach(
+      fn: (
+        key: string,
+        value: vscode.EnvironmentVariableMutator,
+        collection: vscode.EnvironmentVariableCollection,
+      ) => void,
+      that?: unknown,
+    ) {
       for (const [key, value] of values) fn.call(that, key, value, this);
     },
-    replace: (...args: [string, string, any?]) => set(1, ...args),
-    append: (...args: [string, string, any?]) => set(2, ...args),
-    prepend: (...args: [string, string, any?]) => set(3, ...args),
+    replace: (...args: [string, string, vscode.EnvironmentVariableMutatorOptions?]) =>
+      set(1, ...args),
+    append: (...args: [string, string, vscode.EnvironmentVariableMutatorOptions?]) =>
+      set(2, ...args),
+    prepend: (...args: [string, string, vscode.EnvironmentVariableMutatorOptions?]) =>
+      set(3, ...args),
     delete(key: string) {
       values.delete(key);
       sync();

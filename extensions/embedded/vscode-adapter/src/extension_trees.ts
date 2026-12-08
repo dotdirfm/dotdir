@@ -10,21 +10,34 @@ class TreeItem {
   declare label: string | vscode.TreeItemLabel;
   declare collapsibleState: vscode.TreeItemCollapsibleState;
 
-  constructor(value: any, collapsibleState = 0) {
-    if (value?.scheme) this.resourceUri = value;
+  constructor(value: string | vscode.TreeItemLabel | vscode.Uri, collapsibleState = 0) {
+    if (typeof value === 'object' && 'scheme' in value) this.resourceUri = value;
     else this.label = value;
     this.collapsibleState = collapsibleState;
   }
 }
-function createTreeView(
+type TreeRow<T> = {
+  key: unknown;
+  element: T;
+  item: vscode.TreeItem;
+  label: string;
+  description?: string;
+  resourceUri?: vscode.Uri;
+  iconPath?: vscode.IconPath;
+  branch: boolean;
+  open: boolean;
+};
+type RevealOptions = { select?: boolean; focus?: boolean; expand?: boolean | number };
+function createTreeView<T>(
   id: string,
   {
     treeDataProvider: provider,
     canSelectMany = false,
-  }: { treeDataProvider: any; canSelectMany?: boolean },
+  }: { treeDataProvider: vscode.TreeDataProvider<T>; canSelectMany?: boolean },
 ) {
   if (extensionTrees.has(id)) throw new Error('View already registered: ' + id);
   const picker = api.window.createQuickPick();
+  const byItem = new WeakMap<vscode.QuickPickItem, TreeRow<T>>();
   picker.canSelectMany = canSelectMany;
   picker.matchOnDescription = true;
   const events = Object.fromEntries(
@@ -36,31 +49,34 @@ function createTreeView(
       'ChangeCheckboxState',
     ].map((k) => [k, new EventEmitter()]),
   );
-  const expanded = new Map();
+  const expanded = new Map<unknown, boolean>();
   let generation = 0,
     disposed = false,
     visible = false,
-    selection: any[] = [],
+    selection: T[] = [],
     title = id,
     description = '';
   let message: string | { value: string } = '';
-  const key = (element: any, item: any) => item.id ?? element;
-  function select(rows: any) {
-    const next = rows.map((r: any) => r.element);
+  const key = (element: T, item: vscode.TreeItem) => item.id ?? element;
+  function select(rows: readonly TreeRow<T>[]) {
+    const next = rows.map((r) => r.element);
     if (selection.length === next.length && selection.every((e, i) => e === next[i])) return;
     selection = next;
     events.ChangeSelection.fire({ selection });
   }
-  function toggle(row: any, open: boolean) {
+  function toggle(row: Pick<TreeRow<T>, 'key' | 'element'>, open: boolean) {
     expanded.set(row.key, open);
     events[open ? 'ExpandElement' : 'CollapseElement'].fire({ element: row.element });
   }
-  async function refresh(target?: any, options: Record<string, any> = {}) {
+  async function refresh(
+    target?: unknown,
+    options: RevealOptions & { parents?: Set<unknown> } = {},
+  ) {
     if (!visible || disposed) return;
     const pass = ++generation;
     picker.busy = true;
-    const rows: any[] = [];
-    async function visit(parent: any, depth: number, extra: number) {
+    const rows: TreeRow<T>[] = [];
+    async function visit(parent: T | undefined, depth: number, extra: number) {
       for (const element of (await provider.getChildren(parent)) ?? []) {
         if (generation !== pass) return;
         const item = await provider.getTreeItem(element);
@@ -71,14 +87,16 @@ function createTreeView(
         if (branch && (forced || extra > 0) && !expanded.get(k)) toggle({ key: k, element }, true);
         const open = branch && (expanded.get(k) ?? item.collapsibleState === 2);
         const label =
-          item.label?.label ?? item.label ?? item.resourceUri?.path.split('/').pop() ?? '';
+          (typeof item.label === 'string' ? item.label : item.label?.label) ??
+          item.resourceUri?.path.split('/').pop() ??
+          '';
         rows.push({
           element,
           key: k,
           item,
           branch,
           open,
-          iconPath: item.iconPath,
+          iconPath: typeof item.iconPath === 'string' ? api.Uri.file(item.iconPath) : item.iconPath,
           resourceUri: item.resourceUri,
           label: '  '.repeat(depth) + (branch ? (open ? '▾ ' : '▸ ') : '  ') + label,
           description: typeof item.description === 'string' ? item.description : undefined,
@@ -91,17 +109,19 @@ function createTreeView(
       await visit(undefined, 0, 0);
       if (generation !== pass) return;
       picker.keys?.clear();
+      for (const row of rows) byItem.set(row, row);
       picker.items = rows;
       const selected = rows.filter((r) => selection.includes(r.element));
       const found = rows.find((r) => r.key === target);
       if (found) picker.activeItems = [found];
       picker.selectedItems = found && options.select !== false ? [found] : selected;
-      select(picker.selectedItems);
+      selectItems(picker.selectedItems);
     } finally {
       if (generation === pass) picker.busy = false;
     }
   }
-  const report = (error: any) => api.window.showErrorMessage(String(error?.message ?? error));
+  const report = (error: unknown) =>
+    api.window.showErrorMessage(error instanceof Error ? error.message : String(error));
   function heading() {
     picker.title = [title, description].filter(Boolean).join(' · ');
     picker.placeholder = typeof message === 'string' ? message : message?.value;
@@ -120,17 +140,12 @@ function createTreeView(
     visible = false;
     events.ChangeVisibility.fire({ visible });
   });
-  picker.onDidChangeSelection(select);
+  function selectItems(items: vscode.QuickPickItem[]) {
+    select(items.flatMap((item) => byItem.get(item) ?? []));
+  }
+  picker.onDidChangeSelection(selectItems);
   picker.onDidAccept(async () => {
-    const row = (picker.selectedItems[0] ?? picker.activeItems[0]) as
-      | (vscode.QuickPickItem & {
-          branch: boolean;
-          open: boolean;
-          key: string;
-          item: vscode.TreeItem;
-          element: unknown;
-        })
-      | undefined;
+    const row = byItem.get(picker.selectedItems[0] ?? picker.activeItems[0]);
     if (!row) return;
     try {
       select([row]);
@@ -193,16 +208,13 @@ function createTreeView(
       message = v;
       heading();
     },
-    async reveal(
-      element: any,
-      options: { select?: boolean; focus?: boolean; expand?: boolean | number } = {},
-    ) {
+    async reveal(element: T, options: RevealOptions = {}) {
       show();
       const parents = new Set();
       for (
         let p = await provider.getParent?.(element);
         p != null;
-        p = await provider.getParent(p)
+        p = await provider.getParent?.(p)
       ) {
         const k = key(p, await provider.getTreeItem(p));
         if (parents.has(k)) throw new Error('Circular tree parent');
