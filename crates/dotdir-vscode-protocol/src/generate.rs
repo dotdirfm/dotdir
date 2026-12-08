@@ -21,6 +21,6 @@ fn main() -> std::io::Result<()> {
         output.push_str(&format!("export {declaration}\n"));
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../extensions/embedded/vscode-adapter/src/generated.d.ts");
+        .join("../../extensions/marketplace/vscode-adapter/src/generated.d.ts");
     fs::write(path, output)
 }
