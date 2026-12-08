@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub mod adapter;
 mod format;
 pub mod package;
+pub mod services;
 
 /// The source syntax is independent of the runtime. Native providers also ship
 /// in marketplace packages, and a theme can have no executable entry at all.

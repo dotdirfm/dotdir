@@ -1,5 +1,5 @@
 use super::*;
-use crate::vscode::WorkspaceTextEdit;
+use crate::vscode::{PrepareWorkspaceEdit, WorkspaceTextEdit};
 use anyhow::{Result, ensure};
 use gpui_kit::component::input::Rope;
 use sha2::{Digest, Sha256};
@@ -21,8 +21,8 @@ fn local_entry_path(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-impl WorkspaceTextEdit {
-    pub(crate) fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
+impl vscode::PrepareWorkspaceEdit for WorkspaceTextEdit {
+    fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
         let mut hash = Sha256::new();
         for chunk in text.chunks() {
             hash.update(chunk.as_bytes());
@@ -865,6 +865,7 @@ mod tests {
         DiskEdit, Duration, ExtensionLogs, HashSet, Instant, LanguageServers, PathBuf, Result,
         Rope, WorkspaceTextEdit, json, lsp, vscode,
     };
+    use crate::vscode::PrepareWorkspaceEdit;
     use std::fs;
 
     #[test]

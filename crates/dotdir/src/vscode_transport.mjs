@@ -51,7 +51,7 @@ if (languageSession) {
       }
     } else if (message.type === 'prompt_event') {
       visibleQuickInput?.receive(message.event);
-    } else if (message.type === 'window') {receiveWindow(message.event);
+    } else if (message.type === 'window') {receiveServiceFrame(message.event);
       // The replacement host starts with the newly enabled extensions.
       if(message.event.kind==='grantTrust'||(message.event.kind==='registry'&&message.event.retiring))setImmediate(()=>process.exit(0));
     } else if (message.type === 'cancel_progress') {

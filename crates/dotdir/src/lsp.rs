@@ -2596,7 +2596,7 @@ impl Server {
                 let tx = outgoing.clone();
                 crate::extension_window::endpoint(move |event| {
                     let _ =
-                        tx.send(json!({"jsonrpc":"2.0","method":"dotdir/window","params":event}));
+                        tx.send(json!({"jsonrpc":"2.0","method":"dotdir/window","params":dotdir_extension_api::services::frame(event)}));
                 })
             },
             outgoing,
@@ -3290,7 +3290,7 @@ impl Server {
                     }
                 }
                 "dotdir/window" => {
-                    let mut event = serde_json::from_value(message["params"].clone())?;
+                    let mut event = dotdir_extension_api::services::decode(message["params"].clone())?;
                     if let crate::extension_window::Event::Status {value:Some(item),..} = &mut event {
                         item.session = Some(self.id);
                     }
@@ -3627,6 +3627,7 @@ use dotdir_language_protocol::{read_message, write_message};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vscode::PrepareWorkspaceEdit;
     use std::fs;
 
     #[test]

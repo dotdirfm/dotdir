@@ -1,6 +1,8 @@
 // Both hosts use the same window protocol. Function and command arguments stay
 // in their originating process until a user actually invokes the status item.
-function windowEvent(event) {
+const serviceProtocol = 1;
+function windowEvent(payload) {
+  const event = {protocol: serviceProtocol, event: payload};
   if (languageSession) languageSession.send({method: 'dotdir/window', params: event});
   else send({type: 'window', event});
 }
@@ -142,6 +144,10 @@ async function terminalProviderEvent(e){
   }));
 }
 
+function receiveServiceFrame(frame) {
+  if (frame?.protocol !== serviceProtocol) throw Error(`Unsupported host service protocol ${frame?.protocol}`);
+  return receiveWindow(frame.event);
+}
 function receiveWindow(event) {
   if(event.kind==='terminalProvider')return terminalProviderEvent(event).catch(err=>console.warn(err.message));
   if(event.kind==='transfer')return receiveTransfer(event);

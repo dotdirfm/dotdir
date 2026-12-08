@@ -1133,7 +1133,7 @@ class LanguageSession {
 
         } else if (message.method === 'dotdir/promptEvent') {
           visibleQuickInput?.receive(message.params);
-        } else if (message.method === 'dotdir/window') {receiveWindow(message.params);
+        } else if (message.method === 'dotdir/window') {receiveServiceFrame(message.params);
         } else if (message.method === 'dotdir/cancelProgress') {
           progressTasks.get(message.params.id)?.();
         } else if (message.method === 'dotdir/messageChoice') {
