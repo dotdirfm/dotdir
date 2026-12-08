@@ -39,3 +39,16 @@ does not transfer ownership.
 This is an incremental extraction. Window events still include desktop-specific
 types. Dedicated filesystem RPC, language requests and process startup retain
 their existing transports. Passing the version check alone grants no permissions.
+
+## Connection authority
+
+The desktop records the host role, initial workspace trust and approved package
+IDs at launch. Catalog updates may narrow those claims. A language host may
+gain another ID when the desktop approves an optional dependency and its
+dependencies. Trust changes retire the connection. Standard language servers
+cannot call private extension services. Archive bridges retain scoped file
+reads and lifecycle notifications.
+
+This check isolates connections. Extensions sharing one Node process can still
+access that process's resources. The host roster alone cannot authenticate a
+particular JavaScript caller within that process.

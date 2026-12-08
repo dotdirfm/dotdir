@@ -2039,6 +2039,12 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(endpoint) = peer.upgrade() else {
+            return;
+        };
+        if !endpoint.is_adapter() {
+            return;
+        }
         match event {
             crate::extension_window::Event::Marketplace {
                 id,
@@ -2076,7 +2082,15 @@ impl DotDir {
                     trusted,
                     &node,
                 ) {
-                    Ok(packages) => reply.send(packages),
+                    Ok(packages) => {
+                        // The host approved the complete dependency closure above.
+                        for package in packages.as_array().into_iter().flatten() {
+                            if let Some(id) = package["extension"].as_str() {
+                                endpoint.allow_dependency(id)
+                            }
+                        }
+                        reply.send(packages)
+                    }
                     Err(error) => reply.error(error),
                 }
             }
@@ -2160,7 +2174,9 @@ impl DotDir {
                 self.extension_document_request(peer, id, request, window, cx)
             }
             crate::extension_window::Event::Catalog { catalog } => {
-                self.command_router.publish(peer, catalog)
+                if catalog.authorized_by(&endpoint) {
+                    self.command_router.publish(peer, catalog)
+                }
             }
             crate::extension_window::Event::Route {
                 id,

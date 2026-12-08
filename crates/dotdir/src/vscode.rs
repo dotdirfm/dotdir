@@ -1484,6 +1484,11 @@ impl Host {
                     continue;
                 }
             };
+            process.window.authorize(
+                false,
+                self.trusted,
+                packages.iter().map(|p| p.extension.clone()),
+            );
             for p in &packages {
                 self.routes.insert(p.extension.clone(), id);
             }
