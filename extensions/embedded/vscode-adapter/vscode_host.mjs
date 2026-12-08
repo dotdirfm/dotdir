@@ -647,6 +647,7 @@ async function activatePackage(record, caller) {
       } catch (error) {
         for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
         for (const provider of decorationProviders.values()) if (provider.owner === record.metadata.id) provider.registration.dispose();
+        dropCommandFiles(record.metadata.id);
         for (const entry of commandProviders.values()) if (entry.owner === record.metadata.id) entry.dispose();
         for (const entry of commandHovers) if (entry.owner === record.metadata.id) commandHovers.delete(entry);
         for (const registry of [commandContentProviders, webviewSerializers, uriHandlers]) {
@@ -1250,6 +1251,7 @@ const api = {
     fs: workspaceFs, registerFileSystemProvider, findFiles, createFileSystemWatcher,
     get isTrusted() { return (languageSession?.request ?? commandConfiguration).isTrusted === true; },
     onDidGrantWorkspaceTrust:trustGranted.event,
+    ...commandFileEvents(),
     onDidChangeWorkspaceFolders:commandFoldersChanged.event,
     updateWorkspaceFolders,
     get workspaceFolders() { const folders=visibleFolders();return folders.length?folders.slice():undefined; },

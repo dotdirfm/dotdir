@@ -642,6 +642,18 @@ impl DotDir {
         let mut collect = |view: &Self| {
             view.language_servers
                 .collect_file_listeners(source, destination, kind, &mut listeners);
+            for (peer, catalog) in view.command_router.editor_peers() {
+                if let Some(root) = catalog.project() {
+                    listeners.collect_command(
+                        peer,
+                        catalog,
+                        source,
+                        destination,
+                        kind,
+                        view.settings.trusted_path(root).is_some(),
+                    );
+                }
+            }
             for doc in view.documents.values() {
                 for buffer in &doc.services.buffers {
                     buffer.change(doc.input.read(cx).text().clone());

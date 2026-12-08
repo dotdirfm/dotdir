@@ -85,3 +85,57 @@ async function commandProviderRequest(event) {
     if (!source.token.isCancellationRequested) windowEvent({kind:'editorResult',id,error:String(error.message??error)});
   } finally { providerJobs.delete(id); source.dispose(); }
 }
+
+// Listener ownership follows the activating extension, even in a shared host.
+const commandFileSessions = new Map(), commandFileInterest = new Map();
+const fileEmitters = {Create:'created', Delete:'deleted', Rename:'renamed'};
+function dropCommandFiles(owner) {
+  commandFileSessions.delete(owner);
+  commandFileInterest.delete(owner);
+  publishCommandCatalog();
+}
+function commandFileEvents() {
+  const events = {};
+  for (const [kind,did] of Object.entries(fileEmitters)) {
+    for (const [phase,field] of [['Will','will'+kind],['Did',did]]) {
+      events['on'+phase+kind+'Files'] = (...args) => {
+        const owner = commandLog.getStore() ?? current?.extensionId;
+        if (!owner) throw Error('Missing extension identity for file listener');
+        let session = commandFileSessions.get(owner);
+        if (!session) {
+          session = new LanguageSession(api,true);
+          commandFileSessions.set(owner,session);
+          session.send = ({params}) => {
+            if (commandFileSessions.get(owner)!==session) return;
+            if (Object.values(params).some(Boolean)) commandFileInterest.set(owner,params);
+            else commandFileInterest.delete(owner);
+            publishCommandCatalog();
+          };
+        }
+        return session.fileOperationEvent(session[field])(...args);
+      };
+    }
+  }
+  return events;
+}
+async function commandFileOperation({owner,id,method,files}) {
+  const session = commandFileSessions.get(owner);
+  let edits = [];
+  try {
+    if (!session) return;
+    const kind = method.replace(/^dotdir\/(prepare|did)|Files$/g,'');
+    const paths = kind==='Rename'
+      ? files.map(({oldUri,newUri})=>({oldUri:Uri.parse(oldUri),newUri:Uri.parse(newUri)}))
+      : files.map(uri=>Uri.parse(uri));
+    await commandLog.run(owner,async ()=>{
+      if (!id) return session[fileEmitters[kind]].fire({files:paths});
+      const source = new CancellationTokenSource();
+      const timer = setTimeout(()=>source.cancel(),15000);
+      try {
+        const docs = new Map(api.workspace.textDocuments.map(doc=>[doc.uri.toString(),doc]));
+        edits = await session.prepareFileEdits(session['will'+kind],paths,source.token,docs);
+      } finally { clearTimeout(timer); source.dispose(); }
+    });
+  } catch(error) { console.error(error); }
+  finally { if (id) windowEvent({kind:'fileEdits',id,files:edits}); }
+}

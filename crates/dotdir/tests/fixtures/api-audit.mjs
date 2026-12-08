@@ -238,6 +238,58 @@
   };
   assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
   const doc = documentFromSnapshot(snapshot);
+  {
+    const owner='audit.fixture', saved=windowEvent, replies=[], subscriptions=[];
+    const closed=join(root,'closed-participant.txt');
+    await (await import('node:fs/promises')).writeFile(closed,'closed');
+    await new Promise(resolve=>setTimeout(resolve,5));
+    const uri=doc.uri.toString(), next=v.Uri.file(closed).toString();
+    windowEvent=e=>replies.push(e);
+    const send=async(method,files,id)=>{
+      if (!languageSession) {
+        await receiveWindow({kind:'fileOperation',owner,id,method:'dotdir/'+method,files});
+        return replies.find(e=>e.id===id && e.kind==='fileEdits')?.files;
+      }
+      const kind=method.replace(/^(prepare|did)|Files$/g,'');
+      const paths=kind==='Rename'?files.map(f=>({oldUri:v.Uri.parse(f.oldUri),newUri:v.Uri.parse(f.newUri)})):files.map(f=>v.Uri.parse(f));
+      if(!id)return languageSession[fileEmitters[kind]].fire({files:paths});
+      return languageSession.prepareFileEdits(languageSession['will'+kind],paths,new CancellationTokenSource().token,new Map([[uri,doc]]));
+    };
+    try {
+      for(const kind of ['Create','Rename','Delete']){
+        const files=kind==='Rename'?[{oldUri:uri,newUri:next},{oldUri:next,newUri:uri}]:[uri,next];
+        const seen=[];
+        let late;
+        for(const phase of ['Will','Did']){
+          const name='on'+phase+kind+'Files';
+          commandLog.run(owner,()=>v.workspace[name](event=>{
+            seen.push(event.files.map(f=>f.oldUri?{oldUri:f.oldUri.toString(),newUri:f.newUri.toString()}:f.toString()));
+            if(phase==='Will'){
+              late=event.waitUntil;
+              event.waitUntil((async()=>{
+                await new Promise(resolve=>setTimeout(resolve,2));
+                const edit=new v.WorkspaceEdit();
+                for(const target of [doc.uri,v.Uri.file(closed)])edit.insert(target,new v.Position(0,0),'prefix');
+                return edit;
+              })());
+            }
+          },undefined,subscriptions));
+          verified.add('workspace.'+name);
+        }
+        const edits=await send('prepare'+kind,files,kind);
+        assert.deepEqual(seen,[files]);
+        assert.throws(()=>late(null),/dispatch/);
+        assert.deepEqual(edits.map(e=>e.uri),[uri,next]);
+        assert.deepEqual(edits[0].digest,[...createHash('sha256').update(snapshot.text).digest()]);
+        await send('did'+kind+(kind==='Rename'?'Files':''),files);
+        assert.deepEqual(seen,[files,files]);
+        for(const s of subscriptions.splice(0))s.dispose();
+        assert.deepEqual(await send('prepare'+kind,files,'disposed'+kind),[]);
+        assert.equal(commandFileInterest.size,0);
+      }
+    } finally {for(const s of subscriptions)s.dispose();windowEvent=saved;}
+  }
+
   if (!languageSession) {
     const original=windowEvent,previous=liveEditors,events=[],regs=[];
     const uri=doc.uri.toString(),revision='42:1',textDocument={uri};
