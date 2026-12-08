@@ -2841,6 +2841,7 @@ version = "2.11.0"
 dependencies = [
  "anyhow",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
