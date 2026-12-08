@@ -132,7 +132,7 @@ pub(crate) fn verify(
     Ok(())
 }
 
-pub(super) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
+pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
     if let Some(root) = installed {
         crate::open_vsx::check_host_package(root)?;
         let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;

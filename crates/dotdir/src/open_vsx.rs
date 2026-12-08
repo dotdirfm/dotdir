@@ -93,7 +93,7 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 
 #[path = "extension_install.rs"]
 mod extension_install;
-pub(super) use extension_install::{InstallRequest, dependents, install_requested};
+pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
 
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),

@@ -117,3 +117,20 @@ with arguments passes them in the callback's second parameter as
 existing invocation. Use `package.nls.json` and locale variants for translated
 titles. Enablement controls the UI and dispatch. Workspace security checks
 remain the host's responsibility.
+
+## VS Code Compatibility and runtime consent
+
+F11 keeps each VSIX under its own publisher, name, version and settings.
+Choose **Install with runtime** for an executable VSIX to authorize setup in
+one action. DotDir checks required packages and Node version ranges, reuses
+an enabled signed adapter or the bundled copy, and prefers an installed
+compatible runtime. If necessary it can install the signed adapter from
+the configured marketplace and Node from the configured distribution mirror.
+A disabled adapter update stays disabled. Workspace Trust and managed
+installation rules continue to apply.
+
+**Install** keeps runtime downloads separate. For disconnected machines,
+install dependencies first, open the signed adapter package if needed and
+use Manage Node.js Runtimes to select an existing executable or offline
+distribution. Passive contributions need no Node installation. If setup
+fails before publication, separately installed prerequisites may remain.

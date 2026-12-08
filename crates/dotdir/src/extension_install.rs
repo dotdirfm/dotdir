@@ -5,9 +5,20 @@ pub(crate) enum InstallRequest {
     Vsix(PathBuf),
 }
 
-pub(crate) fn install_requested(
+#[cfg(test)]
+fn install_requested(
     directory: &Path,
     request: InstallRequest,
+) -> (Result<Installed>, Vec<String>) {
+    install_with_runtime(directory, request, None)
+}
+
+// Only an explicit user action can authorize runtime downloads. Extension
+// commands and ordinary offline installs keep the existing interactive flow.
+pub(crate) fn install_with_runtime(
+    directory: &Path,
+    request: InstallRequest,
+    runtime: Option<&crate::vscode::Settings>,
 ) -> (Result<Installed>, Vec<String>) {
     let mut installer = DependencyInstaller {
         directory,
@@ -16,7 +27,16 @@ pub(crate) fn install_requested(
         stack: Vec::new(),
         enable: Vec::new(),
     };
-    let mut before_publish = |package: &Installed| installer.install_dependencies(package);
+    let mut before_publish = |package: &Installed| {
+        installer.install_dependencies(package)?;
+        if let Some(settings) = runtime {
+            let mut settings = settings.clone();
+            settings.enabled.extend(installer.enable.clone());
+            settings.enabled.push(package.entry.id());
+            installer.prepare_runtime(package, &settings)?;
+        }
+        Ok(())
+    };
     let result = match request {
         InstallRequest::Marketplace(entry) => {
             install_with_dependencies(&entry, directory, &mut before_publish)
@@ -25,6 +45,9 @@ pub(crate) fn install_requested(
     };
     if let Ok(package) = &result {
         installer.enable_if_new(package);
+    }
+    if result.is_err() {
+        installer.enable.clear();
     }
     (result, installer.enable)
 }
@@ -38,6 +61,47 @@ struct DependencyInstaller<'a> {
 }
 
 impl DependencyInstaller<'_> {
+    fn prepare_runtime(
+        &mut self,
+        package: &Installed,
+        settings: &crate::vscode::Settings,
+    ) -> Result<()> {
+        use crate::{node_runtime as node, vscode::adapter};
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(package.root.join("package.json"))?)?;
+        if !manifest["main"].is_string() {
+            return Ok(());
+        }
+        let ranges = crate::updates::runtime_ranges(self.directory, package, manifest, settings)?;
+        let catalog = crate::vscode::discover_with_catalog(self.directory, settings).1;
+        if let Some(root) = catalog.vscode_adapter.as_deref() {
+            adapter::program(Some(root))?;
+        } else if adapter::program(None).is_err() {
+            ensure!(
+                !self.installed.contains_key(adapter::ID),
+                "Enable or repair VS Code Compatibility in Extensions first"
+            );
+            self.ensure_dependency(adapter::ID, None)?;
+            let installed = self
+                .installed
+                .get(adapter::ID)
+                .context("Missing VS Code Compatibility")?;
+            adapter::program(Some(&installed.root))?;
+        }
+        let preferred = settings.node.as_deref();
+        if let Some(r) = node::choose(&node::inventory(preferred), preferred, &ranges)? {
+            return node::retain(&r.path);
+        }
+        let base = settings.node_mirror.as_deref().unwrap_or(node::OFFICIAL);
+        let (version, _) = node::releases(base, &ranges)?
+            .into_iter()
+            .next()
+            .context("No compatible Node.js release")?;
+        node::download(base, &version)?;
+        node::resolve(preferred, &ranges)?;
+        Ok(())
+    }
+
     fn enable_if_new(&mut self, package: &Installed) {
         let id = package.entry.id();
         if !self.installed.contains_key(&id)
@@ -176,6 +240,10 @@ mod tests {
         zip.write_all(br#"<PackageManifest><Metadata><Identity Publisher="Example" Id="client" Version="1.0.0"/></Metadata></PackageManifest>"#)?;
         zip.start_file("extension/package.json", options)?;
         serde_json::to_writer(&mut zip, manifest)?;
+        if manifest["main"] == "./main.js" {
+            zip.start_file("extension/main.js", options)?;
+            zip.write_all(b"exports.activate = () => {};")?;
+        }
         zip.finish()?;
         Ok(())
     }
@@ -213,6 +281,57 @@ mod tests {
         let (existing, enable) = install_requested(&directory, InstallRequest::Vsix(vsix));
         existing?;
         assert!(enable.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_install_skips_passive_packages_and_rejects_broken_entry_points() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("extensions");
+        let archive = tmp.path().join("client.vsix");
+        let mut manifest =
+            json!({"publisher":"example","name":"client","version":"1.0.0","main":"missing.js"});
+        let mut settings = crate::vscode::Settings::default();
+        settings.node_mirror = Some("invalid".into());
+        let install =
+            || install_with_runtime(&dir, InstallRequest::Vsix(archive.clone()), Some(&settings));
+        write_vsix(&archive, &manifest)?;
+        let (result, enabled) = install();
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("Missing extension entry point")
+        );
+        assert!(enabled.is_empty() && installed(&dir).is_empty());
+        manifest.as_object_mut().unwrap().remove("main");
+        write_vsix(&archive, &manifest)?;
+        install().0?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires supported Node on PATH"]
+    fn runtime_install_reuses_node_and_preserves_existing_vsix_identity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("extensions");
+        let archive = tmp.path().join("client.vsix");
+        write_vsix(
+            &archive,
+            &json!({"publisher":"example","name":"client","version":"1.0.0",
+            "main":"./main.js","engines":{"node":">=22","vscode":"^1.90.0"}}),
+        )?;
+        let mut settings = crate::vscode::Settings::default();
+        settings.node_mirror = Some("invalid".into());
+        let (package, enabled) =
+            install_with_runtime(&dir, InstallRequest::Vsix(archive), Some(&settings));
+        assert_eq!(package?.entry.id(), "example.client");
+        assert_eq!(enabled, ["example.client"]);
+        settings.enabled = enabled;
+        let (extensions, catalog) = crate::vscode::discover_with_catalog(&dir, &settings);
+        assert_eq!(extensions[0].id, "example.client");
+        assert!(catalog.vscode_adapter.is_none());
         Ok(())
     }
 

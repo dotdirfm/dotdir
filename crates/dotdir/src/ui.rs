@@ -3482,7 +3482,11 @@ impl DotDir {
             Modal::NodeRuntime => ("Node.js Runtimes".into(), String::new()),
             Modal::InstallExtensionPackage(path) => (
                 "Install this extension in DotDir?".into(),
-                crate::display_name::display_name(&path.to_string_lossy()).into_owned(),
+                format!(
+                    "{}\n\n{}",
+                    crate::display_name::display_name(&path.to_string_lossy()),
+                    self.runtime_install_hint()
+                ),
             ),
             Modal::ExtensionLogs => ("Extension Logs".into(), String::new()),
             Modal::FileGroup(f) => (format!("{} Group", f.action()), String::new()),
@@ -4310,10 +4314,16 @@ impl DotDir {
                         .justify_end()
                         .gap_2()
                         .child(self.button("cancel-extension-package", "Cancel", Self::dismiss, cx))
+                        .child(self.button(
+                            "install-package-runtime",
+                            "Install with runtime",
+                            |a, w, cx| a.install_opened_package(true, w, cx),
+                            cx,
+                        ))
                         .child(self.primary_button(
                             "confirm-extension-package",
                             "Install",
-                            Self::install_opened_package,
+                            |a, w, cx| a.install_opened_package(false, w, cx),
                             cx,
                         )),
                 );
