@@ -96,3 +96,12 @@ test('pending writes overlay committed changes and roll back on failure', async 
   assert.equal(m.get('key'), 2);
   assert.deepEqual(m.keys(), ['__proto__', 'key']);
 });
+
+test('ranges include touching endpoints and preserve unchanged bounds', () => {
+  const first = new Range(0, 1, 1, 2);
+  const next = new Range(1, 2, 2, 3);
+  assert.deepEqual(first.intersection(next), new Range(1, 2, 1, 2));
+  assert.equal(first.intersection(new Range(2, 0, 3, 0)), undefined);
+  assert.deepEqual(first.union(next), new Range(0, 1, 2, 3));
+  assert.ok(first.with({ end: next.end }).isEqual(first.union(next)));
+});

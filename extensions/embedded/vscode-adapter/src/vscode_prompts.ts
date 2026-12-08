@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from './events.js';
-import { languageSession, messageContext, send } from './vscode_host.mjs';
+import { languageSession, messageContext, send } from './vscode_host.js';
 import { posix } from 'node:path';
 import { quickIcon } from './extension_icons.js';
 // Quick inputs have one visible lifetime at a time. Extensions retain ownership
@@ -65,6 +65,10 @@ class ExtensionQuickInput {
   declare activeItems: Item[];
   declare selectedItems: Item[];
   declare canSelectMany: boolean;
+  declare title: string | undefined;
+  declare placeholder: string | undefined;
+  declare matchOnDescription: boolean;
+  declare onDidChangeSelection: vscode.Event<Item[]>;
   declare validationMessage?: Validation;
   declare onDidChangeValue: vscode.Event<string>;
   declare onDidHide: vscode.Event<void>;

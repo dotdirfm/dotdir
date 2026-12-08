@@ -1,52 +1,66 @@
-import { api, languageSession } from './vscode_host.mjs';
+import type * as vscode from 'vscode';
+import { api, languageSession } from './vscode_host.js';
 import { EventEmitter } from './events.js';
 import { CancellationTokenSource } from './vscode_prompts.js';
 // A tree is owned by its extension host. Only display rows and opaque picker
 // handles cross the process boundary, so provider objects retain their identity.
 const extensionTrees = new Map();
 class TreeItem {
-  constructor(value, collapsibleState = 0) {
+  declare resourceUri: vscode.Uri;
+  declare label: string | vscode.TreeItemLabel;
+  declare collapsibleState: vscode.TreeItemCollapsibleState;
+
+  constructor(value: any, collapsibleState = 0) {
     if (value?.scheme) this.resourceUri = value;
     else this.label = value;
     this.collapsibleState = collapsibleState;
   }
 }
-function createTreeView(id, { treeDataProvider: provider, canSelectMany = false }) {
+function createTreeView(
+  id: string,
+  {
+    treeDataProvider: provider,
+    canSelectMany = false,
+  }: { treeDataProvider: any; canSelectMany?: boolean },
+) {
   if (extensionTrees.has(id)) throw new Error('View already registered: ' + id);
   const picker = api.window.createQuickPick();
   picker.canSelectMany = canSelectMany;
   picker.matchOnDescription = true;
   const events = Object.fromEntries(
-    ['ExpandElement', 'CollapseElement', 'ChangeSelection', 'ChangeVisibility', 'ChangeCheckboxState'].map(
-      (k) => [k, new EventEmitter()],
-    ),
+    [
+      'ExpandElement',
+      'CollapseElement',
+      'ChangeSelection',
+      'ChangeVisibility',
+      'ChangeCheckboxState',
+    ].map((k) => [k, new EventEmitter()]),
   );
   const expanded = new Map();
   let generation = 0,
     disposed = false,
     visible = false,
-    selection = [],
+    selection: any[] = [],
     title = id,
     description = '';
-  /** @type {string | {value:string}} */
-  let message = '';
-  const key = (element, item) => item.id ?? element;
-  function select(rows) {
-    const next = rows.map((r) => r.element);
+  let message: string | { value: string } = '';
+  const key = (element: any, item: any) => item.id ?? element;
+  function select(rows: any) {
+    const next = rows.map((r: any) => r.element);
     if (selection.length === next.length && selection.every((e, i) => e === next[i])) return;
     selection = next;
     events.ChangeSelection.fire({ selection });
   }
-  function toggle(row, open) {
+  function toggle(row: any, open: boolean) {
     expanded.set(row.key, open);
     events[open ? 'ExpandElement' : 'CollapseElement'].fire({ element: row.element });
   }
-  async function refresh(target, options = {}) {
+  async function refresh(target?: any, options: Record<string, any> = {}) {
     if (!visible || disposed) return;
     const pass = ++generation;
     picker.busy = true;
-    const rows = [];
-    async function visit(parent, depth, extra) {
+    const rows: any[] = [];
+    async function visit(parent: any, depth: number, extra: number) {
       for (const element of (await provider.getChildren(parent)) ?? []) {
         if (generation !== pass) return;
         const item = await provider.getTreeItem(element);
@@ -56,7 +70,8 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
         const forced = options.parents?.has(k) || (k === target && options.expand);
         if (branch && (forced || extra > 0) && !expanded.get(k)) toggle({ key: k, element }, true);
         const open = branch && (expanded.get(k) ?? item.collapsibleState === 2);
-        const label = item.label?.label ?? item.label ?? item.resourceUri?.path.split('/').pop() ?? '';
+        const label =
+          item.label?.label ?? item.label ?? item.resourceUri?.path.split('/').pop() ?? '';
         rows.push({
           element,
           key: k,
@@ -68,7 +83,8 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
           label: '  '.repeat(depth) + (branch ? (open ? '▾ ' : '▸ ') : '  ') + label,
           description: typeof item.description === 'string' ? item.description : undefined,
         });
-        if (open) await visit(element, depth + 1, k === target ? Number(options.expand) - 1 : extra - 1);
+        if (open)
+          await visit(element, depth + 1, k === target ? Number(options.expand) - 1 : extra - 1);
       }
     }
     try {
@@ -85,7 +101,7 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
       if (generation === pass) picker.busy = false;
     }
   }
-  const report = (error) => api.window.showErrorMessage(String(error?.message ?? error));
+  const report = (error: any) => api.window.showErrorMessage(String(error?.message ?? error));
   function heading() {
     picker.title = [title, description].filter(Boolean).join(' · ');
     picker.placeholder = typeof message === 'string' ? message : message?.value;
@@ -106,7 +122,15 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
   });
   picker.onDidChangeSelection(select);
   picker.onDidAccept(async () => {
-    const row = picker.selectedItems[0] ?? picker.activeItems[0];
+    const row = (picker.selectedItems[0] ?? picker.activeItems[0]) as
+      | (vscode.QuickPickItem & {
+          branch: boolean;
+          open: boolean;
+          key: string;
+          item: vscode.TreeItem;
+          element: unknown;
+        })
+      | undefined;
     if (!row) return;
     try {
       select([row]);
@@ -115,11 +139,18 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
         await refresh(row.key);
       } else {
         const item =
-          (await provider.resolveTreeItem?.(row.item, row.element, new CancellationTokenSource().token)) ??
-          row.item;
+          (await provider.resolveTreeItem?.(
+            row.item,
+            row.element,
+            new CancellationTokenSource().token,
+          )) ?? row.item;
         if (item.command)
-          await api.commands.executeCommand(item.command.command, ...(item.command.arguments ?? []));
-        else if (item.resourceUri) await api.commands.executeCommand('vscode.open', item.resourceUri);
+          await api.commands.executeCommand(
+            item.command.command,
+            ...(item.command.arguments ?? []),
+          );
+        else if (item.resourceUri)
+          await api.commands.executeCommand('vscode.open', item.resourceUri);
         if (item.command || item.resourceUri) picker.hide();
       }
     } catch (error) {
@@ -131,7 +162,9 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
     onDidExpandElement: events.ExpandElement.event,
     onDidCollapseElement: events.CollapseElement.event,
     onDidChangeSelection: events.ChangeSelection.event,
-    onDidChangeVisibility: /** @type {import('vscode').TreeView<unknown>['onDidChangeVisibility']} */ (events.ChangeVisibility.event),
+    onDidChangeVisibility:
+      /** @type {import('vscode').TreeView<unknown>['onDidChangeVisibility']} */ events
+        .ChangeVisibility.event,
     onDidChangeCheckboxState: events.ChangeCheckboxState.event,
     get visible() {
       return visible;
@@ -160,10 +193,17 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
       message = v;
       heading();
     },
-    async reveal(element, options = {}) {
+    async reveal(
+      element: any,
+      options: { select?: boolean; focus?: boolean; expand?: boolean | number } = {},
+    ) {
       show();
       const parents = new Set();
-      for (let p = await provider.getParent?.(element); p != null; p = await provider.getParent(p)) {
+      for (
+        let p = await provider.getParent?.(element);
+        p != null;
+        p = await provider.getParent(p)
+      ) {
         const k = key(p, await provider.getTreeItem(p));
         if (parents.has(k)) throw new Error('Circular tree parent');
         parents.add(k);
@@ -182,7 +222,7 @@ function createTreeView(id, { treeDataProvider: provider, canSelectMany = false 
     },
   };
   extensionTrees.set(id, async () => {
-    const hidden = new Promise((resolve) => {
+    const hidden = new Promise<void>((resolve) => {
       const sub = picker.onDidHide(() => {
         sub.dispose();
         resolve();

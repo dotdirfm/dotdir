@@ -1,4 +1,4 @@
 import './start.js';
-import './vscode_host.mjs';
+import './vscode_host.js';
 import { startTransport } from './vscode_transport.js';
 startTransport();

@@ -1,30 +1,33 @@
+import type * as vscode from 'vscode';
 import { EventEmitter, commandLog } from './events.js';
-import { makeStatusItem } from './extension_window.mjs';
-import { api } from './vscode_host.mjs';
+import { makeStatusItem } from './extension_window.js';
+import { api } from './vscode_host.js';
 import { showInputBox } from './vscode_prompts.js';
-import { createTreeView, extensionTrees } from './extension_trees.mjs';
+import { createTreeView, extensionTrees } from './extension_trees.js';
 // Each repository owns its groups, selection and draft, even when multiple
 // repositories publish resources with identical relative paths.
-const repositories = new Set();
+const repositories = new Set<any>();
 let repositorySerial = 0;
-function createSourceControl(id, label, rootUri) {
+function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   const owner = commandLog.getStore();
   const key = 'dotdir.scm.' + ++repositorySerial;
-  const groups = new Set(),
+  const groups = new Set<any>(),
     changed = new EventEmitter(),
     selected = new EventEmitter();
   const status = makeStatusItem(key, 1, 0, undefined, rootUri?.fsPath);
-  const commandItems = [];
-  let statusBarCommands;
-  const subscriptions = [];
+  const commandItems: any[] = [];
+  let statusBarCommands: any;
+  const subscriptions: { dispose(): void }[] = [];
   const progress = new Map();
   let disposed = false,
-    count,
+    count: number | undefined,
     draft = '',
-    accept,
-    action,
-    view;
-  const inputBox = {
+    accept: any,
+    action: any,
+    view: any;
+  const inputBox: vscode.SourceControlInputBox & {
+    validateInput?: (text: string, position: number) => Promise<{ message: string } | undefined>;
+  } = {
     enabled: true,
     visible: true,
     placeholder: 'Commit message',
@@ -36,9 +39,9 @@ function createSourceControl(id, label, rootUri) {
       refresh();
     },
   };
-  const edit = {},
-    submit = {};
-  const command = (suffix, run) => {
+  const edit: Record<string, any> = {},
+    submit: Record<string, any> = {};
+  const command = (suffix: string, run: any) => {
     const name = key + '.' + suffix;
     subscriptions.push(api.commands.registerCommand(name, run));
     return { command: name, title: suffix };
@@ -49,7 +52,8 @@ function createSourceControl(id, label, rootUri) {
       title: label,
       value: draft,
       placeHolder: inputBox.placeholder,
-      validateInput: async (value) => (await inputBox.validateInput?.(value, value.length))?.message,
+      validateInput: async (value) =>
+        (await inputBox.validateInput?.(value, value.length))?.message,
     });
     if (text !== undefined) inputBox.value = text;
   });
@@ -69,7 +73,7 @@ function createSourceControl(id, label, rootUri) {
   }
   const provider = {
     onDidChangeTreeData: changed.event,
-    getChildren(group) {
+    getChildren(group: any) {
       if (group) return group.resourceStates;
       return [
         ...(inputBox.visible ? [edit] : []),
@@ -77,11 +81,18 @@ function createSourceControl(id, label, rootUri) {
         ...[...groups].filter((g) => !g.hideWhenEmpty || g.resourceStates.length),
       ];
     },
-    getTreeItem(row) {
+    getTreeItem(row: any) {
       if (row === edit)
-        return { label: draft || inputBox.placeholder, description: 'Edit message', command: editCommand };
+        return {
+          label: draft || inputBox.placeholder,
+          description: 'Edit message',
+          command: editCommand,
+        };
       if (row === submit)
-        return { label: action?.command?.title ?? accept?.title ?? 'Commit', command: submitCommand };
+        return {
+          label: action?.command?.title ?? accept?.title ?? 'Commit',
+          command: submitCommand,
+        };
       if (groups.has(row))
         return {
           id: row.id,
@@ -116,10 +127,14 @@ function createSourceControl(id, label, rootUri) {
       statusBarCommands = commands;
       const entries = commands ?? [];
       while (commandItems.length > entries.length) commandItems.pop().dispose();
-      entries.forEach((entry, index) => {
-        const item = commandItems[index] ??= makeStatusItem(
-          key + '.status.' + index, 1, -1 - index, undefined, rootUri?.fsPath,
-        );
+      entries.forEach((entry: any, index: number) => {
+        const item = (commandItems[index] ??= makeStatusItem(
+          key + '.status.' + index,
+          1,
+          -1 - index,
+          undefined,
+          rootUri?.fsPath,
+        ));
         item.text = entry.title;
         item.tooltip = entry.tooltip;
         item.command = entry.command ? entry : undefined;
@@ -147,8 +162,8 @@ function createSourceControl(id, label, rootUri) {
       action = v;
       refresh();
     },
-    createResourceGroup(id, label) {
-      let resources = [];
+    createResourceGroup(id: string, label: string) {
+      let resources: any[] = [];
       const group = {
         id,
         label,
@@ -184,17 +199,18 @@ function createSourceControl(id, label, rootUri) {
   };
   const record = { repo, owner, progress, refresh };
   repositories.add(record);
-  view.onDidChangeVisibility((e) => selected.fire(e.visible));
+  view.onDidChangeVisibility((e: any) => selected.fire(e.visible));
   status.command = command('open', () => extensionTrees.get(key)?.());
   refresh();
   status.show();
   return repo;
 }
-function repositoryProgress(owner, id) {
+function repositoryProgress(owner: string, id: number) {
   const targets = [...repositories].filter((r) => r.owner === owner);
-  const target = targets.find((r) => r.repo.selected) ?? (targets.length === 1 ? targets[0] : undefined);
+  const target =
+    targets.find((r) => r.repo.selected) ?? (targets.length === 1 ? targets[0] : undefined);
   if (!target) return;
-  return (message) => {
+  return (message: any) => {
     if (message === undefined) target.progress.delete(id);
     else target.progress.set(id, message);
     target.refresh();
@@ -204,7 +220,8 @@ const scm = {
   createSourceControl,
   get inputBox() {
     return (
-      [...repositories].find((r) => r.repo.selected)?.repo.inputBox ?? [...repositories][0]?.repo.inputBox
+      [...repositories].find((r) => r.repo.selected)?.repo.inputBox ??
+      [...repositories][0]?.repo.inputBox
     );
   },
 };

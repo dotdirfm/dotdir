@@ -15,7 +15,7 @@ function host(){
     section('vscode_prompts','class CancellationTokenSource','function transmitQuickInput'),
     'class Uri{} class Position{} class Range{} class Selection{} class WorkspaceEdit{} class TextEdit{}',
     'const providerTypes={},remoteCommands={ [Symbol.iterator]:()=>commands.keys() };',
-    section('extension_commands','function pack(','function windowRequest('),
+    section('extension_commands','function pack(','function windowRequest'),
     'const extensions=new Map(),commandLog={getStore:()=>"fixture",run:(_,fn)=>fn()};',
     read('models'),
     `async function routeCommand(id,args){

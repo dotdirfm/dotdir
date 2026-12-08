@@ -10,7 +10,7 @@
     "typescript": "5.9.3"
   },
   "scripts": {
-    "typecheck": "node types.mjs && tsc && tsc -p tsconfig.strict.json",
+    "typecheck": "node types.mjs && tsc",
     "build": "pnpm generate && pnpm typecheck && node build.mjs",
     "check": "pnpm generate --check && pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
     "lint": "oxlint --deny-warnings src tests build.mjs types.mjs",

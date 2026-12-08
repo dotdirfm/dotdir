@@ -1,16 +1,17 @@
-import { Uri, api, extensionMetadata, extensions, registered } from './vscode_host.mjs';
+import type * as vscode from 'vscode';
+import { Uri, api, extensionMetadata, extensions, registered } from './vscode_host.js';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { Disposable, EventEmitter } from './events.js';
-import { filesystemRequest } from './vscode_fs.mjs';
-import { remoteCommands } from './extension_commands.mjs';
+import { filesystemRequest } from './vscode_fs.js';
+import { remoteCommands } from './extension_commands.js';
 // Fallback exports live in the consuming host. Installed packages always win.
 const bundledGit = new Map();
-function gitFallback(id) {
+function gitFallback(id: string) {
   if (id !== 'vscode.git' && id !== 'vscode.git-base') return;
   if (api.workspace.getConfiguration('dotdir.git').get('enabled', true) === false) return;
   if (!bundledGit.has(id)) {
-    let pending, exports;
-    const changed = new EventEmitter();
+    let pending, exports: any;
+    const changed = new EventEmitter<boolean>();
     const metadata = {
       id,
       extensionKind: 2,
@@ -27,7 +28,8 @@ function gitFallback(id) {
         return (pending ??= (async () => {
           const service = id === 'vscode.git' ? await createGitService() : createGitBase();
           const enabled = () =>
-            id !== 'vscode.git' || api.workspace.getConfiguration('git').get('enabled', true) !== false;
+            id !== 'vscode.git' ||
+            api.workspace.getConfiguration('git').get('enabled', true) !== false;
           let previous = enabled();
           api.workspace.onDidChangeConfiguration(() => {
             if (previous !== enabled()) changed.fire((previous = enabled()));
@@ -37,15 +39,17 @@ function gitFallback(id) {
               return enabled();
             },
             onDidChangeEnablement: changed.event,
-            getAPI(version) {
+            getAPI(version: number) {
               if (!enabled()) throw Error(id + ' is disabled');
               if (version !== 1) throw Error('Unsupported Git API version ' + version);
               return service;
             },
             ...(id === 'vscode.git'
               ? {
-                  getGitPath: async () => service.git.path,
-                  getRepositories: async () => service.repositories,
+                  getGitPath: async () =>
+                    (service as Awaited<ReturnType<typeof createGitService>>).git.path,
+                  getRepositories: async () =>
+                    (service as Awaited<ReturnType<typeof createGitService>>).repositories,
                 }
               : {}),
           });
@@ -60,24 +64,27 @@ function gitFallback(id) {
   return bundledGit.get(id);
 }
 function createGitBase() {
-  const providers = new Set();
+  const providers = new Set<any>();
   return {
-    registerRemoteSourceProvider(provider) {
+    registerRemoteSourceProvider(provider: any) {
       providers.add(provider);
       return new Disposable(() => providers.delete(provider));
     },
-    async getRemoteSourceActions(url) {
+    async getRemoteSourceActions(url: any) {
       return (
-        await Promise.all([...providers].map(async (p) => (await p.getRemoteSourceActions?.(url)) ?? []))
+        await Promise.all(
+          [...providers].map(async (p) => (await p.getRemoteSourceActions?.(url)) ?? []),
+        )
       ).flat();
     },
-    async pickRemoteSource(options = {}) {
+    async pickRemoteSource(options: Record<string, any> = {}) {
       const { title, placeholder: placeHolder, providerName, providerLabel, branch } = options;
       let provider = [...providers].find((p) => p.name === providerName);
       let url;
       if (!providerName) {
-        /** @type {{label:string,provider?:typeof provider,url?:string}[]} */
-        const items = [...providers].map((p) => ({
+        const items: { label: string; provider?: typeof provider; url?: string }[] = [
+          ...providers,
+        ].map((p) => ({
           label: providerLabel?.(p) ?? p.label ?? p.name,
           provider: p,
         }));
@@ -96,22 +103,28 @@ function createGitBase() {
       }
       if (provider && !url) {
         const query = provider.supportsQuery
-          ? await api.window.showInputBox({ title, placeHolder: provider.placeholder ?? placeHolder })
+          ? await api.window.showInputBox({
+              title,
+              placeHolder: provider.placeholder ?? placeHolder,
+            })
           : undefined;
         if (provider.supportsQuery && query === undefined) return;
         const sources = (await provider.getRemoteSources(query)) ?? [];
         const choice = await api.window.showQuickPick(
-          sources.map((s) => ({ ...s, label: s.name })),
+          sources.map((s: any) => ({ ...s, label: s.name })),
           { title, placeHolder },
         );
-        url = choice?.url;
+        url = (choice as { url?: string } | undefined)?.url;
       }
       if (Array.isArray(url))
         url = url.length === 1 ? url[0] : await api.window.showQuickPick(url, { title });
       if (!url || !branch) return url;
       const branches = await provider?.getBranches?.(url);
       if (!branches?.length) return { url };
-      const selected = await api.window.showQuickPick(branches, { title, placeHolder: 'Select a branch' });
+      const selected = await api.window.showQuickPick(branches, {
+        title,
+        placeHolder: 'Select a branch',
+      });
       return selected ? { url, branch: selected } : undefined;
     },
   };
@@ -123,22 +136,26 @@ const gitStatuses =
   );
 // Rust canonicalizes Windows roots to extended paths. Keep those for native
 // operations and expose ordinary drive/UNC paths to URI consumers.
-function gitDisplayPath(path) {
+function gitDisplayPath(path: string) {
   if (process.platform !== 'win32') return path;
   return path.replace(/^\\\\\?\\UNC\\/i, '\\\\\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:)/, '');
 }
-function gitContains(root, path) {
+function gitContains(root: string, path: string) {
   const rel = relative(gitDisplayPath(root), gitDisplayPath(path));
   return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 }
-function gitRepository(root, refresh) {
+function gitRepository(root: string, refresh: any) {
   const displayRoot = gitDisplayPath(root);
-  const changed = new EventEmitter(),
-    committed = new EventEmitter(),
-    checkedOut = new EventEmitter();
-  const state = { onDidChange: changed.event, worktrees: [], untrackedChanges: [] };
-  let signature;
-  const update = (raw) => {
+  const changed = new EventEmitter<void>(),
+    committed = new EventEmitter<void>(),
+    checkedOut = new EventEmitter<void>();
+  const state: Record<string, any> = {
+    onDidChange: changed.event,
+    worktrees: [],
+    untrackedChanges: [],
+  };
+  let signature: string | undefined;
+  const update = (raw: any) => {
     const next = JSON.stringify(raw);
     if (signature === next) return;
     const { HEAD, refs, remotes, submodules, files } = raw;
@@ -167,19 +184,27 @@ function gitRepository(root, refresh) {
     if (notify) changed.fire();
     if (switched) checkedOut.fire();
   };
-  const change = (action, paths) =>
+  const change = (action: string, paths: (string | vscode.Uri)[]) =>
     refresh({
       root,
       action,
       paths: paths.map((p) =>
-        resolve(root, relative(displayRoot, resolve(displayRoot, gitDisplayPath(p.fsPath ?? p)))),
+        resolve(
+          root,
+          relative(
+            displayRoot,
+            resolve(displayRoot, gitDisplayPath(typeof p === 'string' ? p : p.fsPath)),
+          ),
+        ),
       ),
     });
-  const filter = (refs, query = {}) => {
+  const filter = (refs: any, query: Record<string, any> = {}) => {
     if (query.contains || (query.sort && query.sort !== 'alphabetically'))
       throw Error('Unsupported Git ref query');
     const patterns = [query.pattern ?? ''].flat();
-    return refs.filter((r) => patterns.some((p) => r.name.startsWith(p))).slice(0, query.count);
+    return refs
+      .filter((r: any) => patterns.some((p) => r.name.startsWith(p)))
+      .slice(0, query.count);
   };
   const repo = {
     rootUri: Uri.file(displayRoot),
@@ -188,27 +213,30 @@ function gitRepository(root, refresh) {
     state,
     onDidCommit: committed.event,
     onDidCheckout: checkedOut.event,
-    checkout: (branch) => refresh({ root, action: 'checkout', branch, current: state.HEAD.name }),
+    checkout: (branch: any) =>
+      refresh({ root, action: 'checkout', branch, current: state.HEAD.name }),
     status: () => refresh(),
-    add: (paths) => change('stage', paths),
-    revert: (paths) => change('unstage', paths),
-    async commit(message, options = {}) {
+    add: (paths: (string | vscode.Uri)[]) => change('stage', paths),
+    revert: (paths: (string | vscode.Uri)[]) => change('unstage', paths),
+    async commit(message: any, options: Record<string, any> = {}) {
       if (Object.values(options).some(Boolean)) throw Error('Only staged commits are supported');
       await refresh({ root, action: 'commit', message });
       committed.fire();
     },
-    async getRefs(query) {
+    async getRefs(query: Record<string, any>) {
       return filter(state.refs, query);
     },
-    async getBranches(query = {}) {
+    async getBranches(query: Record<string, any> = {}) {
       return filter(
-        state.refs.filter((r) => r.type === 0 || (query.remote && r.type === 1)),
+        state.refs.filter((r: any) => r.type === 0 || (query.remote && r.type === 1)),
         query,
       );
     },
-    async getBranch(name) {
+    async getBranch(name: string) {
       const ref =
-        state.HEAD.name === name ? state.HEAD : state.refs.find((r) => r.type !== 2 && r.name === name);
+        state.HEAD.name === name
+          ? state.HEAD
+          : state.refs.find((r: any) => r.type !== 2 && r.name === name);
       if (!ref) throw Error('Unknown Git branch ' + name);
       return ref;
     },
@@ -218,24 +246,28 @@ function gitRepository(root, refresh) {
 
 async function createGitService() {
   const base = await extensionMetadata('vscode.git-base').activate();
-  const opened = new EventEmitter(),
-    closed = new EventEmitter();
+  const opened = new EventEmitter<any>(),
+    closed = new EventEmitter<any>();
   const records = new Map(),
     folders = new Set();
   let queue = Promise.resolve(),
     generation = 0,
     busy = 0;
   // Serialize mutations and polling. Never publish a reply for a previous folder.
-  function refresh(operation = {}) {
+  function refresh(operation: Record<string, any> = {}) {
     const current = generation;
     busy++;
     const result = queue
       .then(async () => {
         if (current !== generation) throw Error('Git workspace changed');
-        const snapshots = await filesystemRequest({ kind: 'nativeGit', folders: [...folders], ...operation });
+        const snapshots = await filesystemRequest({
+          kind: 'nativeGit',
+          folders: [...folders],
+          ...operation,
+        });
         if (current !== generation) return;
         for (const [root, { repo }] of records)
-          if (!snapshots.some((s) => s.root === root)) {
+          if (!snapshots.some((s: any) => s.root === root)) {
             records.delete(root);
             closed.fire(repo);
           }
@@ -253,7 +285,7 @@ async function createGitService() {
     queue = result.catch(() => {});
     return result;
   }
-  const warn = (error) => console.warn('Git refresh failed:', error.message);
+  const warn = (error: any) => console.warn('Git refresh failed:', error.message);
   api.workspace.onDidChangeWorkspaceFolders(() => {
     generation++;
     folders.clear();
@@ -273,14 +305,14 @@ async function createGitService() {
     refresh,
     ready: () => queue,
     state: 'initialized',
-    onDidChangeState: new EventEmitter().event,
+    onDidChangeState: new EventEmitter<any>().event,
     git: { path: 'git' },
     onDidOpenRepository: opened.event,
     onDidCloseRepository: closed.event,
     get repositories() {
       return [...records.values()].map((r) => r.repo);
     },
-    getRepository(uri) {
+    getRepository(uri: vscode.Uri) {
       if (uri?.scheme !== 'file') return null;
       return (
         this.repositories
@@ -288,16 +320,17 @@ async function createGitService() {
           .sort((a, b) => b.rootUri.fsPath.length - a.rootUri.fsPath.length)[0] ?? null
       );
     },
-    async openRepository(uri) {
+    async openRepository(uri: vscode.Uri) {
       if (uri?.scheme !== 'file') return null;
       folders.add(uri.fsPath);
       await refresh();
       return this.getRepository(uri);
     },
-    async getRepositoryRoot(uri) {
+    async getRepositoryRoot(uri: vscode.Uri) {
       return (await this.openRepository(uri))?.rootUri ?? null;
     },
-    registerRemoteSourceProvider: (provider) => base.getAPI(1).registerRemoteSourceProvider(provider),
+    registerRemoteSourceProvider: (provider: any) =>
+      base.getAPI(1).registerRemoteSourceProvider(provider),
   };
 }
 
@@ -310,7 +343,7 @@ const gitCommands = [
   'git.stage',
   'git.unstage',
 ];
-function nativeGitCommand(id) {
+function nativeGitCommand(id: string) {
   const owner = id.startsWith('git-base.') ? 'vscode.git-base' : 'vscode.git';
   return (
     gitCommands.includes(id) &&
@@ -320,22 +353,25 @@ function nativeGitCommand(id) {
     !!gitFallback(owner)
   );
 }
-async function runGitCommand(id, args) {
+async function runGitCommand(id: string, args: any[]) {
   if (id.endsWith('.getRemoteSources')) {
     if (id === 'git.api.getRemoteSources')
       return api.commands.executeCommand('git-base.api.getRemoteSources', ...args);
-    return (await extensionMetadata('vscode.git-base').activate()).getAPI(1).pickRemoteSource(args[0]);
+    return (await extensionMetadata('vscode.git-base').activate())
+      .getAPI(1)
+      .pickRemoteSource(args[0]);
   }
   const git = (await extensionMetadata('vscode.git').activate()).getAPI(1);
   await git.ready();
   if (id === 'git.refresh') return git.refresh();
-  if (id === 'git.api.getRepositories') return git.repositories.map((r) => r.rootUri.toString());
+  if (id === 'git.api.getRepositories')
+    return git.repositories.map((r: any) => r.rootUri.toString());
   if (id === 'git.api.getRepositoryState') {
     const state = git.getRepository(Uri.parse(args[0]))?.state;
     if (!state) return null;
-    const ref = (r) => ({ ...r, type: ['Head', 'RemoteHead', 'Tag'][r.type] });
-    const changes = (items) =>
-      items.map((c) => ({
+    const ref = (r: any) => ({ ...r, type: ['Head', 'RemoteHead', 'Tag'][r.type] });
+    const changes = (items: any) =>
+      items.map((c: any) => ({
         uri: c.uri.toString(),
         originalUri: c.originalUri.toString(),
         renameUri: c.renameUri?.toString(),

@@ -69,6 +69,24 @@ export class Range {
   get isSingleLine() {
     return this.start.line === this.end.line;
   }
+  isEqual(other: Range) {
+    return this.start.isEqual(other.start) && this.end.isEqual(other.end);
+  }
+  intersection(other: Range): Range | undefined {
+    const start = this.start.isAfter(other.start) ? this.start : other.start;
+    const end = this.end.isBefore(other.end) ? this.end : other.end;
+    return start.isAfter(end) ? undefined : new Range(start, end);
+  }
+  union(other: Range): Range {
+    return new Range(
+      this.start.isBefore(other.start) ? this.start : other.start,
+      this.end.isAfter(other.end) ? this.end : other.end,
+    );
+  }
+  with(start?: Position | { start?: Position; end?: Position }, end?: Position): Range {
+    if (start && 'line' in start) return new Range(start, end ?? this.end);
+    return new Range(start?.start ?? this.start, start?.end ?? end ?? this.end);
+  }
   contains(value: Point | Range): boolean {
     return value instanceof Range
       ? this.contains(value.start) && this.contains(value.end)

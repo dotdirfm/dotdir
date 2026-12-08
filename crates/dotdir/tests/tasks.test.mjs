@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { read } from '../../../scripts/adapter-fixture.mjs';
 const terminal = read('extension_window')
-  .split('const terminalOpened=')[1]
+  .split(/const terminalOpened\s*=/)[1]
   .split('function terminalEnvironment')[0];
 import { EventEmitter } from '../../../extensions/embedded/vscode-adapter/src/events.ts';
 test('task resolution, fast exit, cancellation, disposal and trust', async () => {

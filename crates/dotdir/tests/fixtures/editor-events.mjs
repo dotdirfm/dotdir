@@ -352,3 +352,10 @@ if (languageSession) {
     windowEvent = previous;
   }
 }
+
+{
+  const doc = new TextDocument({ fileName: '/example.txt', languageId: 'plaintext', text: 'ab\nc', version: 1 });
+  check.deepEqual(doc.validatePosition({line: -1, character: 2}), new Position(0, 0));
+  check.deepEqual(doc.validateRange(new Range(0, 7, 9, 0)), new Range(0, 2, 1, 1));
+  check.equal(doc.getText(), 'ab\nc');
+}

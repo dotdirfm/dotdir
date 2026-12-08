@@ -1,13 +1,28 @@
+import type * as vscode from 'vscode';
 import { Disposable, EventEmitter, commandLog } from './events.js';
-import { localFiles } from './vscode_fs.mjs';
-import { Uri, activatePackage, api, collectEditorEdits, commandConfiguration, createWebviewPanel, extensions, languageSession } from './vscode_host.mjs';
+import { localFiles } from './vscode_fs.js';
+import {
+  Uri,
+  activatePackage,
+  api,
+  collectEditorEdits,
+  commandConfiguration,
+  createWebviewPanel,
+  extensions,
+  languageSession,
+} from './vscode_host.js';
 import { basename, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { windowEvent } from './extension_window.mjs';
-import { panelUUID } from './extension_webviews.mjs';
+import { windowEvent } from './extension_window.js';
+import { panelUUID } from './extension_webviews.js';
 import { CancellationTokenSource } from './vscode_prompts.js';
-import { documentFromSnapshot, documentRevisions, managedOpenTextDocument, managedShowTextDocument } from './extension_documents.mjs';
-import { windowRequest } from './extension_commands.mjs';
+import {
+  documentFromSnapshot,
+  documentRevisions,
+  managedOpenTextDocument,
+  managedShowTextDocument,
+} from './extension_documents.js';
+import { windowRequest } from './extension_commands.js';
 // The provider owns each document. Tabs own separate panels and share a single
 // serialized history and backup queue for that document.
 const customProviders = new Map(),
@@ -16,22 +31,33 @@ const customProviders = new Map(),
 let nextCustomView = 0;
 const customChanges = new EventEmitter(),
   customSaves = new EventEmitter();
-function registerCustomEditorProvider(type, provider, options = {}) {
+function registerCustomEditorProvider(
+  type: string,
+  provider: vscode.CustomEditorProvider & Partial<vscode.CustomTextEditorProvider>,
+  options: Parameters<typeof vscode.window.registerCustomEditorProvider>[2] & {} = {},
+) {
   if (customProviders.has(type)) throw Error('Duplicate custom editor ' + type);
   const owner = commandLog.getStore(),
     entry = { owner, provider, options };
   const subscription = provider.onDidChangeCustomDocument?.((event) => {
     for (const promise of customDocuments.values())
       void promise.then(
-        (doc) => {
+        (doc: CustomState) => {
           if (doc.entry !== entry || doc.document !== event.document) return;
           const before = doc.version;
           doc.version = ++doc.serial;
           doc.redo = [];
-          if (event.undo && event.redo) doc.undo.push({ event, before, after: doc.version });
+          if (
+            'undo' in event &&
+            'redo' in event &&
+            typeof event.undo === 'function' &&
+            typeof event.redo === 'function'
+          )
+            doc.undo.push({ event, before, after: doc.version });
           else doc.undo = [];
           publishCustom(doc);
-          if (provider.backupCustomDocument) queueCustom(doc, () => backupCustom(doc)).catch(customError);
+          if (typeof provider.backupCustomDocument === 'function')
+            queueCustom(doc, () => backupCustom(doc)).catch(customError);
         },
         () => {},
       );
@@ -45,39 +71,46 @@ function registerCustomEditorProvider(type, provider, options = {}) {
     languageSession?.publishCommands();
   });
 }
-function customError(e) {
+function customError(e: any) {
   return api.window.showErrorMessage(String(e?.message ?? e));
 }
-function queueCustom(doc, fn) {
+type CustomState = Awaited<ReturnType<typeof loadCustom>> & {
+  backup?: vscode.CustomDocumentBackup;
+};
+function queueCustom(doc: CustomState, fn: (...args: any[]) => any) {
   const next = doc.pending.then(() => commandLog.run(doc.entry.owner, fn));
   doc.pending = next.catch(() => {});
   return next;
 }
-function dirtyCustom(doc) {
+function dirtyCustom(doc: CustomState) {
   return doc.text ? doc.document.isDirty : doc.version !== doc.saved;
 }
-function publishCustom(doc) {
+function publishCustom(doc: CustomState) {
   for (const view of doc.views)
     windowEvent({ kind: 'custom', action: 'update', handle: view.handle, dirty: dirtyCustom(doc) });
 }
-async function clearBackup(doc) {
+async function clearBackup(doc: CustomState) {
   const old = doc.backup;
   await doc.storage.update(doc.backupKey, undefined);
   doc.backup = undefined;
   await old?.delete();
 }
-async function backupCustom(doc) {
+async function backupCustom(doc: CustomState) {
   if (!dirtyCustom(doc)) return clearBackup(doc);
   const dir = resolve(doc.directory, 'custom-backups');
   await localFiles.mkdir(dir, { recursive: true });
   const destination = Uri.file(resolve(dir, panelUUID()));
-  const backup = await doc.entry.provider.backupCustomDocument(doc.document, { destination }, doc.token);
+  const backup = await doc.entry.provider.backupCustomDocument(
+    doc.document,
+    { destination },
+    doc.token,
+  );
   const old = doc.backup;
   await doc.storage.update(doc.backupKey, backup.id);
   doc.backup = backup;
   if (old?.id !== backup.id) await old?.delete();
 }
-async function loadCustom(entry, type, uri, key) {
+async function loadCustom(entry: any, type: string, uri: vscode.Uri, key: string) {
   const { provider, owner } = entry;
   const context = extensions.get(owner).customContext;
   const storage = context.globalState,
@@ -100,26 +133,32 @@ async function loadCustom(entry, type, uri, key) {
     directory:
       context.globalStorageUri?.fsPath ??
       resolve(
-        commandConfiguration.storage,
+        commandConfiguration.storage!,
         '..',
         'custom',
         createHash('sha256').update(owner).digest('hex'),
       ),
     source,
     token: source.token,
-    views: new Set(),
+    views: new Set<any>(),
     pending: Promise.resolve(),
-    undo: [],
-    redo: [],
+    undo: [] as any[],
+    redo: [] as any[],
     version: 0,
     serial: 0,
     saved: backupId ? -1 : 0,
   };
 }
-async function openCustom(type, uri, options = {}) {
+async function openCustom(
+  type: string,
+  uri: vscode.Uri,
+  options: Record<string, any> = {},
+): Promise<any> {
   if (!customProviders.has(type)) {
     const owner = [...extensions.values()].find((record) =>
-      record.metadata.packageJSON.contributes?.customEditors?.some((editor) => editor.viewType === type),
+      record.metadata.packageJSON.contributes?.customEditors?.some(
+        (editor: any) => editor.viewType === type,
+      ),
     );
     if (owner) await activatePackage(owner, extensions.get(commandLog.getStore()));
   }
@@ -155,7 +194,11 @@ async function openCustom(type, uri, options = {}) {
     return;
   }
   if (doc.text)
-    await managedShowTextDocument(doc.document, { viewColumn: column, preview: false, preserveFocus: true });
+    await managedShowTextDocument(doc.document, {
+      viewColumn: column,
+      preview: false,
+      preserveFocus: true,
+    });
   const handle = ++nextCustomView;
   const panel = commandLog.run(entry.owner, () =>
     createWebviewPanel(type, basename(uri.fsPath), column, {
@@ -212,7 +255,7 @@ async function openCustom(type, uri, options = {}) {
     throw e;
   }
 }
-async function customAction(handle, action) {
+async function customAction(handle: number, action: string) {
   const view = customViews.get(handle);
   if (!view) return;
   const { doc, panel, column } = view;
@@ -292,13 +335,13 @@ async function customAction(handle, action) {
       from.pop();
       to.push(edit);
       doc.version = undo ? edit.before : edit.after;
-      if (provider.backupCustomDocument) await backupCustom(doc);
+      if (typeof provider.backupCustomDocument === 'function') await backupCustom(doc);
     }
     publishCustom(doc);
   }).catch(customError);
 }
-async function applyCustomText(edit) {
-  if (edit.size !== 1 || edit.operations.some((op) => !op.text)) return false;
+async function applyCustomText(edit: any) {
+  if (edit.size !== 1 || edit.operations.some((op: any) => !op.text)) return false;
   const [[uri, edits]] = edit.entries();
   const doc = [...customViews.values()].find(
     (v) => v.doc.text && v.doc.uri.toString() === uri.toString(),
@@ -309,7 +352,7 @@ async function applyCustomText(edit) {
     action: 'edit',
     uri: uri.toString(),
     revision: documentRevisions.get(doc.document),
-    edits: collectEditorEdits(doc.document, (builder) => {
+    edits: collectEditorEdits(doc.document, (builder: string) => {
       for (const edit of edits) builder.replace(edit.range, edit.newText);
     }),
   });
@@ -317,4 +360,14 @@ async function applyCustomText(edit) {
   return !!updated;
 }
 
-export { applyCustomText, customAction, customChanges, customProviders, customSaves, customViews, openCustom, publishCustom, registerCustomEditorProvider };
+export {
+  applyCustomText,
+  customAction,
+  customChanges,
+  customProviders,
+  customSaves,
+  customViews,
+  openCustom,
+  publishCustom,
+  registerCustomEditorProvider,
+};

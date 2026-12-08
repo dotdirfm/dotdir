@@ -1,24 +1,29 @@
+import type * as vscode from 'vscode';
 import { Disposable, commandLog } from './events.js';
-import { windowEvent } from './extension_window.mjs';
+import { windowEvent } from './extension_window.js';
 import { CancellationTokenSource } from './vscode_prompts.js';
-import { Uri, languageSession, workspaceDirectory } from './vscode_host.mjs';
+import { Uri, languageSession, workspaceDirectory } from './vscode_host.js';
 import { sep } from 'node:path';
 class FileDecoration {
-  constructor(badge, tooltip, color) {
+  declare badge: string;
+  declare tooltip: string;
+  declare color: vscode.ThemeColor;
+
+  constructor(badge: string, tooltip: string, color: vscode.ThemeColor) {
     Object.assign(this, { badge, tooltip, color });
   }
 }
 const decorationProviders = new Map();
 let nextFileDecoration = 0;
-function registerFileDecorationProvider(provider) {
+function registerFileDecorationProvider(provider: vscode.FileDecorationProvider) {
   const handle = ++nextFileDecoration,
     owner = commandLog.getStore();
-  let visible = new Set(),
+  let visible = new Set<string>(),
     scheduled = false,
     generation = 0;
   const pending = new Map(),
     results = new Map();
-  function emit(action, data = {}) {
+  function emit(action: string, data: Record<string, any> = {}) {
     windowEvent({ kind: 'fileDecorations', handle, action, generation, ...data });
   }
   function publish() {
@@ -29,19 +34,19 @@ function registerFileDecorationProvider(provider) {
       if (decorationProviders.has(handle)) emit('update', { items: [...results.values()] });
     });
   }
-  function cancel(path) {
+  function cancel(path: string) {
     const source = pending.get(path);
     pending.delete(path);
     source?.cancel();
     source?.dispose();
   }
-  async function request(path) {
+  async function request(path: string) {
     cancel(path);
     const source = new CancellationTokenSource();
     pending.set(path, source);
     let value;
     try {
-      value = await commandLog.run(owner, () =>
+      value = await commandLog.run(owner!, () =>
         provider.provideFileDecoration(Uri.file(path), source.token),
       );
     } catch (error) {
@@ -77,14 +82,14 @@ function registerFileDecorationProvider(provider) {
           : [],
     });
   }
-  function hasVisibleParent(path) {
+  function hasVisibleParent(path: string) {
     for (const parent of visible) {
       const prefix = parent.endsWith(sep) ? parent : parent + sep;
       if (path.startsWith(prefix)) return true;
     }
     return false;
   }
-  function paths(event) {
+  function paths(event: any) {
     if (event.generation !== generation) return;
     const previous = visible;
     visible = new Set(event.paths);
@@ -99,7 +104,7 @@ function registerFileDecorationProvider(provider) {
       uris == null
         ? new Set([...visible, ...results.keys()])
         : new Set(
-            []
+            ([] as vscode.Uri[])
               .concat(uris)
               .filter((u) => u.scheme === 'file')
               .map((u) => u.fsPath),

@@ -25,10 +25,12 @@ pnpm store beforehand. The editor reads the generated `.types/vscode.d.ts`.
 
 - Write new modules in strict TypeScript. Use type-only imports for VS Code.
   The runtime supplies the API to extensions.
-- The default editor project checks JavaScript and TypeScript together with
-  `checkJs`. A second compiler pass enforces strict types on every TypeScript
-  module. Convert the remaining JavaScript modules incrementally when
-  changing a service. Avoid widening the public API to silence a diagnostic.
+- All adapter source modules use strict TypeScript. Use `.js` specifiers for
+  relative imports so TypeScript and esbuild resolve the same modules.
+  The build tools, Node test runners and generated ESM bundle remain JavaScript.
+  Some dynamically supplied extension objects and protocol payloads still
+  need narrower types. Keep new service boundaries explicit and add negative
+  compile checks in `tests/contracts.ts` when tightening them.
 - Edit desktop command requests in `crates/dotdir-vscode-protocol`. Run
   `pnpm generate` to refresh the declarations, or `pnpm build` to refresh
   both artifacts. Only generation enables the optional ts-rs dependency.

@@ -24,23 +24,23 @@ import {
   setCommandWorkspace,
   setCurrentExtension,
   updateEnvironment,
-} from './vscode_host.mjs';
+} from './vscode_host.js';
 import { createInterface } from 'node:readline';
-import { participants } from './chat.mjs';
-import { definitionProviders } from './models.mjs';
-import { customProviders } from './extension_custom.mjs';
-import { taskProviders } from './extension_tasks.mjs';
-import { extensionTrees } from './extension_trees.mjs';
-import { hierarchyDirections } from './hierarchy.mjs';
-import { publishCommandCatalog } from './extension_commands.mjs';
+import { participants } from './chat.js';
+import { definitionProviders } from './models.js';
+import { customProviders } from './extension_custom.js';
+import { taskProviders } from './extension_tasks.js';
+import { extensionTrees } from './extension_trees.js';
+import { hierarchyDirections } from './hierarchy.js';
+import { publishCommandCatalog } from './extension_commands.js';
 import {
   publishTerminalProviders,
   receiveServiceFrame,
   servicePayload,
-} from './extension_window.mjs';
-import { changedWorkspaceSettings } from './vscode_configuration.mjs';
+} from './extension_window.js';
+import { changedWorkspaceSettings } from './vscode_configuration.js';
 import { commandLog } from './events.js';
-import { receiveFilesystem } from './vscode_fs.mjs';
+import { receiveFilesystem } from './vscode_fs.js';
 import { visibleQuickInput } from './vscode_prompts.js';
 export function startTransport() {
   if (languageSession) {
@@ -59,13 +59,13 @@ export function startTransport() {
       installPackages([request, ...(request.dependencies ?? [])]);
       publishCommandCatalog();
       for (const dep of request.dependencies ?? []) {
-        extensions.get(dep.extension).context = languageSession.context({ ...request, ...dep });
+        extensions.get(dep.extension).context = languageSession!.context({ ...request, ...dep });
       }
       const record = extensions.get(request.extension);
       record.context = context;
       setCurrentExtension(request.extension);
       await activatePackage(record);
-      languageSession.deactivate = async () => {
+      languageSession!.deactivate = async () => {
         for (const item of extensions.values()) if (item.active) await item.deactivate?.();
       };
     });

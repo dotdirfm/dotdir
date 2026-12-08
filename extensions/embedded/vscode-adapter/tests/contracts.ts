@@ -50,3 +50,10 @@ void save;
 // @ts-expect-error Rust serializes command IDs as JSON numbers.
 const invalidId: Request = { ...run, id: '17' };
 void invalidId;
+
+declare const doc: import('../src/vscode_host.js').TextDocument;
+doc satisfies vscode.TextDocument;
+declare const range: import('../src/positions.js').Range;
+doc.validateRange(range) satisfies vscode.Range;
+// @ts-expect-error a position requires both line and character
+doc.validatePosition({ line: 1 });
