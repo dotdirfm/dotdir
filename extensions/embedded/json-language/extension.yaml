@@ -3,7 +3,7 @@ api_version: 1
 id: dotdir.json-language
 name: JSON Language Service
 description: Validate JSON and JSONC against schemas and provide completions and hover information.
-version: 2.10.0
+version: 2.11.0
 runtime: native
 native:
   protocol: 1

@@ -3,7 +3,7 @@ api_version: 1
 id: dotdir.dmg
 name: DMG Images
 description: Browse Apple disk images as read-only folders using 7-Zip.
-version: 2.10.0
+version: 2.11.0
 runtime: native
 native:
   protocol: 1
