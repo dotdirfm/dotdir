@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-dmg"
-version = "2.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -14366,7 +14366,6 @@ dependencies = [
  "anyhow",
  "serde-saphyr",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "toml 1.2.2+spec-1.1.0",
 ]

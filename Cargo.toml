@@ -18,7 +18,7 @@ members = [
     "extensions/marketplace/astro",
     "extensions/marketplace/svn",
     "extensions/marketplace/iso",
-    "extensions/embedded/dmg",
+    "extensions/marketplace/dmg",
     "extensions/marketplace/git",
     "extensions/marketplace/processes", "crates/dotdir-provider-api",
     "extensions/marketplace/remote", "crates/dotdir-remote-api",

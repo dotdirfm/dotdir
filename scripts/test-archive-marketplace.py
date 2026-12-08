@@ -20,7 +20,11 @@ def check(name):
         src = root / "src"
         src.mkdir()
         (src / "note.txt").write_bytes(b"archive contents")
-        run("hdiutil", "makehybrid", "-iso", "-joliet", "-o", root / "fixture.iso", src)
+        if name == "iso":
+            run("hdiutil", "makehybrid", "-iso", "-joliet", "-o", root / "fixture.iso", src)
+        else:
+            run("hdiutil", "create", "-format", "UDZO", "-fs", "HFS+", "-volname",
+                "Fixture", "-srcfolder", src, root / "fixture.dmg")
         run("cargo", "dist", "extension-debug", name)
         target = root / ("darwin-arm64" if platform.machine() == "arm64" else "darwin-x64")
         shutil.copytree(ROOT / "dist" / name, target)
@@ -40,3 +44,4 @@ def check(name):
 
 if __name__ == "__main__":
     check("iso")
+    check("dmg")
