@@ -58,6 +58,8 @@ jobs:
           node --test crates/dotdir/tests/*.test.mjs
           rustc --edition=2024 scripts/stage-vscode-adapter.rs -o assemble${{ matrix.suffix }}
           ./assemble${{ matrix.suffix }} stage
+          py=${{ runner.os == 'Windows' && 'python' || 'python3' }}
+          "$py" scripts/adapter-parity.py stage/adapter.mjs "$("$py" -c 'import hashlib,pathlib;print(hashlib.sha256(pathlib.Path("stage/adapter.mjs").read_bytes()).hexdigest())')"
       - name: Build extension with distribution notices
         if: inputs.provider != 'vscode-adapter'
         shell: bash

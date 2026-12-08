@@ -11,6 +11,12 @@ parity. Notebook execution, debugging and test runners remain deferred.
 Both hosts can register editor providers. Coverage varies by provider. Consult the per-host table below before relying on an API.
 Proposed APIs and VS Code workbench commands have separate coverage.
 
+## Adapter compatibility
+
+The adapter manifest now requires protocol 2 for editor registrations, file events and language configuration. Older desktops reject this override and retain their bundled implementation. The shared service envelope remains version 1. The advertised VS Code API version is unchanged.
+
+Run `python3 scripts/test-vscode-adapter.py` with Node 24, OpenSSL and PyYAML. It signs disposable packages, installs into temporary profiles, checks policy, trust changes, disablement, upgrades, tampering and rollback, and runs both transports against the selected program. The signed upgrade runs with the fallback unavailable. Two concurrent workspaces activate providers in opposite orders, then one restarts. The probe checks the digest and process identities. Marketplace builds repeat the transport test on every target OS.
+
 ## Run locally
 
 Use Node 24+, npm and the normal DotDir Rust build prerequisites. From the repository root run

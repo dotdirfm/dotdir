@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     publisher = runpy.run_path(str(root / "scripts/publish-extensions.py"))["main"]
     from contextlib import chdir
     with chdir(folder), patch.dict(os.environ, DOTDIR_UPDATE_KEY=private.read_text(),
-                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: "v2.11.0\n"):
+                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: "[]" if args[0]=="api" else "v2.12.0\n"):
         publisher()
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
                     "-inkey", public, "-in", signed / "extensions.json",
@@ -77,5 +77,5 @@ with tempfile.TemporaryDirectory() as tmp:
         private, source, ["universal"], source=source)
     upgrade, = source.glob("*.dotdirext")
     subprocess.run(["cargo", "test", "--locked", "-p", "dotdir", "--bin", "dotdir",
-                    "signed_offline_adapter_roundtrip", "--", "--ignored"], cwd=root, check=True,
-                   env=dict(os.environ, DOTDIR_TEST_VSIX=str(archive), DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public)))
+                    "--features", "fast-ui", "signed_offline_adapter_roundtrip", "--", "--ignored", "--nocapture"], cwd=root, check=True,
+                   env=dict(os.environ, DOTDIR_TEST_PYTHON=sys.executable, DOTDIR_TEST_VSIX=str(archive), DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public)))

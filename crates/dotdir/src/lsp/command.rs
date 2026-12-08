@@ -77,6 +77,10 @@ impl Route {
         Ok(())
     }
     fn poll(&self) {
+        if self.peer.upgrade().is_none() {
+            self.pending.borrow_mut().clear();
+            return;
+        }
         self.pending.borrow_mut().retain(|id, req| {
             let revision = self.revision.borrow();
             if req.reply.is_closed()
@@ -224,6 +228,8 @@ fn command_queries_follow_the_owning_peer_and_snapshot() {
     assert!(b.command_reply(&peer, msg["id"].as_str().unwrap(), &json!("fresh"), None));
     assert_eq!(second.try_recv().unwrap().unwrap(), "fresh");
     let pending = b.request("textDocument/completion", Value::Null).unwrap();
-    b.close();
+    drop(endpoint);
+    b.sync_command(&r, true);
     assert!(pending.is_closed());
+    b.close();
 }
