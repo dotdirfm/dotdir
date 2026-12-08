@@ -2576,7 +2576,7 @@ mod tests {
         loop {
             match next_command_event(&recv)?.reply? {
                 Reply::Window {
-                    event: Event::Document { id, request },
+                    event: Event::Document { id, request, .. },
                 } => {
                     match request {
                         Request::Open { uri, .. } => snapshot["uri"] = json!(uri),
@@ -2760,6 +2760,7 @@ mod tests {
         let Reply::Window {
             event:
                 Event::Document {
+                    owner,
                     id,
                     request:
                         Request::Open {
@@ -2773,6 +2774,7 @@ mod tests {
         else {
             panic!("expected open")
         };
+        assert_eq!(owner.as_deref(), Some("fixture.documents"));
         assert!(uri.starts_with("untitled:"));
         (endpoint.0)(json!({"kind":"documentResponse","id":id,"value":{
             "uri":uri,"fileName":"Untitled","text":content,"languageId":language,"version":1,"revision":"1:0","isDirty":true
@@ -2780,6 +2782,7 @@ mod tests {
         let Reply::Window {
             event:
                 Event::Document {
+                    owner,
                     id,
                     request:
                         Request::Save {
@@ -2791,6 +2794,7 @@ mod tests {
         else {
             panic!("expected save")
         };
+        assert_eq!(owner.as_deref(), Some("fixture.documents"));
         assert_eq!(uri, target);
         (endpoint.0)(json!({"kind":"documentResponse","id":id,"value":null}));
         assert!(

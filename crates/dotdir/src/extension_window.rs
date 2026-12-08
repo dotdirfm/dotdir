@@ -2,27 +2,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
-pub(crate) enum OutputAction {
-    Create {
-        name: String,
-        owner: String,
-    },
-    Append {
-        text: String,
-    },
-    Replace {
-        text: String,
-    },
-    Show {
-        #[serde(rename = "preserveFocus")]
-        preserve_focus: bool,
-    },
-    Hide,
-    Dispose,
-}
-
+pub(crate) use dotdir_extension_api::services::ui::{MarketAction, OutputAction};
 pub(crate) struct Channel {
     pub name: String,
     pub owner: String,
@@ -141,14 +121,6 @@ impl Reply {
     }
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum MarketAction {
-    Search,
-    Open,
-    Install,
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Event {
@@ -222,7 +194,7 @@ pub(crate) enum Event {
         value: Option<String>,
     },
     Terminal {
-        action: String,
+        action: dotdir_extension_api::services::ui::TerminalAction,
         data: Value,
     },
     Diagnostics {
@@ -242,6 +214,7 @@ pub(crate) enum Event {
     },
     Document {
         id: u64,
+        owner: Option<String>,
         #[serde(flatten)]
         request: crate::app::extension_documents::Request,
     },

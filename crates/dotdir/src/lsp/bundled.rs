@@ -57,8 +57,31 @@ impl LanguageServers {
     }
 }
 
-impl EditorProviders {
-    pub(super) fn normalize_completion(&self, params: &mut Value) {
+pub(super) trait StandardProviders {
+    fn normalize_completion(&self, params: &mut Value);
+    fn standard(capabilities: &Value) -> Self;
+    fn negotiate_semantics(&mut self, provider: &Value);
+}
+impl StandardProviders for EditorProviders {
+    fn negotiate_semantics(&mut self, provider: &Value) {
+        let supported = |key: &str| provider[key] == true || provider[key].is_object();
+        let mode = if supported("range") {
+            SemanticMode::Range
+        } else if supported("full") {
+            SemanticMode::Full
+        } else {
+            return;
+        };
+        if let Ok(legend) =
+            serde_json::from_value::<lsp_types::SemanticTokensLegend>(provider["legend"].clone())
+            && !legend.token_types.is_empty()
+        {
+            self.semantic_tokens = Some(mode);
+            self.semantic_legend = Some(Arc::new(legend));
+        }
+    }
+
+    fn normalize_completion(&self, params: &mut Value) {
         let Some(context) = params.get_mut("context") else {
             return;
         };
@@ -74,7 +97,7 @@ impl EditorProviders {
         }
     }
 
-    pub(super) fn standard(capabilities: &Value) -> Self {
+    fn standard(capabilities: &Value) -> Self {
         let supports = |key: &str| capabilities[key].is_object() || capabilities[key] == true;
         let signatures = &capabilities["signatureHelpProvider"];
 
@@ -132,7 +155,7 @@ impl EditorProviders {
 
 #[cfg(test)]
 mod tests {
-    use super::{EditorProviders, LanguageServers, Project, Registration, Rope};
+    use super::{EditorProviders, LanguageServers, Project, Registration, Rope, StandardProviders};
     use serde_json::json;
     #[test]
     fn restricted_projects_never_construct_trusted_launchers() {

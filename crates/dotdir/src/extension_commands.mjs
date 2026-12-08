@@ -173,6 +173,10 @@ function unpack(data) {
   }
 }
 function windowRequest(event) {
+  if (event.kind === 'document') {
+    const owner = commandLog.getStore() ?? (extensions.size === 1 ? extensions.keys().next().value : current?.extensionId);
+    event = {...event, owner};
+  }
   const id = ++nextWindowRequest;
   return new Promise((resolve,reject)=>{
     windowRequests.set(id,{resolve,reject});

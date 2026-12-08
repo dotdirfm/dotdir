@@ -11,6 +11,7 @@ importer versions.
   "protocol": 1,
   "event": {
     "kind": "document",
+    "owner": "example.tools",
     "id": 17,
     "action": "edit",
     "uri": "file:///project/example.ts",
@@ -61,3 +62,20 @@ disconnect. Cancellation stops waiting and tells the adapter to skip remaining
 work between provider calls. A provider operation already in progress may
 still complete. Late replies are ignored. Dropping a watch sends its matching
 unwatch while the originating connection is alive.
+
+## Provider capabilities and ownership
+
+The shared API exposes document requests, filesystem controls, language provider
+capabilities, progress reports, output actions, marketplace actions and terminal
+operations. The desktop negotiates standard LSP capabilities separately.
+Terminal actions still carry operation-specific JSON data. Existing language RPC
+and progress cancellation IDs retain their original transport.
+
+Document requests identify the calling extension. The desktop checks membership
+in the connection grant and current enablement. Event subscriptions retain the
+subscriber's identity across callbacks. Garbage collection can release a lease
+without a caller because the desktop also checks the issuing connection.
+
+During migration some aggregate events (such as consolidated diagnostics) still
+belong to a host. An adapter must enforce the identity of callbacks within its
+own process. Use separate processes for mutually untrusted executable code.
