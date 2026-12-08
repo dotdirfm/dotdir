@@ -113,7 +113,7 @@ impl DotDir {
         }
         if request.mutates()
             && self.documents.values().any(|doc| {
-                (doc.dirty() || doc.saving)
+                (doc.dirty() || doc.saving())
                     && doc.path.local().is_some_and(|path| {
                         path.starts_with(&root)
                             || path

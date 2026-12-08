@@ -53,7 +53,7 @@ impl DotDir {
             }
             if op.changes_worktree()
                 && self.documents.values().any(|doc| {
-                    (doc.dirty() || doc.saving)
+                    (doc.dirty() || doc.saving())
                         && doc.path.local().is_some_and(|p| {
                             p.starts_with(&root)
                                 || p.canonicalize().is_ok_and(|p| p.starts_with(&root))

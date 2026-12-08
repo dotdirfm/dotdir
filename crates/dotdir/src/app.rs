@@ -921,7 +921,7 @@ impl DotDir {
                     .any(|b| test(&b.providers.borrow()))
             })
         };
-        let editable = document.filter(|d| !d.readonly && !d.saving);
+        let editable = document.filter(|d| !d.readonly && !d.saving());
         let location = self.pane_location(self.active);
         CommandState {
             processes: self.process_list(self.active).is_some(),
@@ -978,7 +978,7 @@ impl DotDir {
             parent: directory.is_some_and(|d| d.path.parent().is_some()),
             can_save: self.panels_visible
                 && (matches!(self.panes[self.active].tabs.get(self.panes[self.active].active).map(|t| &t.content),Some(TabContent::Custom(v)) if v.editable)
-                    || document.is_some_and(|d| !d.readonly && !d.saving)
+                    || document.is_some_and(|d| !d.readonly && !d.saving())
                     || self.active_hex().is_some_and(|(_, view)| {
                         let view = view.read(cx);
                         !view.readonly && !view.buffer.read(cx).saving
@@ -1753,7 +1753,7 @@ impl DotDir {
                 } => {
                     if let Some(doc) = self.documents.get_mut(&id)
                         && doc.can_reload()
-                        && doc.saved == previous
+                        && doc.saved() == previous
                     {
                         doc.last_disk_revision = Some(revision);
                         match result {
@@ -1986,9 +1986,9 @@ impl DotDir {
                     let saved_settings = result.is_ok() && self.is_settings_file(&target);
                     let mut retargeted = false;
                     if let Some(d) = self.documents.get_mut(&id) {
-                        d.saving = false;
                         match result {
                             Ok(remote_edit) => {
+                                d.commit_save(version, hash);
                                 retargeted = d.path != target;
                                 if retargeted {
                                     self.language_servers.virtual_text(&d.path, None);
@@ -2001,8 +2001,6 @@ impl DotDir {
                                 }
                                 d.settings_draft_root = None;
                                 d.draft_cache.replace(None);
-                                d.saved = hash;
-                                d.saved_version = version;
                                 d.remote_edit = remote_edit;
                                 // An edit and its Undo can both finish while a save is pending.
                                 d.reconcile_saved_text(cx);
@@ -2023,9 +2021,11 @@ impl DotDir {
                                 }
                             }
                             Err(error) if error.is::<UnlockCancelled>() => {
+                                d.cancel_save();
                                 self.status = "Save cancelled. Your edits are still open.".into();
                             }
                             Err(error) if error.is::<ExternalChange>() => {
+                                d.fail_save();
                                 d.edited = true;
                                 let observed = error.downcast::<ExternalChange>().unwrap().0;
                                 self.show_modal(
@@ -2038,7 +2038,10 @@ impl DotDir {
                                     cx,
                                 );
                             }
-                            Err(error) => self.report_error("Could Not Save File", &error, cx),
+                            Err(error) => {
+                                d.fail_save();
+                                self.report_error("Could Not Save File", &error, cx)
+                            }
                         }
                     }
                     self.finish_extension_save(id, saved, cx);
@@ -2536,7 +2539,7 @@ impl crate::document::LiveDocument for Document {
         self.id
     }
     fn saving(&self) -> bool {
-        self.saving
+        self.saving()
     }
 }
 
@@ -2551,20 +2554,18 @@ pub(crate) struct Document {
     pub(crate) diagnostics: DiagnosticDecorations,
     vim: vim::VimState,
     codec: crate::encoding::Codec,
-    saved: ContentHash,
+    save: document::SaveState,
     settings_draft_root: Option<PathBuf>,
     language_override: Option<String>,
     detected_language: Option<String>,
     untitled: Option<(String, String)>,
     remote_edit: Option<RemoteDocument>,
     version: u64,
-    saved_version: u64,
     pub readonly: bool,
     forced_text: bool,
     line_wrap: Option<bool>,
     editor_options: extension_documents::Options,
     line_numbers: bool,
-    pub saving: bool,
     edited: bool,
     last_disk_revision: Option<DiskRevision>,
     pub reload_error: Option<String>,
@@ -4262,7 +4263,7 @@ impl DotDir {
             TabContent::Document(id) => self
                 .documents
                 .get(id)
-                .map(|doc| (&doc.path, doc.saving, doc.dirty())),
+                .map(|doc| (&doc.path, doc.saving(), doc.dirty())),
             TabContent::Hex { path, view, .. } => {
                 let buffer = view.read(cx).buffer.read(cx);
                 Some((path, buffer.saving, buffer.dirty()))
@@ -7176,7 +7177,7 @@ Selected entries will be permanently removed from the archive."
                                 doc.id,
                                 doc.path.clone(),
                                 doc.last_disk_revision,
-                                doc.saved,
+                                doc.saved(),
                                 doc.readonly,
                                 doc.forced_text,
                                 doc.codec,
@@ -7509,15 +7510,13 @@ Selected entries will be permanently removed from the archive."
             untitled: None,
             forced_text,
             codec,
-            saved: hash,
+            save: document::SaveState::new(hash, 1),
             remote_edit,
             version: 1,
-            saved_version: 1,
             readonly,
             line_wrap: Some(false),
             editor_options: Default::default(),
             line_numbers: false,
-            saving: false,
             edited: false,
             last_disk_revision: disk_revision,
             reload_error: None,
@@ -9093,7 +9092,7 @@ Selected entries will be permanently removed from the archive."
             self.save_to(
                 id,
                 doc.path.clone(),
-                doc.settings_draft_root.is_none().then_some(doc.saved),
+                doc.settings_draft_root.is_none().then_some(doc.saved()),
                 window,
                 cx,
             );
@@ -9110,7 +9109,7 @@ Selected entries will be permanently removed from the archive."
     ) {
         let settings_file = self.is_settings_file(&path);
         if let Some(d) = self.documents.get_mut(&id) {
-            if d.readonly || d.saving {
+            if d.readonly || d.saving() {
                 return;
             }
             if d.untitled.is_none() && !d.path.editable() && (d.remote_edit.is_none() || !d.dirty())
@@ -9129,7 +9128,9 @@ Selected entries will be permanently removed from the archive."
                     return;
                 }
             };
-            d.saving = true;
+            if !d.claim_save() {
+                return;
+            }
             let version = d.version;
             self.saving_file = Some(path.display());
             let draft_root = d.settings_draft_root.clone().filter(|_| path == d.path);

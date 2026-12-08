@@ -369,7 +369,7 @@ impl DotDir {
             }
             let path = root.join(&file.path);
             if self.documents.values().any(|doc| {
-                (doc.dirty() || doc.saving)
+                (doc.dirty() || doc.saving())
                     && doc.path.local().is_some_and(|p| {
                         p == path || same_file::is_same_file(p, &path).unwrap_or(false)
                     })

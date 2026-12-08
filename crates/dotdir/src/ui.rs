@@ -1401,7 +1401,7 @@ impl DotDir {
                 state.update(cx, |editor, _| editor.set_scrollbar_renderer(scrollbar));
                 let code_action_gutter = !readonly && doc.path.local().is_some();
                 let breadcrumbs = self.render_breadcrumbs(pane, &doc.path, true, cx);
-                let status = if doc.saving {
+                let status = if doc.saving() {
                     "Saving…"
                 } else if doc.readonly {
                     "Read only"

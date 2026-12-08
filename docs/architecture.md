@@ -55,6 +55,9 @@ lifetime rules independently of the UI.
   saved snapshot on completion, so edits made during a save remain dirty. Closing
   or quitting checks dirty buffers. An external change detected before a save is
   rejected. The check and write are not an atomic filesystem compare-and-swap.
+  Save claims, the saved revision baseline, and edits that race a pending write
+  live in `document::SaveState`; completion reconciles the live text against the
+  written hash before releasing the document.
 - Archive formats implement `ArchiveFormat` and `ArchiveReader` from
   `dotdir-archive-api`. The host supplies a seekable source and owns the VFS,
   limits, extraction, and save transactions. Providers enumerate and stream

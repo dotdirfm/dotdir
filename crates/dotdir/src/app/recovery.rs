@@ -65,7 +65,7 @@ impl DotDir {
                 _ => return None,
             },
             codec: doc.codec,
-            saved: doc.saved,
+            saved: doc.saved(),
             settings_root: doc.settings_draft_root.clone(),
             language: doc.language_override.clone(),
             forced_text: doc.forced_text,
@@ -107,7 +107,7 @@ impl DotDir {
                         cx,
                     );
                     let doc = self.documents.get_mut(&id).unwrap();
-                    doc.saved_version = 0;
+                    doc.invalidate_saved_version();
                     doc.edited = true;
                     doc.untitled = untitled;
                     doc.language_override = d.language;

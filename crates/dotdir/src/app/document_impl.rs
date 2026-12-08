@@ -11,7 +11,7 @@ impl Document {
     }
 
     pub(super) fn can_reload(&self) -> bool {
-        !self.edited && !self.saving
+        !self.edited && !self.saving()
     }
 
     pub(super) fn reload(&mut self, update: TextUpdate, window: &mut Window, cx: &mut App) {
@@ -44,7 +44,7 @@ impl Document {
                 }
             });
         }
-        self.saved = hash;
+        self.save.set_saved(hash);
         self.clear_diagnostic_decorations(cx);
     }
 
@@ -107,7 +107,39 @@ impl Document {
     }
 
     pub fn dirty(&self) -> bool {
-        !self.readonly && self.version != self.saved_version
+        self.save.dirty(self.version, self.readonly)
+    }
+
+    pub(crate) fn saved(&self) -> ContentHash {
+        self.save.saved()
+    }
+
+    pub(crate) fn saving(&self) -> bool {
+        self.save.saving()
+    }
+
+    pub(crate) fn claim_save(&mut self) -> bool {
+        self.save.claim()
+    }
+
+    pub(crate) fn release_save(&mut self) {
+        self.save.release();
+    }
+
+    pub(crate) fn commit_save(&mut self, version: u64, saved: ContentHash) {
+        self.save.commit(version, saved);
+    }
+
+    pub(crate) fn cancel_save(&mut self) {
+        self.save.cancel();
+    }
+
+    pub(crate) fn fail_save(&mut self) {
+        self.save.fail();
+    }
+
+    pub(crate) fn invalidate_saved_version(&mut self) {
+        self.save.invalidate();
     }
 
     pub(super) fn reconcile_saved_text(&mut self, cx: &App) -> bool {
@@ -116,16 +148,12 @@ impl Document {
         }
         let text = self.input.read(cx).text();
         let matches = if self.codec == Default::default() {
-            self.saved.matches_chunks(text.len(), text.chunks())
+            self.saved().matches_chunks(text.len(), text.chunks())
         } else {
             self.codec
                 .encode(&text.to_string())
-                .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved)
+                .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved())
         };
-        if !matches {
-            return false;
-        }
-        self.saved_version = self.version;
-        true
+        self.save.reconcile(self.version, matches)
     }
 }
