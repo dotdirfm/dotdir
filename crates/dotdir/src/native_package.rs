@@ -9,7 +9,19 @@ use std::{
 };
 pub const ID: &str = "dotdirfm.typescript";
 #[cfg(test)]
-const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/package.json");
+const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/extension.yaml");
+// Exercise legacy signatures with the same provider metadata as the YAML packages.
+#[cfg(test)]
+fn legacy_fixture(raw: &str) -> Result<serde_json::Value> {
+    let mut m = dotdir_extension_api::manifest_str(raw)?;
+    m["native"]["platforms"] = serde_json::json!({"test":"0".repeat(64)});
+    let mut legacy = dotdir_extension_host::discovery::inventory_bytes(&serde_json::to_vec(&m)?)?;
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("dotdirManifestSha256");
+    Ok(legacy)
+}
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
@@ -246,7 +258,7 @@ mod tests {
         fs::create_dir_all(&bin)?;
         let path = bin.join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
         fs::write(&path, b"fixture")?;
-        let mut m: serde_json::Value = serde_json::from_str(MANIFEST)?;
+        let mut m: serde_json::Value = legacy_fixture(MANIFEST)?;
         m["dotdirNative"]["platforms"]["test"] = hash(&path)?.into();
         let version = m["version"].as_str().unwrap().to_owned();
         let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
@@ -313,8 +325,8 @@ mod tests {
         sign(&m)?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
 
-        let mut svn: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../extensions/marketplace/svn/package.json"
+        let mut svn: serde_json::Value = legacy_fixture(include_str!(
+            "../../../extensions/marketplace/svn/extension.yaml"
         ))?;
         let svn_binary = bin.join(format!("dotdir-svn{}", std::env::consts::EXE_SUFFIX));
         fs::write(&svn_binary, b"svn fixture")?;
@@ -448,7 +460,10 @@ fn fresh_profiles_and_legacy_descriptors_require_a_marketplace_install() -> Resu
     assert!(!dir.exists());
     let legacy = dir.join(LEGACY_BUILTIN).join("extension");
     fs::create_dir_all(&legacy)?;
-    fs::write(legacy.join("package.json"), MANIFEST)?;
+    fs::write(
+        legacy.join("package.json"),
+        serde_json::to_vec(&legacy_fixture(MANIFEST)?)?,
+    )?;
     assert!(!crate::open_vsx::installed(&dir).contains_key(ID));
     let (approved, _) =
         crate::extension_inventory::approved_packages(&dir, None, &crate::policy::current());
@@ -606,5 +621,26 @@ fn signed_service_packages() -> Result<()> {
     assert_eq!(crate::git_client::Snapshot::read(&repo)?.count, 1);
     crate::git_client::configure(&dir, false);
     assert!(!crate::git_client::available());
+    Ok(())
+}
+
+/// Supply platform packages in dependency order, separated like PATH.
+#[test]
+#[ignore = "requires released, signed native packages in DOTDIR_TEST_NATIVE_PACKAGES"]
+fn install_released_yaml_packages() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("extensions");
+    let paths = std::env::var_os("DOTDIR_TEST_NATIVE_PACKAGES").context("Missing packages")?;
+    for archive in std::env::split_paths(&paths) {
+        let package = crate::open_vsx::install_from_vsix(&archive, &dir)
+            .with_context(|| format!("Installing {}", archive.display()))?;
+        let id = package.entry.id();
+        ensure!(package.root.join("extension.yaml").is_file());
+        ensure!(!package.root.join("package.json").exists());
+        crate::open_vsx::verify_install(&package, &crate::policy::current())?;
+        verify_provider(&package.root, &package.entry.version, &id)?;
+        ensure!(crate::open_vsx::installed(&dir).contains_key(&id));
+        println!("Installed and verified {id} {}", package.entry.version);
+    }
     Ok(())
 }

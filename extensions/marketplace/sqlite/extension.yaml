@@ -1,0 +1,22 @@
+format: 1
+api_version: 1
+id: dotdirfm.sqlite
+name: SQLite Browser
+version: 1.0.3
+description: Open db, db3, sqlite, sqlite3 files in the SQLite Browser with F3.
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - viewer
+contributes:
+  dotdirViewer:
+    label: SQLite
+    mimetypes:
+    - application/vnd.sqlite3
+    - application/x-sqlite3
+    extensions:
+    - db
+    - db3
+    - sqlite
+    - sqlite3

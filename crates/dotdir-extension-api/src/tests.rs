@@ -20,13 +20,11 @@ fn contributions_keep_their_owner_and_need_no_runtime() {
 
 #[test]
 fn marketplace_native_provider_retains_dependencies_without_node() {
-    let astro = package::import(
-        serde_json::from_str(include_str!(
-            "../../../extensions/marketplace/astro/package.json"
-        ))
-        .unwrap(),
-    )
+    let raw = manifest_str(include_str!(
+        "../../../extensions/marketplace/astro/extension.yaml"
+    ))
     .unwrap();
+    let astro = ExtensionManifest::source(raw).unwrap();
     assert_eq!(astro.identity.id(), "dotdirfm.astro");
     assert!(astro.dependencies["dotdirfm.typescript"].is_some());
     assert!(matches!(

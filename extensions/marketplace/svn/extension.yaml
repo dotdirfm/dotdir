@@ -1,0 +1,17 @@
+format: 1
+api_version: 1
+id: dotdirfm.svn
+name: Subversion for DotDir
+version: 1.0.1
+description: Subversion working copy status, diffs, history, update and commit in DotDir. Requires the
+  svn command-line client.
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - sourceControl
+contributes:
+  dotdirSourceControl:
+    version: 1
+    label: Subversion
+    marker: .svn

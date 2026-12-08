@@ -1,0 +1,27 @@
+format: 1
+api_version: 1
+id: dotdirfm.font
+name: Font Viewer
+version: 1.0.3
+description: Open ttf, otf, ttc, otc, woff, woff2 files in the Font Viewer with F3.
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - viewer
+contributes:
+  dotdirViewer:
+    label: Font
+    mimetypes:
+    - font/ttf
+    - font/otf
+    - font/collection
+    - font/woff
+    - font/woff2
+    extensions:
+    - ttf
+    - otf
+    - ttc
+    - otc
+    - woff
+    - woff2
