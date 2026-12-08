@@ -70,6 +70,19 @@ manifest is excluded during discovery, allowing an intact earlier version to
 be selected. Dependency or activation errors after selection are reported
 separately. The registry currently accepts stable releases from dotdirfm only.
 
+## Optional native services
+
+Install and enable **Git**, **Remote Connections** and **Processes** separately
+in F11. Each package ships its own platform executable. DotDir verifies the
+package signature, platform hash and installation policy before launch. The
+desktop retains the panels, settings, credential references and trust prompts.
+Removing a provider leaves saved connection profiles and settings intact.
+
+For local builds use `cargo dist extension-debug git` (or `remote` or
+`processes`). This stages the executable and license notices. Use the normal
+native package signing procedure before installation. Debug builds enforce
+the same package checks.
+
 ## Bundled providers and conflicts
 
 Every embedded extension has a format 1 source manifest. Native source manifests
@@ -89,7 +102,7 @@ The host supplies bounded reads over the source, including nested images.
 ISO returns seekable member ranges. DMG streams extracted data through the
 worker and still requires 7-Zip. ZIP, TAR and 7-Zip remain linked.
 
- Restoring an older session maps
+Restoring an older session maps
 DMG members saved with the historical `iso` key to `dmg`. External packages cannot acquire these
 bindings by reusing a reserved ID, changing its case or requesting a linked
 runtime. Move such a provider to a signed external protocol before allowing

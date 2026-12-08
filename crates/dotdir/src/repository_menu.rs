@@ -1,5 +1,5 @@
 use super::*;
-use dotdir_git::{Operation, RepositoryMenu, StashAction};
+use crate::git_client::{Operation, RepositoryMenu, StashAction};
 use gpui_kit::component::{Sizable, input::Input, spinner::Spinner};
 
 pub(super) struct State {

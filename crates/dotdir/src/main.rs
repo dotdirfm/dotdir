@@ -36,6 +36,7 @@ mod file_decorations;
 mod file_masks;
 mod filesystems;
 mod folder_sizes;
+mod git_client;
 mod hex_file;
 mod hex_view;
 mod hover;

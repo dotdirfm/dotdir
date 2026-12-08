@@ -1111,6 +1111,7 @@ impl DotDir {
             self.remote_package(),
         );
         let directory = self.settings_path.with_file_name("extensions");
+        crate::git_client::configure(&directory, self.settings.vscode.enabled("dotdirfm.git"));
         self.load_vscode_extensions(&directory, cx);
         self.keymaps = crate::keymaps::Keymaps::bundled();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();
@@ -6930,13 +6931,14 @@ impl DotDir {
     }
 
     fn reload_directory(&mut self, id: u64, interactive: bool) {
-        let git_enabled = self
-            .settings
-            .vscode
-            .configuration
-            .get("dotdir.git.enabled")
-            .and_then(|v| v.as_bool())
-            != Some(false);
+        let git_enabled = crate::git_client::available()
+            && self
+                .settings
+                .vscode
+                .configuration
+                .get("dotdir.git.enabled")
+                .and_then(|v| v.as_bool())
+                != Some(false);
         let prefs = self.settings.vscode.clone();
         let catalog = self.config_catalog.clone();
         let hidden = self.settings.show_hidden;
@@ -6962,7 +6964,7 @@ impl DotDir {
                 let root = canonical
                     .as_deref()
                     .filter(|_| git_enabled)
-                    .and_then(dotdir_git::discover);
+                    .and_then(crate::git_client::discover);
                 let settings_root = canonical.as_deref().map(|dir| {
                     crate::activation::settings_workspace(dir)
                         .unwrap_or(dir)

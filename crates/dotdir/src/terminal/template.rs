@@ -57,7 +57,7 @@ impl Template {
         path: &str,
         settings: &serde_json::Map<String, Value>,
         presets: &super::presets::Presets,
-        repo: Option<&dotdir_git::Snapshot>,
+        repo: Option<&crate::git_client::Snapshot>,
         last: super::variables::LastCommand,
     ) -> Prompt {
         let lookup = |key: &str| {
@@ -383,8 +383,8 @@ mod dynamic_tests {
         git(&["add", "tracked"]);
         std::fs::write(root.join("tracked"), "two more").unwrap();
         std::fs::write(root.join("new"), "new").unwrap();
-        let mut repo = dotdir_git::Snapshot::read(&root).unwrap();
-        let render = |r: &dotdir_git::Snapshot| {
+        let mut repo = crate::git_client::Snapshot::read(&root).unwrap();
+        let render = |r: &crate::git_client::Snapshot| {
             expand_with(
                 "{if:vcs}{vcs}{if:tracking} ({ahead}/{behind}){end}{end}",
                 "/",

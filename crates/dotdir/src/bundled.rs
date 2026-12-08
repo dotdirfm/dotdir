@@ -69,7 +69,7 @@ macro_rules! linked {
     }
 }
 linked! {
-    GIT => "git", true;
+
     MEDIA => "image-viewer", true;
     JSON => "json-language", true;
 
@@ -81,6 +81,10 @@ pub(crate) fn find(id: &str) -> Option<&'static Linked> {
 pub(crate) fn check_external(id: &str) -> Result<()> {
     ensure!(
         find(id).is_none()
+            && !matches!(
+                id.to_ascii_lowercase().as_str(),
+                "dotdir.git" | "dotdir.remote" | "dotdir.processes"
+            )
             && !id.eq_ignore_ascii_case("dotdir.disk-images")
             && !id.eq_ignore_ascii_case("dotdir.named-folders"),
         "{id} is bound to a built-in implementation"

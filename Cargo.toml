@@ -18,7 +18,7 @@ members = [
     "extensions/marketplace/svn",
     "extensions/embedded/iso",
     "extensions/embedded/dmg",
-    "extensions/embedded/git",
+    "extensions/marketplace/git",
     "extensions/marketplace/processes", "crates/dotdir-provider-api",
     "extensions/marketplace/remote", "crates/dotdir-remote-api",
     "extensions/embedded/sevenz",

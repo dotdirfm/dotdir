@@ -1,4 +1,9 @@
 //! Local Git integration. Repository handles stay on background workers.
+#[path = "../../../../crates/dotdir-provider-api/src/git_types.rs"]
+mod types;
+pub use types::*;
+mod rpc;
+pub use rpc::dispatch;
 mod operations;
 pub use operations::*;
 mod comparison;
@@ -6,43 +11,9 @@ pub use comparison::*;
 mod actions;
 pub use actions::*;
 use git2::{Branch, Error, ErrorCode, Repository, Status, StatusOptions};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
-
-/// Read-only discovery is available in Restricted Mode. Keep this path free of
-/// subprocesses, external filters and hooks, even when the repository defines them.
-pub fn discover(folder: &Path) -> Option<PathBuf> {
-    folder
-        .ancestors()
-        .find(|p| p.join(".git").exists())
-        .map(Path::to_owned)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Change {
-    Untracked,
-    Added,
-    Modified,
-    Deleted,
-    Renamed,
-    Conflict,
-    Mixed,
-}
+use std::{collections::HashMap, path::Path};
 
 impl Change {
-    pub fn badge(self) -> &'static str {
-        match self {
-            Self::Untracked => "U",
-            Self::Added => "A",
-            Self::Modified => "M",
-            Self::Deleted => "D",
-            Self::Renamed => "R",
-            Self::Conflict => "!",
-            Self::Mixed => "•",
-        }
-    }
     fn from_status(s: Status) -> Self {
         if s.is_conflicted() {
             Self::Conflict
@@ -69,34 +40,7 @@ impl Change {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ChangeCounts {
-    pub staged: usize,
-    pub unstaged: usize,
-    pub untracked: usize,
-    pub conflicts: usize,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Snapshot {
-    pub counts: ChangeCounts,
-    pub head: Option<String>,
-    pub root: PathBuf,
-    pub branch: String,
-    pub has_remote: bool,
-    pub tracking: Option<(usize, usize)>,
-    pub count: usize,
-    pub files: Vec<FileChange>,
-    changes: HashMap<PathBuf, Change>,
-}
-
 impl Snapshot {
-    pub fn change(&self, path: &Path) -> Option<Change> {
-        self.changes
-            .get(path.strip_prefix(&self.root).ok()?)
-            .copied()
-    }
-
     pub fn read(root: &Path) -> Result<Self, Error> {
         let repo = Repository::open(root)?;
         if repo
@@ -185,13 +129,6 @@ impl Snapshot {
             changes,
         })
     }
-}
-
-pub struct RecentCommit {
-    pub id: String,
-    pub summary: String,
-    pub author: String,
-    pub merge: bool,
 }
 
 pub fn recent_commits(root: &Path, tip: &str, limit: usize) -> Result<Vec<RecentCommit>, Error> {

@@ -1,31 +1,9 @@
 //! Native discovery, with explicit trusted operations delegated to system Git.
 use crate::actions::system_git;
+use crate::{Operation, Remote, RepositoryMenu, Stash, StashAction};
 use anyhow::{Result, ensure};
-use git2::{BranchType, Oid, Repository};
+use git2::{BranchType, Repository};
 use std::path::Path;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stash {
-    pub index: usize,
-    pub id: Oid,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Remote {
-    pub name: String,
-    pub branch: Option<String>,
-    pub publish: bool,
-}
-
-#[derive(Debug, Default, Clone)]
-pub struct RepositoryMenu {
-    pub current: Option<String>,
-    pub local: Vec<String>,
-    pub tracking: Vec<String>,
-    pub remotes: Vec<Remote>,
-    pub stashes: Vec<Stash>,
-}
 
 impl RepositoryMenu {
     pub fn read(root: &Path) -> Result<Self> {
@@ -82,7 +60,7 @@ impl RepositoryMenu {
         repo.stash_foreach(|index, message, id| {
             menu.stashes.push(Stash {
                 index,
-                id: *id,
+                id: id.to_string(),
                 message: message.into(),
             });
             true
@@ -91,45 +69,7 @@ impl RepositoryMenu {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StashAction {
-    Apply,
-    Pop,
-    Drop,
-}
-
-#[derive(Debug, Clone)]
-pub enum Operation {
-    Create(String),
-    Switch(String),
-    Track(String),
-    Fetch(Remote),
-    Pull(Remote),
-    Push(Remote),
-    SaveStash { message: String, untracked: bool },
-    Stash(Stash, StashAction),
-}
-
 impl Operation {
-    pub fn progress(&self) -> &'static str {
-        match self {
-            Self::Create(_) => "Creating branch…",
-            Self::Switch(_) | Self::Track(_) => "Switching branch…",
-            Self::Fetch(_) => "Fetching…",
-            Self::Pull(_) => "Pulling…",
-            Self::Push(_) => "Pushing…",
-            Self::SaveStash { .. } => "Stashing changes…",
-            Self::Stash(_, StashAction::Drop) => "Dropping stash…",
-            Self::Stash(_, StashAction::Apply | StashAction::Pop) => "Restoring stash…",
-        }
-    }
-    pub fn changes_worktree(&self) -> bool {
-        !matches!(
-            self,
-            Self::Fetch(_) | Self::Push(_) | Self::Stash(_, StashAction::Drop)
-        )
-    }
-
     /// Call only after checking workspace trust. Revalidate menu targets before running Git.
     pub fn run(&self, root: &Path, expected_branch: Option<&str>) -> Result<String> {
         let menu = RepositoryMenu::read(root)?;
@@ -238,22 +178,4 @@ pub fn auto_fetch(root: &Path, all: bool) -> Result<()> {
         args.push("--all")
     }
     crate::actions::run_git(root, &args, true).map(drop)
-}
-
-pub fn authentication_failed(error: &anyhow::Error) -> bool {
-    let message = format!("{error:#}").to_ascii_lowercase();
-    [
-        "authentication failed",
-        "could not read username",
-        "could not read password",
-        "terminal prompts disabled",
-        "permission denied (publickey",
-        "invalid username or password",
-        "authentication is required",
-        "returned error: 401",
-        "returned error: 403",
-        "interactive prompts have been disabled",
-    ]
-    .iter()
-    .any(|s| message.contains(s))
 }
