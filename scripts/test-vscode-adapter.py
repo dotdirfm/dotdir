@@ -49,6 +49,39 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(index["files"]) == 3
     for name, digest in index["files"].items():
         assert hashlib.sha256((signed / name).with_suffix(".dotdirext").read_bytes()).hexdigest() == digest
+    # Exercise the delivery verifier with the actual signed artifacts before publication.
+    verify = runpy.run_path(str(root / "scripts/verify-published-adapter.py"))["main"]
+    pem = folder / "public.pem"
+    subprocess.run(["openssl", "pkey", "-in", private, "-pubout", "-out", pem], check=True)
+    responses = {}
+    adapters = []
+    for name, digest in index["files"].items():
+        package = (signed / name).with_suffix(".dotdirext")
+        with ZipFile(package) as z:
+            declaration = yaml.safe_load(z.read("extension/extension.yaml"))
+        target = declaration["adapter"]["platform"]
+        version = declaration["version"]
+        adapters.append(dict(id=declaration["id"], targetPlatform=target, version=version,
+                             extensionAdapters=declaration["contributes"]["extensionAdapters"]))
+        base = f"{target}/{version}/"
+        responses[base+"sha256.txt"] = digest.encode()
+        responses[base+"vscode-adapter.dotdirext"] = package.read_bytes()
+        responses[base+"vscode-adapter.vsix"] = package.read_bytes()
+    def fetch(url):
+        if url.endswith("/capabilities"):
+            return json.dumps(dict(adapters=adapters)).encode()
+        if "/api/files/vscode-adapter/" in url:
+            return responses[url.split("/api/files/vscode-adapter/")[1]]
+        return (signed / url.rsplit("/", 1)[1]).read_bytes()
+    with patch.dict(verify.__globals__, KEY=pem, get=fetch):
+        verify()
+        responses[base+"vscode-adapter.vsix"] = b"wrong package"
+        try:
+            verify()
+        except ValueError as error:
+            assert "Download mismatch" in str(error)
+        else:
+            raise AssertionError("Mismatched legacy download accepted")
     if args.importer:
         publish = runpy.run_path(str(args.importer))["publish"]
         db, files = folder / "registry.sqlite", folder / "packages"
