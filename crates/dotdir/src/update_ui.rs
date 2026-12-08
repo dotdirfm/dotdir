@@ -44,6 +44,9 @@ impl DotDir {
         let tx = state.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Event::Checked(u::check(&dir, &prefs)));
+            if let Ok(index) = crate::recommendations::fetch() {
+                let _ = tx.send(Event::Recommendations(index));
+            }
         });
         cx.notify();
     }
@@ -100,6 +103,15 @@ impl DotDir {
         let dir = self.extensions_directory();
         let prefs = self.settings.vscode.updates.clone();
         if std::mem::take(&mut s.resume) && prefs.check && !s.cache.due(&prefs, u::now()) {
+            // Profiles upgraded between scheduled checks have no index yet.
+            if !s.cache.recommendations.current() && !s.checking {
+                let tx = s.tx.clone();
+                std::thread::spawn(move || {
+                    if let Ok(index) = crate::recommendations::fetch() {
+                        let _ = tx.send(Event::Recommendations(index));
+                    }
+                });
+            }
             for entry in s.cache.available.values().cloned().collect::<Vec<_>>() {
                 let id = entry.id();
                 if prefs.auto(&id, false) && s.cache.deferred.get(&id) != Some(&entry.version) {
@@ -119,6 +131,12 @@ impl DotDir {
         if let Ok(event) = s.rx.try_recv() {
             s.revision += 1;
             match event {
+                Event::Recommendations(index) => {
+                    s.cache.recommendations = index;
+                    if let Err(e) = self.workspace.save_updates(&s.cache) {
+                        self.error(e, cx);
+                    }
+                }
                 Event::Checked(results) => {
                     s.checking = false;
                     s.cache.deferred.clear();

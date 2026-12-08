@@ -782,11 +782,26 @@ to turn off syntax highlighting. Presentation remains a separate choice.
 The editor recognizes common filenames without installing a parser. For incremental
 parsing and structural highlighting, install and enable **Tree-sitter Languages**
 in F11. Package changes refresh open documents automatically. Both language packs are optional and can be used together.
-Without a matching grammar, files remain readable and editable. **Add highlighting**
-in the active editor or viewer opens a matching language pack in Extensions for
-review. Matching uses the two official manifests locally. No path or document text
-is sent. Use **×** to dismiss that pack for this window. Explicit Plain Text,
-installed packs and managed extension allowlists suppress suggestions.
+Without a matching grammar, files remain readable and editable.
+
+### Extension suggestions
+
+The file panel and binary viewer can suggest viewers and archive support.
+The editor also checks for language tools, formatting and highlighting.
+Click a suggestion to review the package in Extensions. Right-click for
+alternatives, to hide it in this window or to dismiss that package permanently.
+Installation, enablement and Workspace Trust remain separate decisions.
+
+DotDir refreshes public matching rules alongside extension update checks and
+keeps the last successful index locally. It matches names, compound suffixes,
+language IDs and already detected MIME types on your computer. Browsing a folder
+does not upload paths or read file contents for recommendations. The two official
+grammar packs also have offline matching rules. Explicit Plain Text suppresses
+editor suggestions. Installed packages and disallowed versions are skipped.
+
+Archive recommendations require a matching marketplace contribution. ZIP,
+7-Zip, tar, ISO and DMG remain bundled. A recommendation alone cannot add an
+archive backend to a desktop that lacks the corresponding runtime.
 
 Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
 languages. Individual grammar extensions take precedence. You can also select an installed

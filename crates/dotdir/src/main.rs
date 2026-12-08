@@ -70,6 +70,7 @@ mod profile;
 mod project_settings;
 mod prompts;
 mod quick_actions;
+mod recommendations;
 mod remote_connections;
 mod remote_transfer;
 mod semantic_theme;
