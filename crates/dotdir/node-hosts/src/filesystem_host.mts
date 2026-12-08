@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL } from "node:url";
 
 const [entry, operation, json, size] = process.argv.slice(1);
 const limit = Number(size);
@@ -19,18 +19,18 @@ try {
     pathToFileURL(entry).href
   );
   const handler = module[operation] ?? module.default?.[operation];
-  if (typeof handler !== 'function') throw new Error(`Provider must export ${operation}`);
+  if (typeof handler !== "function") throw new Error(`Provider must export ${operation}`);
   const result: unknown = await handler(JSON.parse(json), limit);
   let data;
-  if (operation === 'readDirectory') {
-    if (!Array.isArray(result)) throw new Error('readDirectory must return an array');
+  if (operation === "readDirectory") {
+    if (!Array.isArray(result)) throw new Error("readDirectory must return an array");
     data = Buffer.from(JSON.stringify(result));
-  } else if (typeof result === 'string' || result instanceof Uint8Array) {
+  } else if (typeof result === "string" || result instanceof Uint8Array) {
     data = Buffer.from(result);
   } else {
-    throw new Error('readFile must return a string or Uint8Array');
+    throw new Error("readFile must return a string or Uint8Array");
   }
-  if (data.byteLength > limit) throw new Error('Provider result exceeds the size limit');
+  if (data.byteLength > limit) throw new Error("Provider result exceeds the size limit");
   await finish(0, data);
 } catch (error) {
   await finish(
