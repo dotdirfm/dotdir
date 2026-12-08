@@ -1,43 +1,13 @@
 //! Resolve an approved, signed adapter update or the build-pinned bundled program.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+#[cfg(test)]
+use std::fs;
+use std::{io::Write, path::Path};
 
 pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
 const MANIFEST: &[u8] =
     include_bytes!("../../../extensions/embedded/vscode-adapter/extension.yaml");
-const DIGEST: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/adapter.sha256"));
-
-fn directory() -> Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let parent = exe.parent().context("Missing application directory")?;
-    let resources = if cfg!(target_os = "macos") && parent.ends_with("Contents/MacOS") {
-        parent.parent().unwrap().join("Resources")
-    } else {
-        parent.to_owned()
-    };
-    let bundled = resources.join("vscode-adapter");
-    // Cargo runs and tests use build output. Packaged executables always use
-    // their own resources, including debug application bundles.
-    let out = Path::new(env!("OUT_DIR"));
-    if resources == parent
-        && !bundled.exists()
-        && let Some(profile) = out
-            .ancestors()
-            .find(|p| p.ends_with("build"))
-            .and_then(Path::parent)
-        && let Ok(profile) = profile.canonicalize()
-        && parent.starts_with(profile)
-    {
-        return Ok(out.join("vscode-adapter"));
-    }
-    Ok(bundled)
-}
-
 fn compatible(manifest: &[u8]) -> Result<()> {
     let raw = dotdir_extension_api::manifest_bytes(manifest)?;
     let package = dotdir_extension_api::adapter::resolve(
@@ -68,23 +38,8 @@ fn compatible(manifest: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn bundled_bytes(dir: &Path) -> Result<Vec<u8>> {
-    let manifest = fs::read(dir.join("extension.yaml"))?;
-    ensure!(
-        manifest == MANIFEST,
-        "Bundled adapter manifest differs from this build"
-    );
-    compatible(&manifest)?;
-    let bytes = fs::read(dir.join("adapter.mjs"))?;
-    ensure!(
-        &Sha256::digest(&bytes)[..] == DIGEST,
-        "Bundled adapter integrity check failed"
-    );
-    Ok(bytes)
-}
-
 pub(crate) fn bundled_available() -> bool {
-    directory().and_then(|dir| bundled_bytes(&dir)).is_ok()
+    compatible(MANIFEST).is_ok()
 }
 
 fn snapshot(bytes: &[u8]) -> Result<tempfile::TempPath> {
@@ -140,36 +95,19 @@ pub(crate) fn verify(
 }
 
 pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
-    resolve(installed, directory)
-}
-
-fn resolve(
-    installed: Option<&Path>,
-    bundled: impl FnOnce() -> Result<PathBuf>,
-) -> Result<tempfile::TempPath> {
     if let Some(root) = installed {
         crate::open_vsx::check_host_package(root)?;
         let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;
         return snapshot(&bytes);
     }
-    let dir = bundled()?;
-    let bytes = bundled_bytes(&dir).with_context(|| format!(
-        "VS Code Compatibility is unavailable at {}. Open Extensions (F11) to install or enable the signed adapter, or reinstall DotDir.", dir.display()
-    ))?;
-    snapshot(&bytes)
+    compatible(MANIFEST)?;
+    snapshot(super::bundle::HOST.as_bytes())
 }
 
 #[test]
-fn adapter_requires_compatible_verified_resources() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let root = dir.path();
-    assert!(resolve(None, || Ok(root.into())).is_err());
-    fs::write(root.join("extension.yaml"), MANIFEST)?;
-    fs::write(root.join("adapter.mjs"), "modified")?;
-    assert!(resolve(None, || Ok(root.into())).is_err());
-    fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
-    let script = resolve(None, || Ok(root.into()))?;
-    fs::write(root.join("adapter.mjs"), "changed after validation")?;
+fn embedded_adapter_runs_without_adjacent_resources() -> Result<()> {
+    assert!(bundled_available());
+    let script = program(None)?;
     assert_eq!(fs::read(&script)?, super::bundle::HOST.as_bytes());
     let path = script.to_path_buf();
     drop(script);
@@ -186,6 +124,7 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     use crate::{native_package::FIXTURE_KEY, open_vsx};
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("extensions");
+    use std::path::PathBuf;
     let archive = PathBuf::from(std::env::var("DOTDIR_TEST_VSIX")?);
     assert!(open_vsx::install_from_vsix(&archive, &dir).is_err());
     let der = fs::read(std::env::var("DOTDIR_TEST_PUBLIC_DER")?)?;
@@ -237,9 +176,7 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
         .canonicalize()?;
     assert_eq!(selected(&settings).as_ref(), Some(&next));
     check_client(&settings);
-    let upgraded = resolve(Some(&next), || {
-        panic!("installed adapter must work without bundled resources")
-    })?;
+    let upgraded = program(Some(&next))?;
     assert!(fs::read_to_string(&upgraded)?.contains("// upgraded adapter"));
     let mut child = super::extension_node(Path::new("node"))
         .env_remove("DOTDIR_VSCODE_LANGUAGE")
@@ -264,8 +201,6 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     assert_eq!(selected(&settings), None);
     assert!(program(None).is_ok());
     check_client(&settings);
-    let missing = resolve(None, || Ok(tmp.path().join("absent"))).unwrap_err();
-    assert!(missing.to_string().contains("F11"));
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
     fs::write(root.join("extension.sig"), [0; 64])?;
     assert!(program(Some(&root)).is_err());

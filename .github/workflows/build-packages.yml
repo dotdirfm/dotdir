@@ -31,10 +31,9 @@ jobs:
       - name: Verify bundled notices
         run: |
           resources="dist/macos/DotDir.app/Contents/Resources"
+          test ! -e "$resources/vscode-adapter"
           grep -q 'alacritty_terminal' "$resources/THIRD-PARTY-NOTICES.txt"
           test -s "$resources/RUST-STD-NOTICES.html"
-          test -s "$resources/vscode-adapter/extension.yaml"
-          test -s "$resources/vscode-adapter/adapter.mjs"
 
       - name: Verify TypeScript is distributed separately
         run: test ! -e dist/macos/DotDir.app/Contents/MacOS/dotdir-typescript
@@ -120,9 +119,7 @@ jobs:
           if ((Get-FileHash "$installDir\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash dist/windows/THIRD-PARTY-NOTICES.txt).Hash) { throw 'Installed notices mismatch' }
           if ((Get-FileHash "$installDir\RUST-STD-NOTICES.html").Hash -ne (Get-FileHash dist/windows/RUST-STD-NOTICES.html).Hash) { throw 'Installed notices mismatch' }
           if (Test-Path "$installDir\dotdir-typescript.exe") { throw 'Unexpected installed TypeScript executable' }
-          foreach ($file in 'extension.yaml', 'adapter.mjs') {
-            if ((Get-FileHash "$installDir/vscode-adapter/$file").Hash -ne (Get-FileHash "dist/windows/vscode-adapter/$file").Hash) { throw 'Installed adapter mismatch' }
-          }
+          if (Test-Path "$installDir/vscode-adapter") { throw 'Unexpected loose adapter' }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash
           if ((Get-FileHash "$installDir\dotdir.exe").Hash -ne $expected) { throw 'Installed executable checksum mismatch' }
           $association = 'HKCU:\Software\Classes\DotDir.ExtensionPackage\shell\open\command'
@@ -194,7 +191,6 @@ jobs:
           install -Dm644 packaging/linux/dev.dotdir.extension.xml "$RUNNER_TEMP/DotDir.AppDir/usr/share/mime/packages/dev.dotdir.extension.xml"
           export LDAI_OUTPUT="$PWD/dist/installers/DotDir-Linux-x86_64.AppImage"
           mkdir -p dist/installers "$RUNNER_TEMP/DotDir.AppDir/usr/bin"
-          cp -R dist/linux/vscode-adapter "$RUNNER_TEMP/DotDir.AppDir/usr/bin/"
           install -Dm644 dist/linux/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt"
           install -Dm644 dist/linux/RUST-STD-NOTICES.html "$RUNNER_TEMP/DotDir.AppDir/usr/share/doc/dotdir/RUST-STD-NOTICES.html"
           "$tool" --appdir "$RUNNER_TEMP/DotDir.AppDir" \
@@ -210,7 +206,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$LDAI_OUTPUT" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/dotdir
-          diff -r "$GITHUB_WORKSPACE/dist/linux/vscode-adapter" squashfs-root/usr/bin/vscode-adapter
+          test ! -e squashfs-root/usr/bin/vscode-adapter
           test ! -e squashfs-root/usr/bin/dotdir-typescript
           cmp "$GITHUB_WORKSPACE/dist/linux/THIRD-PARTY-NOTICES.txt" squashfs-root/usr/share/doc/dotdir/THIRD-PARTY-NOTICES.txt
           cmp "$GITHUB_WORKSPACE/dist/linux/RUST-STD-NOTICES.html" squashfs-root/usr/share/doc/dotdir/RUST-STD-NOTICES.html

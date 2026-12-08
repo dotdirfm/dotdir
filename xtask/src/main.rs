@@ -1,6 +1,3 @@
-#[allow(dead_code)]
-#[path = "../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
-mod adapter;
 mod notices;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -255,7 +252,6 @@ fn stage_package(
     } else {
         package.to_owned()
     };
-    adapter::stage(&docs.join("vscode-adapter"))?;
     stage_notices(&docs, licenses)?;
     fs::copy(executable, &binary)
         .with_context(|| format!("Could not stage {}", binary.display()))?;
@@ -344,11 +340,8 @@ mod tests {
                 "sample notices"
             );
             assert!(docs.join("RUST-STD-NOTICES.html").is_file());
-            assert_eq!(
-                fs::read(docs.join("vscode-adapter/adapter.mjs"))?,
-                adapter::HOST.as_bytes()
-            );
-            assert!(docs.join("vscode-adapter/extension.yaml").is_file());
+            assert!(!docs.join("vscode-adapter").exists());
+            assert!(!docs.join("providers").exists());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
             let helper = if platform == Platform::Windows {
                 "dotdir-typescript.exe"
