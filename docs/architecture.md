@@ -184,6 +184,17 @@ extension. The bundled viewer registers its file types in Rust and uses the
 same gallery and playback path as a third-party media viewer contribution.
 This typed boundary can also be used by a future WASM transport.
 
+`dotdir.documents` exposes editor documents to a command. `active()` and
+`read(uri)` return a snapshot with text, language, revision, dirty state and
+selection. `applyEdits(uri, revision, edits)` applies UTF-16 ranged edits as one
+undo transaction after checking the opaque revision, returning the new snapshot
+or null when it is stale. `setSelection(uri, range)` moves the selection without
+focusing or showing the document. Calls return Promises and use the same
+versioned host-service frames and desktop checks as the VS Code adapter. Only
+open documents are readable, read-only documents reject edits, and the host
+binds the guest identity. The VM still exposes no filesystem, process, network
+or DOM APIs.
+
 The semantic panel tree supports column, row, text, button and table nodes.
 The host validates depth and dimensions, then renders real GPUI controls. This is
 also the intended contract for future WASM panels; `panels.wit` is a draft

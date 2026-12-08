@@ -104,6 +104,51 @@ impl DotDir {
             .map(|doc| doc.id)
     }
 
+    /// Route in-process QuickJS requests through the same document dispatch as
+    /// the extension window. The guest gets a real endpoint, so replies, leases
+    /// and visibility follow the existing host rules.
+    pub(super) fn handle_quickjs_service(
+        &mut self,
+        extension: &str,
+        id: u64,
+        request: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(peer) = self.quickjs_peer(extension) else {
+            return;
+        };
+        if !self.extensions.iter().any(|e| e.manifest.id == extension) {
+            return Reply { peer, id }.error("Extension is not loaded");
+        }
+        let request = match dotdir_extension_api::services::decode_value(request) {
+            Ok(request) => request,
+            Err(error) => return Reply { peer, id }.error(error),
+        };
+        if !matches!(
+            request,
+            Request::Snapshot { .. } | Request::Edit { .. } | Request::SetSelection { .. }
+        ) {
+            return Reply { peer, id }.error("Unsupported QuickJS document request");
+        }
+        self.extension_document_request(peer, id, request, window, cx)
+    }
+
+    fn quickjs_peer(&mut self, extension: &str) -> Option<Peer> {
+        if let Some(endpoint) = self.quickjs_endpoints.get(extension) {
+            return Some(std::sync::Arc::downgrade(endpoint));
+        }
+        let host = self.extension_host.clone()?;
+        let owner = extension.to_owned();
+        let endpoint = crate::extension_window::endpoint(move |frame| {
+            host.respond(owner.clone(), frame);
+        });
+        endpoint.authorize(false, false, None, [extension.to_owned()]);
+        self.quickjs_endpoints
+            .insert(extension.to_owned(), endpoint.clone());
+        Some(std::sync::Arc::downgrade(&endpoint))
+    }
+
     pub(super) fn resource_encoding(&self, path: &Path) -> Option<String> {
         self.resource_setting(path, "files.encoding")
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -242,6 +287,19 @@ impl DotDir {
         if reply.peer.strong_count() == 0 {
             return;
         }
+        if let Request::Snapshot { uri } = &request {
+            let id = match uri {
+                Some(uri) => self.extension_document_id(uri),
+                None => self
+                    .active_document()
+                    .filter(|id| self.documents.get(id).is_some_and(|doc| !doc.readonly)),
+            };
+            return match id {
+                Some(id) => reply.send(self.documents[&id].extension_snapshot(cx)),
+                None if uri.is_none() => reply.send(Value::Null),
+                None => reply.error("No open document"),
+            };
+        }
         if let Request::WorkspaceText { files } = request {
             let root = self
                 .command_router
@@ -361,6 +419,7 @@ impl DotDir {
             }
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
+            Request::Snapshot { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
                 return reply.send(json!(EditorState::snippet_text(&source, &vars)));
             }
@@ -513,6 +572,7 @@ impl DotDir {
             | Request::Open { uri, .. }
             | Request::Show { uri, .. }
             | Request::Snippet { uri, .. }
+            | Request::SetSelection { uri, .. }
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
         };
@@ -589,6 +649,7 @@ impl DotDir {
                 self.opened_for_extension(id, reply, cx)
             }
             Request::Transcode { .. } => unreachable!(),
+            Request::Snapshot { .. } => unreachable!(),
             Request::Open {
                 uri,
                 encoding: Some(name),
@@ -699,6 +760,27 @@ impl DotDir {
                             .map_or(Value::Null, |d| d.extension_snapshot(cx)),
                     )
                 });
+            }
+            Request::SetSelection { range, .. } => {
+                let input = self.documents[&id].input.clone();
+                let valid = input.update(cx, |editor, cx| {
+                    let text = editor.text();
+                    match (
+                        vscode::offset_at(text, range.start),
+                        vscode::offset_at(text, range.end),
+                    ) {
+                        (Some(start), Some(end)) => {
+                            editor.set_selected_range(start..end.max(start), cx);
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+                if valid {
+                    reply.send(self.documents[&id].extension_snapshot(cx));
+                } else {
+                    reply.error("Invalid selection range");
+                }
             }
             Request::Edit {
                 revision, edits, ..
