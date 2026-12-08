@@ -26,6 +26,7 @@ pub(crate) static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 pub struct ArchiveFormats(&'static [&'static dyn ArchiveFormat], bool);
 
 impl ArchiveFormats {
+    #[cfg(test)]
     pub const fn new(formats: &'static [&'static dyn ArchiveFormat]) -> Self {
         Self(formats, false)
     }
