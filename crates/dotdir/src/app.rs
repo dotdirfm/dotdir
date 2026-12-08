@@ -1253,6 +1253,9 @@ impl DotDir {
     }
 
     pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut Context<Self>) {
+        if let Err(error) = crate::syntax::register(directory, &self.settings.vscode.enabled) {
+            self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
+        }
         self.grammars = crate::textmate::Grammars::discover(directory, |error| {
             self.report_extension_error(error);
         });

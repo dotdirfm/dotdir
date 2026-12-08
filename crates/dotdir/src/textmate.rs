@@ -241,9 +241,8 @@ impl Grammars {
             return;
         }
         editor.clear_highlighter_factory(cx);
-        if editor.language_name().as_ref() != builtin {
-            editor.set_highlighter(builtin.to_owned(), cx);
-        }
+        // The same language ID can now refer to a different parser revision.
+        editor.set_highlighter(builtin.to_owned(), cx);
         // TextMate supplies colors while the native parser keeps its structural features.
         let colors = grammar
             .filter(|(_, language, _)| {

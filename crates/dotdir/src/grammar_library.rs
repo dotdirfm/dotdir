@@ -82,9 +82,15 @@ fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
         let highlights = read("highlights")?;
         let injections = read("injections")?;
         let locals = read("locals")?;
+        // Reading and authenticating the files on refresh is cheap compared
+        // with recompiling unchanged queries for each open window.
+        static VALID: LazyLock<Mutex<std::collections::HashSet<(usize, [u8; 32])>>> =
+            LazyLock::new(Default::default);
         for source in [&highlights, &injections, &locals] {
-            if !source.is_empty() {
+            let key = (ptr as usize, Sha256::digest(source.as_bytes()).into());
+            if !source.is_empty() && !VALID.lock().unwrap().contains(&key) {
                 tree_sitter::Query::new(&language, source)?;
+                VALID.lock().unwrap().insert(key);
             }
         }
         let config = GrammarConfig::new(
@@ -118,20 +124,19 @@ fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
 pub(crate) fn register(directory: &Path, enabled: &[String]) -> Result<()> {
     let (packages, _) =
         crate::extension_inventory::approved_packages(directory, None, &crate::policy::current());
+    static DISPLACED: Mutex<Vec<(String, Option<GrammarConfig>)>> = Mutex::new(Vec::new());
+    let mut replacements = Vec::new();
     let mut errors = Vec::new();
     for (id, (_, root, m)) in packages {
         if !enabled.contains(&id) || !m["contributes"]["treeSitterGrammars"].is_array() {
             continue;
         }
         match load(&root, &id, &m) {
-            Ok(configs) => {
-                for (name, config) in configs {
-                    LanguageRegistry::singleton().register(&name, &config);
-                }
-            }
+            Ok(configs) => replacements.extend(configs),
             Err(e) => errors.push(format!("{id}: {e:#}")),
         }
     }
+    LanguageRegistry::singleton().replace_group(&mut DISPLACED.lock().unwrap(), replacements);
     ensure!(errors.is_empty(), "{}", errors.join(", "));
     Ok(())
 }
