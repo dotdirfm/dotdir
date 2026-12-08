@@ -1,6 +1,6 @@
 [package]
 name = "dotdir-vscode-protocol"
-version = "1.0.0"
+version.workspace = true
 edition.workspace = true
 publish = false
 

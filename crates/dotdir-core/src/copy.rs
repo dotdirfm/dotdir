@@ -12,8 +12,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK_SIZE: usize = 256 * 1024; // 256 KB
 const SPARSE_BLOCK_SIZE: usize = 4096;
@@ -1021,7 +1021,7 @@ impl CopyJob<'_> {
         let mode = match self.options.conflict_policy {
             ConflictPolicy::Skip => return Ok(None),
             ConflictPolicy::Rename => {
-                return Ok(Some((generate_unique_name(dest), WriteMode::Replace)))
+                return Ok(Some((generate_unique_name(dest), WriteMode::Replace)));
             }
             ConflictPolicy::OnlyNewer => {
                 if mtime_ms(&fs::symlink_metadata(source).map_err(FsError::from_io)?)
@@ -1318,7 +1318,7 @@ fn create_link(source: &Path, target: &Path, dest: &Path) -> Result<(), FsError>
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::{symlink_dir, symlink_file, FileTypeExt};
+        use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
         let kind = fs::symlink_metadata(source)
             .map_err(FsError::from_io)?
             .file_type();
@@ -1351,7 +1351,7 @@ pub(crate) fn handle_conflict(
     }
 
     // Check for "All" overrides first
-    if let Some(ref all) = override_all {
+    if let Some(all) = override_all.as_ref() {
         return apply_resolution(all, src, dest);
     }
 
@@ -1457,10 +1457,12 @@ mod tests {
         assert_eq!(run(&options).unwrap().bytes_copied, 6);
         assert_eq!(fs::read(&target).unwrap(), b"abcdef");
         fs::write(&target, "ax").unwrap();
-        assert!(run(&options)
-            .unwrap_err()
-            .to_string()
-            .contains("do not match"));
+        assert!(
+            run(&options)
+                .unwrap_err()
+                .to_string()
+                .contains("do not match")
+        );
         assert_eq!(fs::read(&target).unwrap(), b"ax");
         options.conflict_policy = ConflictPolicy::Append;
         assert_eq!(run(&options).unwrap().bytes_copied, 6);
@@ -1548,11 +1550,13 @@ mod tests {
             fs::read(output.join("external/payload")).unwrap(),
             b"external"
         );
-        assert!(!output
-            .join("external")
-            .symlink_metadata()
-            .unwrap()
-            .is_symlink());
+        assert!(
+            !output
+                .join("external")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
         assert_eq!(
             fs::read_link(output.join("dangling")).unwrap(),
             Path::new("missing")
@@ -1570,17 +1574,21 @@ mod tests {
         let third = temp.path().join("third");
         fs::create_dir(&third).unwrap();
         run(&third, SymlinkMode::AlwaysTarget).unwrap();
-        assert!(!third
-            .join("source/inside")
-            .symlink_metadata()
-            .unwrap()
-            .is_symlink());
+        assert!(
+            !third
+                .join("source/inside")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
         assert_eq!(fs::read(third.join("source/inside")).unwrap(), b"internal");
         symlink(".", source.join("loop")).unwrap();
-        assert!(run(&third, SymlinkMode::AlwaysTarget)
-            .unwrap_err()
-            .to_string()
-            .contains("Circular symlink"));
+        assert!(
+            run(&third, SymlinkMode::AlwaysTarget)
+                .unwrap_err()
+                .to_string()
+                .contains("Circular symlink")
+        );
     }
 
     #[cfg(unix)]
@@ -1638,29 +1646,33 @@ mod tests {
             conflict_policy: ConflictPolicy::Overwrite,
             ..Default::default()
         };
-        assert!(copy_tree(
-            std::slice::from_ref(&item),
-            &source,
-            &options,
-            &token,
-            &|_| {},
-            &unexpected_conflict
-        )
-        .is_err());
+        assert!(
+            copy_tree(
+                std::slice::from_ref(&item),
+                &source,
+                &options,
+                &token,
+                &|_| {},
+                &unexpected_conflict
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&item).unwrap(), b"source");
-        assert!(copy_tree(
-            &[item],
-            &dest,
-            &options,
-            &token,
-            &|event| {
-                if matches!(event, CopyEvent::Progress(progress) if progress.bytes_copied > 0) {
-                    fs::write(&target, "concurrent").unwrap();
-                }
-            },
-            &unexpected_conflict
-        )
-        .is_err());
+        assert!(
+            copy_tree(
+                &[item],
+                &dest,
+                &options,
+                &token,
+                &|event| {
+                    if matches!(event, CopyEvent::Progress(progress) if progress.bytes_copied > 0) {
+                        fs::write(&target, "concurrent").unwrap();
+                    }
+                },
+                &unexpected_conflict
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&target).unwrap(), b"concurrent");
     }
 

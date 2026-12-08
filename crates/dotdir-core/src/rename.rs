@@ -251,9 +251,11 @@ mod tests {
         match rename_item(&source, "NAME") {
             Ok(dest) => {
                 assert_eq!(fs::read_to_string(dest).unwrap(), "contents");
-                assert!(fs::read_dir(dir.path())
-                    .unwrap()
-                    .any(|entry| entry.unwrap().file_name() == "NAME"));
+                assert!(
+                    fs::read_dir(dir.path())
+                        .unwrap()
+                        .any(|entry| entry.unwrap().file_name() == "NAME")
+                );
             }
             Err(error) => {
                 assert_eq!(error.errno_str(), "EEXIST");

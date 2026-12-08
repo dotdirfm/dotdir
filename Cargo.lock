@@ -2567,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-component"
-version = "1.0.0"
+version = "2.13.0"
 dependencies = [
  "dotdir-core",
  "serde_json",
@@ -2577,7 +2577,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-core"
-version = "0.1.0"
+version = "2.13.0"
 dependencies = [
  "byteorder",
  "globset",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-http"
-version = "0.1.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "reqwest 0.13.5",
@@ -2693,7 +2693,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-language-protocol"
-version = "1.0.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vscode-protocol"
-version = "1.0.0"
+version = "2.13.0"
 dependencies = [
  "serde",
  "serde_json",
