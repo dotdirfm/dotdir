@@ -305,3 +305,32 @@ if (languageSession) {
     windowEvent = previous;
   }
 }
+
+// Cancellation during the pre-save revision check must prevent the later write.
+{
+  const previous = filesystemSend, replies = [];
+  filesystemSend = message => replies.push(message);
+  let release, writes = 0;
+  const provider = registerFileSystemProvider('canceltest', {
+    readFile: () => new Promise(resolve => { release = resolve; }),
+    writeFile: () => { writes++; },
+  });
+  try {
+    const params = {method:'saveDocument', uri:'canceltest:/a', data:'Yg==',
+      digest:createHash('sha256').update('a').digest('hex')};
+    const pending = receiveFilesystem({op:'call',id:12,params});
+    await receiveFilesystem({op:'cancel',id:12});
+    release(Buffer.from('a'));
+    await pending;
+    check.equal(writes, 0);
+    check.equal(replies.some(m => m.id === 12), false);
+    const failed = receiveFilesystem({op:'call',id:13,params});
+    release(Buffer.from('changed'));
+    await failed;
+    check.match(replies.at(-1).error, /file changed/);
+    check.equal(pendingFileCalls.size, 0);
+  } finally {
+    provider.dispose();
+    filesystemSend = previous;
+  }
+}

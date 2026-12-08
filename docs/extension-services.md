@@ -37,7 +37,7 @@ the host invalidates its weak reply endpoints. Reusing an ID in another host
 does not transfer ownership.
 
 This is an incremental extraction. Window events still include desktop-specific
-types. Dedicated filesystem RPC, language requests and process startup retain
+types. Language requests and process startup retain
 their existing transports. Passing the version check alone grants no permissions.
 
 ## Connection authority
@@ -52,3 +52,12 @@ reads and lifecycle notifications.
 This check isolates connections. Extensions sharing one Node process can still
 access that process's resources. The host roster alone cannot authenticate a
 particular JavaScript caller within that process.
+
+## Filesystem calls
+
+Both filesystem transports use the same version envelope as window events.
+A call can finish with a result, a provider error, cancellation, timeout or
+disconnect. Cancellation stops waiting and tells the adapter to skip remaining
+work between provider calls. A provider operation already in progress may
+still complete. Late replies are ignored. Dropping a watch sends its matching
+unwatch while the originating connection is alive.

@@ -59,7 +59,7 @@ if (languageSession) {
     } else if (message.type === 'message_choice') {
       messageReplies.get(message.id)?.(message.choice);
     } else if (message.type === 'filesystem') {
-      void receiveFilesystem(message.message);
+      void receiveFilesystem(servicePayload(message.message));
     } else if (message.type === 'ack') {
       if (current?.id !== message.id) return;
       const finish = current.edits.get(message.serial);

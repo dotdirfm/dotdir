@@ -1139,7 +1139,7 @@ class LanguageSession {
         } else if (message.method === 'dotdir/messageChoice') {
           messageReplies.get(message.params.id)?.(message.params.choice);
         } else if (message.method === 'dotdir/filesystem') {
-          void receiveFilesystem(message.params);
+          void receiveFilesystem(servicePayload(message.params));
         } else if (message.method === '$/cancelRequest') {
           this.requests.get(message.params.id)?.cancel();
         } else if (message.method === 'exit') {
