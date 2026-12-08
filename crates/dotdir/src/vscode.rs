@@ -29,7 +29,7 @@ use std::{
 #[path = "vscode_adapter.rs"]
 pub(crate) mod adapter;
 pub(crate) const API_VERSION: &str =
-    include_str!("../../../extensions/embedded/vscode-adapter/vscode-version.txt").trim_ascii();
+    include_str!("../../../extensions/marketplace/vscode-adapter/vscode-version.txt").trim_ascii();
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 128 * 1024 * 1024;
 

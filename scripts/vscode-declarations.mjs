@@ -10,7 +10,7 @@ const dir = path.join(root, 'target', 'vscode-audit');
 // Advance only after the review in docs/vscode-api-audit.md.
 export const reviewed = '1.149.0';
 assert.equal(
-  fs.readFileSync(path.join(root, 'extensions/embedded/vscode-adapter/vscode-version.txt'), 'utf8').trim(),
+  fs.readFileSync(path.join(root, 'extensions/marketplace/vscode-adapter/vscode-version.txt'), 'utf8').trim(),
   reviewed,
   'Review host compatibility before changing the advertised version',
 );

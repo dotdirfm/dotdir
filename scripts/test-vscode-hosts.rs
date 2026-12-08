@@ -1,7 +1,7 @@
 //! Run the production host fixtures without linking the desktop application.
-const HOST: &str = include_str!("../extensions/embedded/vscode-adapter/dist/adapter.mjs");
+const HOST: &str = include_str!("../extensions/marketplace/vscode-adapter/dist/adapter.mjs");
 const API_VERSION: &str =
-    include_str!("../extensions/embedded/vscode-adapter/vscode-version.txt").trim_ascii();
+    include_str!("../extensions/marketplace/vscode-adapter/vscode-version.txt").trim_ascii();
 
 fn setup(host: &str) -> &str {
     host.strip_suffix("startTransport();\n")

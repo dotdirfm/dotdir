@@ -5,7 +5,7 @@ import { read } from '../../../scripts/adapter-fixture.mjs';
 const terminal = read('extension_window')
   .split(/const terminalOpened\s*=/)[1]
   .split('function terminalEnvironment')[0];
-import { EventEmitter } from '../../../extensions/embedded/vscode-adapter/src/events.ts';
+import { EventEmitter } from '../../../extensions/marketplace/vscode-adapter/src/events.ts';
 test('task resolution, fast exit, cancellation, disposal and trust', async () => {
   const api = { workspace: { isTrusted: true } },
     messages = [];

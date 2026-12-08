@@ -13,7 +13,7 @@ Proposed APIs and VS Code workbench commands have separate coverage.
 
 ## Adapter development
 
-See the [TypeScript build and test instructions](../extensions/embedded/vscode-adapter/DEVELOPMENT.md). The adapter and this audit share the reviewed declaration hash in `scripts/vscode-declarations.mjs`.
+See the [TypeScript build and test instructions](../extensions/marketplace/vscode-adapter/DEVELOPMENT.md). The adapter and this audit share the reviewed declaration hash in `scripts/vscode-declarations.mjs`.
 
 ## Adapter compatibility
 
@@ -60,7 +60,7 @@ Command-activated formatting, semantic tokens, inlay hints, inline completions, 
 1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir/issues/27).
 2. Add behavior probes for newly supported paths. Check both hosts and smoke-test representative extensions, including one outside the advertised engine range.
 3. Review `git diff --no-index docs/vscode-api-hosts.tsv target/vscode-audit/hosts.tsv`. Explain regressions and copy the new TSV into docs only after review.
-4. Update `extensions/embedded/vscode-adapter/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
+4. Update `extensions/marketplace/vscode-adapter/vscode-version.txt` and the audit's reviewed target together. Update this document and engine fixtures, rerun the stable audit and record remaining limitations in the PR.
 
 Run this check locally on host changes. It uses no GitHub Actions minutes.
 

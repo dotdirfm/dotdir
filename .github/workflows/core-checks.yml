@@ -27,7 +27,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Check adapter types, tests and reproducible bundle
-        working-directory: extensions/embedded/vscode-adapter
+        working-directory: extensions/marketplace/vscode-adapter
         run: |
           npm install --global pnpm@10.26.2
           pnpm install --frozen-lockfile --ignore-scripts

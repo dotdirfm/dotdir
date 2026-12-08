@@ -51,7 +51,7 @@ jobs:
           package-manager-cache: false
       - name: Verify the adapter before packaging
         if: inputs.provider == 'vscode-adapter' && runner.os == 'Linux'
-        working-directory: extensions/embedded/vscode-adapter
+        working-directory: extensions/marketplace/vscode-adapter
         run: |
           npm install --global pnpm@10.26.2
           pnpm install --frozen-lockfile --ignore-scripts
@@ -124,7 +124,7 @@ jobs:
               with open(path) as f:
                   return yaml.safe_load(f)["contributes"]["extensionAdapters"][0]
           old = adapter("released.yaml")
-          new = adapter("extensions/embedded/vscode-adapter/extension.yaml")
+          new = adapter("extensions/marketplace/vscode-adapter/extension.yaml")
           if any(old[k] != new[k] for k in ("format", "runtime")) or not set(old["protocols"]).intersection(new["protocols"]):
               raise SystemExit("Release a compatible desktop before publishing the adapter")
           PYTHON
