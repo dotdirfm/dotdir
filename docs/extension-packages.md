@@ -81,18 +81,17 @@ The installed manifest reader rejects native declarations without hashes.
 F11 lists available built-ins separately from updatable packages and shows their
 contributions offline. Compile-time feature flags still control availability.
 
-ISO and DMG run as separate native executables. ISO Images is a signed
-Marketplace package. Use `cargo dist extension iso` to build its worker.
+ISO and DMG run as separate native executables. Both are signed Marketplace
+packages. Use `cargo dist extension iso` or `cargo dist extension dmg` to build
+a worker. On macOS, `python3 scripts/test-archive-marketplace.py` tests both
+with temporary signing keys and an isolated profile.
 
 The host supplies bounded reads over the source, including nested images.
 ISO returns seekable member ranges. DMG streams extracted data through the
 worker and still requires 7-Zip. ZIP, TAR and 7-Zip remain linked.
 
 Restoring an older session maps
-DMG members saved with the historical `iso` key to `dmg`. External packages cannot acquire these
-bindings by reusing a reserved ID, changing its case or requesting a linked
-runtime. Move such a provider to a signed external protocol before allowing
-independent replacement.
+DMG members saved with the historical `iso` key to `dmg`. Install both providers before restoring nested images that use both formats.
 
 The bundled shell hooks demonstrate independent replacement. A local hook with
 the same ID must have a compatible API, a version at least as recent as the

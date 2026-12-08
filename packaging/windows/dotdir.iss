@@ -16,12 +16,20 @@ OutputBaseFilename=DotDir-Windows-x64-Setup
 SolidCompression=yes
 
 [Files]
-Source: "..\..\dist\windows\providers\*"; DestDir: "{app}\providers"; Flags: ignoreversion recursesubdirs
 Source: "..\..\dist\windows\vscode-adapter\*"; DestDir: "{app}\vscode-adapter"; Flags: ignoreversion
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dotdir.ico"; DestDir: "{app}"
+
+[InstallDelete]
+Type: files; Name: "{app}\providers\iso\dotdir-iso.exe"
+Type: files; Name: "{app}\providers\iso\extension.yaml"
+Type: dirifempty; Name: "{app}\providers\iso"
+Type: files; Name: "{app}\providers\dmg\dotdir-dmg.exe"
+Type: files; Name: "{app}\providers\dmg\extension.yaml"
+Type: dirifempty; Name: "{app}\providers\dmg"
+Type: dirifempty; Name: "{app}\providers"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.dotdirext\OpenWithProgids"; ValueType: none; ValueName: "DotDir.ExtensionPackage"; Flags: uninsdeletevalue

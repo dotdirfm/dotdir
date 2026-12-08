@@ -2,8 +2,6 @@
 #[path = "../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
 mod adapter;
 mod notices;
-#[path = "../../crates/dotdir/src/target_platform.rs"]
-mod target;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -84,7 +82,7 @@ fn main() -> Result<()> {
     if let Some(name) = standalone {
         validate_marketplace_extension(workspace, name)?;
     }
-    let (executable, mut manifests) = build(
+    let (executable, manifests) = build(
         workspace,
         !matches!(mode.as_deref(), Some("debug" | "extension-debug")),
         standalone,
@@ -106,16 +104,6 @@ fn main() -> Result<()> {
         .prefix(".dotdir-")
         .tempdir_in(&dist)?;
     let package = staging.path().join("package");
-    let root = if platform == Platform::Macos {
-        package.join(platform.artifact()).join("Contents/Resources")
-    } else {
-        package.clone()
-    };
-    for id in ["dmg"] {
-        let (worker, dependencies) = build(workspace, mode.as_deref() != Some("debug"), Some(id))?;
-        manifests.extend(dependencies);
-        stage_provider(workspace, &root, id, &worker)?;
-    }
     let licenses = notices::generate(workspace, &manifests)?;
     stage_package(platform, workspace, &executable, &package, &licenses)?;
     if platform == Platform::Macos {
@@ -377,37 +365,4 @@ mod tests {
         assert!(plist.contains(env!("CARGO_PKG_VERSION")));
         Ok(())
     }
-}
-
-fn stage_provider(workspace: &Path, root: &Path, id: &str, binary: &Path) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let dir = root.join("providers").join(id);
-    fs::create_dir_all(&dir)?;
-    let program = dir.join(binary.file_name().context("Missing provider filename")?);
-    fs::copy(binary, &program)?;
-    if cfg!(target_os = "macos") {
-        ensure!(
-            Command::new("codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(&program)
-                .status()?
-                .success(),
-            "Signing {id}"
-        );
-    }
-    let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(program)?, &mut hash)?;
-    let mut manifest: Value = serde_saphyr::from_slice(&fs::read(
-        workspace
-            .join("extensions/embedded")
-            .join(id)
-            .join("extension.yaml"),
-    )?)?;
-    let platform = target::target_platform().context("Unsupported package platform")?;
-    manifest["native"]["platforms"][platform] = format!("{:x}", hash.finalize()).into();
-    fs::write(
-        dir.join("extension.yaml"),
-        serde_saphyr::to_string(&manifest)?,
-    )?;
-    Ok(())
 }
