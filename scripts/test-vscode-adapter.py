@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import os
+from unittest.mock import patch
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -23,11 +24,30 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["openssl", "pkey", "-in", private, "-pubout", "-outform", "DER",
                     "-out", public], check=True)
     subprocess.run([sys.executable, root / "scripts/package-vscode-adapter.py", "--key", private,
-                    "--out", folder, "--target", "universal", "--target", "darwin-arm64"], check=True)
+                    "--out", folder, "--target", "universal", "--target", "darwin-arm64",
+                    "--target", "linux-x64", "--target", "win32-x64"], check=True)
     archive, = folder.glob("*-universal.dotdirext")
     with ZipFile(archive) as z:
         assert len(z.read("extension/package.sig")) == 64
         assert b"function publishCommandCatalog" in z.read("extension/adapter.mjs")
+    # Exercise the actual release index generator, intercepting GitHub publication.
+    signed = folder / "signed"
+    signed.mkdir()
+    for package in folder.glob("*.dotdirext"):
+        if package != archive:
+            shutil.copy(package, signed)
+    publisher = runpy.run_path(str(root / "scripts/publish-extensions.py"))["main"]
+    from contextlib import chdir
+    with chdir(folder), patch.dict(os.environ, DOTDIR_UPDATE_KEY=private.read_text(),
+                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: None):
+        publisher()
+    subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+                    "-inkey", public, "-in", signed / "extensions.json",
+                    "-sigfile", signed / "extensions.sig"], check=True)
+    index = json.loads((signed / "extensions.json").read_bytes())
+    assert len(index["files"]) == 3
+    for name, digest in index["files"].items():
+        assert hashlib.sha256((signed / name).with_suffix(".dotdirext").read_bytes()).hexdigest() == digest
     if args.importer:
         publish = runpy.run_path(str(args.importer))["publish"]
         db, files = folder / "registry.sqlite", folder / "packages"
@@ -35,9 +55,9 @@ with tempfile.TemporaryDirectory() as tmp:
             publish(package, db, files)
         with sqlite3.connect(db) as conn:
             assert sorted(conn.execute("SELECT platform FROM packages WHERE name='vscode-adapter'")) == [
-                ("darwin-arm64",), ("universal",)]
+                ("darwin-arm64",), ("linux-x64",), ("universal",), ("win32-x64",)]
         downloads = list(files.rglob("vscode-adapter.dotdirext"))
-        assert len(downloads) == 2
+        assert len(downloads) == 4
         for file in downloads:
             assert file.with_name("sha256.txt").read_text().strip() == hashlib.sha256(file.read_bytes()).hexdigest()
     # Exercise upgrading an installed adapter without changing the checkout.
