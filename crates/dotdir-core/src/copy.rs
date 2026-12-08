@@ -1351,7 +1351,7 @@ pub(crate) fn handle_conflict(
     }
 
     // Check for "All" overrides first
-    if let Some(ref all) = override_all {
+    if let Some(all) = override_all.as_ref() {
         return apply_resolution(all, src, dest);
     }
 
