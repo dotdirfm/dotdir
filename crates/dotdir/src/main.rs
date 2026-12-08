@@ -149,15 +149,9 @@ fn main() {
                     std::process::exit(1);
                 }
             }
-            Some("json") => {
-                if let Err(error) = json_language::serve() {
-                    eprintln!("{error:#}");
-                    std::process::exit(1);
-                }
-            }
             Some("typescript-notices") => print!("{}", typescript::NOTICES),
             _ => {
-                eprintln!("Expected json, typescript, or typescript-notices");
+                eprintln!("Expected typescript or typescript-notices");
                 std::process::exit(2);
             }
         }

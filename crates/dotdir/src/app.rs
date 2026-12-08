@@ -11091,7 +11091,7 @@ Selected entries will be permanently removed from the archive."
             });
         });
     }
-    fn bundled_json_language(&self, path: &Path) -> Option<&'static str> {
+    fn schema_language(&self, path: &Path) -> Option<&'static str> {
         if crate::syntax::configuration_language(path).is_some() {
             return None;
         }
@@ -11122,12 +11122,14 @@ Selected entries will be permanently removed from the archive."
         let text = doc.input.read(cx).text().clone();
         let snapshot = text.clone();
         let requested = doc.requested_language().map(str::to_owned);
-        let buffer = if let Some((local, language)) =
-            path.local().and_then(|p| match requested.as_deref() {
+        let buffer = if let Some((local, language)) = path
+            .local()
+            .filter(|_| self.config_catalog.json.provider.is_some())
+            .and_then(|p| match requested.as_deref() {
                 Some("json") => Some((p, "json")),
                 Some("jsonc") => Some((p, "jsonc")),
                 Some(_) => None,
-                None => self.bundled_json_language(p).map(|language| (p, language)),
+                None => self.schema_language(p).map(|language| (p, language)),
             }) {
             let Some(parent) = local.parent() else { return };
             let root = doc

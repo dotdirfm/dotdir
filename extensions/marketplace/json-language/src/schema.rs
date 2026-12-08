@@ -63,8 +63,8 @@ impl Retriever {
                     uri.set_scheme("https")
                         .map_err(|_| anyhow::anyhow!("Invalid HTTPS schema URL"))?;
                 }
-                crate::downloads::run(async {
-                    let client = crate::downloads::client()
+                dotdir_http::run(async {
+                    let client = dotdir_http::client()
                         .timeout(Duration::from_secs(7))
                         .redirect(reqwest::redirect::Policy::custom(|redirect| {
                             let url = redirect.url();
@@ -85,7 +85,7 @@ impl Retriever {
                         .await
                         .map_err(reqwest::Error::without_url)?;
                     let mut bytes = Vec::new();
-                    crate::downloads::copy(response, SCHEMA_LIMIT, &mut bytes).await?;
+                    dotdir_http::copy(response, SCHEMA_LIMIT, &mut bytes).await?;
                     Ok(bytes)
                 })?
             }

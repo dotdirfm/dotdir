@@ -74,7 +74,7 @@ macro_rules! linked {
 linked! {
 
     MEDIA => "image-viewer", true;
-    JSON => "json-language", true;
+
 
 }
 pub(crate) fn find(id: &str) -> Option<&'static Linked> {

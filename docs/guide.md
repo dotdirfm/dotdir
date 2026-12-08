@@ -1347,11 +1347,13 @@ An invalid file keeps the last valid settings active until corrected. Existing
 profile workspace overrides supply fallback values. Restricted Mode filters
 restricted settings from the workspace layer, including language overrides.
 
+For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → .dir**. Settings in F9 work without it.
+
 In the editor, **Ctrl+Space** completes setting names and values from the same
 catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
 values as you type. Installed extensions can associate schemas with other files
 through `contributes.jsonValidation`, including extensionless files like
-`.prettierrc`. The embedded Rust JSON language service supports JSON and JSONC,
+`.prettierrc`. The JSON language service supports JSON and JSONC,
 including document `$schema` declarations and relative `$ref` references. In Restricted
 Mode it uses built-in and packaged schemas. Trusted workspaces can also load
 project schemas and fetch remote schemas over HTTPS.

@@ -69,6 +69,8 @@ fn support(key: &str, section: &str) -> Support {
         | "semanticTokenScopes"
         | "themes"
         | "iconThemes"
+        | "languageService"
+        | "fileRecommendations"
         | "jsonValidation"
         | "treeSitterGrammars"
         | "grammars"
@@ -244,7 +246,21 @@ pub(crate) fn features(manifest: &Value) -> Features {
             });
         };
         for item in items(value) {
-            if key == "semanticTokenScopes"
+            if key == "fileRecommendations" {
+                for field_name in ["extensions", "filenames", "mimetypes"] {
+                    for pattern in items(&item[field_name])
+                        .into_iter()
+                        .filter_map(Value::as_str)
+                    {
+                        add(
+                            &words(field_name),
+                            pattern.into(),
+                            field(item, "kind").unwrap_or_default().into(),
+                            support(key, ""),
+                        );
+                    }
+                }
+            } else if key == "semanticTokenScopes"
                 && let Some(scopes) = item["scopes"].as_object()
             {
                 for (selector, values) in scopes {

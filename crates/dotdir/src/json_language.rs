@@ -4,20 +4,29 @@ use globset::{GlobBuilder, GlobMatcher};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, path::Path};
 
-#[path = "../../../extensions/embedded/json-language/server.rs"]
-mod server;
-pub(crate) use server::serve;
-
-pub(crate) fn provider() -> crate::lsp::Registration {
-    let manifest = &*crate::bundled::JSON;
-    crate::lsp::Registration {
-        id: manifest.id(),
-        restricted_mode: manifest.contributions["languageService"]["restrictedMode"] == true,
-    }
+// DotDir owns configuration and trust. The enabled worker owns JSON parsing.
+pub(crate) struct Provider {
+    pub service: crate::native_package::Service,
+    pub name: String,
+    pub restricted: bool,
+    extensions: std::collections::BTreeMap<String, &'static str>,
 }
-
+pub(crate) fn validate(value: &Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        value["protocol"] == "jsonSchemaV1"
+            && value["restrictedMode"].is_boolean()
+            && value["extensions"]
+                .as_object()
+                .is_some_and(|map| !map.is_empty()
+                    && map.iter().all(|(ext, lang)| !ext.is_empty()
+                        && matches!(lang.as_str(), Some("json" | "jsonc")))),
+        "Invalid JSON schema language service"
+    );
+    Ok(())
+}
 #[derive(Default)]
 pub(crate) struct Associations {
+    pub provider: Option<Provider>,
     schemas: Vec<Value>,
     patterns: Vec<Vec<(GlobMatcher, bool)>>,
     extension_roots: BTreeSet<String>,
@@ -25,6 +34,33 @@ pub(crate) struct Associations {
 }
 
 impl Associations {
+    pub fn offer(&mut self, id: &str, root: &Path, m: &Value) {
+        if self.provider.is_some() || !crate::native_package::is_schema_service(id, root, m) {
+            return;
+        }
+        let spec = &m["contributes"]["languageService"];
+        let extensions = spec["extensions"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.to_ascii_lowercase(),
+                    if v == "jsonc" { "jsonc" } else { "json" },
+                )
+            })
+            .collect();
+        self.provider = Some(Provider {
+            service: crate::native_package::Service {
+                id: id.into(),
+                root: root.into(),
+            },
+            name: m["displayName"].as_str().unwrap_or(id).into(),
+            restricted: spec["restrictedMode"] == true,
+            extensions,
+        });
+    }
+
     pub fn register(&mut self, root: &Path, contributes: &Value) {
         for language in contributes["languages"].as_array().into_iter().flatten() {
             if let Some(id) = language["id"].as_str() {
@@ -94,14 +130,12 @@ impl Associations {
     }
 
     pub fn language(&self, path: &Path) -> Option<&'static str> {
+        let provider = self.provider.as_ref()?;
         if path.ends_with(".vscode/settings.json") {
             return Some("jsonc");
         }
         if let Some(ext) = path.extension().and_then(|s| s.to_str())
-            && let Some(language) =
-                crate::bundled::JSON.contributions["languageService"]["extensions"]
-                    [ext.to_ascii_lowercase()]
-                .as_str()
+            && let Some(&language) = provider.extensions.get(&ext.to_ascii_lowercase())
         {
             return Some(language);
         }
@@ -178,7 +212,7 @@ fn profile_schema(catalog: &Catalog) -> Value {
     schema
 }
 
-pub fn launch(catalog: &Catalog, trusted: bool, profile: bool) -> Launch {
+pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bool) -> Launch {
     let schemas = if profile {
         vec![
             json!({"uri":"dotdir://schemas/settings","fileMatch":["*"],"schema":profile_schema(catalog)}),
@@ -188,21 +222,12 @@ pub fn launch(catalog: &Catalog, trusted: bool, profile: bool) -> Launch {
         schemas.push(json!({"uri":"vscode://schemas/settings/folder","fileMatch":[".vscode/settings.json"],"schema":settings_schema(catalog, true, "language")}));
         schemas
     };
+    let service = provider.service.clone();
     Launch {
         protocol: crate::lsp::Protocol::Standard,
-        name: crate::bundled::JSON.name().into(),
+        name: provider.name.clone(),
         script: None,
-        command: Box::new(|| {
-            #[cfg(test)]
-            let executable = std::env::var_os("DOTDIR_TEST_BINARY")
-                .map(std::path::PathBuf::from)
-                .unwrap_or(std::env::current_exe()?);
-            #[cfg(not(test))]
-            let executable = std::env::current_exe()?;
-            let mut command = vscode::background_command(&executable);
-            command.args(["--language-server", "json"]);
-            Ok(command)
-        }),
+        command: Box::new(move || Ok(vscode::background_command(&service.language_binary()?))),
         options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
     }
 }
