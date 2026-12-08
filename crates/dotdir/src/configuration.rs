@@ -144,8 +144,8 @@ impl Catalog {
  "dotdir.updateIntervalHours":{"title":"Check Interval (hours)","scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
  "dotdir.updateNotifications":{"title":"Show Update Notifications","scope":"application","type":"boolean","default":true}
  }}));
-        let git: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../extensions/marketplace/git/package.json"
+        let git: serde_json::Value = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/git/extension.yaml"
         ))
         .expect("Git settings schema");
         catalog.declare("dotdirfm.git", "Git", &git["contributes"]["configuration"]);

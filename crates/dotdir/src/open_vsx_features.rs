@@ -57,6 +57,7 @@ fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
         "dotdirShellPrompts"
+        | "dotdirGit"
         | "archiveFormat"
         | "dotdirViewer"
         | "dotdirVirtualDocuments"
@@ -288,6 +289,9 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 }
             } else {
                 let (mut label, mut detail) = describe(item);
+                if key == "dotdirGit" {
+                    label = "Git source control".into();
+                }
                 if key == "archiveFormat" {
                     label = "Read-only archive".into();
                     detail = items(&item["suffixes"])

@@ -563,7 +563,11 @@ fn automatic_fetch_tracks_default_or_all_without_touching_local_work() {
         git(dir, &["commit", "-m", "base"]);
     }
     for (name, dir) in [("origin", other.path()), ("team", upstream.path())] {
-        git(root, &["remote", "add", name, dir.to_str().unwrap()]);
+        // All fixtures are siblings. Git interprets a Windows verbatim
+        // drive path as an SSH remote because it contains a colon.
+        assert_eq!(dir.parent(), root.parent());
+        let remote = format!("../{}", dir.file_name().unwrap().to_str().unwrap());
+        git(root, &["remote", "add", name, &remote]);
     }
     git(root, &["fetch", "team"]);
     git(root, &["reset", "--hard", "team/main"]);
