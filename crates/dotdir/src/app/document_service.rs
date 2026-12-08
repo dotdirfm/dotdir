@@ -2,17 +2,22 @@
 //! buffer, revision checks and UI context while the contract stays UI-free.
 use super::extension_documents::Watch;
 use super::*;
-use dotdir_extension_api::services::document::Service;
+use dotdir_extension_api::services::document::{Reply, Service};
 use serde_json::Value;
 
 pub(super) struct Documents<'a, 'b> {
     app: &'a mut DotDir,
+    window: &'a mut Window,
     cx: &'a mut Context<'b, DotDir>,
 }
 
 impl<'a, 'b> Documents<'a, 'b> {
-    pub(super) fn new(app: &'a mut DotDir, cx: &'a mut Context<'b, DotDir>) -> Self {
-        Self { app, cx }
+    pub(super) fn new(
+        app: &'a mut DotDir,
+        window: &'a mut Window,
+        cx: &'a mut Context<'b, DotDir>,
+    ) -> Self {
+        Self { app, window, cx }
     }
 
     fn document(&self, uri: Option<&str>) -> Option<u64> {
@@ -94,5 +99,37 @@ impl Service for Documents<'_, '_> {
             },
         );
         Ok(json!(resolved))
+    }
+
+    fn apply_edits(
+        &mut self,
+        uri: &str,
+        revision: &str,
+        edits: Vec<dotdir_extension_api::services::Edit>,
+        reply: Reply,
+    ) {
+        let app = &mut *self.app;
+        let window = &mut *self.window;
+        let cx = &mut *self.cx;
+        let Some(id) = app.extension_document_id(uri) else {
+            return reply(Value::Null);
+        };
+        let applied = app
+            .documents
+            .get_mut(&id)
+            .is_some_and(|doc| doc.apply_extension_edits(revision, edits, window, cx));
+        if !applied {
+            return reply(Value::Null);
+        }
+        // InputEvent::Change updates dirty state at the end of this effect cycle.
+        let entity = cx.entity();
+        cx.defer(move |cx| {
+            let this = entity.read(cx);
+            reply(
+                this.documents
+                    .get(&id)
+                    .map_or(Value::Null, |doc| doc.extension_snapshot(cx)),
+            )
+        });
     }
 }

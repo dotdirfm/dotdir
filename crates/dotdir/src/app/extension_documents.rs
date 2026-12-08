@@ -160,7 +160,8 @@ impl DotDir {
             enabled,
         } = request
         {
-            let result = Documents::new(self, cx).watch(extension, watch, uri.as_deref(), enabled);
+            let result =
+                Documents::new(self, window, cx).watch(extension, watch, uri.as_deref(), enabled);
             return match result {
                 Ok(value) => Reply { peer, id }.send(value),
                 Err(error) => Reply { peer, id }.error(error),
@@ -332,7 +333,7 @@ impl DotDir {
             return reply.error("Document watch is not available on this host");
         }
         let dispatched = {
-            let mut service = Documents::new(self, cx);
+            let mut service = Documents::new(self, window, cx);
             document::dispatch(&mut service, &request)
         };
         if let Some(result) = dispatched {
@@ -806,26 +807,16 @@ impl DotDir {
             }
             Request::SetSelection { .. } => unreachable!(),
             Request::Edit {
-                revision, edits, ..
+                uri,
+                revision,
+                edits,
             } => {
-                let applied = self
-                    .documents
-                    .get_mut(&id)
-                    .is_some_and(|doc| doc.apply_extension_edits(&revision, edits, window, cx));
-                if applied {
-                    // InputEvent::Change updates dirty state at the end of this effect cycle.
-                    let entity = cx.entity();
-                    cx.defer(move |cx| {
-                        let this = entity.read(cx);
-                        reply.send(
-                            this.documents
-                                .get(&id)
-                                .map_or(Value::Null, |d| d.extension_snapshot(cx)),
-                        )
-                    });
-                } else {
-                    reply.send(Value::Null)
-                }
+                Documents::new(self, window, cx).apply_edits(
+                    &uri,
+                    &revision,
+                    edits,
+                    Box::new(move |value| reply.send(value)),
+                );
             }
             Request::Save { save_as, .. } => {
                 let doc = &self.documents[&id];
