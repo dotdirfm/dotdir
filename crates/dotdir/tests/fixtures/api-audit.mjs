@@ -238,6 +238,60 @@
   };
   assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
   const doc = documentFromSnapshot(snapshot);
+  {
+    const s=languageSession, saved=s?.send, previous=liveEditors, original=windowEvent;
+    const uri=doc.uri.toString(),before=documentRevisions.get(doc),events=[],regs=[];
+    const register=(language,rules)=>{
+      const reg=commandLog.run('audit.fixture',()=>v.languages.setLanguageConfiguration(language,rules));
+      regs.push(reg);
+      return reg;
+    };
+    const current=()=>s?events.at(-1).params.languageConfiguration:
+      Object.assign({},...events.filter(e=>e.kind==='editorRegistrations').at(-1).docs.map(r=>r.providers.languageConfiguration));
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc}]};
+      documentRevisions.set(doc,'42:1');
+      if(s){s.send=e=>events.push(e);s.documents.set(uri,doc);}
+      const t=v.SyntaxTokenType;
+      assert.deepEqual([t.Other,t.Comment,t.String,t.RegEx],[0,1,2,3]);
+      const first=register(doc.languageId,{
+        comments:{lineComment:'//'},brackets:[['[',']']],wordPattern:/const unsaved/g,
+        autoClosingPairs:[{open:'[',close:']',notIn:[t.Comment,t.String,t.RegEx]}],
+        indentationRules:{increaseIndentPattern:/begin$/i,decreaseIndentPattern:/^end/i},
+        onEnterRules:[{beforeText:/begin$/,action:{indentAction:v.IndentAction.Indent}}]
+      });
+      register('unmatched',{comments:{lineComment:'!'}});
+      const override=register(doc.languageId,{comments:{lineComment:'#'}});
+      assert.equal(current().comments.lineComment,'#');
+      override.dispose();
+      assert.equal(current().comments.lineComment,'//');
+      assert.deepEqual(current().autoClosingPairs[0].notIn,['comment','string','regex']);
+      assert.deepEqual(current().brackets,[['[',']']]);
+      assert.equal(current().indentationRules.increaseIndentPattern,'(?i)begin$');
+      assert.equal(current().onEnterRules[0].beforeText,'begin$');
+      assert.equal(doc.getText(doc.getWordRangeAtPosition(new v.Position(0,2))),'const unsaved');
+      const language=doc.languageId;
+      try {
+        doc.languageId='unmatched';
+        if(s)s.publishEditorProviders();else publishCommandProviders();
+        assert.equal(current().comments.lineComment,'!');
+      } finally {
+        doc.languageId=language;
+        if(s)s.publishEditorProviders();else publishCommandProviders();
+      }
+      assert.equal(current().comments.lineComment,'//');
+      first.dispose();
+      assert.equal(current()?.comments,undefined);
+      assert.equal(doc.getText(doc.getWordRangeAtPosition(new v.Position(0,2))),'const');
+      verified.add('SyntaxTokenType');verified.add('languages.setLanguageConfiguration');
+    } finally {
+      for(const r of regs)r.dispose();
+      if(s){s.documents.delete(uri);s.send=saved;}
+      documentRevisions.set(doc,before);liveEditors=previous;windowEvent=original;
+    }
+  }
+
   // Drive the same provider callbacks through both production transports.
   {
     const s=languageSession, saved=s?.send, previous=liveEditors, original=windowEvent;
@@ -1150,10 +1204,6 @@
     if (value === unsupportedRegistration || value === inactiveEvent ||
         path === 'debug.startDebugging' || path === 'debug.breakpoints') return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
-    if (
-      path === 'languages.setLanguageConfiguration' && !languageSession
-    )
-      return 'partial';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
       return 'dynamic (unverified)';
     return 'unverified';

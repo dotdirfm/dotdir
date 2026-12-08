@@ -214,12 +214,7 @@ impl DotDir {
             .get(id)
             .cloned()
             .unwrap_or_else(|| defaults(id));
-        for (_, _, (language, value)) in self.comment_rules.iter() {
-            if language == id {
-                rules = value.clone()
-            }
-        }
-        for buffer in doc.services.buffers.iter().rev() {
+        for buffer in &doc.services.buffers {
             if let Some(config) = &buffer.providers.borrow().language_configuration
                 && config["comments"].is_object()
             {

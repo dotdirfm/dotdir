@@ -45,6 +45,7 @@ function enumValues(names, first = 0) {
 const runtimeEnums = {
   UIKind: enumValues(['Desktop','Web'],1),
   ExtensionMode: enumValues(['Production','Development','Test'],1),
+  SyntaxTokenType: enumValues(['Other','Comment','String','RegEx']),
   IndentAction: enumValues(['None','Indent','IndentOutdent','Outdent']),
   TextDocumentChangeReason: enumValues(['Undo','Redo'],1),
 };

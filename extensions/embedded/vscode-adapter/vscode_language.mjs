@@ -503,20 +503,7 @@ class LanguageSession {
       registerWorkspaceSymbolProvider: provider => this.register('WorkspaceSymbol', undefined, provider, []),
       match: documentScore,
       createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event,
-      setLanguageConfiguration: (language, configuration) => {
-        const rules = {};
-        for (const key of ['comments','brackets', 'autoClosingPairs', 'autoCloseBefore', 'indentationRules']) {
-          if (configuration[key] !== undefined) rules[key] = configuration[key];
-        }
-        if (rules.indentationRules) {
-          const {increaseIndentPattern, decreaseIndentPattern} = rules.indentationRules;
-          rules.indentationRules = {increaseIndentPattern: editingPattern(increaseIndentPattern), decreaseIndentPattern: editingPattern(decreaseIndentPattern)};
-        }
-        const item = {language, rules};
-        this.editingRules.add(item);
-        this.publishEditorProviders();
-        return new Disposable(() => { this.editingRules.delete(item); this.publishEditorProviders(); });
-      },
+      setLanguageConfiguration: (language, configuration) => this.configure(language, configuration),
       createLanguageStatusItem
     }, {
       get: (target, key) => {
@@ -676,6 +663,27 @@ class LanguageSession {
 
   visibleEditors() {
     return [...this.documents.values()].map(document => ({ document, viewColumn: 1 }));
+  }
+
+  configure(language, configuration) {
+    const rules = {};
+    for (const key of ['comments','brackets','autoCloseBefore']) {
+      if (configuration[key] !== undefined) rules[key]=configuration[key];
+    }
+    if (configuration.wordPattern) rules.wordPattern=editingPattern(configuration.wordPattern);
+    if (configuration.autoClosingPairs) {
+      const names=['other','comment','string','regex'];
+      rules.autoClosingPairs=configuration.autoClosingPairs.map(pair=>pair.notIn
+        ? {...pair,notIn:pair.notIn.map(value=>names[value]??value)} : pair);
+    }
+    const patterns = object => Object.fromEntries(Object.entries(object)
+      .map(([key,value])=>[key,editingPattern(value)]));
+    if (configuration.indentationRules) rules.indentationRules=patterns(configuration.indentationRules);
+    if (configuration.onEnterRules) rules.onEnterRules=configuration.onEnterRules.map(patterns);
+    const item={language,rules,wordPattern:configuration.wordPattern};
+    this.editingRules.add(item);
+    this.publishEditorProviders();
+    return new Disposable(()=>{this.editingRules.delete(item);this.publishEditorProviders();});
   }
 
   register(kind, selector, provider, args) {

@@ -143,7 +143,7 @@ StatusBarAlignment	unverified	unverified
 SymbolInformation	unverified	unverified
 SymbolKind	unverified	unverified
 SymbolTag	unverified	unverified
-SyntaxTokenType	missing	missing
+SyntaxTokenType	working (probe)	working (probe)
 TabInputCustom	unverified	unverified
 TabInputNotebook	unverified	unverified
 TabInputNotebookDiff	missing	missing
@@ -289,7 +289,7 @@ languages.registerSignatureHelpProvider	working (probe)	working (probe)
 languages.registerTypeDefinitionProvider	working (probe)	working (probe)
 languages.registerTypeHierarchyProvider	working (probe)	working (probe)
 languages.registerWorkspaceSymbolProvider	working (probe)	working (probe)
-languages.setLanguageConfiguration	partial	unverified
+languages.setLanguageConfiguration	working (probe)	working (probe)
 languages.setTextDocumentLanguage	working (probe)	working (probe)
 lm	unverified	unverified
 lm.invokeTool	unverified	unverified

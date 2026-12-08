@@ -316,6 +316,21 @@ class TextDocument {
     return range ? this.text.slice(this.offsetAt(range.start), this.offsetAt(range.end)) : this.text;
   }
 
+  getWordRangeAtPosition(position, pattern) {
+    if (!pattern) {
+      const sessions=languageSession ? [languageSession] : [...commandProviders.values()].map(p=>p.session);
+      for (const session of sessions) for (const rule of session.editingRules)
+        if (rule.language===this.languageId && rule.wordPattern) pattern=rule.wordPattern;
+    }
+    pattern ??= /[\p{L}\p{N}_]+/u;
+    const matches=new RegExp(pattern.source,pattern.flags.replace(/[gy]/g,'')+'g');
+    for (const match of this.lineAt(position).text.matchAll(matches)) {
+      if (!match[0].length || match.index>position.character) continue;
+      const end=match.index+match[0].length;
+      if (end>=position.character) return new Range(position.line,match.index,position.line,end);
+    }
+  }
+
   lineAt(line) {
     const number = typeof line === 'number' ? line : line.line;
     const text = this.lines[number];
@@ -663,7 +678,6 @@ async function activatePackage(record, caller) {
   }
 }
 
-let nextCommentRule=0;
 let workspaceDirectory;
 function commandWorkspace() {
   const path = workspaceDirectory;
@@ -1114,11 +1128,7 @@ const api = {
   TypeHierarchyItem: class extends HierarchyItem {},
   ...runtimeEnums, ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
-  languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration(language,configuration){
-    const handle=++nextCommentRule;
-    if(configuration.comments)windowEvent({kind:'commentRule',handle,language,comments:configuration.comments});
-    return new Disposable(()=>windowEvent({kind:'commentRule',handle,language}));
-  },match:documentScore, ...transferLanguages,registerCodeActionsProvider:commandProvider('CodeActions'),
+  languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration:commandProvider("Configuration"),match:documentScore, ...transferLanguages,registerCodeActionsProvider:commandProvider('CodeActions'),
     registerCodeLensProvider:commandProvider('CodeLens'),
     registerDocumentLinkProvider:commandProvider('DocumentLink'),
     registerCompletionItemProvider:commandProvider('CompletionItem'),

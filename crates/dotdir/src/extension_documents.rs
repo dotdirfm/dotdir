@@ -1603,6 +1603,7 @@ impl DotDir {
                 }
             }
             if rebind {
+                doc.refresh_editing(cx);
                 changed.push(id)
             }
         }

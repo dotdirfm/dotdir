@@ -31,7 +31,9 @@ function commandProvider(kind) {
     };
     entry.dispose = dispose;
     try {
-      registration = session.register(kind,selector,provider,args);
+      registration = kind==='Configuration'
+        ? session.configure(selector,provider)
+        : session.register(kind,selector,provider,args);
       publishCommandProviders();
     } catch (error) { dispose(); throw error; }
     return new Disposable(dispose);

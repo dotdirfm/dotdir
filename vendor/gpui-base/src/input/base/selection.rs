@@ -29,7 +29,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         let range = if self.masked {
             0..self.text.len()
         } else {
-            let Some(range) = TextSelector::word_range(&self.text, offset) else {
+            let Some(range) = self
+                .configured_word(offset)
+                .or_else(|| TextSelector::word_range(&self.text, offset))
+            else {
                 return;
             };
             range
