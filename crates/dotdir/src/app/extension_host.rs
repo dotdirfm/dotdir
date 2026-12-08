@@ -1413,7 +1413,9 @@ impl DotDir {
                         .context("This operation requires an editor")?;
                     let doc = self.documents.get(&document).context("Editor closed")?;
                     anyhow::ensure!(
-                        !doc.readonly && !doc.saving && doc.input.read(cx).text() == &pending.text,
+                        !doc.readonly
+                            && !doc.saving()
+                            && doc.input.read(cx).text() == &pending.text,
                         "The source document changed"
                     );
                     self.apply_workspace_edits(files, window, cx)?;

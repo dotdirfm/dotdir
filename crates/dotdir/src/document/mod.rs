@@ -5,7 +5,9 @@
 //! can be extracted behind a neutral editor service later.
 
 mod file;
+mod save;
 mod store;
 
 pub(crate) use file::*;
+pub(crate) use save::*;
 pub(crate) use store::*;

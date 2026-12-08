@@ -95,4 +95,29 @@ mod tests {
         assert_eq!(store.release_unused(&HashSet::new(), |_| false)[0].id(), 3);
         assert!(store.keys().next().is_none());
     }
+
+    #[test]
+    fn a_pending_save_retains_the_document_until_it_finishes() {
+        use crate::document::{ContentHash, SaveState};
+
+        struct Pending(u64, SaveState);
+        impl LiveDocument for Pending {
+            fn id(&self) -> u64 {
+                self.0
+            }
+            fn saving(&self) -> bool {
+                self.1.saving()
+            }
+        }
+
+        let mut store = DocumentStore::default();
+        let mut save = SaveState::new(ContentHash::new(b"on disk"), 1);
+        assert!(save.claim());
+        store.register(Pending(9, save));
+        assert!(store.release_unused(&HashSet::new(), |_| false).is_empty());
+
+        // The last pending save ends; the window may release the document.
+        store.get_mut(&9).unwrap().1.cancel();
+        assert_eq!(store.release_unused(&HashSet::new(), |_| false)[0].id(), 9);
+    }
 }

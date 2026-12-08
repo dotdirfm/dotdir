@@ -40,14 +40,16 @@ impl DotDir {
         };
         if doc.readonly
             || self.saving_file.is_some()
-            || self.documents.values().any(|doc| doc.saving)
+            || self.documents.values().any(|doc| doc.saving())
             || (doc.untitled.is_none()
                 && !doc.path.editable()
                 && (doc.remote_edit.is_none() || !doc.dirty()))
         {
             return;
         }
-        self.documents.get_mut(&id).unwrap().saving = true;
+        if !self.documents.get_mut(&id).unwrap().claim_save() {
+            return;
+        }
         self.run_save_participant(id, path, expected, Participant::Commands(0), window, cx);
     }
 
@@ -140,7 +142,7 @@ impl DotDir {
                     }
                 }
                 Participant::Write => {
-                    self.documents.get_mut(&id).unwrap().saving = false;
+                    self.documents.get_mut(&id).unwrap().release_save();
                     self.write_document(id, path, expected, window, cx);
                     return;
                 }
@@ -165,7 +167,7 @@ impl DotDir {
                 if input.read(cx).document_revision() != revision || !same_session
                     || doc.restricted_folder != restricted || command_host_changed
                 {
-                    doc.saving = false;
+                    doc.cancel_save();
                     this.status = "Document or workspace changed during save. Save again to write your edits.".into();
                     cx.notify();
                     return;

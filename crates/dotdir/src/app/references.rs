@@ -262,7 +262,7 @@ pub(crate) fn editor_menu(
         let format = owner.documents.get(&id).filter(|doc| {
             !readonly
                 && !doc.readonly
-                && !doc.saving
+                && !doc.saving()
                 && doc
                     .services
                     .buffers

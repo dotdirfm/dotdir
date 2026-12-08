@@ -710,7 +710,7 @@ impl DotDir {
                 if doc.untitled.is_some() {
                     return reply.error("Cannot reopen an untitled document");
                 }
-                if doc.dirty() || doc.saving {
+                if doc.dirty() || doc.saving() {
                     return reply.error("Save or discard edits before changing encoding");
                 }
                 self.open_extension_document(uri, None, None, Some(name), reply, window, cx)
@@ -820,7 +820,7 @@ impl DotDir {
             }
             Request::Save { save_as, .. } => {
                 let doc = &self.documents[&id];
-                if doc.saving || self.extension_documents.saves.contains_key(&id) {
+                if doc.saving() || self.extension_documents.saves.contains_key(&id) {
                     reply.send(Value::Null)
                 } else if save_as || doc.untitled.is_some() {
                     self.choose_document_destination(id, Some(reply), window, cx)
@@ -897,7 +897,7 @@ impl DotDir {
             let doc = self.documents.get_mut(&id).unwrap();
             doc.untitled = Some((uri, language.unwrap_or_else(|| "plaintext".into())));
             if dirty {
-                doc.saved_version = 0;
+                doc.invalidate_saved_version();
                 doc.edited = true;
             }
             self.extension_documents.hidden.insert(id, Vec::new());
@@ -948,7 +948,7 @@ impl DotDir {
                             return reply.error("Cannot decode document");
                         };
                         let doc = this.documents.get_mut(&id).unwrap();
-                        if doc.dirty() || doc.saving {
+                        if doc.dirty() || doc.saving() {
                             return reply.error("Document changed while reopening");
                         }
                         doc.codec = codec;
@@ -1049,14 +1049,14 @@ impl DotDir {
                 if occupied {
                     this.status = "That file is already open for editing.".into();
                 }
-                if occupied || this.documents.get(&id).is_none_or(|d| d.saving) {
+                if occupied || this.documents.get(&id).is_none_or(|d| d.saving()) {
                     if let Some(reply) = reply {
                         reply.send(Value::Null)
                     }
                     return;
                 }
                 let doc = &this.documents[&id];
-                let expected = (target == doc.path).then_some(doc.saved);
+                let expected = (target == doc.path).then_some(doc.saved());
                 this.save_to(id, target, expected, window, cx);
                 if let Some(reply) = reply {
                     this.await_extension_save(id, reply)
@@ -1067,7 +1067,7 @@ impl DotDir {
     }
 
     fn await_extension_save(&mut self, id: u64, reply: Reply) {
-        if self.documents.get(&id).is_some_and(|d| d.saving) {
+        if self.documents.get(&id).is_some_and(|d| d.saving()) {
             let waiting = crate::extension_window::PathPrompt::new(reply.peer.clone());
             self.extension_documents.saves.insert(id, (reply, waiting));
         } else {
@@ -1099,7 +1099,7 @@ impl DotDir {
             .saves
             .keys()
             .copied()
-            .find(|id| self.documents.get(id).is_none_or(|doc| !doc.saving))
+            .find(|id| self.documents.get(id).is_none_or(|doc| !doc.saving()))
         {
             self.finish_extension_save(id, false, cx);
         }

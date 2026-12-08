@@ -797,7 +797,7 @@ impl DotDir {
         let mut collect = |view: &Self| {
             for doc in view.documents.values().filter(|doc| !doc.readonly) {
                 if let Some(path) = doc.path.local().and_then(|p| p.canonicalize().ok()) {
-                    if doc.saving {
+                    if doc.saving() {
                         busy.insert(path.clone());
                     }
                     editors

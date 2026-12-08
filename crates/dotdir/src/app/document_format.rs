@@ -186,7 +186,7 @@ impl DotDir {
             .active_document()
             .and_then(|id| self.documents.get(&id))
             && !doc.readonly
-            && !doc.saving
+            && !doc.saving()
             && let Some(buffer) = (match session {
                 Some(session) => doc
                     .services
@@ -218,7 +218,7 @@ impl DotDir {
                     buffer.change(input.read(cx).text().clone());
                     let result = result.and_then(|batch| {
                         anyhow::ensure!(
-                            !doc.readonly && !doc.saving && buffer.revision() == revision,
+                            !doc.readonly && !doc.saving() && buffer.revision() == revision,
                             "The document changed. Run the formatter again."
                         );
                         let changed = batch.is_some_and(|batch| {

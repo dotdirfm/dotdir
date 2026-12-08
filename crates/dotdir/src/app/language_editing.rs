@@ -254,7 +254,7 @@ impl DotDir {
         let Some(doc) = self
             .documents
             .get_mut(&id)
-            .filter(|d| !d.readonly && !d.saving)
+            .filter(|d| !d.readonly && !d.saving())
         else {
             return;
         };
@@ -316,7 +316,7 @@ impl DotDir {
                     return;
                 };
                 if doc.readonly
-                    || doc.saving
+                    || doc.saving()
                     || doc.input != input
                     || input.read(cx).document_revision() != revision
                     || !doc.services.session(buffer.session()).is_some_and(|b| {
