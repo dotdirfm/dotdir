@@ -8,8 +8,7 @@ The public 1.148 and 1.149 declarations have the same SHA-256. The audit
 retains 1.105 as its historical comparison point. The advertised version
 identifies the API revision DotDir targets. It does not imply complete VS Code
 parity. Notebook execution, debugging and test runners remain deferred.
-Language providers run in the language host. Some command-host registrations
-are placeholders. Consult the per-host table below before relying on an API.
+Both hosts can register editor providers. Coverage varies by provider. Consult the per-host table below before relying on an API.
 Proposed APIs and VS Code workbench commands have separate coverage.
 
 ## Run locally
@@ -36,7 +35,7 @@ Both hosts expose the same numeric and reverse mappings for `UIKind`, `Extension
 
 Both hosts participate in local create, rename and delete operations. Command listeners receive changes within their workspace and trust scope. When both hosts register for the same extension and root, the language host takes precedence. Call `waitUntil` during dispatch to propose text edits. The transfer worker waits up to 15 seconds and the editor checks content before applying edits after success. Filesystem watcher notifications do not trigger this protocol.
 
-Command-activated completion, CodeLens, code action and document link providers run in the process that registered them. The editor sends queries only for visible documents shared with that host. Lazy results and command arguments stay with the registration. Closing the document, disposing the registration or disconnecting the host retires the route.
+Command-activated navigation, symbol search, rename, hierarchy, signature help, hover, completion, CodeLens, code action and document link providers run in the process that registered them. The editor sends queries only for visible documents shared with that host. Lazy results and command arguments stay with the registration. Closing the document, disposing the registration or disconnecting the host retires the route.
 
 ## Review before raising the target
 

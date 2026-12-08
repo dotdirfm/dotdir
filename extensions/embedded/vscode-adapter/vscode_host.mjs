@@ -649,7 +649,6 @@ async function activatePackage(record, caller) {
         for (const provider of decorationProviders.values()) if (provider.owner === record.metadata.id) provider.registration.dispose();
         dropCommandFiles(record.metadata.id);
         for (const entry of commandProviders.values()) if (entry.owner === record.metadata.id) entry.dispose();
-        for (const entry of commandHovers) if (entry.owner === record.metadata.id) commandHovers.delete(entry);
         for (const registry of [commandContentProviders, webviewSerializers, uriHandlers]) {
           for (const [key, entry] of registry) if (entry.owner === record.metadata.id) registry.delete(key);
         }
@@ -957,18 +956,13 @@ async function deliverCallback(extension,raw,cold=false){
  return true;
  }catch{console.warn('Extension URI delivery failed');return false}
 }
-const commandHovers = new Set();
-function registerCommandHover(selector, provider) {
-  const entry = {selector, provider, owner:commandLog.getStore()};
-  commandHovers.add(entry);
-  return new Disposable(() => commandHovers.delete(entry));
-}
 async function commandHoverResults(uri, position) {
   const document = await managedOpenTextDocument(uri);
   const source = new CancellationTokenSource();
   try {
     const results = [];
-    for (const {selector, provider, owner} of commandHovers) {
+    for (const {kind, selector, provider, owner} of commandProviders.values()) {
+      if (kind!=='Hover') continue;
       if (!documentScore(selector, document)) continue;
       const hover = await commandLog.run(owner, () => provider.provideHover(document, position, source.token));
       if (hover) results.push(hover);
@@ -1105,6 +1099,10 @@ const api = {
   ...transferTypes,
   TextEditorChangeKind:{Addition:1,Deletion:2,Modification:3},
   DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},
+  CallHierarchyItem: class extends HierarchyItem {},
+  CallHierarchyIncomingCall: class { constructor(from,fromRanges){Object.assign(this,{from,fromRanges});} },
+  CallHierarchyOutgoingCall: class { constructor(to,fromRanges){Object.assign(this,{to,fromRanges});} },
+  TypeHierarchyItem: class extends HierarchyItem {},
   ...runtimeEnums, ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration(language,configuration){
@@ -1115,7 +1113,19 @@ const api = {
     registerCodeLensProvider:commandProvider('CodeLens'),
     registerDocumentLinkProvider:commandProvider('DocumentLink'),
     registerCompletionItemProvider:commandProvider('CompletionItem'),
-    registerHoverProvider:registerCommandHover,createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
+    registerWorkspaceSymbolProvider:provider=>commandProvider('WorkspaceSymbol')('*',provider),
+    registerDefinitionProvider:commandProvider('Definition'),
+    registerDeclarationProvider:commandProvider('Declaration'),
+    registerImplementationProvider:commandProvider('Implementation'),
+    registerTypeDefinitionProvider:commandProvider('TypeDefinition'),
+    registerReferenceProvider:commandProvider('Reference'),
+    registerRenameProvider:commandProvider('Rename'),
+    registerDocumentSymbolProvider:commandProvider('DocumentSymbol'),
+    registerSignatureHelpProvider:commandProvider('SignatureHelp'),
+    registerCallHierarchyProvider:commandProvider('CallHierarchy'),
+    registerTypeHierarchyProvider:commandProvider('TypeHierarchy'),
+    registerHoverProvider:commandProvider('Hover'),
+    createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
   ProgressLocation: progressLocations,
   TreeItem, TreeItemCollapsibleState:{None:0,Collapsed:1,Expanded:2},
@@ -1415,7 +1425,7 @@ const api = {
           const value=await routeCommand(id,args,uri);
           if (value!==missingCommand) result=value;
         }
-        if (!languageSession && id==='vscode.executeHoverProvider' && uri && commandHovers.size) {
+        if (!languageSession && id==='vscode.executeHoverProvider' && uri && [...commandProviders.values()].some(p=>p.kind==='Hover')) {
           return [...(result ?? []), ...await commandHoverResults(uri,args[1])];
         }
         return result;

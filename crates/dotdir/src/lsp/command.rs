@@ -203,6 +203,11 @@ fn command_queries_follow_the_owning_peer_and_snapshot() {
             "plaintext",
         )
         .unwrap();
+    assert!(!b.command_available("dotdir.hierarchy.incoming-calls"));
+    r.providers.call_hierarchy = true;
+    b.sync_command(&r, true);
+    assert!(b.command_available("dotdir.hierarchy.incoming-calls"));
+    assert!(!b.command_available("dotdir.hierarchy.subtypes"));
     let first = b.request("textDocument/completion", Value::Null).unwrap();
     let msg = rx.try_recv().unwrap();
     let id = msg["id"].as_str().unwrap();

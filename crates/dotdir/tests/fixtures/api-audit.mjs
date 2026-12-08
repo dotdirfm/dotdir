@@ -238,6 +238,78 @@
   };
   assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
   const doc = documentFromSnapshot(snapshot);
+  // Drive the same provider callbacks through both production transports.
+  {
+    const s=languageSession, saved=s?.send, previous=liveEditors, original=windowEvent;
+    const uri=doc.uri.toString(), revision='42:1', before=documentRevisions.get(doc);
+    const events=[], regs=[], range=new v.Range(0,0,0,5), position=range.start;
+    const location=new v.Location(doc.uri,range);
+    let serial=0;
+    function register(kind,provider,...args) {
+      const name='register'+kind+'Provider';
+      regs.push(commandLog.run('audit.fixture',()=>kind==='WorkspaceSymbol'
+        ? v.languages[name](provider) : v.languages[name](doc.languageId,provider,...args)));
+      verified.add('languages.'+name);
+      const handle=nextProvider;
+      return async (method,extra={})=>{
+        const params={textDocument:{uri},position,...extra};
+        if(s)return s.handle(method,params,new CancellationTokenSource().token);
+        const id='provider-'+(++serial);
+        await receiveWindow({kind:'editorRequest',id,handle,uri,revision,method,params});
+        const reply=events.find(e=>e.id===id);
+        assert.ok(reply,method);
+        assert.ifError(reply.error);
+        return reply.result;
+      };
+    }
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc,selection:{active:position},setDecorations(){}}]};
+      documentRevisions.set(doc,revision);
+      if(s){s.send=()=>{};s.documents.set(uri,doc);}
+      for(const kind of ['Definition','Implementation','Declaration','TypeDefinition','Reference']){
+        const action=kind==='Reference'?'References':kind;
+        const query=register(kind,{['provide'+action](d){assert.equal(d.getText(),snapshot.text);return [location];}});
+        assert.equal((await query('textDocument/'+action[0].toLowerCase()+action.slice(1)))[0].uri,uri);
+      }
+      const hover=register('Hover',{provideHover(){return {contents:['details']};}});
+      assert.equal((await hover('textDocument/hover')).contents.value,'details');
+      const rename=register('Rename',{prepareRename:()=>range,provideRenameEdits(d,p,name){
+        const edit=new v.WorkspaceEdit();edit.replace(d.uri,range,name);return edit;
+      }});
+      assert.equal(await rename('textDocument/prepareRename'),'const');
+      assert.equal((await rename('dotdir/renameSymbol',{newName:'let'}))[0].edits[0].newText,'let');
+      const symbols=register('DocumentSymbol',{provideDocumentSymbols:()=>[{name:'local',range}]});
+      assert.equal((await symbols('dotdir/documentSymbols'))[0].name,'local');
+      const opaque={name:'remote',location:{uri:doc.uri}};
+      const workspace=register('WorkspaceSymbol',{provideWorkspaceSymbols:()=>[opaque],resolveWorkspaceSymbol(item){
+        assert.equal(item,opaque);return {location};
+      }});
+      const [row]=await workspace('dotdir/workspaceSymbols',{textDocument:undefined,query:'remote'});
+      assert.equal((await workspace('dotdir/resolveWorkspaceSymbol',{id:row.resolve})).uri,uri);
+      const signature=register('SignatureHelp',{provideSignatureHelp:()=>({signatures:[{label:'run()'}]})},'(');
+      assert.equal((await signature('textDocument/signatureHelp')).label,'run()');
+      for(const [kind,direction,expand] of [['CallHierarchy','incoming-calls','CallHierarchyIncomingCalls'],['TypeHierarchy','supertypes','TypeHierarchySupertypes']]){
+        const item=new v[kind+'Item'](1,'local','',doc.uri,range,range);
+        let expanded=false;
+        const query=register(kind,{['prepare'+kind]:()=>[item],['provide'+expand](original){assert.equal(original,item);expanded=true;return [];}});
+        const pick=showQuickPick;
+        try {
+          showQuickPick=async rows=>rows[0];
+          if(s)s.commandRequest={};
+          const result=await query('dotdir/executeCommand',{command:'dotdir.hierarchy.'+direction,anchor:position,active:position});
+          assert.ok(expanded);
+          assert.equal(result.location.uri,uri);
+          verified.add(kind+'Item');
+        } finally {showQuickPick=pick;if(s)s.commandRequest=undefined;}
+      }
+    } finally {
+      for(const reg of regs)reg.dispose();
+      if(s){s.documents.delete(uri);s.send=saved;}
+      documentRevisions.set(doc,before);liveEditors=previous;windowEvent=original;
+    }
+  }
+
   {
     const owner='audit.fixture', saved=windowEvent, replies=[], subscriptions=[];
     const closed=join(root,'closed-participant.txt');
