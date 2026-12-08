@@ -1,10 +1,10 @@
 use crate::{
     archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
+    document::{ContentHash, ExternalChange},
     filesystems::Filesystems,
     lsp::{FileChange, MovePreparation, PreparedRename},
     remote_transfer,
-    text_file::{ContentHash, ExternalChange},
 };
 use anyhow::{Context, bail};
 use dotdir_archive_api::{ArchiveFormat, CreationOptions};

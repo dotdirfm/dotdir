@@ -7,6 +7,7 @@ use crate::{
     commands::{COMMANDS, CommandState, RunCommand},
     cursor_history::CursorPosition,
     diagnostics::{DiagnosticDecorations, DiagnosticStyles},
+    document::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     extension_logs::ExtensionLogs,
     filesystems::{Filesystems, LOG_SCHEME, ProviderPath, RemoteDocument},
     folder_sizes::{FolderSizeEvent, FolderSizes},
@@ -26,7 +27,6 @@ use crate::{
     remote_connections::ConnectionForm,
     syntax::language_for,
     terminal::Terminal,
-    text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     theme::Palette,
     viewer_presentation::{Presentation as ViewerPresentation, ViewerMenu},
     vscode,
@@ -2517,6 +2517,15 @@ struct InactiveEditor {
     diagnostics: DiagnosticDecorations,
 }
 
+impl crate::document::LiveDocument for Document {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn saving(&self) -> bool {
+        self.saving
+    }
+}
+
 pub(crate) struct Document {
     gutter: vcs_gutter::Gutter,
     gutter_provider: vcs_gutter::Discovery,
@@ -3419,8 +3428,6 @@ impl Drop for ActivationScan {
     }
 }
 
-mod document_store;
-
 pub(crate) struct DotDir {
     pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
@@ -3447,7 +3454,7 @@ pub(crate) struct DotDir {
     extensions_revision: u64,
     pub folder_sizes: FolderSizes,
     pub active: usize,
-    pub documents: document_store::DocumentStore<Document>,
+    pub documents: crate::document::DocumentStore<Document>,
     pub settings: Settings,
     pub settings_path: PathBuf,
     pub last_window_activity: std::rc::Rc<std::cell::Cell<Instant>>,
@@ -7303,7 +7310,7 @@ Selected entries will be permanently removed from the archive."
                         for (id, path, last_revision, previous, readonly, forced_text, codec) in
                             files
                         {
-                            if let Some((revision, result)) = text_file::check_for_update(
+                            if let Some((revision, result)) = document::check_for_update(
                                 &path,
                                 last_revision,
                                 previous,

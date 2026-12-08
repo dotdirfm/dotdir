@@ -1,7 +1,7 @@
 //! The VS Code workspace layer for a local folder.
 use crate::{
     configuration::{Values, merge},
-    text_file::{ContentHash, DiskRevision, disk_revision},
+    document::{ContentHash, DiskRevision, disk_revision},
 };
 use anyhow::{Context, Result, ensure};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};

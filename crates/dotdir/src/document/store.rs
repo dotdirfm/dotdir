@@ -9,14 +9,6 @@ pub(crate) trait LiveDocument {
     fn id(&self) -> u64;
     fn saving(&self) -> bool;
 }
-impl LiveDocument for super::Document {
-    fn id(&self) -> u64 {
-        self.id
-    }
-    fn saving(&self) -> bool {
-        self.saving
-    }
-}
 
 pub(crate) struct DocumentStore<D> {
     live: HashMap<u64, D>,
@@ -58,14 +50,14 @@ impl<D> DocumentStore<D> {
     }
 }
 impl<D: LiveDocument> DocumentStore<D> {
-    pub(super) fn register(&mut self, doc: D) {
+    pub(crate) fn register(&mut self, doc: D) {
         let hash_map::Entry::Vacant(slot) = self.live.entry(doc.id()) else {
             panic!("duplicate live document ID");
         };
         slot.insert(doc);
     }
 
-    pub(super) fn release_unused(
+    pub(crate) fn release_unused(
         &mut self,
         tabs: &HashSet<u64>,
         retained: impl Fn(u64) -> bool,

@@ -25,6 +25,7 @@ mod desktop_update;
 mod detection;
 mod diagnostics;
 mod display_name;
+mod document;
 mod downloads;
 mod encoding;
 mod extension_actions;
@@ -86,7 +87,6 @@ mod system_open;
 #[cfg(any(windows, target_os = "macos", test))]
 mod taskbar;
 mod terminal;
-mod text_file;
 mod textmate;
 mod theme;
 mod typescript;

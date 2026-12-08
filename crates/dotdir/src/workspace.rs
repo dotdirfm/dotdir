@@ -71,7 +71,7 @@ pub(crate) struct TextDraft {
     pub id: u64,
     pub target: DraftTarget,
     pub codec: crate::encoding::Codec,
-    pub saved: crate::text_file::ContentHash,
+    pub saved: crate::document::ContentHash,
     pub settings_root: Option<PathBuf>,
     pub language: Option<String>,
     pub forced_text: bool,
@@ -1147,7 +1147,7 @@ mod recovery_tests {
     use super::{
         DraftTarget, PathBuf, ProviderPath, SavedTab, Settings, StateDb, TextDraft, WindowSession,
     };
-    use crate::{encoding::Codec, text_file::ContentHash};
+    use crate::{document::ContentHash, encoding::Codec};
     fn draft(path: PathBuf, text: &str) -> SavedTab {
         SavedTab::Draft(Box::new(TextDraft {
             id: 7,

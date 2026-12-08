@@ -940,7 +940,7 @@ mod tests {
         let new_dir = create_entry(&inner, "notes", true, &fs, &cancel).unwrap();
         let new_file = create_entry(&new_dir, "draft.txt", false, &fs, &cancel).unwrap();
         new_file
-            .save_archive_member(crate::text_file::ContentHash::new(b""), "written", &fs)
+            .save_archive_member(crate::document::ContentHash::new(b""), "written", &fs)
             .unwrap();
         assert_eq!(new_file.read_preview(&fs).unwrap(), b"written");
         let reopened = create_entry(&new_dir, "draft.txt", false, &fs, &cancel).unwrap();
@@ -1307,11 +1307,11 @@ mod tests {
         assert_eq!(*prompts.lock().unwrap(), [false, true]);
         let fs = fs.rebuild_providers(Default::default());
         existing
-            .save_archive_member(crate::text_file::ContentHash::new(b"old"), "changed", &fs)
+            .save_archive_member(crate::document::ContentHash::new(b"old"), "changed", &fs)
             .unwrap();
         nested
             .save_archive_member(
-                crate::text_file::ContentHash::new(b"nested"),
+                crate::document::ContentHash::new(b"nested"),
                 "nested edit",
                 &fs,
             )
@@ -1359,7 +1359,7 @@ mod tests {
         assert_eq!(prompts.lock().unwrap().len(), 3);
         existing
             .save_archive_member(
-                crate::text_file::ContentHash::new(b"changed"),
+                crate::document::ContentHash::new(b"changed"),
                 "no cache",
                 &fs,
             )
