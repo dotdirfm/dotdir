@@ -1,0 +1,126 @@
+//! Deterministic stdio peer tests for request routing, server requests,
+//! delayed replies and disconnects.
+//!
+//! These tests need Node.js and are opt-in:
+//! `cargo test -p dotdir lsp::tests::resilience -- --ignored`.
+use super::*;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+fn start(mode: &'static str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>) {
+    let node = crate::node_runtime::resolve(None, &[]).expect("Node.js 22.15 or newer is required");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let script = root.join("lsp-peer.cjs");
+    fs::write(
+        &script,
+        include_str!("../../../tests/fixtures/lsp-peer.cjs"),
+    )
+    .unwrap();
+    let path = root.join("main.fixture");
+    fs::write(&path, "line 0\nline 1\n").unwrap();
+    let mut servers = LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
+    let project = Project {
+        trusted: true,
+        root: root.clone(),
+        detached: None,
+    };
+    let launch = || Launch {
+        protocol: Protocol::Standard,
+        name: "fake-peer".into(),
+        script: None,
+        command: Box::new(move || {
+            let mut command = Command::new(&node);
+            command.arg(&script).arg(mode);
+            Ok(command)
+        }),
+        options: json!({}),
+    };
+    let buffer = servers
+        .attach_bundled(
+            Registration {
+                id: "fixture-peer",
+                restricted_mode: true,
+            },
+            None,
+            project,
+            1,
+            &path,
+            Rope::from("line 0\nline 1\n"),
+            "fixture",
+            launch,
+        )
+        .expect("fake peer buffer");
+    (temp, servers, buffer)
+}
+
+fn hover(buffer: &Rc<Buffer>, line: u32) -> anyhow::Result<async_channel::Receiver<Result<Value>>> {
+    buffer.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": buffer.uri()},
+            "position": {"line": line, "character": 0}
+        }),
+    )
+}
+
+fn receive(receiver: async_channel::Receiver<Result<Value>>) -> Result<Value, ()> {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match receiver.try_recv() {
+            Ok(value) => return value.map_err(|_| ()),
+            Err(async_channel::TryRecvError::Empty) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => return Err(()),
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_routes_reordered_responses_by_request_id() {
+    let (_temp, _servers, buffer) = start("reorder");
+    // The peer answers the second request first; each reply must still reach
+    // the request that produced it.
+    let first = hover(&buffer, 0).unwrap();
+    let second = hover(&buffer, 1).unwrap();
+    let first = receive(first).expect("first reply");
+    let second = receive(second).expect("second reply");
+    assert_eq!(first["contents"]["value"], "line-0");
+    assert_eq!(second["contents"]["value"], "line-1");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_receives_answers_to_server_requests() {
+    let (_temp, _servers, buffer) = start("server-request");
+    // The peer asks for configuration after `initialized` and only answers
+    // hovers once the client has replied.
+    let reply = receive(hover(&buffer, 0).unwrap()).expect("hover reply");
+    let value = reply["contents"]["value"].as_str().expect("hover text");
+    let config = value.strip_prefix("config-").expect("configuration reply");
+    let values: Value = serde_json::from_str(config).unwrap();
+    assert_eq!(values.as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_delayed_replies_are_not_dropped() {
+    let (_temp, _servers, buffer) = start("delay");
+    let started = Instant::now();
+    let reply = receive(hover(&buffer, 0).unwrap()).expect("delayed reply");
+    assert_eq!(reply["contents"]["value"], "line-0");
+    assert!(started.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_disconnect_closes_pending_replies() {
+    let (_temp, _servers, buffer) = start("disconnect");
+    let pending = hover(&buffer, 0);
+    let failed = pending
+        .map(|receiver| receive(receiver).is_err())
+        .unwrap_or(true);
+    assert!(failed, "disconnect must close the pending reply");
+}

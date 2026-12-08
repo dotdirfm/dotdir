@@ -3,9 +3,9 @@
 //!
 //! `protocol` covers wire encoding and result aggregation, `sessions` covers
 //! connection lifetime and project resolution, `bundled` covers in-process
-//! providers, `installed` holds opt-in installed-extension smoke tests, and
-//! `hosts` covers Node host and participant integration. Shared helpers live
-//! here.
+//! providers, `installed` holds opt-in installed-extension smoke tests,
+//! `hosts` covers Node host and participant integration, and `resilience`
+//! drives a deterministic fake stdio peer. Shared helpers live here.
 
 use super::*;
 
@@ -13,6 +13,7 @@ mod bundled;
 mod hosts;
 mod installed;
 mod protocol;
+mod resilience;
 mod sessions;
 
 use crate::vscode::PrepareWorkspaceEdit;
