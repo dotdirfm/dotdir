@@ -2,8 +2,9 @@
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, Response};
 use std::{io::Write, sync::OnceLock};
-// Existing callers run on synchronous background workers. Keep the reactor alive
-// between requests so pooled connections and DNS tasks can continue to run.
+// Callers run on synchronous background workers, so block on a single lazily
+// created reactor shared by the whole process. Keeping it alive between
+// requests lets pooled connections and DNS tasks survive across downloads.
 pub fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     static RUNTIME: OnceLock<std::io::Result<tokio::runtime::Runtime>> = OnceLock::new();
     let runtime = RUNTIME.get_or_init(|| {

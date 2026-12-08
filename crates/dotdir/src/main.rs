@@ -161,7 +161,9 @@ fn main() {
     // GPUI's HWND swap chain supports Wry child windows. Respect explicit renderer overrides.
     #[cfg(target_os = "windows")]
     if std::env::var_os("GPUI_DISABLE_DIRECT_COMPOSITION").is_none() {
-        // Set the process default before starting GPUI or any worker threads.
+        // SAFETY: main() is still single-threaded at this point — no GPUI worker
+        // threads or other readers of the process environment exist yet, so mutating
+        // it cannot race with a concurrent getenv/setenv.
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true") };
     }
     let config = profile::config();
