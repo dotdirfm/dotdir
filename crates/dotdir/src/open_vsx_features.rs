@@ -22,6 +22,9 @@ pub(crate) struct Feature {
 pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
 
 fn words(key: &str) -> String {
+    if key == "treeSitterGrammars" {
+        return "Tree-sitter Grammars".into();
+    }
     let mut result = String::new();
     for c in key.chars() {
         if result.is_empty() {
@@ -63,6 +66,7 @@ fn support(key: &str, section: &str) -> Support {
         | "themes"
         | "iconThemes"
         | "jsonValidation"
+        | "treeSitterGrammars"
         | "grammars"
         | "commands"
         | "extensionDependencies" => Supported,
@@ -303,7 +307,25 @@ pub(crate) fn features(manifest: &Value) -> Features {
                         .collect::<Vec<_>>()
                         .join(" · ");
                 }
-                let status = support(key, &label);
+                let status = if key == "languages"
+                    && field(item, "id").is_some()
+                    && item.as_object().is_some_and(|fields| {
+                        fields.keys().all(|k| {
+                            matches!(
+                                k.as_str(),
+                                "id" | "extensions"
+                                    | "aliases"
+                                    | "filenames"
+                                    | "filenamePatterns"
+                                    | "firstLine"
+                                    | "mimetypes"
+                            )
+                        })
+                    }) {
+                    Support::Supported
+                } else {
+                    support(key, &label)
+                };
                 add(&default_section, label, detail, status);
             }
         }
@@ -367,6 +389,27 @@ pub(crate) fn features(manifest: &Value) -> Features {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grammar_badges_follow_declared_language_features() {
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/tree-sitter/extension.yaml"
+        ))
+        .unwrap();
+        let catalog = features(&manifest);
+        for section in ["Languages", "Tree-sitter Grammars"] {
+            assert_eq!(catalog[section].len(), 14);
+            assert!(
+                catalog[section]
+                    .iter()
+                    .all(|row| row.support == Support::Supported)
+            );
+        }
+        let unknown = features(
+            &serde_json::json!({"contributes":{"languages":[{"id":"demo","unknown":true}]}}),
+        );
+        assert_eq!(unknown["Languages"][0].support, Support::Partial);
+    }
+
     #[test]
     fn engine_requirements_warn_without_blocking() {
         for (range, status) in [
