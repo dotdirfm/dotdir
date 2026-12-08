@@ -1,5 +1,7 @@
 //! Bundled native provider for 7z archives.
 
+mod rewrite;
+
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_archive_api::{
     ArchiveFormat, ArchiveReader, CheckedFile, Choice, Creation, CreationOptions, Entry,
@@ -39,7 +41,7 @@ impl ArchiveFormat for SevenZipFormat {
         source: VirtualFile,
         access: &dyn PasswordAccess,
     ) -> Result<Box<dyn ArchiveReader>> {
-        let parsed = match parse(&source, &Password::empty(), access) {
+        let (parsed, encrypted_header) = match parse(&source, &Password::empty(), access) {
             Err(Error::PasswordRequired) => {
                 let mut parsed = None;
                 access.unlock(Path::new(""), &mut |password| match parse(
@@ -53,9 +55,9 @@ impl ArchiveFormat for SevenZipFormat {
                     }
                     Err(error) => check_password_error(error, access),
                 })?;
-                parsed.context("7z header could not be unlocked")?
+                (parsed.context("7z header could not be unlocked")?, true)
             }
-            result => result?,
+            result => (result?, false),
         };
         let mut members = BTreeMap::new();
         for (index, entry) in parsed.files.iter().enumerate() {
@@ -75,6 +77,7 @@ impl ArchiveFormat for SevenZipFormat {
         Ok(Box::new(SevenZipReader {
             source,
             archive: parsed,
+            encrypted_header,
             members,
         }))
     }
@@ -143,18 +146,7 @@ impl ArchiveFormat for SevenZipFormat {
         writer.set_content_methods(vec![method.clone()]);
         writer.set_encrypt_header(password.is_some());
         for input in entries {
-            let entry = output_entry(input)?;
-            if let Some(contents) = &input.contents {
-                if let Some(password) = password {
-                    writer.set_content_methods(encrypted_methods(password, &method)?);
-                }
-                contents(&mut |source| {
-                    writer.push_archive_entry(entry.clone(), Some(source))?;
-                    Ok(())
-                })?;
-            } else {
-                writer.push_archive_entry::<io::Empty>(entry, None)?;
-            }
+            rewrite::append(&mut writer, input, output_entry(input)?, password, &method)?;
         }
         if let Some(password) = password {
             // The archive header has its own AES parameters, like each file block.
@@ -235,6 +227,7 @@ fn check_password_error(error: Error, access: &dyn PasswordAccess) -> Result<boo
 struct SevenZipReader {
     source: VirtualFile,
     archive: Archive,
+    encrypted_header: bool,
     members: BTreeMap<String, usize>,
 }
 
@@ -305,6 +298,15 @@ impl SevenZipReader {
 }
 
 impl ArchiveReader for SevenZipReader {
+    fn rewrite(
+        &self,
+        changes: dotdir_archive_api::Changes<'_>,
+        access: &dyn PasswordAccess,
+        output: &mut dyn WriteSeek,
+    ) -> Result<()> {
+        self.apply_changes(changes, access, output)
+    }
+
     fn visit_entries(&self, visit: &mut dyn FnMut(Entry) -> Result<()>) -> Result<()> {
         for (path, &index) in &self.members {
             let entry = &self.archive.files[index];

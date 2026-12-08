@@ -892,11 +892,15 @@ ranges. Hex previews read data on demand, and local binary files can exceed
 the text editor's 16 MiB limit.
 
 ZIP, 7z, and TAR support browsing, previews, extraction, and creation. ZIP
-also supports editing existing archives.
+and 7z also support editing existing archives. Editing 7z needs no external tool.
+DotDir copies untouched compressed blocks and recompresses the remaining files
+in a changed solid block. Large solid archives can take time to save. Encrypted
+archives keep their protection. Archives with mixed encryption, multiple
+passwords or executable wrappers cannot be edited.
 
-Press **F4** to edit text inside a local ZIP and **⌘S** to save it back.
+Press **F4** to edit text inside a local ZIP or 7z and **⌘S** to save it back.
 Saving checks for external changes and replaces the archive only after the
-rewrite succeeds. Nested saves rebuild inner ZIPs in memory with the same
+rewrite succeeds. Nested saves rebuild inner archives in memory with the same
 64 MiB limit.
 
 With **TypeScript 7** enabled in **F11**, editing TypeScript or JavaScript in
@@ -910,9 +914,9 @@ in the opposite pane before transferring. **F5 → Extract** also works from
 read-only archives. A move removes a source only after its destination has
 been written. A folder with skipped conflicts stays at the source.
 
-Inside a writable ZIP, use **Shift+F4** to open or create a file, **F7** to make
+Inside a writable ZIP or 7z, use **Shift+F4** to open or create a file, **F7** to make
 a folder, or **F8** to permanently delete the selected entries. These operations
-also work in nested ZIPs.
+also work in nested writable archives.
 
 To pack a selection, open **F1 → Create Archive…** and choose a format and
 local output path. ZIP offers storage and three DEFLATE levels. 7z offers

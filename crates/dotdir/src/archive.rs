@@ -1985,6 +1985,45 @@ mod mixed_format_tests {
     }
 
     #[test]
+    fn nested_sevenz_save_and_failed_rewrite_preserve_outer_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("outer.zip");
+        let fs = Filesystems::new(Default::default());
+        for wrapped in [false, true] {
+            let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+            writer
+                .push_archive_entry(ArchiveEntry::new_file("note"), Some(&b"before"[..]))
+                .unwrap();
+            let mut bytes = writer.finish().unwrap().into_inner();
+            if wrapped {
+                bytes.extend_from_slice(b"trailer");
+            }
+            let mut zip = ZipWriter::new(File::create(&path).unwrap());
+            zip.start_file("nested.7z", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&bytes).unwrap();
+            zip.finish().unwrap();
+            let original = fs::read(&path).unwrap();
+            let note = member(
+                &mount(member(&mount(path.clone().into()), "nested.7z")),
+                "note",
+            );
+            let result = note.save_archive_member(
+                crate::text_file::ContentHash::new(b"before"),
+                "after",
+                &fs,
+            );
+            if wrapped {
+                assert!(result.is_err());
+                assert_eq!(fs::read(&path).unwrap(), original);
+            } else {
+                result.unwrap();
+                assert_eq!(note.read_preview(&fs).unwrap(), b"after");
+            }
+        }
+    }
+
+    #[test]
     fn mixed_archives_restore_and_preview_through_virtual_files() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("outer.zip");
@@ -2131,6 +2170,14 @@ mod mixed_format_tests {
             let file = member(&root, "readme.txt");
             assert_eq!(file.read_preview(&filesystems).unwrap(), b"protected");
             assert_eq!(file.read_preview(&filesystems).unwrap(), b"protected");
+            assert_eq!(prompts.load(Ordering::Relaxed), 2);
+            file.save_archive_member(
+                crate::text_file::ContentHash::new(b"protected"),
+                "edited",
+                &filesystems,
+            )
+            .unwrap();
+            assert_eq!(file.read_preview(&filesystems).unwrap(), b"edited");
             assert_eq!(prompts.load(Ordering::Relaxed), 2);
             filesystems.archive_passwords.set_minutes(0);
             assert!(
