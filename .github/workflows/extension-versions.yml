@@ -2,7 +2,7 @@ name: Build changed extension versions
 on:
   push:
     branches: [main]
-    paths: ['extensions/marketplace/*/package.json']
+    paths: ['extensions/marketplace/*/package.json', 'extensions/marketplace/*/extension.yaml']
 permissions:
   contents: read
   actions: write
@@ -13,17 +13,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
+      - run: python3 -m pip install PyYAML==6.0.3
       - env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         run: |
-          shopt -s nullglob
-          for path in extensions/marketplace/*/package.json; do
-            name=$(basename "$(dirname "$path")")
-            jq -e --arg name "$name" '.publisher == "dotdirfm" and .name == $name and .dotdirNative.protocol == 1' "$path" >/dev/null
-            old_manifest=$(git show "$BEFORE:$path" 2>/dev/null || git show "$BEFORE:extensions/$name/package.json" 2>/dev/null || true)
-            old=$(jq -r .version <<< "$old_manifest")
-            if [[ "$(jq -r .version "$path")" != "$old" ]]; then
-              gh workflow run native-extension-package.yml --ref main -f provider="$name"
-            fi
-          done
+          python3 scripts/changed-extensions.py "$BEFORE" > "$RUNNER_TEMP/changed"
+          while IFS= read -r name; do
+            gh workflow run native-extension-package.yml --ref main -f provider="$name"
+          done < "$RUNNER_TEMP/changed"
