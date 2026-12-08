@@ -469,6 +469,15 @@ globalThis.dotdir = Object.freeze({
         }
       };
     }
+  }),
+  context: Object.freeze({
+    keys() {
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'contextKeys'}});
+    },
+    evaluate(when) {
+      if (typeof when !== 'string' || !when.trim()) throw new Error('Invalid when clause');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'evaluateWhen', when}});
+    }
   })
 });
 globalThis.__list = () => JSON.stringify(__contributions);
@@ -1297,6 +1306,54 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("after"));
+    }
+    #[test]
+    fn context_keys_and_when_evaluation_use_the_shared_frames() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('ctx','Ctx',async ()=>{
+            const keys=await dotdir.context.keys();
+            const ok=await dotdir.context.evaluate('editorLangId == rust');
+            return {message:(ok&&keys.editorLangId==='rust')?'ok':'no'};
+          });"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "test".into(),
+            "ctx".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "contextKeys");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"editorLangId":"rust"}
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "evaluateWhen");
+        assert_eq!(call.request["event"]["when"], "editorLangId == rust");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":true
+            }),
+        );
+        let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("ok"));
     }
     #[test]
     fn documents_save_uses_the_shared_request_frame() {

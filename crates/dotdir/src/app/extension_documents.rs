@@ -1,7 +1,9 @@
+use super::context_service::ContextKeys;
 use super::document_service::Documents;
 use super::*;
 use crate::extension_window::Peer;
 use crate::extension_window::Reply;
+use dotdir_extension_api::services::context;
 use dotdir_extension_api::services::document::{self, Service as _};
 pub(crate) use dotdir_extension_api::services::{Folder, Request};
 use serde_json::Value;
@@ -197,6 +199,8 @@ impl DotDir {
                 | Request::Edit { .. }
                 | Request::SetSelection { .. }
                 | Request::Save { .. }
+                | Request::ContextKeys
+                | Request::EvaluateWhen { .. }
         ) {
             return Reply { peer, id }.error("Unsupported QuickJS document request");
         }
@@ -359,6 +363,13 @@ impl DotDir {
         if matches!(request, Request::Watch { .. }) {
             return reply.error("Document watch is not available on this host");
         }
+        let context = {
+            let mut service = ContextKeys::new(self, window, cx);
+            context::dispatch(&mut service, &request)
+        };
+        if let Some(value) = context {
+            return reply.send(value);
+        }
         let dispatched = {
             let mut service = Documents::new(self, window, cx, reply.peer.clone());
             document::dispatch(&mut service, &request)
@@ -491,6 +502,7 @@ impl DotDir {
             Request::Snapshot { .. } => unreachable!(),
             Request::SetSelection { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
+            Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
                 return reply.send(json!(EditorState::snippet_text(&source, &vars)));
             }
@@ -721,6 +733,7 @@ impl DotDir {
             Request::Transcode { .. } => unreachable!(),
             Request::Snapshot { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
+            Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
             Request::Open {
                 uri,
                 encoding: Some(name),

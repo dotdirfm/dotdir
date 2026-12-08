@@ -171,6 +171,15 @@ dotdir.registerCommand('example.upper', 'Insert banner', async () => {
   more than 64 events behind, and callback failures are isolated from other
   subscribers.
 
+#### QuickJS context keys
+
+`dotdir.context.keys()` resolves to the current `when`-clause context snapshot:
+editor, workspace, platform and configuration keys. `dotdir.context.evaluate(when)`
+evaluates a clause against the same snapshot. Malformed clauses evaluate to
+false, matching the desktop's command availability rules. Both calls return
+Promises and use the neutral `dotdir_extension_api::services::context`
+contract.
+
 ### Native provider request streams
 
 The Git and Processes worker transports support a nested

@@ -60,6 +60,7 @@ use std::{
 
 mod appearance;
 mod command_line;
+mod context_service;
 mod document_format;
 mod document_impl;
 mod document_service;

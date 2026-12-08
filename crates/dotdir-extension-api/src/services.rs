@@ -164,6 +164,12 @@ pub enum Request {
         uri: Option<String>,
         enabled: bool,
     },
+    /// Read the current `when`-clause context keys.
+    ContextKeys,
+    /// Evaluate a `when` clause against the current context keys.
+    EvaluateWhen {
+        when: String,
+    },
     Edit {
         uri: String,
         revision: String,
@@ -240,6 +246,14 @@ fn document_actions_decode_through_the_shared_versioned_frame() {
             enabled: true
         }
     ));
+    let decoded = decode_value(frame(json!({"action":"contextKeys"}))).unwrap();
+    assert!(matches!(decoded, Request::ContextKeys));
+    let decoded = decode_value(frame(json!({
+        "action":"evaluateWhen",
+        "when":"editorLangId == rust"
+    })))
+    .unwrap();
+    assert!(matches!(decoded, Request::EvaluateWhen { .. }));
     assert!(decode_value(json!({"protocol":VERSION+1,"event":{"action":"snapshot"}})).is_err());
 }
 
@@ -280,6 +294,7 @@ impl FileRequest {
     }
 }
 
+pub mod context;
 pub mod document;
 pub mod language;
 pub mod ui;
