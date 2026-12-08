@@ -72,9 +72,15 @@ separately. The registry currently accepts stable releases from dotdirfm only.
 
 ## Bundled providers and conflicts
 
+Every embedded extension has a format 1 source manifest. Native source manifests
+declare their protocol and capabilities. Packaging supplies platform hashes.
+The installed manifest reader rejects native declarations without hashes.
+F11 lists available built-ins separately from updatable packages and shows their
+contributions offline. Compile-time feature flags still control availability.
+
 The executable owns the bindings to linked Rust code. For example, the archive
-table binds a package ID to a compiled provider. The disk image provider keeps
-the historical session format ID `iso`. External packages cannot acquire these
+table binds a package ID to a compiled provider. ISO and DMG have separate package IDs. Restoring an older session maps
+DMG members saved with the historical `iso` key to `dmg`. External packages cannot acquire these
 bindings by reusing a reserved ID, changing its case or requesting a linked
 runtime. Move such a provider to a signed external protocol before allowing
 independent replacement.

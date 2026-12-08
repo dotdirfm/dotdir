@@ -2,23 +2,20 @@ use super::*;
 use crate::virtual_panel::{Cell, Key, Listing, Provider, Row};
 use dotdir_processes::{Identity, Info, Monitor};
 
-static PROVIDER: Provider = Provider {
-    title: "Processes",
-    columns: &[
-        ("Process", 0.33),
-        ("PID", 0.11),
-        ("CPU", 0.11),
-        ("Memory", 0.16),
-        ("User", 0.15),
-        ("Status", 0.14),
-        ("Parent PID", 0.12),
-        ("Uptime", 0.15),
-        ("Virtual", 0.16),
-        ("Read", 0.16),
-        ("Written", 0.16),
-    ],
-    actions: &[],
-};
+static PROVIDER: std::sync::LazyLock<Provider> = std::sync::LazyLock::new(|| {
+    let manifest = &*crate::bundled::PROCESSES;
+    static COLUMNS: std::sync::LazyLock<Vec<(&str, f32)>> = std::sync::LazyLock::new(|| {
+        serde::Deserialize::deserialize(
+            &crate::bundled::PROCESSES.contributions["processPanel"]["columns"],
+        )
+        .expect("valid process columns")
+    });
+    Provider {
+        title: manifest.name(),
+        columns: &COLUMNS,
+        actions: &[],
+    }
+});
 impl Listing {
     pub(crate) fn process_table() -> Self {
         let mut list = Listing::new(
@@ -26,7 +23,10 @@ impl Listing {
             "processes://  ·  F3 details   Enter reveal executable   Delete terminate".into(),
             vec![],
         );
-        list.hide_columns(6..PROVIDER.columns.len());
+        let visible = crate::bundled::PROCESSES.contributions["processPanel"]["visibleColumns"]
+            .as_u64()
+            .expect("visible process columns") as usize;
+        list.hide_columns(visible..PROVIDER.columns.len());
         list
     }
     // Walk already sorted siblings. Missing parents become roots, including

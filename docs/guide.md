@@ -816,7 +816,7 @@ Three optional signed .dir extensions add presentations.
 
 ## Archives
 
-The bundled **Disk Images** extension opens ISO and DMG files as read-only
+The bundled **ISO Images** and **DMG Images** extensions open disk images as read-only
 folders. Press **Enter** (or **Right** in Columns) to browse and copy files
 without mounting the image. **F3** opens the raw bytes in Dump view.
 

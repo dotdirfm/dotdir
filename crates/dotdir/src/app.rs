@@ -16,7 +16,7 @@ use crate::{
     icon_theme::IconTheme,
     keystrokes::PresentationKeystrokes,
     lsp::{self, LanguageServers},
-    media::{MediaEvent, MediaFilter, MediaViewer, VIEWER_PRIORITY, image_format},
+    media::{MediaEvent, MediaFilter, MediaViewer, image_format},
     model::*,
     open_vsx,
     operations::*,
@@ -10551,7 +10551,7 @@ Selected entries will be permanently removed from the archive."
         let bundled = MediaFilter::bundled();
         let builtin = bundled
             .matches(path.name_path())
-            .then(|| (VIEWER_PRIORITY, bundled.clone()));
+            .then(|| (crate::media::VIEWER.priority, bundled.clone()));
         let extensions = self
             .extensions
             .iter()

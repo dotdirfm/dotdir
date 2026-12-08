@@ -118,6 +118,76 @@ fn describe(item: &Value) -> (String, String) {
     )
 }
 
+pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
+    let mut groups = Features::new();
+    for (key, value) in &m.contributions {
+        if key == "configuration" {
+            groups.extend(features(&serde_json::json!({"name":m.id(),"displayName":m.name(),"contributes":{"configuration":value}})));
+            continue;
+        }
+        let mut add = |label: String, detail: String| {
+            groups.entry(words(key)).or_default().push(Feature {
+                section: String::new(),
+                label,
+                detail,
+                support: Support::Supported,
+                setting_id: None,
+                markdown: false,
+            })
+        };
+        let list = |key: &str| {
+            value[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match key.as_str() {
+            "archiveFormat" => add(
+                if value["writable"] == true {
+                    "Read and write"
+                } else {
+                    "Read only"
+                }
+                .into(),
+                list("suffixes"),
+            ),
+            "remoteProtocols" => {
+                for p in dotdir_remote::Protocol::ALL
+                    .into_iter()
+                    .filter(|p| p.enabled())
+                {
+                    add(p.label().into(), p.scheme().into())
+                }
+            }
+            "mediaViewer" => {
+                add("Images".into(), list("images"));
+                add("Videos".into(), list("videos"));
+                if cfg!(any(windows, target_os = "linux")) {
+                    add("Additional mpv formats".into(), list("mpvVideos"));
+                }
+            }
+            "processPanel" => {
+                for col in value["columns"].as_array().into_iter().flatten() {
+                    add(col[0].as_str().unwrap_or_default().into(), "Column".into())
+                }
+            }
+            "languageService" => {
+                for (suffix, lang) in value["extensions"].as_object().into_iter().flatten() {
+                    add(
+                        format!("*.{suffix}"),
+                        lang.as_str().unwrap_or_default().into(),
+                    )
+                }
+            }
+            _ => {}
+        }
+    }
+    groups
+}
+
 pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {

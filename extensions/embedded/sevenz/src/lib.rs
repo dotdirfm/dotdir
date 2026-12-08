@@ -27,13 +27,10 @@ pub struct SevenZipFormat;
 
 impl ArchiveFormat for SevenZipFormat {
     fn info(&self) -> &'static FormatInfo {
-        static INFO: FormatInfo = FormatInfo {
-            id: "dotdir.7z",
-            name: "7-Zip Archives",
-            version: env!("CARGO_PKG_VERSION"),
-            suffixes: &["7z"],
-            writable: false,
-        };
+        static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
+            FormatInfo::from_manifest(include_str!("../extension.json"))
+                .expect("valid archive declaration")
+        });
         &INFO
     }
 

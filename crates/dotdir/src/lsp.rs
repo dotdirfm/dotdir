@@ -580,7 +580,7 @@ impl LanguageServers {
             || (path.file_name() == profile_path.file_name()
                 && profile_path.canonicalize().is_ok_and(|p| p == path));
         self.attach_bundled(
-            crate::json_language::PROVIDER,
+            crate::json_language::provider(),
             profile.then_some("dotdir.profile-json"),
             project,
             id,

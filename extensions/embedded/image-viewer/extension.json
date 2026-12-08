@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "api_version": 1,
+  "id": "dotdir.image-viewer",
+  "name": "Image & Video Viewer",
+  "description": "Preview images and videos in local folders and archives.",
+  "version": "2.10.0",
+  "runtime": "native",
+  "native": {
+    "protocol": 1,
+    "capabilities": [
+      "viewer"
+    ]
+  },
+  "contributes": {
+    "mediaViewer": {
+      "priority": 10,
+      "images": [
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "bmp",
+        "webp",
+        "ico",
+        "svg",
+        "avif",
+        "tiff",
+        "tif"
+      ],
+      "videos": [
+        "mp4",
+        "m4v",
+        "webm",
+        "ogv",
+        "ogg",
+        "mov"
+      ],
+      "mpvVideos": [
+        "mkv",
+        "avi",
+        "mpeg",
+        "mpg",
+        "wmv",
+        "flv"
+      ]
+    }
+  }
+}

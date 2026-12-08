@@ -41,12 +41,12 @@ impl Protocol {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Ftp => "FTP / FTPS",
-            Self::WebDav => "WebDAV",
-            Self::Smb => "SMB",
-            Self::S3 => "S3",
-        }
+        static LABELS: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../extension.json")).expect("valid remote manifest")
+        });
+        LABELS["contributes"]["remoteProtocols"][self.scheme()]
+            .as_str()
+            .expect("registered protocol")
     }
 
     pub fn enabled(self) -> bool {

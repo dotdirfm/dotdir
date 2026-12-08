@@ -19,16 +19,10 @@ pub struct TarFormat;
 
 impl ArchiveFormat for TarFormat {
     fn info(&self) -> &'static FormatInfo {
-        static INFO: FormatInfo = FormatInfo {
-            id: "dotdir.tar",
-            name: "TAR Archives",
-            version: env!("CARGO_PKG_VERSION"),
-            suffixes: &[
-                "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tbz", "tar.xz", "txz", "tar.zst",
-                "tzst",
-            ],
-            writable: false,
-        };
+        static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
+            FormatInfo::from_manifest(include_str!("../extension.json"))
+                .expect("valid archive declaration")
+        });
         &INFO
     }
 

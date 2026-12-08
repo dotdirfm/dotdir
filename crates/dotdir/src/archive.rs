@@ -121,19 +121,27 @@ impl SavedLocation {
                 format,
                 source,
                 member,
-            } => (formats.by_id(&format)?, *source, member),
+            } => (format, *source, member),
             Self::LegacyZip { archive, member } => {
-                (formats.by_id(LEGACY_ZIP_ID)?, Self::Local(archive), member)
+                (LEGACY_ZIP_ID.to_owned(), Self::Local(archive), member)
             }
-            Self::LegacyNestedZip { source, member } => {
-                (formats.by_id(LEGACY_ZIP_ID)?, *source, member)
-            }
+            Self::LegacyNestedZip { source, member } => (LEGACY_ZIP_ID.to_owned(), *source, member),
         };
         if depth >= MAX_ARCHIVE_DEPTH {
             return None;
         }
         let source = source.restore_at(formats, depth + 1, true)?;
-        Some(Arc::new(Archive::new(source, format)).location(member))
+        let format = if format == "iso"
+            && source
+                .name_path()
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("dmg"))
+        {
+            "dmg"
+        } else {
+            &format
+        };
+        Some(Arc::new(Archive::new(source, formats.by_id(format)?)).location(member))
     }
 }
 
@@ -746,7 +754,16 @@ impl Archive {
         };
         let access = filesystems.password_access(&key, cancel);
         let encrypted_source = source.is_protected();
-        let reader = self.format.open(source, &access).map_err(|error| {
+        let format = self.format;
+        #[cfg(all(feature = "iso-extension", feature = "dmg-extension"))]
+        let (format, source) = {
+            let mut source = source;
+            (
+                crate::archive_extensions::image_reader(format, &mut source)?,
+                source,
+            )
+        };
+        let reader = format.open(source, &access).map_err(|error| {
             if error.is::<UnlockCancelled>() || error.is::<UnlockRequired>() {
                 error
             } else {
@@ -1456,30 +1473,29 @@ mod format_tests {
             id: "fixture.outer",
             name: "Outer fixture",
             version: "1",
-            suffixes: &["bundle"],
+            suffixes: std::borrow::Cow::Borrowed(&["bundle"]),
             writable: false,
         },
         FormatInfo {
             id: "fixture.inner",
             name: "Inner fixture",
             version: "1",
-            suffixes: &["data.bundle"],
+            suffixes: std::borrow::Cow::Borrowed(&["data.bundle"]),
             writable: false,
         },
     ];
 
     #[test]
     fn registered_formats_can_nest_and_restore_without_zip() {
-        static FORMATS: ArchiveFormats = ArchiveFormats::new(&[
-            &FixtureFormat {
-                info: &FIXTURES[0],
-                member: "inner.DATA.BUNDLE",
-            },
-            &FixtureFormat {
-                info: &FIXTURES[1],
-                member: "src/code.ts",
-            },
-        ]);
+        static OUTER: FixtureFormat = FixtureFormat {
+            info: &FIXTURES[0],
+            member: "inner.DATA.BUNDLE",
+        };
+        static INNER: FixtureFormat = FixtureFormat {
+            info: &FIXTURES[1],
+            member: "src/code.ts",
+        };
+        static FORMATS: ArchiveFormats = ArchiveFormats::new(&[&OUTER, &INNER]);
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("outer.bundle");
         fs::write(&path, b"source").unwrap();

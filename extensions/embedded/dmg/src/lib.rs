@@ -11,6 +11,24 @@ use std::{
 use tempfile::TempPath;
 
 #[derive(Debug)]
+pub struct Format;
+pub static DMG: Format = Format;
+
+impl ArchiveFormat for Format {
+    fn info(&self) -> &'static FormatInfo {
+        static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
+            FormatInfo::from_manifest(include_str!("../extension.json"))
+                .expect("valid archive declaration")
+        });
+        &INFO
+    }
+
+    fn open(&self, source: VirtualFile, _: &dyn PasswordAccess) -> Result<Box<dyn ArchiveReader>> {
+        open(source)
+    }
+}
+
+#[derive(Debug)]
 struct Image {
     file: TempPath,
     tool: PathBuf,
@@ -73,7 +91,19 @@ impl Image {
     }
 }
 
-pub(super) fn open(mut source: VirtualFile) -> Result<Box<dyn ArchiveReader>> {
+pub fn matches(source: &mut VirtualFile) -> Result<bool> {
+    if source.len() < 512 {
+        return Ok(false);
+    }
+    source.seek(std::io::SeekFrom::End(-512))?;
+    let mut magic = [0; 4];
+    source.read_exact(&mut magic)?;
+    source.rewind()?;
+    Ok(&magic == b"koly")
+}
+
+fn open(mut source: VirtualFile) -> Result<Box<dyn ArchiveReader>> {
+    ensure!(matches(&mut source)?, "Missing UDIF disk image trailer");
     let tool = tool()?;
     ensure!(
         !source.is_protected(),
@@ -232,8 +262,7 @@ fn reads_compressed_hfs_and_apfs_without_mounting() -> Result<()> {
                 .success(),
             "Creating fixture"
         );
-        let image =
-            crate::DISK_IMAGES.open(VirtualFile::memory(std::fs::read(file)?), &NoPassword)?;
+        let image = crate::DMG.open(VirtualFile::memory(std::fs::read(file)?), &NoPassword)?;
         let mut entries = vec![];
         image.visit_entries(&mut |e| {
             entries.push(e);

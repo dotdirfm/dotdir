@@ -348,6 +348,10 @@ fn dependency_errors(
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("Invalid version requirement for {name}"))?;
             let constraint = node_semver::Range::parse(range)?;
+            if let Some(linked) = crate::bundled::find(&dep) {
+                linked.require(&constraint)?;
+                continue;
+            }
             let (_,_,m)=packages.get(&dep).ok_or_else(||anyhow::anyhow!("{id} requires {name} {range}. Install an approved copy from Extensions or VSIX."))?;
             let version = m["version"].as_str().unwrap_or_default();
             anyhow::ensure!(

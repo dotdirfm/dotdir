@@ -21,6 +21,18 @@ struct Manifest {
 }
 
 pub(super) fn import(value: Value) -> Result<ExtensionManifest> {
+    parse(value, false)
+}
+
+impl ExtensionManifest {
+    /// Source trees have no executable hashes until packaging. Never use this
+    /// reader to authorize an installed program.
+    pub fn source(value: Value) -> Result<Self> {
+        parse(value, true)
+    }
+}
+
+fn parse(value: Value, source: bool) -> Result<ExtensionManifest> {
     let m: Manifest = serde_json::from_value(value)?;
     ensure!(
         m.format == 1 && m.api_version == 1,
@@ -60,14 +72,19 @@ pub(super) fn import(value: Value) -> Result<ExtensionManifest> {
         }
         ("native", None, Some(declaration))
             if declaration["protocol"] == 1
-                && declaration["platforms"].as_object().is_some_and(|p| {
-                    !p.is_empty()
-                        && p.values().all(|v| {
-                            v.as_str().is_some_and(|s| {
-                                s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                && ((source
+                    && declaration.get("platforms").is_none()
+                    && declaration["capabilities"]
+                        .as_array()
+                        .is_some_and(|c| !c.is_empty() && c.iter().all(Value::is_string)))
+                    || declaration["platforms"].as_object().is_some_and(|p| {
+                        !p.is_empty()
+                            && p.values().all(|v| {
+                                v.as_str().is_some_and(|s| {
+                                    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
                             })
-                        })
-                }) =>
+                    })) =>
         {
             vec![Runtime::Native { declaration }]
         }
