@@ -1,3 +1,4 @@
+import { receiveExtensionState } from './vscode_memento.js';
 import { Range } from './positions.js';
 import { Uri, api, current, deliverCallback, extensions, languageSession, receiveFolders, send, updateEnvironment, updateRegistry, webviewPanels } from './vscode_host.mjs';
 import { createStatusService } from './extension_status.js';
@@ -167,6 +168,7 @@ function receiveServiceFrame(frame) {
   return receiveWindow(servicePayload(frame));
 }
 function receiveWindow(event) {
+  if (event.kind === 'extensionState') return receiveExtensionState(event);
   if(event.kind==='fileOperation')return commandFileOperation(event);
   if(event.kind==='editorRequest')return commandProviderRequest(event);
   if(event.kind==='terminalProvider')return terminalProviderEvent(event).catch(err=>console.warn(err.message));

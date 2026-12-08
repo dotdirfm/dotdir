@@ -11,7 +11,7 @@ export type Request = { "type": "window", event: unknown, }
   | { "type": "cancel_progress", id: number, }
   | { "type": "message_choice", id: number, choice: number | null, }
   | { "type": "filesystem", message: unknown, }
-  | { "type": "initialize", stateDatabase: string, packages: Array<CommandPackage>, isTrusted: boolean, restrictedConfigurations: Array<string>, configuration: Record<string, unknown>, overrides: Record<string, unknown>, }
+  | { "type": "initialize", storage: string, packages: Array<CommandPackage>, isTrusted: boolean, restrictedConfigurations: Array<string>, configuration: Record<string, unknown>, overrides: Record<string, unknown>, }
   | { "type": "user_configuration", overrides: Record<string, unknown>, }
   | { "type": "configuration_result", id: number, result: unknown, }
   | { "type": "workspace", directory: string | null, values: Record<string, unknown>, }

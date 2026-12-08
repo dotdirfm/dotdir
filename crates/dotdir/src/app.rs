@@ -1215,7 +1215,12 @@ impl DotDir {
         for (path, expected) in scripts {
             let rx = self
                 .extension_host
-                .get_or_insert_with(|| ExtensionHost::new(crate::profile::cache().join("quickjs")))
+                .get_or_insert_with(|| {
+                    ExtensionHost::with_storage(
+                        crate::profile::cache().join("quickjs"),
+                        Some(Arc::new(crate::extension_storage::native)),
+                    )
+                })
                 .load_for(path, expected);
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -2183,6 +2188,9 @@ impl DotDir {
                 action,
                 data,
             } => self.custom_event(peer, handle, &action, data, window, cx),
+            crate::extension_window::Event::Storage { .. } => {
+                unreachable!("handled on transport thread")
+            }
             crate::extension_window::Event::Secret {
                 id,
                 extension,
@@ -2820,6 +2828,42 @@ impl DotDir {
             .unwrap_or_default();
         (source, selected)
     }
+    fn guest_context(&self, id: &str, mut context: serde_json::Value) -> serde_json::Value {
+        let root = self.vscode_host.workspace();
+        context["__workspace"] = json!(root);
+        let mut settings = serde_json::Map::new();
+        if let Some((_, package)) = self
+            .config_catalog
+            .registry
+            .iter()
+            .find(|(blocked, p)| !*blocked && p["id"] == id)
+        {
+            let config = &package["packageJSON"]["contributes"]["configuration"];
+            for group in config
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(config))
+            {
+                for key in group["properties"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|o| o.keys())
+                {
+                    if let Some(value) = self.config_catalog.runtime_value(
+                        key,
+                        &self.settings.vscode,
+                        root,
+                        None,
+                        self.vscode_host.trusted,
+                    ) {
+                        settings.insert(key.clone(), value);
+                    }
+                }
+            }
+        }
+        context["configuration"] = settings.into();
+        context
+    }
     fn extension_context(
         &self,
         target: Option<u64>,
@@ -2889,6 +2933,7 @@ impl DotDir {
             let pane = &self.panes[self.active];
             (pane.tabs[pane.active].id(), self.pane_location(self.active))
         });
+        let context = self.guest_context(&extension, context);
         let rx = host.invoke(extension.clone(), command.clone(), context, event);
         self.pending_extensions.push_back(PendingExtension {
             origin,

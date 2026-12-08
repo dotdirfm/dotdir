@@ -100,7 +100,7 @@ async function loadCustom(entry, type, uri, key) {
     directory:
       context.globalStorageUri?.fsPath ??
       resolve(
-        commandConfiguration.stateDatabase,
+        commandConfiguration.storage,
         '..',
         'custom',
         createHash('sha256').update(owner).digest('hex'),

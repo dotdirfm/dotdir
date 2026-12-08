@@ -30,6 +30,7 @@ pub(crate) struct Endpoint(
 // Only the desktop grants identities. A catalog describes availability inside
 // that grant and cannot promote a restricted host or claim another host's IDs.
 struct Authority {
+    database: Option<std::path::PathBuf>,
     language: bool,
     trusted: bool,
     owners: std::sync::RwLock<std::collections::BTreeSet<String>>,
@@ -39,17 +40,22 @@ impl Endpoint {
         &self,
         language: bool,
         trusted: bool,
+        database: Option<std::path::PathBuf>,
         owners: impl IntoIterator<Item = String>,
     ) {
         assert!(
             self.2
                 .set(Authority {
+                    database,
                     language,
                     trusted,
                     owners: std::sync::RwLock::new(owners.into_iter().collect())
                 })
                 .is_ok()
         );
+    }
+    pub fn storage_database(&self) -> Option<&std::path::Path> {
+        self.2.get()?.database.as_deref()
     }
     pub fn is_adapter(&self) -> bool {
         self.2.get().is_some()
@@ -193,6 +199,11 @@ pub(crate) enum Event {
         handle: u64,
         action: String,
         #[serde(flatten)]
+        data: Value,
+    },
+    Storage {
+        id: u64,
+        extension: String,
         data: Value,
     },
     Secret {
@@ -589,8 +600,8 @@ fn catalog_cannot_grant_trust_change_role_or_borrow_another_hosts_identity() {
     let b = endpoint(|_| {});
     let ids = std::collections::BTreeSet::from(["example.a".to_string()]);
     assert!(!a.allows_catalog(true, false, &ids));
-    a.authorize(true, false, ids.clone());
-    b.authorize(false, true, ["example.b".into()]);
+    a.authorize(true, false, None, ids.clone());
+    b.authorize(false, true, None, ["example.b".into()]);
     assert!(a.allows_catalog(true, false, &ids));
     assert!(!a.allows_catalog(true, true, &ids));
     assert!(!a.allows_catalog(false, false, &ids));

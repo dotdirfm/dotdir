@@ -102,11 +102,14 @@
           return {mode:context.extensionMode,ui:vscode.env.uiKind,reasons};
         };
       `);
-      const context=extensionStorageContext(join(dir,'state.sqlite'),dir,'audit.fixture',()=>undefined);
-      loaded=await commandLog.run('audit.fixture',()=>loadExtension({
+      const context=extensionStorageContext(dir,'audit.fixture',()=>undefined);
+      const originalRequest=windowRequest;
+      windowRequest=async event=>{assert.equal(event.kind,'storage');assert.equal(event.data.action,'snapshot');};
+      try {loaded=await commandLog.run('audit.fixture',()=>loadExtension({
         request:{root:dir,main:'entry.cjs',extension:'audit.fixture'},
         metadata:{extensionUri:v.Uri.file(dir)},context
       }));
+      } finally {windowRequest=originalRequest;}
       assert.equal(loaded.exports.mode,v.ExtensionMode.Production);
       assert.equal(loaded.exports.ui,v.UIKind.Desktop);
       const snapshot={uri,fileName:'probe.txt',languageId:'plaintext',version:1,revision:'1',text:'a'};

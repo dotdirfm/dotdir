@@ -5,10 +5,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Position, Range, Selection } from '../src/positions.ts';
 import { commandLog, EventEmitter } from '../src/events.ts';
-import { extensionMementos } from '../src/vscode_memento.ts';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extensionMementos, receiveExtensionState } from '../src/vscode_memento.ts';
+
 
 test('positions support both overloads and reversed selections retain their anchor', () => {
   const pos = new Position(3, 5);
@@ -33,14 +31,16 @@ test('events run as the subscriber and disposal stops delivery', () => {
   assert.deepEqual(owners, ['subscriber']);
 });
 
-test('workspace mementos isolate workspaces and extensions', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'dotdir-memento-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+test('workspace mementos isolate workspaces and extensions', async () => {
   let workspace = 'first';
-  const open = (id) => extensionMementos(join(root, 'state.sqlite'), id, () => workspace);
-  const a = open('a');
+  const request = async ({extension,data}) => {
+    if (data.action === 'snapshot') receiveExtensionState({extension, entries:[]});
+    else receiveExtensionState({extension, change:data});
+  };
+  const open = (id) => extensionMementos(request, id, () => workspace);
+  const a = await open('a');
   await a.workspaceState.update('key', { value: 1 });
-  assert.equal(open('b').workspaceState.get('key'), undefined);
+  assert.equal((await open('b')).workspaceState.get('key'), undefined);
   workspace = 'second';
   assert.deepEqual(a.workspaceState.keys(), []);
   workspace = 'first';
@@ -76,3 +76,23 @@ for (const event of [
     },
   );
 }
+
+test('pending writes overlay committed changes and roll back on failure', async () => {
+  const extension = 'fixture.concurrent';
+  const deferred = Promise.withResolvers();
+  const state = await extensionMementos(async ({ data }) => {
+    if (data.action === 'snapshot') {
+      receiveExtensionState({extension, entries: [['global', '__proto__', null]]});
+    } else return deferred.promise;
+  }, extension, () => undefined);
+  const m = state.globalState;
+  assert.equal(m.get('__proto__', 'fallback'), null);
+  const pending = m.update('key', { value: 1 });
+  receiveExtensionState({extension, change:{scope:'global', key:'key', value:2}});
+  m.get('key').value = 9;
+  assert.equal(m.get('key').value, 1);
+  deferred.reject(new Error('disk full'));
+  await assert.rejects(pending, /disk full/);
+  assert.equal(m.get('key'), 2);
+  assert.deepEqual(m.keys(), ['__proto__', 'key']);
+});

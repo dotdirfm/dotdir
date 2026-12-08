@@ -91,8 +91,7 @@ pub enum Request {
         message: Value,
     },
     Initialize {
-        #[serde(rename = "stateDatabase")]
-        state_database: PathBuf,
+        storage: PathBuf,
         packages: Vec<CommandPackage>,
         #[serde(rename = "isTrusted")]
         trusted: bool,

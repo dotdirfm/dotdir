@@ -948,7 +948,7 @@ impl Extension {
                 "configuration": self.catalog.defaults,
                 "configurationOverrides": settings.configuration,
                 "restrictedConfigurations": self.catalog.restricted,
-                "stateDatabase": config.join(crate::state_db::FILENAME),
+
                 "storage": config.join("vscode-storage"),
             }),
         }
@@ -1431,6 +1431,7 @@ impl Host {
             process.window.authorize(
                 false,
                 self.trusted,
+                Some(self.state_database.clone()),
                 packages.iter().map(|p| p.extension.clone()),
             );
             for p in &packages {
@@ -1439,7 +1440,7 @@ impl Host {
             self.processes.insert(id, process);
             self.current = id;
             self.send(Request::Initialize {
-                state_database: self.state_database.clone(),
+                storage: self.state_database.with_file_name("vscode-storage"),
                 packages,
                 trusted: self.trusted,
                 restricted: self.excluded.clone(),
@@ -1877,6 +1878,15 @@ impl Process {
         let prompts = crate::prompts::Host::new(move |event| {
             let _ = prompt_input.send(Request::PromptEvent { event });
         });
+        let window = {
+            let tx = input.clone();
+            crate::extension_window::endpoint(move |event| {
+                let _ = tx.send(Request::Window {
+                    event: dotdir_extension_api::services::frame(event),
+                });
+            })
+        };
+        let storage_peer = Arc::downgrade(&window);
         let fs_replies = Arc::downgrade(&filesystem);
         let notify = notify.clone();
         std::thread::spawn(move || {
@@ -1892,6 +1902,20 @@ impl Process {
                 {
                     continue;
                 }
+                if let Ok(Reply::Window {
+                    event:
+                        crate::extension_window::Event::Storage {
+                            id,
+                            extension,
+                            data,
+                        },
+                }) = &reply
+                {
+                    if let Some(peer) = storage_peer.upgrade() {
+                        crate::extension_storage::serve(&peer, *id, extension, data);
+                    }
+                    continue;
+                }
                 let ended = reply.is_err();
                 notify(Event { process: id, reply });
                 if ended {
@@ -1903,14 +1927,7 @@ impl Process {
             id,
             child,
             context: Map::new(),
-            window: {
-                let tx = input.clone();
-                crate::extension_window::endpoint(move |event| {
-                    let _ = tx.send(Request::Window {
-                        event: dotdir_extension_api::services::frame(event),
-                    });
-                })
-            },
+            window,
             input,
             filesystem,
             prompts,
@@ -2767,10 +2784,14 @@ mod tests {
             r#"
             const v = require('vscode');
             const fs = require('node:fs');
-            exports.activate = () => {
+            exports.activate = async context => {
+                const count = context.globalState.get('count', 0);
+                if (count !== context.workspaceState.get('count', 0)) throw Error('Scopes disagree');
+                await context.globalState.update('count', count + 1);
+                await context.workspaceState.update('count', count + 1);
                 if (v.window.activeTextEditor) throw Error('Unexpected editor');
                 const folder = v.workspace.workspaceFolders[0];
-                fs.appendFileSync(require('node:path').join(folder.uri.fsPath, 'activations'), '1');
+                fs.appendFileSync(require('node:path').join(folder.uri.fsPath, 'activations'), String(count + 1));
                 console.log('activated');
             };
         "#,
@@ -2812,7 +2833,7 @@ mod tests {
         assert!(
             matches!(next_command_event(&recv)?.reply?,Reply::Log{message,..} if message.trim()=="activated")
         );
-        assert_eq!(fs::read_to_string(root.join("activations"))?, "11");
+        assert_eq!(fs::read_to_string(root.join("activations"))?, "12");
         Ok(())
     }
 

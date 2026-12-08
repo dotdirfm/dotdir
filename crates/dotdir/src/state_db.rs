@@ -1,5 +1,4 @@
-//! Per-profile state shared by DotDir windows. Node extension hosts use their own
-//! table in the same database. User-editable configuration lives separately.
+//! Per-profile state shared by DotDir windows. User-editable configuration lives separately.
 use crate::{
     archive::SavedLocation, cursor_history::CursorPosition, path_input::PathHistory,
     workspace::WindowSession,
@@ -19,7 +18,7 @@ const CURSOR_CAPACITY: i64 = 256;
 pub(crate) struct StateDb(Connection);
 
 impl StateDb {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn connection(path: &Path) -> Result<Connection> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -35,7 +34,10 @@ impl StateDb {
         let db = Connection::open(path).with_context(|| format!("Opening {}", path.display()))?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
-        Self::initialize(db)
+        Ok(db)
+    }
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::initialize(Self::connection(path)?)
     }
 
     pub fn host_identity(&self) -> Result<String> {

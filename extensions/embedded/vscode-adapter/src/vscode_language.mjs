@@ -545,7 +545,7 @@ class LanguageSession {
   }
 
   context(request) {
-    return extensionStorageContext(request.stateDatabase, request.storage, request.extension,
+    return extensionStorageContext(request.storage, request.extension,
       () => this.folders[0]?.uri.fsPath);
   }
 

@@ -24,7 +24,6 @@ import { LanguageSession, SemanticTokens, SemanticTokensBuilder, SemanticTokensL
 import { HierarchyItem } from './hierarchy.mjs';
 import { TreeItem, createTreeView, extensionTrees } from './extension_trees.mjs';
 
-import { dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { extensionMementos } from './vscode_memento.js';
 import compatibilityVersion from '../vscode-version.txt';
@@ -1499,12 +1498,13 @@ async function disposeSubscriptions(subscriptions) {
 
 // Both hosts share extension storage. Command hosts can change workspace
 // without reactivating the extension, so resolve workspace paths on access.
-function extensionStorageContext(database, base, extension, workspace) {
+const storageWorkspaces = new WeakMap();
+function extensionStorageContext(base, extension, workspace) {
   const hash = value => createHash('sha256').update(value).digest('hex');
   const globalStoragePath = resolve(base, hash(extension));
   const logPath = resolve(globalStoragePath, 'logs');
   mkdirSync(logPath, { recursive:true });
-  return {
+  const context = {
     extensionMode: runtimeEnums.ExtensionMode.Production,
     globalStoragePath, globalStorageUri: Uri.file(globalStoragePath),
     logPath, logUri: Uri.file(logPath),
@@ -1513,8 +1513,9 @@ function extensionStorageContext(database, base, extension, workspace) {
       return root ? resolve(globalStoragePath, 'workspace', hash(root)) : undefined;
     },
     get storageUri() { return this.storagePath ? Uri.file(this.storagePath) : undefined; },
-    ...extensionMementos(database, extension, workspace)
   };
+  storageWorkspaces.set(context, workspace);
+  return context;
 }
 
 async function loadExtension(record) {
@@ -1531,11 +1532,11 @@ async function loadExtension(record) {
   const subscriptions = [];
   let exports;
   try {
-    const database = commandConfiguration.stateDatabase;
     const activationContext = context ?? extensionStorageContext(
-      database, resolve(dirname(database), 'vscode-storage'), request.extension, () => workspaceDirectory
+      commandConfiguration.storage, request.extension, () => workspaceDirectory
     );
-    Object.assign(activationContext, {
+    const state = await extensionMementos(windowRequest, request.extension, storageWorkspaces.get(activationContext));
+    Object.assign(activationContext, state, {
       secrets:secretStorage(request.extension),
       environmentVariableCollection:terminalEnvironment(request.extension),
       extension: metadata,

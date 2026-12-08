@@ -212,9 +212,9 @@ if (languageSession) {
 // Neo Git Graph reads the legacy path and subscribes to workspace and document
 // events during activation, before creating its webview.
 {
-  const base=dirname(fileURLToPath(import.meta.url));
+  const base=(await import('node:path')).dirname(fileURLToPath(import.meta.url));
   let root;
-  const context=extensionStorageContext(resolve(base,'state.sqlite3'),base,'fixture.graph',()=>root);
+  const context=extensionStorageContext(base,'fixture.graph',()=>root);
   check.equal(context.globalStoragePath,context.globalStorageUri.fsPath);
   check.equal(context.logPath,context.logUri.fsPath);
   check(existsSync(context.logPath));

@@ -1,55 +1,73 @@
 import type { Memento } from 'vscode';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
 
-// Global and workspace mementos belong to the same extension host. Open the
-// database on first use, including when a host runs independently of the UI.
-export function extensionMementos(
-  path: string,
+type Change = { scope: string; key: string; value?: unknown };
+type Event = { extension: string } & (
+  | { entries: [string, string, unknown][] }
+  | { change: Change }
+);
+type Request = (message: {
+  kind: 'storage';
+  extension: string;
+  data: { action: 'snapshot' } | ({ action: 'update' } & Change);
+}) => Promise<unknown>;
+
+const stores = new Map<string, ReturnType<typeof createStore>>();
+function createStore() {
+  const values = new Map<string, Map<string, unknown>>();
+  const pending = new Set<Change>();
+  function apply({ scope, key, value }: Change) {
+    let entries = values.get(scope);
+    if (!entries) values.set(scope, (entries = new Map()));
+    if (value === undefined) entries.delete(key);
+    else entries.set(key, value);
+  }
+  function read(scope: string) {
+    if (!pending.size) return values.get(scope) ?? new Map<string, unknown>();
+    const entries = new Map(values.get(scope));
+    for (const change of pending) {
+      if (change.scope !== scope) continue;
+      if (change.value === undefined) entries.delete(change.key);
+      else entries.set(change.key, change.value);
+    }
+    return entries;
+  }
+  return { values, pending, apply, read };
+}
+
+// The desktop sends snapshots and committed deltas in commit order, before
+// acknowledging a request. Pending writes remain visible until settled.
+export function receiveExtensionState(event: Event) {
+  const store = stores.get(event.extension);
+  if (!store) return;
+  if ('entries' in event) {
+    store.values.clear();
+    for (const [scope, key, value] of event.entries) store.apply({ scope, key, value });
+  } else store.apply(event.change);
+}
+
+export async function extensionMementos(
+  request: Request,
   extension: string,
   workspace: () => string | undefined,
 ) {
-  let statements: Record<'get' | 'keys' | 'put' | 'remove', StatementSync> | undefined;
-  function storage() {
-    if (!statements) {
-      mkdirSync(dirname(path), { recursive: true });
-      closeSync(openSync(path, 'a', 0o600));
-      const db = new DatabaseSync(path);
-      db.exec(`PRAGMA busy_timeout=5000;
-        CREATE TABLE IF NOT EXISTS extension_state (
-          extension TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
-          PRIMARY KEY(extension, scope, key)
-        ) WITHOUT ROWID;`);
-      statements = {
-        get: db.prepare(
-          'SELECT value FROM extension_state WHERE extension=? AND scope=? AND key=?',
-        ),
-        keys: db.prepare(
-          'SELECT key FROM extension_state WHERE extension=? AND scope=? ORDER BY key',
-        ),
-        put: db.prepare(`INSERT INTO extension_state VALUES (?,?,?,?)
-          ON CONFLICT(extension,scope,key) DO UPDATE SET value=excluded.value`),
-        remove: db.prepare('DELETE FROM extension_state WHERE extension=? AND scope=? AND key=?'),
-      };
-    }
-    return statements;
-  }
-  function memento(
-    resolveScope: () => string,
-  ): Memento & { setKeysForSync(keys: readonly string[]): void } {
+  const store = stores.get(extension) ?? createStore();
+  stores.set(extension, store);
+  await request({ kind: 'storage', extension, data: { action: 'snapshot' } });
+  function memento(scope: () => string): Memento & { setKeysForSync(keys: readonly string[]): void } {
     return {
       get<T>(key: string, fallback?: T) {
-        const row = storage().get.get(extension, resolveScope(), key);
-        return row ? JSON.parse(String(row.value)) : fallback;
+        const value = store.read(scope()).get(key);
+        return value === undefined ? fallback : structuredClone(value) as T;
       },
-      keys: () =>
-        storage()
-          .keys.all(extension, resolveScope())
-          .map((row) => String(row.key)),
+      keys: () => [...store.read(scope()).keys()].sort(),
       async update(key, value) {
-        if (value === undefined) storage().remove.run(extension, resolveScope(), key);
-        else storage().put.run(extension, resolveScope(), key, JSON.stringify(value));
+        const change = { scope: scope(), key, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+        store.pending.add(change);
+        try {
+          await request({ kind: 'storage', extension, data: { action: 'update', ...change } });
+        } finally {
+          store.pending.delete(change);
+        }
       },
       setKeysForSync() {},
     };

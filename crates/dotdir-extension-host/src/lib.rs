@@ -368,17 +368,42 @@ globalThis.dotdir = Object.freeze({
   }
 });
 globalThis.__list = () => JSON.stringify(__contributions);
-globalThis.__invoke = async (id, context, event) => {
+globalThis.__invoke = async (id, context, event, service) => {
   const handler = __commands.get(id);
   if (!handler) throw new Error('Unknown command: ' + id);
   __refresh.clear();
   __timers = [];
-  const reply = await handler(JSON.parse(context), JSON.parse(event));
+  const input = JSON.parse(context);
+  const call = request => {
+    const response = JSON.parse(service(JSON.stringify(request)));
+    if (response.error) throw new Error(response.error);
+    return response.value;
+  };
+  const state = scope => ({
+    get(key, fallback) {
+      const row = call({action:'get',scope,key});
+      return row.length ? row[0] : fallback;
+    },
+    keys: () => call({action:'keys',scope}),
+    update: (key,value) => call({action:'update',scope,key,value})
+  });
+  if (input && typeof input === 'object') Object.assign(input, {
+    globalState: state('global'), workspaceState: state('workspace'),
+    storagePaths: () => call({action:'paths'}),
+    secrets: {
+      get: key => call({action:'secret',operation:'get',key}),
+      store: (key,value) => call({action:'secret',operation:'store',key,value}),
+      delete: key => call({action:'secret',operation:'delete',key})
+    }
+  });
+  const reply = await handler(input, JSON.parse(event));
   return JSON.stringify({...reply, refresh: [...__refresh]});
 };
 "#;
 
+pub type StorageService = Arc<dyn Fn(&str, Option<&str>, Value) -> Result<Value> + Send + Sync>;
 struct Guest {
+    storage: Option<(String, StorageService)>,
     _runtime: Runtime,
     context: JsContext,
     deadline: Arc<Mutex<Instant>>,
@@ -399,6 +424,7 @@ impl Guest {
         directory: &Path,
         cache: &Path,
         expected: Option<&str>,
+        storage: Option<StorageService>,
     ) -> Result<(Self, LoadedExtension)> {
         let importer = discovery::importer("extension.yaml")?;
         let raw = discovery::read(directory, importer)?;
@@ -489,6 +515,17 @@ impl Guest {
         }
         Ok((
             Self {
+                storage: storage.map(|service| {
+                    (
+                        expected.map(str::to_owned).unwrap_or_else(|| {
+                            format!(
+                                "local:{:x}",
+                                Sha256::digest(base.to_string_lossy().as_bytes())
+                            )
+                        }),
+                        service,
+                    )
+                }),
                 _runtime: runtime,
                 context,
                 deadline,
@@ -513,7 +550,25 @@ impl Guest {
             use rquickjs::{CatchResultExt, Promise};
             if let Some((id, context, event)) = call.input.take() {
                 let invoke: Function = ctx.globals().get("__invoke")?;
-                let promise: Promise = invoke.call((id, context.to_string(), event.to_string()))?;
+                let mut context = context;
+                let workspace = context
+                    .as_object_mut()
+                    .and_then(|o| o.remove("__workspace"))
+                    .and_then(|v| v.as_str().map(str::to_owned));
+                let storage = self.storage.clone();
+                let service = Function::new(ctx.clone(), move |input: String| {
+                    let result = (|| -> Result<Value> {
+                        let (owner, service) = storage.as_ref().context("Storage unavailable")?;
+                        service(owner, workspace.as_deref(), serde_json::from_str(&input)?)
+                    })();
+                    match result {
+                        Ok(value) => serde_json::json!({"value":value}),
+                        Err(error) => serde_json::json!({"error":error.to_string()}),
+                    }
+                    .to_string()
+                })?;
+                let promise: Promise =
+                    invoke.call((id, context.to_string(), event.to_string(), service))?;
                 ctx.globals().set("__pending", promise)?;
             }
             let promise: Promise = ctx.globals().get("__pending")?;
@@ -610,6 +665,9 @@ pub struct ExtensionHost {
 }
 impl ExtensionHost {
     pub fn new(cache: PathBuf) -> Self {
+        Self::with_storage(cache, None)
+    }
+    pub fn with_storage(cache: PathBuf, storage: Option<StorageService>) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("dotdir-quickjs".into())
@@ -629,18 +687,18 @@ impl ExtensionHost {
                     };
                     match request {
                         Request::Load(path, expected, reply) => {
-                            let result = Guest::load(&path, &cache, expected.as_deref()).map(
-                                |(guest, loaded)| {
-                                    guests.insert(
-                                        loaded.manifest.id.clone(),
-                                        WorkerGuest {
-                                            guest,
-                                            calls: Default::default(),
-                                        },
-                                    );
-                                    loaded
-                                },
-                            );
+                            let result =
+                                Guest::load(&path, &cache, expected.as_deref(), storage.clone())
+                                    .map(|(guest, loaded)| {
+                                        guests.insert(
+                                            loaded.manifest.id.clone(),
+                                            WorkerGuest {
+                                                guest,
+                                                calls: Default::default(),
+                                            },
+                                        );
+                                        loaded
+                                    });
                             let _ = reply.send(result);
                         }
                         Request::Invoke(extension, command, context, event, reply) => {
@@ -773,6 +831,39 @@ mod tests {
             fs::write(dir.join("main.js"), source).unwrap();
             assert!(host.load(dir.clone()).recv().unwrap().is_err());
         }
+    }
+    #[test]
+    fn storage_identity_and_workspace_are_bound_outside_guest_code() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('read','Read',c=>{
+            c.__workspace='/forged';
+            return {message:c.workspaceState.get('key')};
+        });"#,
+        );
+        let host = ExtensionHost::with_storage(
+            cache,
+            Some(Arc::new(|owner, workspace, request| {
+                assert!(owner.starts_with("local:"));
+                assert_eq!(workspace, Some("/real"));
+                assert_eq!(
+                    request,
+                    serde_json::json!({"action":"get","scope":"workspace","key":"key"})
+                );
+                Ok(serde_json::json!(["saved"]))
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host
+            .invoke(
+                "test".into(),
+                "read".into(),
+                serde_json::json!({"__workspace":"/real"}),
+                Value::Null,
+            )
+            .recv()
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.message.as_deref(), Some("saved"));
     }
     #[test]
     fn cached_module_executes_and_source_changes_invalidate() {

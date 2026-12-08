@@ -11,4 +11,4 @@ contributes:
     runtime: node
     main: adapter.mjs
     protocols:
-    - 2
+    - 3
