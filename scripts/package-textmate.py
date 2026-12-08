@@ -1,6 +1,7 @@
 """Package the locked irosashi grammar catalog without linking its assets."""
 import argparse
 import json
+import yaml
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,13 +18,27 @@ def stage(folder):
     assets = crate / "assets"
     shutil.copytree(ROOT / "extensions/marketplace/textmate", folder)
     shutil.copy(assets / "provenance.lock.json", folder)
-    index = assets / "grammars/index.json"
-    names = json.loads(index.read_bytes())["grammars"]
-    (folder / "grammars").mkdir()
-    for name in ["index", *names]:
-        if "/" in name or chr(92) in name or ":" in name:
-            raise ValueError(name)
-        shutil.copy(index.parent / (name + ".json"), folder / "grammars")
+    manifest = yaml.safe_load((folder / "extension.yaml").read_bytes())
+    languages, scopes = set(), set()
+    for entry in manifest["contributes"]["grammars"]:
+        name, scope = entry["language"], entry["scopeName"]
+        if name in languages or scope in scopes:
+            raise ValueError(f"Duplicate grammar {name}: {scope}")
+        languages.add(name)
+        scopes.add(scope)
+        path = Path(entry["path"])
+        if path.is_absolute() or ".." in path.parts or path.suffix != ".json":
+            raise ValueError(path)
+        target = folder / path
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(assets / path, target)
+        grammar = json.loads(target.read_bytes())
+        if grammar.get("scopeName") != scope:
+            raise ValueError(f"Scope mismatch for {name}")
+    packaged = {p.relative_to(folder).as_posix() for p in folder.rglob("*.json")}
+    if packaged != {"provenance.lock.json", *(e["path"] for e in manifest["contributes"]["grammars"])}:
+        raise ValueError("Unexpected grammar files")
 
 
 if __name__ == "__main__":
@@ -40,10 +55,6 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "textmate"
             stage(folder)
-            import yaml
-            declared = yaml.safe_load((folder / "extension.yaml").read_bytes())["contributes"]["textMateLanguages"]
-            if declared != json.loads((folder / "grammars/index.json").read_bytes())["grammars"]:
-                raise ValueError("Update textMateLanguages to match the locked grammar index")
             files = [p.relative_to(folder).as_posix() for p in folder.rglob("*")
                      if p.is_file() and p.name != "extension.yaml"]
             print(build(folder, args.out, files))

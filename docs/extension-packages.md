@@ -176,12 +176,12 @@ covers signing, service compatibility and the release sequence.
 ## Language packages
 
 The desktop ships the parsing engines and filename associations. Install
-`dotdirfm.textmate` for the data-only catalog. Its `contributes.textMateCatalog`
-points to a directory with an irosashi v1 index and grammar JSON files. The first
-valid catalog in extension ID order supplies defaults. Individual grammar
-contributions override its scopes.
+`dotdirfm.textmate` for broad language support. Each entry in
+`contributes.grammars` names a language, scope and relative grammar path.
+Set `fallback: true` for defaults that an individual grammar extension may
+override. DotDir reads fallback metadata together and parses rules on demand.
+There is no separate runtime catalog or index file.
 
-The catalog lists its scopes and file types in `contributes.textMateLanguages`.
 For incremental parsing, declare IDs and aliases in `contributes.languages`
 and a `treeSitterGrammars` entry per parser. Each names its language, parser,
 highlights query and optional injections, locals and injected languages.
