@@ -1,9 +1,12 @@
 # Tree-sitter Languages
 
-Install and enable this signed native package. It supplies
-incremental parsing, highlighting and structural queries. TextMate Languages
-can be installed independently for additional languages and embedded scopes.
+Keep highlighting up to date as you type. Tree-sitter tracks the structure of the
+document and reparses changed regions. The pack includes parsers for languages such as
+Rust, Go, JSON, YAML and Markdown.
 
-The library runs inside the editor. Only the product-signed package is accepted.
-Changes in F11 refresh open editors. Previously loaded parser libraries stay
-mapped until exit so existing trees can finish using them. Build with `cargo dist extension tree-sitter`.
+Open **Features** to see the language list. Use the language selector in the editor or
+viewer if detection picks the wrong language.
+
+This signed native library runs inside DotDir. Install **TextMate Languages** for
+wider highlighting coverage. Completion, type checking and navigation come from
+separate language providers.

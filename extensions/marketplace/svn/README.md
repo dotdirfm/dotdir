@@ -1,7 +1,13 @@
-# Subversion for DotDir
+# Subversion
 
-Install the signed Subversion extension from the DotDir Marketplace or open its signed `.dotdirext` package. The Subversion command-line client (`svn`) must be available on PATH when DotDir starts. Enable the extension, open a folder inside an SVN working copy, and run **Source Control: Open** from DotDir's command palette. Trust the working copy before starting the provider.
+Review local changes and conflicts in an SVN working copy. Select a changed file to
+inspect its diff, or open history and choose a revision to see what changed.
 
-The panel shows working-copy changes and conflicts. Open a file diff, schedule an unversioned file or directory with Add, schedule a missing path for deletion, revert a versioned file after confirmation, update the working copy, or commit its versioned changes. History loads on request. Click a revision to see its diff.
+Install the Subversion command-line client and make sure DotDir can find `svn` on
+PATH. Open a trusted working copy and choose **F1 → Source Control: Open**. If the
+server requires authentication, configure it with the SVN client first. DotDir runs
+SVN non-interactively.
 
-Commit applies to the whole working copy, including versioned property and scheduled directory changes. Add schedules a path with SVN. Git staging, stash, and remote controls are specific to Git. SVN operations are non-interactive and can use existing SVN credentials and configuration. Configure credentials with SVN outside DotDir if the server requires them.
+**Commit covers the whole working copy**, including property changes and scheduled
+directories. Review the list before committing. Add schedules new paths, and you can
+schedule missing paths for deletion. Revert discards local changes after confirmation.

@@ -1,8 +1,12 @@
 # TextMate Languages
 
-Install this universal, data-only extension for syntax highlighting. Individual
-extension grammars can override these defaults. Language servers are independent.
+Add syntax highlighting for more than 250 languages, including XML, HTML, SQL and
+Ruby. This data-only pack works without a language server.
 
-Build with `python3 scripts/package-textmate.py --out dist`. The build takes the
-grammar catalog and provenance from the irosashi version in Cargo.lock. It does
-not include its themes. See provenance.lock.json for upstream revisions.
+Open a file in the editor or viewer. If the filename is unusual, choose its language
+in the status bar. A more specific grammar from another extension can override the
+default.
+
+Install **Tree-sitter Languages** alongside this pack for incremental parsing in
+supported languages. For completion and navigation, install a language provider for
+your project.
