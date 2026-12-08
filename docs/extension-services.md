@@ -32,14 +32,14 @@ Treat the revision as opaque and return the value supplied by the editor.
 Workspace text edits carry a SHA-256 digest of the expected contents. The desktop
 checks the revision or digest and validates ranges before applying edits.
 
-Snapshot, selection and revision-checked edit requests use the neutral
+Snapshot, selection, revision-checked edit and save requests use the neutral
 `dotdir_extension_api::services::document::Service` contract. The desktop
 implements it against the live editor buffer, and the shared dispatch decides
-which verbs are pure document operations. The edit reply is deferred until the
-editor settles its dirty state. Requests that move tabs, open or save
-documents, focus the window or show dialogs stay with the desktop host.
-Revision checks and undo guarantees remain host-side regardless of the
-transport.
+which verbs are pure document operations. Edit and save replies are deferred
+until the editor settles its dirty state or the write completes. Requests that
+move tabs, open documents, focus the window or show dialogs stay with the
+desktop host. Revision checks and undo guarantees remain host-side regardless
+of the transport.
 
 Request IDs and registration handles belong to the connection that issued them.
 A document response carries the same ID and either a value or an error. Dropping
@@ -149,6 +149,9 @@ dotdir.registerCommand('example.upper', 'Insert banner', async () => {
   edits as one undo transaction. A stale revision resolves to null.
 - `setSelection(uri, range)` moves the selection without focusing or showing
   the document. The updated snapshot is returned.
+- `save(uri, saveAs)` writes through the host's save flow. It resolves to the
+  saved snapshot, or null when the save is rejected, cancelled or fails.
+  `saveAs: true` opens the host destination picker.
 - `onDidChange(uri, callback)` subscribes to revision changes of one open
   document and returns a disposable. `uri: null` resolves to the active
   document when the subscription reaches the host. Subscriptions created at

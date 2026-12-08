@@ -1,6 +1,6 @@
 //! Desktop adapter for the neutral document service. It owns the live editor
 //! buffer, revision checks and UI context while the contract stays UI-free.
-use super::extension_documents::Watch;
+use super::extension_documents::{SaveReply, Watch};
 use super::*;
 use dotdir_extension_api::services::document::{Reply, Service};
 use serde_json::Value;
@@ -9,6 +9,7 @@ pub(super) struct Documents<'a, 'b> {
     app: &'a mut DotDir,
     window: &'a mut Window,
     cx: &'a mut Context<'b, DotDir>,
+    peer: crate::extension_window::Peer,
 }
 
 impl<'a, 'b> Documents<'a, 'b> {
@@ -16,8 +17,14 @@ impl<'a, 'b> Documents<'a, 'b> {
         app: &'a mut DotDir,
         window: &'a mut Window,
         cx: &'a mut Context<'b, DotDir>,
+        peer: crate::extension_window::Peer,
     ) -> Self {
-        Self { app, window, cx }
+        Self {
+            app,
+            window,
+            cx,
+            peer,
+        }
     }
 
     fn document(&self, uri: Option<&str>) -> Option<u64> {
@@ -131,5 +138,38 @@ impl Service for Documents<'_, '_> {
                     .map_or(Value::Null, |doc| doc.extension_snapshot(cx)),
             )
         });
+    }
+
+    fn save(&mut self, uri: &str, save_as: bool, reply: Reply) {
+        let app = &mut *self.app;
+        let Some(id) = app.extension_document_id(uri) else {
+            return reply(Value::Null);
+        };
+        let (saving, untitled, snapshot) = {
+            let doc = &app.documents[&id];
+            let dirty = doc.dirty();
+            (
+                doc.saving(),
+                doc.untitled.is_some(),
+                (!dirty).then(|| doc.extension_snapshot(self.cx)),
+            )
+        };
+        if saving || app.extension_documents.saves.contains_key(&id) {
+            return reply(Value::Null);
+        }
+        if save_as || untitled {
+            return app.choose_document_destination(
+                id,
+                Some(SaveReply::new(self.peer.clone(), reply)),
+                self.window,
+                self.cx,
+            );
+        }
+        if let Some(snapshot) = snapshot {
+            return reply(snapshot);
+        }
+        let reply = SaveReply::new(self.peer.clone(), reply);
+        app.save(id, self.window, self.cx);
+        app.await_extension_save(id, reply);
     }
 }

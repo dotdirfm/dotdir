@@ -25,17 +25,20 @@ pub trait Service {
     /// `Value::Null` when the document is not open, the revision is stale or
     /// the edit is otherwise rejected. The reply may run after this returns.
     fn apply_edits(&mut self, uri: &str, revision: &str, edits: Vec<Edit>, reply: Reply);
+    /// Save an open document over its current target, or through the host's
+    /// Save As flow. `reply` receives the saved snapshot or `Value::Null` when
+    /// the save is rejected, cancelled or fails. The reply is deferred.
+    fn save(&mut self, uri: &str, save_as: bool, reply: Reply);
 }
 
 /// Handle document requests that have no window, tab or dialog side effects.
-/// Returns `None` for requests that stay with the desktop host (open/show/save,
-/// window chrome, file-manager operations, and so on). Edits are called
-/// directly because their reply is deferred until the editor settles its dirty
-/// state.
+/// Returns `None` for requests that stay with the desktop host (open/show,
+/// window chrome, file-manager operations, and so on). Edits and saves are
+/// called directly because their replies are deferred until the editor settles.
 pub fn dispatch(service: &mut dyn Service, request: &Request) -> Option<Result<Value, String>> {
     match request {
         Request::Snapshot { uri } => Some(service.snapshot(uri.as_deref())),
-        Request::SetSelection { uri, range } => Some(service.set_selection(uri, range.clone())),
+        Request::SetSelection { uri, range } => Some(service.set_selection(uri, *range)),
         _ => None,
     }
 }
@@ -72,6 +75,10 @@ mod tests {
         fn apply_edits(&mut self, uri: &str, revision: &str, edits: Vec<Edit>, reply: Reply) {
             self.calls.push("edit");
             reply(json!({"uri":uri,"revision":revision,"edits":edits.len()}))
+        }
+        fn save(&mut self, uri: &str, save_as: bool, reply: Reply) {
+            self.calls.push("save");
+            reply(json!({"uri":uri,"saveAs":save_as}))
         }
     }
 
@@ -117,6 +124,16 @@ mod tests {
             )
             .is_none()
         );
+        assert!(
+            dispatch(
+                &mut service,
+                &Request::Save {
+                    uri: "file:///test".into(),
+                    save_as: false
+                }
+            )
+            .is_none()
+        );
         assert_eq!(service.calls, ["snapshot", "setSelection"]);
     }
 
@@ -134,5 +151,20 @@ mod tests {
         let value = value.lock().unwrap();
         assert_eq!(value.as_ref().unwrap()["revision"], "1:0");
         assert_eq!(service.calls, ["edit"]);
+    }
+
+    #[test]
+    fn saves_reply_through_the_service_callback() {
+        let mut service = Fake::default();
+        let value = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sink = value.clone();
+        service.save(
+            "file:///test",
+            true,
+            Box::new(move |reply| *sink.lock().unwrap() = Some(reply)),
+        );
+        let value = value.lock().unwrap();
+        assert_eq!(value.as_ref().unwrap()["saveAs"], true);
+        assert_eq!(service.calls, ["save"]);
     }
 }
