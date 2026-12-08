@@ -1,84 +1,150 @@
-//! Only the product-signed Tree-sitter package may supply in-process native code.
+//! Product-signed native parsers. Queries and language associations live in YAML.
+use crate::native_package as native;
 use anyhow::{Context, Result, ensure};
 use gpui_kit::component::highlighter::{GrammarConfig, LanguageRegistry};
 use libloading::Library;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
-    ffi::{CStr, c_char},
-    path::Path,
-    sync::OnceLock,
+    collections::HashMap,
+    ffi::{CString, c_char},
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
-pub(crate) const PACKAGE: &str = "dotdirfm.tree-sitter";
+type Entry = unsafe extern "C" fn(*const c_char) -> *const ();
+type Configs = Vec<(String, GrammarConfig)>;
 
-#[derive(serde::Deserialize)]
-struct Descriptor {
-    name: String,
-    aliases: Vec<String>,
-    inject: Vec<String>,
-    highlights: String,
-    injections: String,
-    locals: String,
+fn query(root: &Path, hashes: &Value, path: &str) -> Result<String> {
+    ensure!(
+        Path::new(path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_))),
+        "Invalid query path"
+    );
+    let file = root.join(path).canonicalize()?;
+    ensure!(file.starts_with(root), "Query outside package");
+    let bytes = native::bytes(&file, 4 * 1024 * 1024)?;
+    ensure!(
+        hashes[path] == format!("{:x}", Sha256::digest(&bytes)),
+        "Invalid query digest for {path}"
+    );
+    Ok(String::from_utf8(bytes)?)
 }
 
-type Entry = unsafe extern "C" fn(usize, *mut *const c_char) -> *const ();
-
-pub(crate) fn register(directory: &Path, enabled: bool) -> Result<()> {
-    if !enabled {
-        return Ok(());
-    }
-    let (packages, _) =
-        crate::extension_inventory::approved_packages(directory, None, &crate::policy::current());
-    let (_, root, _) = packages
-        .get(PACKAGE)
-        .context("No approved Tree-sitter package")?;
-    let path = crate::native_package::provider_binary(root, PACKAGE)?.canonicalize()?;
-    // SAFETY: provider_binary checks enterprise policy, product signature, exact
-    // package identity, protocol and the digest of this platform's private copy.
-    let library = unsafe { Library::new(path)? };
+fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
+    native::check_inventory(root, m)?;
+    let root = root.canonicalize()?;
+    let path = native::provider_binary(&root, id)?.canonicalize()?;
+    let target = crate::open_vsx::target_platform().context("Unsupported platform")?;
+    ensure!(
+        m["dotdirNative"]["platforms"][target] == native::hash(&path)?,
+        "Parser changed during discovery"
+    );
+    // Open trees can outlive a removed package. Retain each verified, digest-addressed
+    // library for the process lifetime, including on partial registration failure.
+    static LIBS: LazyLock<Mutex<HashMap<PathBuf, Library>>> = LazyLock::new(Default::default);
+    let entry = {
+        let mut libs = LIBS.lock().unwrap();
+        if !libs.contains_key(&path) {
+            // SAFETY: provider_binary checks enterprise policy and the product signature.
+            libs.insert(path.clone(), unsafe { Library::new(&path)? });
+        }
+        unsafe { *libs[&path].get::<Entry>(b"dotdir_grammar_v2\0")? }
+    };
+    let groups = &m["contributes"];
     let mut pending = Vec::new();
+    for rule in groups["treeSitterGrammars"]
+        .as_array()
+        .context("Missing grammars")?
     {
-        // SAFETY: v1 returns static parser tables and NUL-terminated UTF-8 metadata.
-        // On error pending languages drop before the library. On success retain
-        // the library for the lifetime of the global registry and all open trees.
-        let entry = unsafe { library.get::<Entry>(b"dotdir_grammar_v1\0")? };
-        for index in 0..=256 {
-            let mut metadata = std::ptr::null();
-            let ptr = unsafe { entry(index, &mut metadata) };
-            if ptr.is_null() {
-                break;
+        let id = rule["language"].as_str().context("Missing language")?;
+        let lang = groups["languages"]
+            .as_array()
+            .and_then(|a| a.iter().find(|l| l["id"] == id))
+            .context("Undeclared language")?;
+        let name = CString::new(rule["parser"].as_str().context("Missing parser")?)?;
+        // SAFETY: v2 receives a live C string and returns static parser tables or null.
+        let ptr = unsafe { entry(name.as_ptr()) };
+        ensure!(!ptr.is_null(), "Unknown parser for {id}");
+        let language = unsafe { tree_sitter::Language::from_raw(ptr.cast()) };
+        tree_sitter::Parser::new().set_language(&language)?;
+        let read = |key: &str| -> Result<String> {
+            if rule.get(key).is_none() && key != "highlights" {
+                return Ok(String::new());
             }
-            ensure!(
-                index < 256 && !metadata.is_null(),
-                "Invalid grammar descriptor"
-            );
-            let d: Descriptor =
-                serde_json::from_slice(unsafe { CStr::from_ptr(metadata) }.to_bytes())?;
-            let language = unsafe { tree_sitter::Language::from_raw(ptr.cast()) };
-            tree_sitter::Parser::new().set_language(&language)?;
-            let config = GrammarConfig::new(
-                d.name.clone(),
-                language,
-                d.inject.into_iter().map(Into::into).collect(),
-                &d.highlights,
-                &d.injections,
-                &d.locals,
-            );
-            pending.push((d.name, config.clone()));
-            for alias in d.aliases {
-                pending.push((alias, config.clone()));
+            query(
+                &root,
+                &m["dotdirNative"]["queries"],
+                rule[key].as_str().context("Missing query path")?,
+            )
+        };
+        let highlights = read("highlights")?;
+        let injections = read("injections")?;
+        let locals = read("locals")?;
+        for source in [&highlights, &injections, &locals] {
+            if !source.is_empty() {
+                tree_sitter::Query::new(&language, source)?;
             }
         }
+        let config = GrammarConfig::new(
+            id.to_owned(),
+            language,
+            rule["inject"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|s| s.to_owned().into())
+                .collect(),
+            &highlights,
+            &injections,
+            &locals,
+        );
+        pending.push((id.to_owned(), config.clone()));
+        for alias in lang["aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            pending.push((alias.to_owned(), config.clone()));
+        }
     }
-    ensure!(!pending.is_empty(), "Empty Tree-sitter library");
-    static LIBRARY: OnceLock<Library> = OnceLock::new();
-    // Drop any temporary language handles before unloading a redundant library.
-    if let Err(duplicate) = LIBRARY.set(library) {
-        drop(pending);
-        drop(duplicate);
-        anyhow::bail!("Restart DotDir to change Tree-sitter packages");
+    ensure!(!pending.is_empty(), "Empty parser package");
+    Ok(pending)
+}
+
+pub(crate) fn register(directory: &Path, enabled: &[String]) -> Result<()> {
+    let (packages, _) =
+        crate::extension_inventory::approved_packages(directory, None, &crate::policy::current());
+    let mut errors = Vec::new();
+    for (id, (_, root, m)) in packages {
+        if !enabled.contains(&id) || !m["contributes"]["treeSitterGrammars"].is_array() {
+            continue;
+        }
+        match load(&root, &id, &m) {
+            Ok(configs) => {
+                for (name, config) in configs {
+                    LanguageRegistry::singleton().register(&name, &config);
+                }
+            }
+            Err(e) => errors.push(format!("{id}: {e:#}")),
+        }
     }
-    for (name, config) in pending {
-        LanguageRegistry::singleton().register(&name, &config);
-    }
+    ensure!(errors.is_empty(), "{}", errors.join(", "));
     Ok(())
+}
+
+#[test]
+fn query_requires_signed_contents_and_local_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("test.scm");
+    std::fs::write(&file, "(identifier)").unwrap();
+    let hashes = serde_json::json!({"test.scm":native::hash(&file).unwrap()});
+    assert!(query(&root, &hashes, "test.scm").is_ok());
+    std::fs::write(file, "changed").unwrap();
+    assert!(query(&root, &hashes, "test.scm").is_err());
+    assert!(query(&root, &hashes, "../test.scm").is_err());
 }

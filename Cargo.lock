@@ -2801,8 +2801,9 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tree-sitter"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
+ "serde-saphyr",
  "serde_json",
  "tree-sitter",
  "tree-sitter-bash",
@@ -2811,7 +2812,6 @@ dependencies = [
  "tree-sitter-go",
  "tree-sitter-javascript",
  "tree-sitter-json",
- "tree-sitter-language",
  "tree-sitter-md",
  "tree-sitter-python",
  "tree-sitter-rust",

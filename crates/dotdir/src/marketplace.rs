@@ -2241,10 +2241,6 @@ impl DotDir {
                     "No bundled fallback is available. Keep this adapter enabled to run VS Code extensions."
                 }));
             }
-            if id == crate::syntax::PACKAGE {
-                actions =
-                    actions.child(text("Restart DotDir after changing Tree-sitter Languages."));
-            }
             if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {
                     "Disable"

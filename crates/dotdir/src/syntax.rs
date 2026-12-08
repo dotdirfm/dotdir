@@ -1,6 +1,6 @@
 #[path = "grammar_library.rs"]
 mod library;
-pub(crate) use library::{PACKAGE, register};
+pub(crate) use library::register;
 use std::path::Path;
 
 // Recognition is independent of installed coloring engines. In particular,
@@ -90,8 +90,7 @@ mod tests {
     #[test]
     fn disabled_package_does_not_require_an_install() {
         let root = tempfile::tempdir().unwrap();
-        register(root.path(), false).unwrap();
-        assert!(register(root.path(), true).is_err());
+        register(root.path(), &[]).unwrap();
     }
 
     #[test]
@@ -106,7 +105,7 @@ mod tests {
         )
         .unwrap();
         assert!(pkg.requires_enablement);
-        register(root, true).unwrap();
+        register(root, &[pkg.entry.id()]).unwrap();
         for id in [
             "json",
             "markdown",

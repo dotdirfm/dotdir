@@ -40,6 +40,10 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "textmate"
             stage(folder)
+            import yaml
+            declared = yaml.safe_load((folder / "extension.yaml").read_bytes())["contributes"]["textMateLanguages"]
+            if declared != json.loads((folder / "grammars/index.json").read_bytes())["grammars"]:
+                raise ValueError("Update textMateLanguages to match the locked grammar index")
             files = [p.relative_to(folder).as_posix() for p in folder.rglob("*")
                      if p.is_file() and p.name != "extension.yaml"]
             print(build(folder, args.out, files))

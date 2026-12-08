@@ -127,6 +127,7 @@ impl Grammars {
                 _ => id,
             })
             .chain(self.languages.keys().map(String::as_str))
+            .chain(self.extensions.values().map(String::as_str))
     }
 
     pub(crate) fn has_language(&self, id: &str) -> bool {
@@ -176,8 +177,30 @@ impl Grammars {
         editor: &mut EditorState,
         cx: &mut Context<EditorState>,
     ) {
+        let native_parser = |id: &str| {
+            gpui_kit::component::highlighter::LanguageRegistry::singleton()
+                .language(id)
+                .is_some_and(|c| c.has_grammar())
+        };
         let builtin = match requested {
-            None => crate::syntax::language_for(path),
+            Some(id) if native_parser(id) => id,
+            None => {
+                let name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_lowercase();
+                self.filenames
+                    .get(&name)
+                    .into_iter()
+                    .chain(
+                        name.match_indices('.')
+                            .filter_map(|(i, _)| self.extensions.get(&name[i..])),
+                    )
+                    .find(|id| native_parser(id))
+                    .map(String::as_str)
+                    .unwrap_or_else(|| crate::syntax::language_for(path))
+            }
             Some("javascriptreact") => "javascript",
             Some("typescriptreact") => "typescript",
             Some("jsonc") => "json",

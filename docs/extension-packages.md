@@ -181,10 +181,15 @@ points to a directory with an irosashi v1 index and grammar JSON files. The firs
 valid catalog in extension ID order supplies defaults. Individual grammar
 contributions override its scopes.
 
-`dotdirfm.tree-sitter` supplies native tables and queries. The editor loads only
-that product-signed identity, checks the platform digest and keeps the library
-loaded until exit. Restart after changing it. The library exports
-`dotdir_grammar_v1` and passes C pointers and JSON across the boundary.
+The catalog lists its scopes and file types in `contributes.textMateLanguages`.
+For incremental parsing, declare IDs and aliases in `contributes.languages`
+and a `treeSitterGrammars` entry per parser. Each names its language, parser,
+highlights query and optional injections, locals and injected languages.
+See `extensions/marketplace/tree-sitter/extension.yaml`. The product signature
+covers the manifest and its platform library and query digests. The library
+exports `dotdir_grammar_v2` accepting a NUL-terminated parser name and returning
+a static Tree-sitter language pointer or null. Only product-signed libraries
+can run in process. Open trees retain their parser tables until exit.
 
 Build locally with `python3 scripts/package-textmate.py --out dist` and
 `cargo dist extension tree-sitter`. After releasing a compatible desktop,
