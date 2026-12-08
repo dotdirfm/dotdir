@@ -1023,6 +1023,7 @@ impl DotDir {
 
 #[derive(Default)]
 struct Published {
+    providers: Vec<lsp::command::Registration>,
     environment: Value,
     registry_sent: bool,
     project: Option<PathBuf>,
@@ -1281,6 +1282,7 @@ impl DotDir {
             }
             (endpoint.0)(event);
         }
+        self.sync_command_providers(cx);
         if let Some(pair) = &mut self.extension_documents.comparison
             && pair.info["isStale"] == false
             && let Some(reply) = pair.waiting.take()
@@ -1497,4 +1499,115 @@ fn comparison_ranges() {
     assert_eq!(v[1]["modified"]["startLineNumber"], 3);
     assert_eq!(v[2]["kind"], 2);
     assert_eq!(v[2]["modified"]["startLineNumber"], 5);
+}
+
+impl DotDir {
+    pub(super) fn register_editor_providers(
+        &mut self,
+        peer: Peer,
+        mut docs: Vec<lsp::command::Registration>,
+    ) {
+        let Some(endpoint) = peer.upgrade() else {
+            return;
+        };
+        if let Some((_, published)) = self
+            .extension_documents
+            .published
+            .iter_mut()
+            .find(|(p, _)| p.ptr_eq(&peer))
+        {
+            docs.retain(|d| endpoint.owns(&d.owner));
+            published.providers = docs;
+        }
+    }
+
+    // Only attach callbacks to documents that the existing workspace/trust
+    // filter actually shared with this peer. A URI supplied by a host is not a grant.
+    fn sync_command_providers(&mut self, cx: &mut Context<Self>) {
+        let mut changed = Vec::new();
+        for doc in self.documents.values_mut() {
+            let id = doc.id;
+            if !doc
+                .services
+                .buffers
+                .iter()
+                .any(|b| b.command_registration().is_some())
+                && !self
+                    .extension_documents
+                    .published
+                    .iter()
+                    .any(|(_, p)| !p.providers.is_empty())
+            {
+                continue;
+            }
+            let uri = doc.extension_uri();
+            let editor = doc.input.read(cx);
+            let prefix = format!("{id}:");
+            let revision = format!("{prefix}{}", editor.document_revision());
+            let mut wanted = Vec::new();
+            for (peer, published) in &self.extension_documents.published {
+                if published.providers.is_empty()
+                    || !published.revisions.values().any(|s| s.starts_with(&prefix))
+                {
+                    continue;
+                }
+                for registration in &published.providers {
+                    if Some(&registration.uri) == uri.as_ref()
+                        && registration.revision.starts_with(&prefix)
+                    {
+                        wanted.push((peer, registration));
+                    }
+                }
+            }
+            let mut rebind = false;
+            doc.services.buffers.retain(|b| {
+                let Some((peer, handle)) = b.command_registration() else {
+                    return true;
+                };
+                if let Some(i) = wanted.iter().position(|(p, r)| {
+                    p.ptr_eq(peer)
+                        && r.handle == handle
+                        && r.owner == b.extension_id()
+                        && r.uri == b.uri()
+                }) {
+                    let (_, r) = wanted.remove(i);
+                    b.sync_command(r, r.revision == revision);
+                    true
+                } else {
+                    b.close();
+                    rebind = true;
+                    false
+                }
+            });
+            for (peer, r) in wanted {
+                if r.revision != revision {
+                    continue;
+                }
+                let root = doc
+                    .path
+                    .local()
+                    .and_then(Path::parent)
+                    .unwrap_or_else(|| Path::new(""))
+                    .to_owned();
+                if let Ok(b) = self.language_servers.command_buffer(
+                    peer.clone(),
+                    r,
+                    id,
+                    root,
+                    editor.text().clone(),
+                    doc.editor_language(),
+                ) {
+                    doc.services.buffers.push(b);
+                    rebind = true;
+                }
+            }
+            if rebind {
+                changed.push(id)
+            }
+        }
+        for id in changed {
+            self.bind_language_services(id, cx);
+            cx.notify()
+        }
+    }
 }

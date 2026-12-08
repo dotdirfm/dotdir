@@ -139,6 +139,7 @@ const interactions = new Map();
 let highlightStyle;
 let linkStyle;
 function matchingProviders(kind,doc) {
+  if (!languageSession) return [...commandProviders.values()].filter(p=>p.kind===kind && documentMatches(p.selector,doc)).map(p=>p.provider);
   return [...(languageSession.providers.get(kind) ?? [])].filter(p=>documentMatches(p.selector,doc)).map(p=>p.provider);
 }
 function paintColors(state, entries) {
@@ -193,7 +194,7 @@ function refreshInteractions(force=false) {
   const visible = new Set();
   for (const editor of liveEditors.visible) {
     const doc=editor.document, uri=doc.uri.toString();
-    if (languageSession.documents.get(uri)!==doc) continue;
+    if (languageSession && languageSession.documents.get(uri)!==doc) continue;
     if (!interactions.has(uri) && !['Color','DocumentLink','DocumentHighlight','FoldingRange'].some(kind=>matchingProviders(kind,doc).length)) continue;
     visible.add(uri);
     const revision=documentRevisions.get(doc);
@@ -394,8 +395,9 @@ class LanguageSession {
     };
   }
 
-  constructor(api) {
+  constructor(api, providersOnly = false) {
     this.commands = api.commands;
+    if (providersOnly) return;
     const session = this;
     const group = {
       get activeTab() {
@@ -530,7 +532,6 @@ class LanguageSession {
       Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview,
       DocumentHighlightKind:enumValues(['Text','Read','Write']),
       DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
-      DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},
       FoldingRangeKind:enumValues(['Comment','Imports','Region'],1),
       FoldingRange:class {constructor(start,end,kind){Object.assign(this,{start,end,kind});}},
       SelectionRange:class {constructor(range,parent){Object.assign(this,{range,parent});}},
@@ -968,7 +969,7 @@ class LanguageSession {
 
   async applyCodeAction(document, version, pending, token) {
     let { action, provider, baseline } = pending;
-    this.commandRequest.baseline = baseline;
+    if (this.commandRequest) this.commandRequest.baseline = baseline;
     if (!action.edit && typeof action.command !== 'string' && provider.resolveCodeAction) {
       action = await provider.resolveCodeAction(action, token) ?? action;
     }

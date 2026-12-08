@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod astro;
 mod bundled;
+pub(crate) mod command;
 #[cfg(test)]
 mod components;
 mod external_projection;
@@ -1097,8 +1098,12 @@ impl Services {
         }
     }
     pub fn status(&self) -> String {
+        let mut owners = std::collections::HashSet::new();
         self.buffers
             .iter()
+            .filter(|b| {
+                b.command_registration().is_none() || owners.insert(b.extension_id().to_owned())
+            })
             .map(|b| {
                 let name = b.server_name();
                 let count = b.report.borrow().len();
@@ -2178,6 +2183,10 @@ struct CommandState {
     context: serde_json::Map<String, Value>,
 }
 
+enum Transport {
+    Process(mpsc::Sender<Event>),
+    Command(command::Route),
+}
 struct Connection {
     protocol: Protocol,
     root: PathBuf,
@@ -2186,7 +2195,7 @@ struct Connection {
     id: u64,
     extension: String,
     name: String,
-    events: mpsc::Sender<Event>,
+    events: Transport,
     running: Arc<AtomicBool>,
     commands: Arc<RwLock<CommandState>>,
     virtual_workspace: Option<Arc<Workspace>>,
@@ -2217,7 +2226,7 @@ impl Connection {
             id,
             extension,
             name: launch.name.clone(),
-            events: events.clone(),
+            events: Transport::Process(events.clone()),
             running: running.clone(),
             commands: commands.clone(),
             virtual_workspace: virtual_workspace.clone(),
@@ -2287,9 +2296,12 @@ impl Connection {
     }
 
     fn send(&self, event: Event) -> Result<()> {
-        self.events
-            .send(event)
-            .map_err(|_| anyhow!("Language server is unavailable"))
+        match &self.events {
+            Transport::Process(tx) => tx
+                .send(event)
+                .map_err(|_| anyhow!("Language server is unavailable")),
+            Transport::Command(route) => route.send(event),
+        }
     }
 }
 
@@ -5323,7 +5335,7 @@ mod tests {
             root: PathBuf::new(),
             extension: "fixture".into(),
             name: "fixture".into(),
-            events,
+            events: Transport::Process(events),
             documents: Cell::new(0),
             idle_until: Cell::new(None),
             running: Arc::new(AtomicBool::new(true)),

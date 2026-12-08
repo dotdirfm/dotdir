@@ -238,6 +238,78 @@
   };
   assert.deepEqual(await v.languages.getLanguages(), ['plaintext', 'typescript']);
   const doc = documentFromSnapshot(snapshot);
+  if (!languageSession) {
+    const original=windowEvent,previous=liveEditors,events=[],regs=[];
+    const uri=doc.uri.toString(),revision='42:1',textDocument={uri};
+    const position={line:0,character:0},range={start:position,end:position};
+    const register=(kind,provider,selector=doc.languageId)=>{
+      const name='register'+kind+'Provider';
+      regs.push(commandLog.run('audit.fixture',()=>v.languages[name](selector,provider)));
+      return nextProvider;
+    };
+    let serial=0;
+    async function query(handle,method,params={}) {
+      const id=String(++serial);
+      await receiveWindow({kind:'editorRequest',id,handle,uri,revision,method,params:{textDocument,position,...params}});
+      const reply=events.find(e=>e.id===id);
+      assert.ok(reply);
+      if(reply.error)throw Error(reply.error);
+      return reply.result;
+    }
+    const before=documentRevisions.get(doc);
+    try {
+      windowEvent=e=>events.push(e);
+      liveEditors={visible:[{document:doc,selection:{active:new v.Position(0,0)},setDecorations(){}}]};
+      documentRevisions.set(doc,revision);
+      const completion=register('CompletionItem',{
+        provideCompletionItems(d){assert.equal(d,doc);return [new v.CompletionItem('example')]},
+        resolveCompletionItem(item){item.detail='resolved';return item}
+      });
+      register('CompletionItem',{},'never-match');
+      const list=await query(completion,'textDocument/completion');
+      assert.equal(list.items[0].label,'example');
+      assert.equal((await query(completion,'completionItem/resolve',list.items[0])).detail,'resolved');
+      let runs=0;
+      regs.push(v.commands.registerCommand('fixture.providerRun',()=>{runs++}));
+      const command={title:'Run',command:'fixture.providerRun'};
+      const lens=register('CodeLens',{provideCodeLenses:()=>[new v.CodeLens(new v.Range(0,0,0,0),command)]});
+      const generation=commandProviders.get(lens).session.lensGeneration;
+      const [action]=await query(lens,'dotdir/visibleLenses',{generation,version:981,rows:[0]});
+      assert.equal(action.version,981);
+      await query(lens,'dotdir/executeCommand',{command:'dotdir.runLens',lens:action});
+      const actions=register('CodeActions',{provideCodeActions:()=>[{title:'Fix',command}]});
+      const [fix]=await query(actions,'textDocument/codeAction',{range});
+      await query(actions,'dotdir/performCodeAction',{action:fix.data});
+      assert.equal(runs,2);
+      const links=register('DocumentLink',{provideDocumentLinks:()=>[new v.DocumentLink(new v.Range(0,0,0,1),v.Uri.file('/linked'))]});
+      await new Promise(resolve=>setTimeout(resolve,200));
+      const [link]=await query(links,'textDocument/definition');
+      assert.equal(link.targetUri,v.Uri.file('/linked').toString());
+      const rows=events.filter(e=>e.kind==='editorRegistrations').at(-1).docs;
+      assert.deepEqual(rows.map(r=>r.handle),[completion,lens,actions,links]);
+      for(const name of ['CompletionItem','CodeLens','CodeActions','DocumentLink'])verified.add('languages.register'+name+'Provider');
+      let cancelled=false;
+      const slow=register('CompletionItem',{provideCompletionItems(d,p,token){
+        return new Promise(resolve=>token.onCancellationRequested(()=>{cancelled=true;resolve([])}));
+      }});
+      const waiting=receiveWindow({kind:'editorRequest',id:'cancel',handle:slow,uri,revision,
+        method:'textDocument/completion',params:{textDocument,position}});
+      await new Promise(resolve=>setImmediate(resolve));
+      await receiveWindow({kind:'editorRequest',id:'cancel',cancel:true});
+      await waiting;
+      assert.ok(cancelled);
+      assert.ok(!events.some(e=>e.id==='cancel'));
+      documentRevisions.set(doc,'42:2');
+      await assert.rejects(query(completion,'textDocument/completion'),/expired/);
+    } finally {
+      for(const reg of regs)reg.dispose();
+      documentRevisions.set(doc,before);
+      liveEditors=previous;
+      windowEvent=original;
+    }
+    assert.equal(commandProviders.size,0);
+    assert.deepEqual(events.filter(e=>e.kind==='editorRegistrations').at(-1).docs,[]);
+  }
   const lifecycle = [];
   const close = v.workspace.onDidCloseTextDocument((d) => lifecycle.push('close ' + d.languageId));
   const open = v.workspace.onDidOpenTextDocument((d) => lifecycle.push('open ' + d.languageId));

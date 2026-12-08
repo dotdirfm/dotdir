@@ -34,6 +34,8 @@ Pass a local declaration file as the first argument to compare another release o
 
 Both hosts expose the same numeric and reverse mappings for `UIKind`, `ExtensionMode`, `IndentAction` and `TextDocumentChangeReason`. An edit reports Undo or Redo only when the editor identifies a history replay. Ordinary edits and combined snapshots with an uncertain origin leave the reason undefined.
 
+Command-activated completion, CodeLens, code action and document link providers run in the process that registered them. The editor sends queries only for visible documents shared with that host. Lazy results and command arguments stay with the registration. Closing the document, disposing the registration or disconnecting the host retires the route.
+
 ## Review before raising the target
 
 1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir/issues/27).
