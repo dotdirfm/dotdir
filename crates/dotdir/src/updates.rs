@@ -299,41 +299,7 @@ pub fn prepare(
     vscode::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
-        let main = new.root.join(manifest["main"].as_str().unwrap());
-        ensure!(
-            main.is_file()
-                || main.with_extension("js").is_file()
-                || main.with_extension("cjs").is_file()
-                || main.join("index.js").is_file()
-                || main.join("package.json").is_file(),
-            "Missing extension entry point"
-        );
-        let packages =
-            vscode::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
-        let ext = packages
-            .iter()
-            .find(|e| e.id == id)
-            .context("Invalid or unavailable extension entry point")?;
-        let mut required = ext.ranges.clone();
-        let mut todo = vec![ext];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(e) = todo.pop() {
-            if seen.insert(&e.id) {
-                if let Some(range) = &e.engine
-                    && !required.contains(range)
-                {
-                    required.push(range.clone());
-                }
-                for d in &e.dependencies {
-                    todo.push(
-                        packages
-                            .iter()
-                            .find(|p| &p.id == d)
-                            .with_context(|| format!("Missing dependency {d}"))?,
-                    );
-                }
-            }
-        }
+        let required = runtime_ranges(dir, &new, manifest, settings)?;
         let preferred = settings.node.as_deref();
         if let Some(runtime) = node::choose(&node::inventory(preferred), preferred, &required)? {
             node::retain(&runtime.path)?;
@@ -362,6 +328,50 @@ pub fn prepare(
         enabled: settings.enabled.clone(),
         preferred: settings.node.clone(),
     })
+}
+
+pub(crate) fn runtime_ranges(
+    dir: &Path,
+    new: &Installed,
+    manifest: serde_json::Value,
+    settings: &vscode::Settings,
+) -> Result<Vec<String>> {
+    let id = new.entry.id();
+    let main = new.root.join(manifest["main"].as_str().unwrap());
+    ensure!(
+        main.is_file()
+            || main.with_extension("js").is_file()
+            || main.with_extension("cjs").is_file()
+            || main.join("index.js").is_file()
+            || main.join("package.json").is_file(),
+        "Missing extension entry point"
+    );
+    let packages = vscode::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
+    let ext = packages
+        .iter()
+        .find(|e| e.id == id)
+        .context("Invalid or unavailable extension entry point")?;
+    let mut required = ext.ranges.clone();
+    let mut todo = vec![ext];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(e) = todo.pop() {
+        if seen.insert(&e.id) {
+            if let Some(range) = &e.engine
+                && !required.contains(range)
+            {
+                required.push(range.clone());
+            }
+            for d in &e.dependencies {
+                todo.push(
+                    packages
+                        .iter()
+                        .find(|p| &p.id == d)
+                        .with_context(|| format!("Missing dependency {d}"))?,
+                );
+            }
+        }
+    }
+    Ok(required)
 }
 
 // Move superseded packages outside discovery, including older versions that

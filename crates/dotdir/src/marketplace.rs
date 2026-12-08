@@ -681,7 +681,19 @@ impl DotDir {
         cx.notify();
     }
 
-    fn install_market_entry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn runtime_install_hint(&self) -> String {
+        let source = self
+            .settings
+            .vscode
+            .node_mirror
+            .as_deref()
+            .unwrap_or(crate::node_runtime::OFFICIAL);
+        format!(
+            "Install with runtime reuses installed tools. If needed, it downloads the signed VS Code adapter from the marketplace and Node.js from {source}."
+        )
+    }
+
+    fn install_market_entry(&mut self, runtime: bool, cx: &mut Context<Self>) {
         if self.market.installing.is_some() {
             return;
         }
@@ -699,7 +711,8 @@ impl DotDir {
             return;
         }
         self.market.install_error = None;
-        self.start_extension_install(
+        self.install_with_options(
+            runtime,
             InstallSource::OpenVsx(entry.id()),
             InstallRequest::Marketplace(entry),
             cx,
@@ -743,7 +756,12 @@ impl DotDir {
         self.show_modal(Modal::InstallExtensionPackage(path), window, cx);
     }
 
-    pub(crate) fn install_opened_package(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn install_opened_package(
+        &mut self,
+        runtime: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.market.installing.is_some() || !self.error_messages.is_empty() {
             return;
         }
@@ -753,7 +771,7 @@ impl DotDir {
         let request = InstallRequest::Vsix(path.clone());
         self.open_marketplace(window, cx);
         self.market.vsix_result = None;
-        self.start_extension_install(InstallSource::Vsix, request, cx);
+        self.install_with_options(runtime, InstallSource::Vsix, request, cx);
     }
 
     pub(crate) fn choose_vsix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -774,14 +792,11 @@ impl DotDir {
         });
         cx.spawn_in(window, async move |this, cx| {
             let selection = selection.await;
-            let _ = this.update_in(cx, |this, _, cx| match selection {
+            let _ = this.update_in(cx, |this, window, cx| match selection {
                 Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
                     let path = paths.remove(0);
-                    this.start_extension_install(
-                        InstallSource::Vsix,
-                        InstallRequest::Vsix(path),
-                        cx,
-                    );
+                    this.market.installing = None;
+                    this.confirm_extension_package(path, window, cx);
                 }
                 Ok(Err(error)) => {
                     this.handle_marketplace(
@@ -805,11 +820,23 @@ impl DotDir {
         request: InstallRequest,
         cx: &mut Context<Self>,
     ) {
+        self.install_with_options(false, source, request, cx);
+    }
+
+    fn install_with_options(
+        &mut self,
+        runtime: bool,
+        source: InstallSource,
+        request: InstallRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = runtime.then(|| self.settings.vscode.clone());
         self.market.installing = Some(source.clone());
         let tx = self.tx.clone();
         let directory = self.extensions_directory();
         std::thread::spawn(move || {
-            let (result, enable) = open_vsx::install_requested(&directory, request);
+            let (result, enable) =
+                open_vsx::install_with_runtime(&directory, request, settings.as_ref());
             let _ = tx.send(Message::Market(Event::Installed(
                 source,
                 result.map(Box::new),
@@ -2089,9 +2116,24 @@ impl DotDir {
             actions = actions.child(self.primary_button(
                 "open-vsx-install",
                 "Install",
-                |a, _, cx| a.install_market_entry(cx),
+                |a, _, cx| a.install_market_entry(false, cx),
                 cx,
             ));
+            if !id.starts_with("dotdirfm.") {
+                actions = actions
+                    .child(self.button(
+                        "install-runtime",
+                        "Install with runtime",
+                        |a, _, cx| a.install_market_entry(true, cx),
+                        cx,
+                    ))
+                    .child(text(self.runtime_install_hint()).text_color(p.muted));
+            } else if id == crate::vscode::adapter::ID {
+                actions = actions.child(
+                    text("This signed update runs VS Code extensions with your user permissions.")
+                        .text_color(p.muted),
+                );
+            }
         } else if self.market.detail.is_some() && !release.installable() {
             actions = actions.child(text("Unavailable for this platform").text_color(p.muted));
         }
