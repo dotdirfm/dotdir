@@ -544,12 +544,6 @@ class LanguageSession {
       LanguageStatusSeverity: enumValues(['Information', 'Warning', 'Error']),
       QuickPickItemKind: { Separator: -1, Default: 0 }
     });
-    // These value types are subclassed when language clients load. Providers
-    // for their corresponding features are registered independently here.
-    api.CallHierarchyItem = class extends HierarchyItem {};
-    api.CallHierarchyIncomingCall = class { constructor(from,fromRanges){Object.assign(this,{from,fromRanges});} };
-    api.CallHierarchyOutgoingCall = class { constructor(to,fromRanges){Object.assign(this,{to,fromRanges});} };
-    api.TypeHierarchyItem = class extends HierarchyItem {};
 
   }
 
@@ -1548,7 +1542,7 @@ class LanguageSession {
     if (!document) return;
     const [kind, action] = selected;
     const position = new Position(params.position.line, params.position.character);
-    if (kind === 'Definition') { const link=await linkedDefinition(document,position,token); if(link)return link; }
+    if (kind === 'Definition' && this.providers.has('DocumentLink')) { const link=await linkedDefinition(document,position,token); if(link)return link; }
     if (kind === 'CompletionItem') this.completionLists.delete(params.textDocument.uri);
     for (const { selector, provider, triggerCharacters } of this.providers.get(kind) ?? []) {
       if (!documentMatches(selector, document)) continue;

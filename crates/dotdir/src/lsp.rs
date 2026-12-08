@@ -1394,6 +1394,17 @@ impl Buffer {
     }
 
     pub fn command_available(&self, command: &str) -> bool {
+        if self.command_registration().is_some() {
+            let p = self.providers.borrow();
+            return !self.closed.get()
+                && match command {
+                    "dotdir.hierarchy.incoming-calls" | "dotdir.hierarchy.outgoing-calls" => {
+                        p.call_hierarchy
+                    }
+                    "dotdir.hierarchy.supertypes" | "dotdir.hierarchy.subtypes" => p.type_hierarchy,
+                    _ => false,
+                };
+        }
         self.connection.running.load(Ordering::Relaxed)
             && self
                 .connection

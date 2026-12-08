@@ -68,7 +68,15 @@ async function commandProviderRequest(event) {
     const {session,owner} = entry;
     const token = source.token;
     const result = await commandLog.run(owner,async () => {
-      if (method==='textDocument/definition' && entry.kind!=='DocumentLink') return null;
+      if (method==='dotdir/executeCommand' && params.command?.startsWith('dotdir.hierarchy.')) {
+        const direction=params.command.slice('dotdir.hierarchy.'.length);
+        if (!Object.hasOwn(hierarchyDirections,direction)) return null;
+        // A picker can outlive another request on this registration.
+        const request=Object.create(session);
+        request.commandRequest={};
+        await browseHierarchy(request,direction,doc,asPoint(params.active),token);
+        return request.commandRequest.result ?? null;
+      }
       if (method==='dotdir/visibleLenses') {
         // The desktop buffer can attach long after the extension opened the document.
         const lenses=await session.visibleLenses({...params,version:doc.version},token);

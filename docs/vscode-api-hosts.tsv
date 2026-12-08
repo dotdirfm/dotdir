@@ -1,9 +1,9 @@
 API	Command	Language
 BranchCoverage	missing	missing
 Breakpoint	missing	missing
-CallHierarchyIncomingCall	missing	unverified
-CallHierarchyItem	missing	unverified
-CallHierarchyOutgoingCall	missing	unverified
+CallHierarchyIncomingCall	unverified	unverified
+CallHierarchyItem	working (probe)	working (probe)
+CallHierarchyOutgoingCall	unverified	unverified
 CancellationError	unverified	unverified
 CancellationTokenSource	unverified	unverified
 ChatRequestTurn	unverified	unverified
@@ -182,7 +182,7 @@ TimelineTriggerKind	working (probe)	working (probe)
 TreeItem	unverified	unverified
 TreeItemCheckboxState	unverified	unverified
 TreeItemCollapsibleState	unverified	unverified
-TypeHierarchyItem	missing	unverified
+TypeHierarchyItem	working (probe)	working (probe)
 UIKind	working (probe)	working (probe)
 Uri	unverified	unverified
 ViewColumn	unverified	unverified
@@ -257,13 +257,13 @@ languages.getDiagnostics	unverified	unverified
 languages.getLanguages	working (probe)	working (probe)
 languages.match	unverified	unverified
 languages.onDidChangeDiagnostics	unverified	unverified
-languages.registerCallHierarchyProvider	missing	dynamic (unverified)
+languages.registerCallHierarchyProvider	working (probe)	working (probe)
 languages.registerCodeActionsProvider	working (probe)	dynamic (unverified)
 languages.registerCodeLensProvider	working (probe)	working (probe)
 languages.registerColorProvider	missing	working (probe)
 languages.registerCompletionItemProvider	working (probe)	dynamic (unverified)
-languages.registerDeclarationProvider	missing	working (probe)
-languages.registerDefinitionProvider	missing	dynamic (unverified)
+languages.registerDeclarationProvider	working (probe)	working (probe)
+languages.registerDefinitionProvider	working (probe)	working (probe)
 languages.registerDocumentDropEditProvider	working (probe)	working (probe)
 languages.registerDocumentFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentHighlightProvider	missing	dynamic (unverified)
@@ -272,23 +272,23 @@ languages.registerDocumentPasteEditProvider	working (probe)	working (probe)
 languages.registerDocumentRangeFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentRangeSemanticTokensProvider	missing	working (probe)
 languages.registerDocumentSemanticTokensProvider	missing	dynamic (unverified)
-languages.registerDocumentSymbolProvider	missing	dynamic (unverified)
+languages.registerDocumentSymbolProvider	working (probe)	working (probe)
 languages.registerEvaluatableExpressionProvider	missing	dynamic (unverified)
 languages.registerFoldingRangeProvider	missing	dynamic (unverified)
-languages.registerHoverProvider	unverified	dynamic (unverified)
-languages.registerImplementationProvider	missing	dynamic (unverified)
+languages.registerHoverProvider	working (probe)	working (probe)
+languages.registerImplementationProvider	working (probe)	working (probe)
 languages.registerInlayHintsProvider	missing	dynamic (unverified)
 languages.registerInlineCompletionItemProvider	missing	working (probe)
 languages.registerInlineValuesProvider	missing	dynamic (unverified)
 languages.registerLinkedEditingRangeProvider	missing	dynamic (unverified)
 languages.registerOnTypeFormattingEditProvider	missing	dynamic (unverified)
-languages.registerReferenceProvider	missing	dynamic (unverified)
-languages.registerRenameProvider	missing	dynamic (unverified)
+languages.registerReferenceProvider	working (probe)	working (probe)
+languages.registerRenameProvider	working (probe)	working (probe)
 languages.registerSelectionRangeProvider	missing	dynamic (unverified)
-languages.registerSignatureHelpProvider	missing	dynamic (unverified)
-languages.registerTypeDefinitionProvider	missing	dynamic (unverified)
-languages.registerTypeHierarchyProvider	missing	dynamic (unverified)
-languages.registerWorkspaceSymbolProvider	missing	unverified
+languages.registerSignatureHelpProvider	working (probe)	working (probe)
+languages.registerTypeDefinitionProvider	working (probe)	working (probe)
+languages.registerTypeHierarchyProvider	working (probe)	working (probe)
+languages.registerWorkspaceSymbolProvider	working (probe)	working (probe)
 languages.setLanguageConfiguration	partial	unverified
 languages.setTextDocumentLanguage	working (probe)	working (probe)
 lm	unverified	unverified
