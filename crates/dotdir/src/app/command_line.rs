@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 static NAMED: LazyLock<Hooks> = LazyLock::new(|| {
     let raw = dotdir_extension_api::manifest_str(include_str!(
-        "../../../extensions/embedded/named-folders/extension.yaml"
+        "../../../../extensions/embedded/named-folders/extension.yaml"
     ))
     .unwrap();
     let manifest = dotdir_extension_host::discovery::importer("extension.yaml")

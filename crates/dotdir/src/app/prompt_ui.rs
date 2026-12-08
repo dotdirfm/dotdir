@@ -10,7 +10,7 @@ pub(crate) fn load_icon_font(cx: &App) {
     if let Err(error) =
         cx.text_system()
             .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
-                "../assets/codicons/codicon.ttf"
+                "../../assets/codicons/codicon.ttf"
             ))])
     {
         eprintln!("Could not load quick input icons: {error}");
@@ -18,7 +18,7 @@ pub(crate) fn load_icon_font(cx: &App) {
 }
 pub(crate) fn icon_character(name: &str) -> Option<&'static str> {
     static GLYPHS: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
-        include_str!("../assets/codicons/codicon.csv")
+        include_str!("../../assets/codicons/codicon.csv")
             .lines()
             .skip(1)
             .filter_map(|line| {
@@ -828,13 +828,13 @@ impl DotDir {
 mod icon_font_tests {
     #[test]
     fn bundled_font_supports_gpui_measurement_and_all_named_icons() {
-        let font =
-            ttf_parser::Face::parse(include_bytes!("../assets/codicons/codicon.ttf"), 0).unwrap();
+        let font = ttf_parser::Face::parse(include_bytes!("../../assets/codicons/codicon.ttf"), 0)
+            .unwrap();
         let measure = font
             .glyph_index('m')
             .expect("macOS GPUI requires an m glyph");
         assert!(font.glyph_hor_advance(measure).unwrap() > 0);
-        for row in include_str!("../assets/codicons/codicon.csv")
+        for row in include_str!("../../assets/codicons/codicon.csv")
             .lines()
             .skip(1)
         {
