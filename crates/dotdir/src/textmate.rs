@@ -33,7 +33,7 @@ impl Grammars {
             .expect("bundled TextMate grammar index")
             .with_grammar(
                 "source.ignore",
-                include_bytes!("../../../extensions/embedded/git/syntaxes/ignore.json").to_vec(),
+                include_bytes!("../../../extensions/marketplace/git/syntaxes/ignore.json").to_vec(),
             )
             .expect("bundled Git ignore grammar")
             .with_grammar(

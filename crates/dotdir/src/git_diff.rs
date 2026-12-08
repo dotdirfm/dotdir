@@ -1,6 +1,6 @@
 use super::source_control::label;
 use super::*;
-use dotdir_git::{Comparison, Line, Report};
+use crate::git_client::{Comparison, Line, Report};
 use gpui_kit::component::input::Input;
 
 type Response = std::result::Result<Arc<Report>, String>;
@@ -105,7 +105,7 @@ impl Page {
         cx.background_executor()
             .spawn(async move {
                 let start = Instant::now();
-                let result = dotdir_git::compare(&root, &query)
+                let result = crate::git_client::compare(&root, &query)
                     .map(Arc::new)
                     .map_err(|e| format!("{e:#}"));
                 // Compare potentially large reports off the UI thread.

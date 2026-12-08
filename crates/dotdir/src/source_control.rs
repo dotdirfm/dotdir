@@ -3,8 +3,8 @@ use super::*;
 pub(super) mod provider;
 #[path = "repository_menu.rs"]
 mod repository_menu;
+use crate::git_client::{Action as GitAction, Change, FileChange, Group, Hunk, RecentCommit};
 use crate::{app::prompt_ui::glyph, icon_theme::IconKind};
-use dotdir_git::{Action as GitAction, Change, FileChange, Group, Hunk, RecentCommit};
 
 const ROW_HEIGHT: f32 = 28.;
 const HISTORY_LIMIT: usize = 40;
@@ -229,7 +229,7 @@ impl Page {
         cx.background_executor()
             .spawn(async move {
                 let _ = sender.send(
-                    dotdir_git::recent_commits(&root, &tip, HISTORY_LIMIT)
+                    crate::git_client::recent_commits(&root, &tip, HISTORY_LIMIT)
                         .map_err(|error| error.to_string()),
                 );
             })
@@ -383,9 +383,13 @@ impl DotDir {
                 .background_executor()
                 .spawn(async move {
                     let result = match &job {
-                        Job::StageAll(files) => dotdir_git::stage_all(&root, files).map(|_| vec![]),
-                        Job::Commit(text) => dotdir_git::commit(&root, text).map(|_| vec![]),
-                        Job::File(file, action) => dotdir_git::perform(&root, file, action.clone()),
+                        Job::StageAll(files) => {
+                            crate::git_client::stage_all(&root, files).map(|_| vec![])
+                        }
+                        Job::Commit(text) => crate::git_client::commit(&root, text).map(|_| vec![]),
+                        Job::File(file, action) => {
+                            crate::git_client::perform(&root, file, action.clone())
+                        }
                     };
                     (root, job, result)
                 })
@@ -1096,7 +1100,7 @@ impl DotDir {
                         move |this, w, cx| {
                             this.open_git_diff(
                                 id,
-                                dotdir_git::Comparison::Revisions {
+                                crate::git_client::Comparison::Revisions {
                                     base: String::new(),
                                     target: "HEAD".into(),
                                 },
@@ -1205,7 +1209,7 @@ impl DotDir {
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     this.open_git_diff(
                                         id,
-                                        dotdir_git::Comparison::Revisions {
+                                        crate::git_client::Comparison::Revisions {
                                             base: String::new(),
                                             target: target.clone(),
                                         },
@@ -1288,12 +1292,12 @@ impl DotDir {
             tooltip
         };
         let comparison = match file.group {
-            Group::Staged => Some(dotdir_git::Comparison::Staged {
+            Group::Staged => Some(crate::git_client::Comparison::Staged {
                 path: file.path.clone(),
                 previous: file.previous.clone(),
             }),
             Group::Conflict => None,
-            _ => Some(dotdir_git::Comparison::Working(file.path.clone())),
+            _ => Some(crate::git_client::Comparison::Working(file.path.clone())),
         };
         let edit_path = path.clone();
         let mut row = div()
@@ -1489,7 +1493,7 @@ impl DotDir {
             "git-repository" => self.repository_action(id, None, w, cx),
             "git-history" => self.open_git_diff(
                 id,
-                dotdir_git::Comparison::Revisions {
+                crate::git_client::Comparison::Revisions {
                     base: String::new(),
                     target: "HEAD".into(),
                 },

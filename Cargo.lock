@@ -2642,10 +2642,12 @@ dependencies = [
 
 [[package]]
 name = "dotdir-git"
-version = "2.10.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
+ "dotdir-provider-api",
  "git2",
+ "serde",
  "serde_json",
  "tempfile",
  "trash",

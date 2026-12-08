@@ -1,46 +1,8 @@
 //! Read-only repository comparisons. Never invoke external diff drivers.
+use crate::{Comparison, Line, Report};
 use anyhow::{Context, Result, ensure};
 use git2::{Delta, Diff, DiffFindOptions, DiffOptions, FileMode, Patch, Repository};
-use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Comparison {
-    Working(PathBuf),
-    Staged {
-        path: PathBuf,
-        previous: Option<PathBuf>,
-    },
-    // Empty base selects the first parent, or the empty tree for an initial commit.
-    Revisions {
-        base: String,
-        target: String,
-    },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Line {
-    File {
-        old: Option<PathBuf>,
-        new: Option<PathBuf>,
-        status: String,
-    },
-    Note(String),
-    Hunk(String),
-    Text {
-        old: Option<u32>,
-        new: Option<u32>,
-        origin: char,
-        text: String,
-    },
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Report {
-    pub title: String,
-    pub parent: Option<String>,
-    pub lines: Vec<Line>,
-    pub stops: Vec<usize>,
-}
+use std::path::Path;
 
 fn options() -> DiffOptions {
     let mut opts = DiffOptions::new();

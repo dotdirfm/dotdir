@@ -120,7 +120,14 @@ fn verify_with_id(
     let source_control = id != ID && m["contributes"]["dotdirSourceControl"].is_object();
     let processes = id == "dotdirfm.processes";
     let remote = id == "dotdirfm.remote";
-    let capability = if remote {
+    let git = id == "dotdirfm.git";
+    let capability = if git {
+        ensure!(
+            m["contributes"]["dotdirGit"]["version"] == 1,
+            "Missing Git contribution"
+        );
+        "sourceControl"
+    } else if remote {
         ensure!(
             m["contributes"]["remoteProtocols"].is_object(),
             "Missing remote protocols"
@@ -153,7 +160,7 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control && !processes && !remote {
+    if id != ID && !viewer && !source_control && !processes && !remote && !git {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -494,5 +501,54 @@ fn offline_provider_roundtrip() -> Result<()> {
     fs::write(package.root.join("package.sig"), [0; 64])?;
     assert!(run().is_err());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
+    Ok(())
+}
+
+/// Exercise the production importer and trust root against locally packaged
+/// providers. The output must be a fresh directory, never a live profile.
+#[test]
+#[ignore = "requires signed Git, Processes and Remote Connections packages"]
+fn signed_service_packages() -> Result<()> {
+    let source = PathBuf::from(
+        std::env::var_os("DOTDIR_TEST_PACKAGES").context("Missing package directory")?,
+    );
+    let output = PathBuf::from(
+        std::env::var_os("DOTDIR_TEST_FRESH_OUTPUT").context("Missing output directory")?,
+    );
+    fs::create_dir(&output)?;
+    let dir = output.join("extensions");
+    let platform = crate::open_vsx::target_platform().unwrap();
+    for name in ["processes", "remote", "git"] {
+        let id = format!("dotdirfm.{name}");
+        let archive = source.join(format!("{id}-1.0.0-{platform}.dotdirext"));
+        let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
+        assert_eq!(package.entry.id(), id);
+        assert!(package.requires_enablement);
+        let binary = provider_binary(&package.root, &id)?;
+        ensure!(binary.is_file(), "Missing verified binary");
+        if name == "processes" {
+            use dotdir_provider_api::processes::*;
+            let mut worker = dotdir_provider_api::Worker::start(&binary)?;
+            worker.send(&Request::Sample)?;
+            let rows = worker.recv::<Response>()?.map_err(|s| anyhow::anyhow!(s))?;
+            assert!(rows.iter().any(|r| r.id.pid == std::process::id()));
+        }
+    }
+    crate::git_client::configure(&dir, true);
+    ensure!(crate::git_client::available(), "Git missing after install");
+    let repo = output.canonicalize()?.join("repo");
+    ensure!(
+        std::process::Command::new("git")
+            .arg("init")
+            .arg(&repo)
+            .status()?
+            .success(),
+        "Creating Git fixture"
+    );
+    assert_eq!(crate::git_client::Snapshot::read(&repo)?.count, 0);
+    fs::write(repo.join("new.txt"), "test")?;
+    assert_eq!(crate::git_client::Snapshot::read(&repo)?.count, 1);
+    crate::git_client::configure(&dir, false);
+    assert!(!crate::git_client::available());
     Ok(())
 }

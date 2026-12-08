@@ -33,7 +33,7 @@ dotdir-core = { path = "../dotdir-core" }
 dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }
-dotdir-git = { path = "../../extensions/embedded/git" }
+
 dotdir-provider-api = { path = "../dotdir-provider-api" }
 dotdir-remote = { package="dotdir-remote-api", path = "../dotdir-remote-api" }
 dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
@@ -108,6 +108,7 @@ cc = "1"
 embed-resource = "3"
 
 [dev-dependencies]
+dotdir-git = { path = "../../extensions/marketplace/git" }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]

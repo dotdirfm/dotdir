@@ -1,6 +1,6 @@
 //! Keep Git I/O off the UI thread. Both panels share one scan per work tree.
 use super::*;
-use dotdir_git::{Change, Snapshot};
+use crate::git_client::{Change, Snapshot};
 
 #[derive(Default, Clone, PartialEq, Eq)]
 struct Request {
@@ -17,7 +17,7 @@ impl Request {
             let Ok(dir) = folder.canonicalize() else {
                 continue;
             };
-            let Some(root) = dotdir_git::discover(&dir) else {
+            let Some(root) = crate::git_client::discover(&dir) else {
                 continue;
             };
             let snapshot = repos.entry(root.clone()).or_insert_with(|| {
@@ -119,13 +119,14 @@ impl DotDir {
         }
         self.native_git.next_poll = Some(now + Duration::from_millis(100));
         let mut request = Request::default();
-        if self
-            .settings
-            .vscode
-            .configuration
-            .get("dotdir.git.enabled")
-            .and_then(|v| v.as_bool())
-            != Some(false)
+        if crate::git_client::available()
+            && self
+                .settings
+                .vscode
+                .configuration
+                .get("dotdir.git.enabled")
+                .and_then(|v| v.as_bool())
+                != Some(false)
         {
             for pane in 0..self.panes.len() {
                 if let Some(browser) = self.browser(pane) {
@@ -363,8 +364,8 @@ impl DotDir {
             cx.spawn(async move |this, cx| {
                 let path = root.clone();
                 let result = cx.background_executor()
-                    .spawn(async move { dotdir_git::auto_fetch(&path, all) }).await;
-                let auth = result.as_ref().is_err_and(dotdir_git::authentication_failed);
+                    .spawn(async move { crate::git_client::auto_fetch(&path, all) }).await;
+                let auth = result.as_ref().is_err_and(crate::git_client::authentication_failed);
                 schedule.borrow_mut().timers.entry(root.clone()).or_default().finish(Instant::now(), auth);
                 let _ = this.update(cx, |this, cx| {
                     // A partially successful multi-remote fetch can also update refs.
@@ -481,7 +482,7 @@ mod tests {
         state.reuse(
             &child,
             child.clone(),
-            dotdir_git::discover(&child).as_deref(),
+            crate::git_client::discover(&child).as_deref(),
         );
         assert!(std::sync::Arc::ptr_eq(
             &original,
@@ -489,13 +490,13 @@ mod tests {
         ));
         assert_eq!(
             state.repository(&child).unwrap().change(&file),
-            Some(dotdir_git::Change::Untracked)
+            Some(crate::git_client::Change::Untracked)
         );
         std::fs::create_dir(child.join(".git")).unwrap();
         state.reuse(
             &child,
             child.clone(),
-            dotdir_git::discover(&child).as_deref(),
+            crate::git_client::discover(&child).as_deref(),
         );
         assert!(state.repository(&child).is_none());
     }

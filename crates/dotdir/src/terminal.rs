@@ -535,7 +535,7 @@ impl Terminal {
         path: &str,
         settings: &serde_json::Map<String, serde_json::Value>,
         presets: &presets::Presets,
-        repo: Option<&dotdir_git::Snapshot>,
+        repo: Option<&crate::git_client::Snapshot>,
     ) -> template::Prompt {
         let last = self.stream.lock().unwrap().last;
         self.template
@@ -553,7 +553,7 @@ impl Terminal {
         command: &str,
         settings: &serde_json::Map<String, serde_json::Value>,
         presets: &presets::Presets,
-        repo: Option<&dotdir_git::Snapshot>,
+        repo: Option<&crate::git_client::Snapshot>,
     ) -> Result<()> {
         let prefix = self
             .formatted_prompt(

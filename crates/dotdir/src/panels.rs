@@ -199,7 +199,7 @@ impl DotDir {
             .native_git
             .change(directory, entry, !interactive)
             .map(|change| {
-                use dotdir_git::Change;
+                use crate::git_client::Change;
                 let color = match change {
                     Change::Conflict => p.git.conflict,
                     Change::Deleted => p.git.deleted,

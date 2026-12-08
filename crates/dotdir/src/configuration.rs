@@ -144,8 +144,11 @@ impl Catalog {
  "dotdir.updateIntervalHours":{"title":"Check Interval (hours)","scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
  "dotdir.updateNotifications":{"title":"Show Update Notifications","scope":"application","type":"boolean","default":true}
  }}));
-        let git = &*crate::bundled::GIT;
-        catalog.declare(git.id(), git.name(), &git.contributions["configuration"]);
+        let git: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../extensions/marketplace/git/package.json"
+        ))
+        .expect("Git settings schema");
+        catalog.declare("dotdirfm.git", "Git", &git["contributes"]["configuration"]);
         catalog.declare("scm", "Source Control", &json!({"properties":{
             "scm.diffDecorations":{"title":"Change Indicators","type":"string","scope":"resource","default":"all",
                 "enum":["all","gutter","overview","none"],

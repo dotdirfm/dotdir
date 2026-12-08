@@ -105,7 +105,7 @@ impl Base {
     fn read(&self) -> Option<String> {
         match self {
             Self::Git((root, path, head, new_file)) => {
-                dotdir_git::committed_text(root, path, head.as_deref(), *new_file, LIMIT)
+                crate::git_client::committed_text(root, path, head.as_deref(), *new_file, LIMIT)
             }
             Self::External(root, path, provider, _) => {
                 let Response::Status(status) = invoke(provider, root, &Request::Status).ok()?

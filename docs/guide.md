@@ -257,7 +257,7 @@ diffs. DotDir checks these providers periodically and compares edits locally.
 
 ## Git source control
 
-The bundled Git extension shows the active local branch, change count and
+Install and enable **Git** in the .dir marketplace (F11). The Git extension shows the active local branch, change count and
 ahead/behind counts even in Restricted Mode. Reading status does not grant
 workspace trust or run repository hooks. It uses libgit2 and works without
 Node.js or a Git executable. File panels mark untracked (U), added (A), modified
@@ -311,7 +311,7 @@ unsaved editors in the current window before changing the working tree.
 
 If an enabled extension supplies repository
 controls, DotDir keeps its clickable status items alongside native file badges.
-The bundled Git integration works without Node.js. When a JavaScript extension
+The Git marketplace extension works without Node.js. When a JavaScript extension
 requests `vscode.git` or `vscode.git-base`, each host prefers the enabled package
 loaded in that host and otherwise supplies a built-in version 1 compatibility API.
 Disable the Microsoft packages to use both built-ins. Disabling
@@ -333,7 +333,7 @@ Extensions that depend on other enabled extensions share their JavaScript APIs
 in the command host, including dependencies that also contribute languages.
 Sidebar webviews open as reusable tabs. Extension walkthroughs offer their
 declared, argument-free command links in a picker. This supports GitStudio's
-getting-started and commit graph commands with the bundled Git APIs.
+getting-started and commit graph commands with the Git extension APIs.
 Some optional VS Code registrations allow activation without a corresponding
 DotDir UI, including CodeLens, timelines, file badges and inline review threads.
 

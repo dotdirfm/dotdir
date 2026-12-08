@@ -1,30 +1,10 @@
-use crate::{Change, Snapshot};
+use crate::{Action, Change, FileChange, Group, Hunk, Snapshot};
 use anyhow::{Context, Result, bail, ensure};
 use git2::{
     ApplyLocation, ApplyOptions, AttrCheckFlags, AttrValue, DiffOptions, ErrorCode, Patch,
     Repository, Status, StatusEntry,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Group {
-    Conflict,
-    Staged,
-    Unstaged,
-    Untracked,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileChange {
-    pub group: Group,
-    pub change: Change,
-    pub path: PathBuf,
-    pub previous: Option<PathBuf>,
-}
+use std::{fs, path::Path, process::Command};
 
 impl FileChange {
     pub(super) fn collect(entry: &StatusEntry<'_>, out: &mut Vec<Self>) {
@@ -82,22 +62,6 @@ impl FileChange {
             );
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hunk {
-    pub preview: String,
-    fingerprint: git2::Oid,
-    index: usize,
-}
-
-#[derive(Clone, Debug)]
-pub enum Action {
-    Stage,
-    Unstage,
-    Discard,
-    Hunks,
-    Apply(Hunk),
 }
 
 fn check_path(root: &Path, path: &Path) -> Result<()> {
@@ -174,7 +138,8 @@ fn hunks(repo: &Repository, file: &FileChange, selected: Option<&Hunk>) -> Resul
     );
     let mut patch = Patch::from_diff(&diff, 0)?.context("No text hunks for this file")?;
     ensure!(patch.num_hunks() > 0, "No text hunks for this file");
-    let fingerprint = git2::Oid::hash_object(git2::ObjectType::Blob, patch.to_buf()?.as_ref())?;
+    let fingerprint =
+        git2::Oid::hash_object(git2::ObjectType::Blob, patch.to_buf()?.as_ref())?.to_string();
     if let Some(h) = selected {
         ensure!(
             h.fingerprint == fingerprint && h.index < patch.num_hunks(),
@@ -204,7 +169,7 @@ fn hunks(repo: &Repository, file: &FileChange, selected: Option<&Hunk>) -> Resul
             }
             Ok(Hunk {
                 preview,
-                fingerprint,
+                fingerprint: fingerprint.clone(),
                 index,
             })
         })
