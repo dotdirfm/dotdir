@@ -254,6 +254,8 @@ pub trait ArchiveReader: Debug + Send + Sync {
     }
 }
 
+pub mod worker;
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// Relative UTF-8 entry name with forward slashes. The host validates it
     /// before exposing it or using it as an extraction path.

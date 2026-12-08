@@ -78,8 +78,18 @@ The installed manifest reader rejects native declarations without hashes.
 F11 lists available built-ins separately from updatable packages and shows their
 contributions offline. Compile-time feature flags still control availability.
 
-The executable owns the bindings to linked Rust code. For example, the archive
-table binds a package ID to a compiled provider. ISO and DMG have separate package IDs. Restoring an older session maps
+ISO and DMG run as separate native executables. For a development checkout run
+`cargo build -p dotdir-iso -p dotdir-dmg` before opening images. `cargo dist`
+builds both automatically, stages their manifests under `providers/`, and records
+the platform executable hashes. DotDir checks these against the installed bytes.
+The application distribution supplies trust for these bundled packages. They
+are not independently installable marketplace archives yet.
+
+The host supplies bounded reads over the source, including nested images.
+ISO returns seekable member ranges. DMG streams extracted data through the
+worker and still requires 7-Zip. ZIP, TAR and 7-Zip remain linked.
+
+ Restoring an older session maps
 DMG members saved with the historical `iso` key to `dmg`. External packages cannot acquire these
 bindings by reusing a reserved ID, changing its case or requesting a linked
 runtime. Move such a provider to a signed external protocol before allowing
