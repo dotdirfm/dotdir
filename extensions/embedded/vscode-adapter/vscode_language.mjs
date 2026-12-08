@@ -139,7 +139,7 @@ const interactions = new Map();
 let highlightStyle;
 let linkStyle;
 function matchingProviders(kind,doc) {
-  if (!languageSession) return [...commandProviders.values()].filter(p=>p.kind===kind && documentMatches(p.selector,doc)).map(p=>p.provider);
+  if (!languageSession) return [...commandProviders.values()].filter(p=>p.kind===kind && documentMatches(p.selector,doc)).map(p=>p.interactions);
   return [...(languageSession.providers.get(kind) ?? [])].filter(p=>documentMatches(p.selector,doc)).map(p=>p.provider);
 }
 function paintColors(state, entries) {
@@ -175,8 +175,9 @@ async function chooseColor(editor,token){
   }
   if(token.isCancellationRequested)return;
   if(!choices.length){
-    languageSession.commandRequest.result={type:'status',message:'No color presentations at the cursor'};
-    return;
+    const result={type:'status',message:'No color presentations at the cursor'};
+    if(languageSession?.commandRequest)languageSession.commandRequest.result=result;
+    return result;
   }
   const choice=await showQuickPick(choices,{placeHolder:'Select a color presentation'},token);
   if(!choice || !current(choice.p))return;
@@ -526,16 +527,6 @@ class LanguageSession {
       }
     });
     Object.assign(api, {
-      LinkedEditingRanges: class LinkedEditingRanges {
-        constructor(ranges, wordPattern) { Object.assign(this, {ranges, wordPattern}); }
-      },
-      Disposable, EventEmitter, CancellationTokenSource, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview,
-      DocumentHighlightKind:enumValues(['Text','Read','Write']),
-      DocumentHighlight:class {constructor(range,kind=0){Object.assign(this,{range,kind});}},
-      FoldingRangeKind:enumValues(['Comment','Imports','Region'],1),
-      FoldingRange:class {constructor(start,end,kind){Object.assign(this,{start,end,kind});}},
-      SelectionRange:class {constructor(range,parent){Object.assign(this,{range,parent});}},
-      SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder,
       CancellationError: class CancellationError extends Error {},
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
@@ -1524,7 +1515,8 @@ class LanguageSession {
       const doc=this.documents.get(params.textDocument.uri);
       if (!doc) return [];
       const version=doc.version;
-      for (const p of matchingProviders('SelectionRange',doc)) {
+      for (const {selector,provider:p} of this.providers.get('SelectionRange') ?? []) {
+        if (!documentMatches(selector,doc)) continue;
         const result=await p.provideSelectionRanges(doc,[asPoint(params.position)],token);
         if (token.isCancellationRequested || doc.version!==version) return [];
         const ranges=[],seen=new Set();
