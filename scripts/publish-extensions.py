@@ -11,8 +11,13 @@ def main():
     if len(files) != 3:
         raise ValueError("Expected three platform packages")
     with zipfile.ZipFile(files[0]) as z:
-        m = json.loads(z.read("extension/package.json"))
-        needs_yaml = "extension/extension.yaml" in z.namelist()
+        needs_yaml = "extension/package.json" not in z.namelist()
+        if needs_yaml:
+            import yaml
+            declaration = yaml.safe_load(z.read("extension/extension.yaml"))
+            m = dict(name=declaration["id"].split(".", 1)[1], version=declaration["version"], displayName=declaration["name"])
+        else:
+            m = json.loads(z.read("extension/package.json"))
     name, version = m["name"], m["version"]
     tag = f"extension-{name}-v{version}"
     if not re.fullmatch(r"extension-[a-z0-9-]+-v\d+\.\d+\.\d+", tag):
@@ -24,9 +29,7 @@ def main():
         # Older desktops cannot verify a YAML sidecar. Keep the existing
         # marketplace version available until the compatible desktop ships.
         stable = gh("release", "view", "--json", "tagName", "--jq", ".tagName").decode().strip()
-        declaration = ("marketplace/tree-sitter" if name in ("tree-sitter", "textmate")
-                       else "embedded/vscode-adapter")
-        gh("api", f"repos/{{owner}}/{{repo}}/contents/extensions/{declaration}/extension.yaml?ref={stable}", "--silent")
+        gh("api", f"repos/{{owner}}/{{repo}}/contents/docs/yaml-packages.md?ref={stable}", "--silent")
     # Keep the deployed mirror's signed filename contract during the transition.
     legacy = []
     for package in files:

@@ -14,6 +14,8 @@ struct Manifest {
     runtime: String,
     main: Option<String>,
     native: Option<Value>,
+    #[serde(rename = "adapter")]
+    _adapter: Option<Value>,
     #[serde(default)]
     dependencies: BTreeMap<String, String>,
     #[serde(default)]

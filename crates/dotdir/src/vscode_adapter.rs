@@ -267,7 +267,7 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     let missing = resolve(None, || Ok(tmp.path().join("absent"))).unwrap_err();
     assert!(missing.to_string().contains("F11"));
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
-    fs::write(root.join("package.sig"), [0; 64])?;
+    fs::write(root.join("extension.sig"), [0; 64])?;
     assert!(program(Some(&root)).is_err());
     assert_eq!(selected(&settings), None);
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);

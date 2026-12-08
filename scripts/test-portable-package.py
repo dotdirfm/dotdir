@@ -23,8 +23,8 @@ def test(root, importer):
     with ZipFile(archive) as z:
         assert "extension/private" not in z.namelist()
         assert "extension/main.js" in z.namelist()
-        legacy = json.loads(z.read("extension/package.json"))
-        assert "main" not in legacy and legacy["dotdirQuickJs"] == "main.js"
+        assert "extension/package.json" not in z.namelist()
+        assert json.loads(z.read("extension/extension.yaml")) == manifest
     for asset in ["extension.yaml", "../src/main.js", "main.js"]:
         try:
             build(source, root, [asset])

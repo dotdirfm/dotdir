@@ -68,7 +68,7 @@ impl DependencyInstaller<'_> {
     ) -> Result<()> {
         use crate::{node_runtime as node, vscode::adapter};
         let manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(package.root.join("package.json"))?)?;
+            dotdir_extension_host::discovery::inventory(&package.root)?;
         if !manifest["main"].is_string() {
             return Ok(());
         }
@@ -208,9 +208,7 @@ pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
     let graph = installed(directory)
         .into_iter()
         .filter_map(|(id, package)| {
-            let manifest =
-                serde_json::from_reader(File::open(package.root.join("package.json")).ok()?)
-                    .ok()?;
+            let manifest = dotdir_extension_host::discovery::inventory(&package.root).ok()?;
             Some((id, dependencies(&manifest).ok()?))
         })
         .collect::<Vec<_>>();

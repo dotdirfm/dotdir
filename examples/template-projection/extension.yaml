@@ -1,0 +1,11 @@
+format: 1
+api_version: 1
+id: example.template-projection
+name: Template projection example
+version: 1.0.0
+runtime: declarative
+contributes:
+  dotdirVirtualDocuments:
+  - version: 1
+    extension: ddtemplate
+    script: project.js

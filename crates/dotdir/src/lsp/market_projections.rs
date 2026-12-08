@@ -189,8 +189,8 @@ mod tests {
         let dir = temp.path().join("example/extension");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("package.json"),
-            include_str!("../../../../examples/template-projection/package.json"),
+            dir.join("extension.yaml"),
+            include_str!("../../../../examples/template-projection/extension.yaml"),
         )
         .unwrap();
         std::fs::write(

@@ -1,7 +1,6 @@
 """Build a publisher-signed VS Code Compatibility package without running Node."""
 import argparse
 import hashlib
-import json
 import yaml
 from pathlib import Path
 import subprocess
@@ -26,23 +25,17 @@ def build(key, out, targets, *, source=ROOT):
         portable = (stage / "extension.yaml").read_bytes()
         declaration = yaml.safe_load(portable)
         program = stage / "adapter.mjs"
-        publisher, name = declaration["id"].split(".")
         digest = hashlib.sha256(program.read_bytes()).hexdigest()
         for target in targets:
-            manifest = dict(publisher=publisher, name=name, displayName=declaration["name"],
-                            description=declaration["description"], version=declaration["version"],
-                            engines={"vscode": "^1.90.0"}, contributes=declaration["contributes"],
-                            dotdirManifestSha256=hashlib.sha256(portable).hexdigest(),
-                            dotdirAdapter={"sha256": digest, "platform": target})
-            raw = json.dumps(manifest, sort_keys=True).encode()
+            raw = yaml.safe_dump(dict(declaration, adapter={"sha256": digest, "platform": target})).encode()
             payload, signature = stage / "payload", stage / "signature"
-            payload.write_bytes(DOMAIN + raw)
+            payload.write_bytes(DOMAIN + b"yaml\0" + raw)
             subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key,
                             "-in", payload, "-out", signature], check=True)
             sig = signature.read_bytes()
             if len(sig) != 64:
                 raise ValueError("Expected an Ed25519 signature")
-            print(write_archive(out, target, manifest, portable, raw,
+            print(write_archive(out, target, raw,
                                 {"adapter.mjs": program,
                                  "README.md": source / "extensions/embedded/vscode-adapter/README.md"},
                                 sig))

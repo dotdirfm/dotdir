@@ -51,7 +51,7 @@ def build(inputs, destination, key, public, name="typescript"):
         source = (SOURCE / path).resolve()
         if path.is_absolute() or ".." in path.parts or not source.is_relative_to(SOURCE.resolve()) or not source.is_file():
             raise ValueError(f"Invalid extension asset {asset}")
-        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.yaml"}:
+        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.sig", "extension.json", "extension.yaml"}:
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
     for folder in inputs:
@@ -92,11 +92,9 @@ def build(inputs, destination, key, public, name="typescript"):
         "dependencies": manifest.get("dotdirDependencies", {}),
         "contributes": manifest.get("contributes", {}),
     }, sort_keys=True).encode()
-    manifest["dotdirManifestSha256"] = hashlib.sha256(portable).hexdigest()
-    raw = json.dumps(manifest, sort_keys=True).encode()
     with tempfile.TemporaryDirectory() as tmp:
         data, signature = Path(tmp) / "payload", Path(tmp) / "signature"
-        data.write_bytes(DOMAIN + raw)
+        data.write_bytes(DOMAIN + b"yaml\0" + portable)
         subprocess.run(
             [
                 "openssl",
@@ -130,7 +128,7 @@ def build(inputs, destination, key, public, name="typescript"):
         )
         sig = signature.read_bytes()
     target = next(iter(platforms)) if len(platforms) == 1 else "universal"
-    return write_archive(destination, target, manifest, portable, raw, files, sig)
+    return write_archive(destination, target, portable, files, sig)
 
 
 if __name__ == "__main__":

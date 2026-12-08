@@ -16,10 +16,12 @@ pub fn importer(filename: &str) -> Result<&'static Importer> {
 /// back to a different outer package in that case could change the owner.
 pub fn package_root(directory: &Path) -> Result<PathBuf> {
     let nested = directory.join("extension");
-    match nested
-        .join(importer("package.json")?.filename)
-        .symlink_metadata()
-    {
+    let file = if nested.join("package.json").try_exists()? {
+        "package.json"
+    } else {
+        "extension.yaml"
+    };
+    match nested.join(file).symlink_metadata() {
         Ok(_) => {
             ensure!(
                 nested
@@ -45,7 +47,48 @@ pub fn portable_path(root: &Path) -> Result<PathBuf> {
     }
     Ok(yaml)
 }
+/// Project the single portable declaration into the existing inventory view.
+/// Only explicitly mapped fields are exposed. A QuickJS entry must never start Node.
+pub fn inventory_bytes(raw: &[u8]) -> Result<Value> {
+    use sha2::{Digest, Sha256};
+    let m = dotdir_extension_api::manifest_bytes(raw)?;
+    ensure!(m["format"] == 1, "Expected a portable package");
+    dotdir_extension_api::ExtensionManifest::dotdir(m.clone())?;
+    let (publisher, name) = m["id"].as_str().unwrap().split_once('.').unwrap();
+    let mut v = serde_json::json!({"publisher":publisher,"name":name,"displayName":m["name"],"version":m["version"],
+        "description":m["description"],"engines":{"vscode":"^1.90.0"},
+        "dotdirManifestSha256":format!("{:x}",Sha256::digest(raw)),
+        "contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
+    for (from, to) in [
+        ("native", "dotdirNative"),
+        ("adapter", "dotdirAdapter"),
+        ("dependencies", "dotdirDependencies"),
+        ("main", "dotdirQuickJs"),
+    ] {
+        if let Some(value) = m.get(from) {
+            v[to] = value.clone();
+        }
+    }
+    Ok(v)
+}
+
+pub fn inventory(root: &Path) -> Result<Value> {
+    read(root, importer("package.json")?)
+}
+
 pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
+    if importer.filename == "package.json"
+        && !root.join("package.json").try_exists()?
+        && root.ends_with("extension")
+    {
+        let path = portable_path(root)?;
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() <= 256 * 1024,
+            "Invalid portable manifest"
+        );
+        return inventory_bytes(&fs::read(path)?);
+    }
     let portable = importer.filename == "extension.yaml";
     let path = if portable {
         portable_path(root)?

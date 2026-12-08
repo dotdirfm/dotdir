@@ -294,8 +294,7 @@ pub fn prepare(
         let new = market::install(&job.entry, &stage.path().join("candidate"))?;
         (stage, new)
     };
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(new.root.join("package.json"))?)?;
+    let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&new.root)?;
     vscode::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
