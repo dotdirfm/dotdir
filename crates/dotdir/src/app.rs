@@ -1111,7 +1111,15 @@ impl DotDir {
             self.remote_package(),
         );
         let directory = self.settings_path.with_file_name("extensions");
-        crate::git_client::configure(&directory, self.settings.vscode.enabled("dotdirfm.git"));
+        crate::git_client::configure(&directory, &self.settings.vscode.enabled);
+        for pane in &mut self.panes {
+            for tab in &mut pane.tabs {
+                if let TabContent::SourceControl(page) = &mut tab.content {
+                    page.features = crate::git_client::features(&page.root);
+                }
+            }
+        }
+        self.native_git.invalidate();
         self.load_vscode_extensions(&directory, cx);
         self.keymaps = crate::keymaps::Keymaps::bundled();
         self.language_servers.workspace_markers = crate::lsp::WorkspaceMarkers::bundled();

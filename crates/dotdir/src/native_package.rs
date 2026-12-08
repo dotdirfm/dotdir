@@ -117,6 +117,27 @@ fn signed_payload(root: &Path, key: &[u8], domain: &[u8]) -> Result<serde_json::
     Ok(m)
 }
 
+// Only the desktop compatibility reader knows the historical declaration.
+pub(crate) fn repository_declaration(
+    c: &serde_json::Value,
+) -> Result<Option<dotdir_vcs_api::contribution::Declaration>> {
+    use dotdir_vcs_api::contribution::{Declaration, Feature::*};
+    if let Some(old) = c.get("dotdirGit") {
+        ensure!(
+            old["version"] == 1 && c.get("dotdirSourceControl").is_none(),
+            "Ambiguous or unsupported legacy repository"
+        );
+        return Ok(Some(Declaration {
+            label: "Git".into(),
+            marker: ".git".into(),
+            repository: Some(vec![
+                Diff, Staging, Commit, Branches, Remotes, Stash, History,
+            ]),
+        }));
+    }
+    Declaration::read(c)
+}
+
 fn verify_with_id(
     id: &str,
     root: &Path,
@@ -129,7 +150,7 @@ fn verify_with_id(
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
     let (publisher, local) = id.split_once('.').context("Missing publisher")?;
     ensure!(
-        publisher == "dotdirfm" || grammar,
+        publisher == "dotdirfm" || grammar || repository_declaration(&m["contributes"])?.is_some(),
         "Unexpected provider publisher"
     );
     let name = Some(local)
@@ -142,10 +163,9 @@ fn verify_with_id(
     node_semver::Version::parse(version)?;
     let native = &m["dotdirNative"];
     let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
-    let source_control = id != ID && m["contributes"]["dotdirSourceControl"].is_object();
+    let source_control = repository_declaration(&m["contributes"])?.is_some();
     let processes = id == "dotdirfm.processes";
     let remote = id == "dotdirfm.remote";
-    let git = id == "dotdirfm.git";
 
     let archive = id != ID && m["contributes"]["archiveFormat"].is_object();
     let capability = if archive {
@@ -159,12 +179,6 @@ fn verify_with_id(
             "Missing Tree-sitter contribution"
         );
         "treeSitter"
-    } else if git {
-        ensure!(
-            m["contributes"]["dotdirGit"]["version"] == 1,
-            "Missing Git contribution"
-        );
-        "sourceControl"
     } else if remote {
         ensure!(
             m["contributes"]["remoteProtocols"].is_object(),
@@ -178,18 +192,7 @@ fn verify_with_id(
         );
         "panel"
     } else if source_control {
-        let contribution = &m["contributes"]["dotdirSourceControl"];
-        ensure!(
-            !viewer
-                && contribution["version"] == 1
-                && contribution["label"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty())
-                && contribution["marker"]
-                    .as_str()
-                    .is_some_and(valid_source_control_marker),
-            "Invalid Source Control contribution"
-        );
+        ensure!(!viewer, "Ambiguous Source Control contribution");
         "sourceControl"
     } else if viewer {
         "viewer"
@@ -198,15 +201,7 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID
-        && !viewer
-        && !source_control
-        && !processes
-        && !remote
-        && !git
-        && !grammar
-        && !archive
-    {
+    if id != ID && !viewer && !source_control && !processes && !remote && !grammar && !archive {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -388,13 +383,40 @@ pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     let verified = verify_provider(root, &package.entry.version, id)?;
     cache_binary(&crate::profile::config().join("extensions"), verified)
 }
-pub(crate) fn valid_source_control_marker(marker: &str) -> bool {
-    marker.starts_with('.')
-        && marker.len() > 1
-        && !matches!(marker, ".." | ".git")
-        && marker
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+/// Only signed metadata can choose the service protocol. The executable is
+/// verified again on launch, including the current enterprise policy.
+pub(crate) fn services<'a>(
+    directory: &Path,
+    enabled: &'a [String],
+    capability: &'a str,
+) -> impl Iterator<Item = (String, PathBuf, serde_json::Value)> + 'a {
+    crate::open_vsx::installed(directory)
+        .into_iter()
+        .filter_map(move |(id, p)| {
+            if !enabled.iter().any(|e| e.eq_ignore_ascii_case(&id)) {
+                return None;
+            }
+            let inventory = dotdir_extension_host::discovery::inventory(&p.root).ok()?;
+            if !inventory["dotdirNative"]["capabilities"]
+                .as_array()?
+                .iter()
+                .any(|c| c == capability)
+            {
+                return None;
+            }
+            crate::open_vsx::verify_install(&p, &crate::policy::current()).ok()?;
+            let m = signed_manifest(&p.root, &publisher_key().ok()?).ok()?;
+            if m != inventory
+                || format!("{}.{}", m["publisher"].as_str()?, m["name"].as_str()?) != id
+            {
+                return None;
+            }
+            let mut m = m;
+            if m["contributes"]["dotdirGit"]["version"] == 1 {
+                m["contributes"]["adapterApis"] = serde_json::json!({"vscode.git":1});
+            }
+            Some((id, p.root, m))
+        })
 }
 
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
@@ -605,7 +627,7 @@ fn signed_service_packages() -> Result<()> {
             assert!(rows.iter().any(|r| r.id.pid == std::process::id()));
         }
     }
-    crate::git_client::configure(&dir, true);
+    crate::git_client::configure(&dir, &["dotdirfm.git".into()]);
     ensure!(crate::git_client::available(), "Git missing after install");
     let repo = output.canonicalize()?.join("repo");
     ensure!(
@@ -616,10 +638,10 @@ fn signed_service_packages() -> Result<()> {
             .success(),
         "Creating Git fixture"
     );
-    assert_eq!(crate::git_client::Snapshot::read(&repo)?.count, 0);
+    assert_eq!(crate::git_client::snapshot(&repo)?.count, 0);
     fs::write(repo.join("new.txt"), "test")?;
-    assert_eq!(crate::git_client::Snapshot::read(&repo)?.count, 1);
-    crate::git_client::configure(&dir, false);
+    assert_eq!(crate::git_client::snapshot(&repo)?.count, 1);
+    crate::git_client::configure(&dir, &[]);
     assert!(!crate::git_client::available());
     Ok(())
 }
@@ -642,5 +664,78 @@ fn install_released_yaml_packages() -> Result<()> {
         ensure!(crate::open_vsx::installed(&dir).contains_key(&id));
         println!("Installed and verified {id} {}", package.entry.version);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires released Git package and an isolated DOTDIR_CONFIG_DIR"]
+fn repository_provider_upgrade() -> Result<()> {
+    use crate::git_client as client;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    ensure!(std::env::var_os("DOTDIR_CONFIG_DIR").is_some());
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("extensions");
+    let repo = tmp.path().canonicalize()?.join("repo");
+    ensure!(
+        std::process::Command::new("git")
+            .arg("init")
+            .arg(&repo)
+            .status()?
+            .success()
+    );
+    let archive = PathBuf::from(std::env::var("DOTDIR_TEST_GIT")?);
+    let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
+    client::configure(&dir, &[package.entry.id()]);
+    ensure!(client::available());
+    assert_eq!(client::snapshot(&repo)?.count, 0);
+    ensure!(
+        crate::vscode::adapter::git_request(Some(&repo), false, &serde_json::json!({}))?.is_array()
+    );
+    client::configure(&dir, &[]);
+    let target = crate::open_vsx::target_platform().unwrap();
+    let old = verify_provider(&package.root, &package.entry.version, &package.entry.id())?;
+    let root = dir.join("example.alternate-1.0.0").join("extension");
+    let bin = root.join("bin").join(target);
+    fs::create_dir_all(&bin)?;
+    fs::copy(
+        old.binary,
+        bin.join(format!("dotdir-alternate{}", std::env::consts::EXE_SUFFIX)),
+    )?;
+    let mut m = dotdir_extension_api::manifest_str(include_str!(
+        "../../../extensions/marketplace/git/extension.yaml"
+    ))?;
+    m.as_object_mut().unwrap().remove("license");
+    m["id"] = "example.alternate".into();
+    m["contributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("adapterApis");
+    m["native"]["platforms"][target] = old.digest.into();
+    m["contributes"]["dotdirSourceControl"]["capabilities"] = serde_json::json!(["diff"]);
+    // The portable parser accepts JSON as a YAML subset.
+    let bytes = serde_json::to_vec(&m)?;
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    fs::write(root.join("extension.yaml"), &bytes)?;
+    fs::write(
+        root.join("extension.sig"),
+        pair.sign(&[DOMAIN, b"yaml\0", &bytes].concat()).as_ref(),
+    )?;
+    let enabled = ["example.alternate".into()];
+    client::configure(&dir, &enabled);
+    ensure!(client::available());
+    fs::write(repo.join("new.txt"), "test")?;
+    assert_eq!(client::snapshot(&repo)?.count, 1);
+    ensure!(client::adapter_worker(Some(&repo), "vscode.git", 1)?.is_none());
+    ensure!(
+        client::commit(&repo, "blocked")
+            .unwrap_err()
+            .to_string()
+            .contains("unavailable")
+    );
+    fs::write(root.join("extension.sig"), [0; 64])?;
+    client::configure(&dir, &enabled);
+    ensure!(!client::available());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }

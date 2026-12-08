@@ -383,7 +383,7 @@ mod dynamic_tests {
         git(&["add", "tracked"]);
         std::fs::write(root.join("tracked"), "two more").unwrap();
         std::fs::write(root.join("new"), "new").unwrap();
-        let mut repo = crate::git_client::Snapshot::read(&root).unwrap();
+        let mut repo = crate::git_client::snapshot(&root).unwrap();
         let render = |r: &crate::git_client::Snapshot| {
             expand_with(
                 "{if:vcs}{vcs}{if:tracking} ({ahead}/{behind}){end}{end}",

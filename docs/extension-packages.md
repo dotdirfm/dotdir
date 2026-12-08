@@ -214,8 +214,8 @@ contributes:
 Version 1 uses the one-shot working-copy protocol in `dotdir-vcs-api` and
 advertises actions in the status response. Version 2 uses the repository
 messages in `dotdir-vcs-api/src/repository.rs` over the framed native worker
-protocol. Status is required. Declare only supported operations. The optional
-`gitExtension` capability implements the VS Code Git bridge. Version 2 also
+protocol. Status is required. Declare only supported operations. A worker that also serves VS Code Git requests can separately declare
+`contributes.adapterApis` with `vscode.git: 1`. Source control works without this bridge. Version 2 also
 recognizes regular marker files for linked worktrees. Neither version follows
 marker symlinks. The host checks package approval and signatures before launch.
 Read-only repository discovery and status must work without running workspace

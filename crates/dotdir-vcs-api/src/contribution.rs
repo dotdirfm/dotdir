@@ -14,7 +14,6 @@ pub enum Feature {
     Remotes,
     Stash,
     History,
-    GitExtension,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,27 +27,6 @@ pub struct Declaration {
 impl Declaration {
     pub fn read(contributes: &Value) -> Result<Option<Self>> {
         let current = contributes.get("dotdirSourceControl");
-        if let Some(old) = contributes.get("dotdirGit") {
-            ensure!(
-                current.is_none() && old["version"] == 1,
-                "Ambiguous or unsupported legacy repository"
-            );
-            use Feature::*;
-            return Ok(Some(Self {
-                label: "Git".into(),
-                marker: ".git".into(),
-                repository: Some(vec![
-                    Diff,
-                    Staging,
-                    Commit,
-                    Branches,
-                    Remotes,
-                    Stash,
-                    History,
-                    GitExtension,
-                ]),
-            }));
-        }
         let Some(value) = current else {
             return Ok(None);
         };
@@ -109,13 +87,6 @@ mod tests {
     use serde_json::json;
     #[test]
     fn versions_and_boundaries() {
-        let old = json!({"dotdirGit":{"version":1}});
-        assert!(
-            Declaration::read(&old)
-                .unwrap()
-                .unwrap()
-                .supports(Feature::Staging)
-        );
         let mut m = json!({"dotdirSourceControl":{"version":1,"label":"Example","marker":".repo"}});
         let simple = Declaration::read(&m).unwrap().unwrap();
         assert!(simple.repository.is_none());
@@ -139,7 +110,5 @@ mod tests {
             bad["dotdirSourceControl"][key] = value;
             assert!(Declaration::read(&bad).is_err());
         }
-        m["dotdirGit"] = old["dotdirGit"].clone();
-        assert!(Declaration::read(&m).is_err());
     }
 }

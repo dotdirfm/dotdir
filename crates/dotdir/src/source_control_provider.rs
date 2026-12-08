@@ -81,11 +81,7 @@ pub(in crate::app) fn invoke(
 
 impl DotDir {
     pub(super) fn source_control_provider(&self, folder: &Path) -> Option<(PathBuf, Provider)> {
-        discover_provider(
-            folder,
-            &self.extensions_directory(),
-            &self.settings.vscode.enabled,
-        )
+        discover_provider(folder)
     }
 
     pub(super) fn run_external_source_control(
@@ -798,38 +794,7 @@ fn can_commit(state: &State) -> bool {
         })
 }
 
-pub(in crate::app) fn discover_provider(
-    folder: &Path,
-    directory: &Path,
-    enabled: &[String],
-) -> Option<(PathBuf, Provider)> {
-    let folder = folder.canonicalize().ok()?;
-    crate::open_vsx::installed(directory)
-        .into_iter()
-        .filter(|(id, _)| {
-            id.starts_with("dotdirfm.") && enabled.iter().any(|e| e.eq_ignore_ascii_case(id))
-        })
-        .filter_map(|(id, package)| {
-            let manifest: serde_json::Value =
-                dotdir_extension_host::discovery::inventory(&package.root).ok()?;
-            let contribution = &manifest["contributes"]["dotdirSourceControl"];
-            let marker = contribution["marker"]
-                .as_str()
-                .filter(|s| crate::native_package::valid_source_control_marker(s))?;
-            let label = contribution["label"].as_str()?;
-            let root = folder.ancestors().find(|dir| {
-                dir.join(marker)
-                    .symlink_metadata()
-                    .is_ok_and(|m| m.is_dir())
-            })?;
-            Some((
-                root.to_owned(),
-                Provider {
-                    id,
-                    label: label.to_owned(),
-                    package: package.root,
-                },
-            ))
-        })
-        .max_by_key(|(root, _)| root.components().count())
+pub(in crate::app) fn discover_provider(folder: &Path) -> Option<(PathBuf, Provider)> {
+    let (root, id, label, package) = crate::git_client::working_copy(&folder.canonicalize().ok()?)?;
+    Some((root, Provider { id, label, package }))
 }

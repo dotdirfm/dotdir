@@ -110,6 +110,16 @@ pub(crate) fn merge(base: &mut Value, next: &Value) {
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(crate) fn with_test_git() -> Self {
+        let mut catalog = Self::builtin();
+        let git = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/git/extension.yaml"
+        ))
+        .unwrap();
+        catalog.declare("git", "Git", &git["contributes"]["configuration"]);
+        catalog
+    }
     pub fn builtin() -> Self {
         let mut catalog = Self::default();
         catalog.declare("files","Files",&json!({"properties":{
@@ -144,11 +154,6 @@ impl Catalog {
  "dotdir.updateIntervalHours":{"title":"Check Interval (hours)","scope":"application","type":"integer","minimum":1,"maximum":720,"default":6},
  "dotdir.updateNotifications":{"title":"Show Update Notifications","scope":"application","type":"boolean","default":true}
  }}));
-        let git: serde_json::Value = dotdir_extension_api::manifest_str(include_str!(
-            "../../../extensions/marketplace/git/extension.yaml"
-        ))
-        .expect("Git settings schema");
-        catalog.declare("dotdirfm.git", "Git", &git["contributes"]["configuration"]);
         catalog.declare("scm", "Source Control", &json!({"properties":{
             "scm.diffDecorations":{"title":"Change Indicators","type":"string","scope":"resource","default":"all",
                 "enum":["all","gutter","overview","none"],

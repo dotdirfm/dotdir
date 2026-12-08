@@ -12,11 +12,7 @@ fn scans_and_rechecks_in_one_worker() -> anyhow::Result<()> {
         assert_eq!(snapshot.count, count);
         std::fs::write(root.join("new.txt"), "hello")?;
     }
-    worker.send(&Request::Extension(
-        Some(root),
-        false,
-        serde_json::json!({"action":"commit"}),
-    ))?;
+    worker.send(&serde_json::json!({"Extension":[root,false,{"action":"commit"}]}))?;
     assert!(worker.recv::<Response>()?.is_err());
     Ok(())
 }

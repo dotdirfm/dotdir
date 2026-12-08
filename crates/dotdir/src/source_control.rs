@@ -5,6 +5,7 @@ pub(super) mod provider;
 mod repository_menu;
 use crate::git_client::{Action as GitAction, Change, FileChange, Group, Hunk, RecentCommit};
 use crate::{app::prompt_ui::glyph, icon_theme::IconKind};
+use dotdir_vcs_api::contribution::Feature;
 
 const ROW_HEIGHT: f32 = 28.;
 const HISTORY_LIMIT: usize = 40;
@@ -156,6 +157,7 @@ fn reveal_row_action(button: Stateful<Div>) -> Stateful<Div> {
         .focus_visible(|s| s.opacity(1.))
 }
 pub(crate) struct Page {
+    pub(super) features: Vec<Feature>,
     pub id: u64,
     pub root: PathBuf,
     pub message: Entity<TextareaState>,
@@ -175,6 +177,12 @@ pub(super) fn label(path: &Path) -> String {
 }
 
 impl Page {
+    fn has_menu(&self) -> bool {
+        self.features
+            .iter()
+            .any(|f| matches!(f, Feature::Branches | Feature::Remotes | Feature::Stash))
+    }
+
     fn new(id: u64, root: PathBuf, window: &mut Window, cx: &mut Context<DotDir>) -> Self {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -188,6 +196,7 @@ impl Page {
         });
         Self {
             id,
+            features: crate::git_client::features(&root),
             root,
             message,
             _message_subscription: message_subscription,
@@ -202,7 +211,7 @@ impl Page {
         }
     }
     pub(super) fn poll_history(&mut self, head: Option<&str>, cx: &Context<DotDir>) -> bool {
-        if !self.history_open {
+        if !self.history_open || !self.features.contains(&Feature::History) {
             return false;
         }
         let Some(head) = head else {
@@ -302,7 +311,7 @@ impl DotDir {
             .local()
             .and_then(|dir| self.native_git.repository(dir))
         else {
-            self.error("No Source Control provider found for this folder. Enable Bundled Git Status or install a provider from Extensions.", cx);
+            self.error("No Source Control provider found for this folder. Enable a source control provider in Extensions.", cx);
             return;
         };
         self.show_source_control(repo.root.clone(), None, window, cx);
@@ -502,18 +511,20 @@ impl DotDir {
                     },
                     cx,
                 ))
-                .child(self.scm_icon(
-                    ("scm-repository", id),
-                    "ellipsis",
-                    "Repository actions",
-                    move |this, w, cx| {
-                        this.repository_action(id, None, w, cx);
-                    },
-                    cx,
-                ))
+                .when(page.has_menu(), |row| {
+                    row.child(self.scm_icon(
+                        ("scm-repository", id),
+                        "ellipsis",
+                        "Repository actions",
+                        move |this, w, cx| {
+                            this.repository_action(id, None, w, cx);
+                        },
+                        cx,
+                    ))
+                })
                 .child(self.scm_list_options(page, cx)),
         );
-        if repo.has_remote {
+        if repo.has_remote && page.features.contains(&Feature::Remotes) {
             body = body.child(
                 div()
                     .flex()
@@ -660,41 +671,43 @@ impl DotDir {
                 .into_any_element()
         };
         let message = page.message.clone();
-        body = body.child(
-            div()
-                .id(("scm-compose", id))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-                    let key = e.keystroke.key.as_str();
-                    let m = e.keystroke.modifiers;
-                    if !e.is_held
-                        && matches!(key, "enter" | "return")
-                        && if cfg!(target_os = "macos") {
-                            m.platform && !m.control
-                        } else {
-                            m.control && !m.platform
+        if page.features.contains(&Feature::Commit) {
+            body = body.child(
+                div()
+                    .id(("scm-compose", id))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .capture_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                        let key = e.keystroke.key.as_str();
+                        let m = e.keystroke.modifiers;
+                        if !e.is_held
+                            && matches!(key, "enter" | "return")
+                            && if cfg!(target_os = "macos") {
+                                m.platform && !m.control
+                            } else {
+                                m.control && !m.platform
+                            }
+                            && !m.alt
+                            && !m.shift
+                            && message.read(cx).focus_handle(cx).is_focused(w)
+                        {
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            this.commit_from_source_control(id, w, cx);
                         }
-                        && !m.alt
-                        && !m.shift
-                        && message.read(cx).focus_handle(cx).is_focused(w)
-                    {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                        this.commit_from_source_control(id, w, cx);
-                    }
-                }))
-                .child(
-                    Textarea::new(&page.message)
-                        .aria_label("Commit message")
-                        .bg(p.input)
-                        .rounded_md()
-                        .p_2(),
-                )
-                .child(commit)
-                .child(div().text_size(px(11.)).text_color(p.muted).child(status)),
-        );
+                    }))
+                    .child(
+                        Textarea::new(&page.message)
+                            .aria_label("Commit message")
+                            .bg(p.input)
+                            .rounded_md()
+                            .p_2(),
+                    )
+                    .child(commit)
+                    .child(div().text_size(px(11.)).text_color(p.muted).child(status)),
+            );
+        }
         if let Some(file) = &page.confirm {
             let trash = file.group == Group::Untracked;
             let prompt = if trash {
@@ -771,7 +784,10 @@ impl DotDir {
             }
         }
         let tree = page.options.tree;
-        let history = self.render_source_history(page, repo.head.as_deref(), cx);
+        let features = page.features.clone();
+        let history = features
+            .contains(&Feature::History)
+            .then(|| self.render_source_history(page, repo.head.as_deref(), cx));
         let view = cx.entity();
         let changes = if rows.is_empty() {
             div().flex_1().min_h_0().into_any_element()
@@ -784,7 +800,11 @@ impl DotDir {
                                 let section = *section;
                                 let mut heading =
                                     this.change_heading(id, i, section, *count, *expanded, cx);
-                                if section == ChangeSection::Working && !busy && !conflicts {
+                                if features.contains(&Feature::Staging)
+                                    && section == ChangeSection::Working
+                                    && !busy
+                                    && !conflicts
+                                {
                                     heading = heading.child(this.scm_icon(
                                         ("scm-stage-all", id),
                                         "add",
@@ -821,6 +841,7 @@ impl DotDir {
                                 id,
                                 *index,
                                 &repo.root,
+                                &features,
                                 &repo.files[*index],
                                 tree,
                                 *depth,
@@ -834,7 +855,7 @@ impl DotDir {
             .min_h_0()
             .into_any_element()
         };
-        body.child(changes).child(history).into_any_element()
+        body.child(changes).children(history).into_any_element()
     }
 
     fn scm_list_options(&self, page: &Page, cx: &Context<Self>) -> impl IntoElement {
@@ -1244,6 +1265,7 @@ impl DotDir {
         id: u64,
         i: usize,
         root: &Path,
+        features: &[Feature],
         file: &FileChange,
         tree: bool,
         depth: usize,
@@ -1291,13 +1313,17 @@ impl DotDir {
         } else {
             tooltip
         };
-        let comparison = match file.group {
-            Group::Staged => Some(crate::git_client::Comparison::Staged {
-                path: file.path.clone(),
-                previous: file.previous.clone(),
-            }),
-            Group::Conflict => None,
-            _ => Some(crate::git_client::Comparison::Working(file.path.clone())),
+        let comparison = if !features.contains(&Feature::Diff) {
+            None
+        } else {
+            match file.group {
+                Group::Staged => Some(crate::git_client::Comparison::Staged {
+                    path: file.path.clone(),
+                    previous: file.previous.clone(),
+                }),
+                Group::Conflict => None,
+                _ => Some(crate::git_client::Comparison::Working(file.path.clone())),
+            }
         };
         let edit_path = path.clone();
         let mut row = div()
@@ -1365,7 +1391,7 @@ impl DotDir {
                         .child("Unsaved"),
                 )
             });
-        if !self.native_git.busy {
+        if features.contains(&Feature::Staging) && !self.native_git.busy {
             let action =
                 |key: &'static str, icon: &'static str, title: &'static str, action: GitAction| {
                     let file = file.clone();
@@ -1458,6 +1484,18 @@ impl DotDir {
             return false;
         };
         if page.external.is_some() {
+            return false;
+        }
+        let supported = match id {
+            "git-stage-all" => page.features.contains(&Feature::Staging),
+            "git-commit" => page.features.contains(&Feature::Commit),
+            "git-history" => {
+                page.features.contains(&Feature::History) && page.features.contains(&Feature::Diff)
+            }
+            "git-repository" => page.has_menu(),
+            _ => true,
+        };
+        if !supported {
             return false;
         }
         if id == "git-stage-all" {
