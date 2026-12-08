@@ -135,7 +135,11 @@ fn verify_with_id(
     let remote = id == "dotdirfm.remote";
     let git = id == "dotdirfm.git";
 
-    let capability = if grammar {
+    let archive = id != ID && m["contributes"]["archiveFormat"].is_object();
+    let capability = if archive {
+        crate::archive_registry::validate(id, &m)?;
+        "archive"
+    } else if grammar {
         ensure!(
             m["contributes"]["treeSitterGrammars"]
                 .as_array()
@@ -182,7 +186,15 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control && !processes && !remote && !git && !grammar {
+    if id != ID
+        && !viewer
+        && !source_control
+        && !processes
+        && !remote
+        && !git
+        && !grammar
+        && !archive
+    {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;

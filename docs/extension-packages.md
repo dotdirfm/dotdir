@@ -196,3 +196,12 @@ Build locally with `python3 scripts/package-textmate.py --out dist` and
 dispatch **Package Marketplace extension** on main separately for `textmate`
 and `tree-sitter`. This publishes through the signed registry workflow.
 The mirror requires three platform entries even for identical grammar data.
+
+### Installed archive workers
+
+A signed native package can declare protocol 1, capability `archive`, and
+`contributes.archiveFormat` with a stable `sessionId`, filename `suffixes`
+(without leading dots), and `writable: false`. Use the shared archive worker
+protocol for listing, reading and seeking. Write operations require a linked
+provider. The host checks approval, enablement, platform and binary integrity.
+Session IDs and suffixes must be unique. Longer compound suffixes win.

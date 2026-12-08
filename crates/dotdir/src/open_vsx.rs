@@ -707,7 +707,8 @@ fn install_package_with_dependencies(
         "Extension policy changed during installation. Try again."
     );
     let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&root)?;
-    if manifest["contributes"]["dotdirViewer"].is_object()
+    if manifest["contributes"]["archiveFormat"].is_object()
+        || manifest["contributes"]["dotdirViewer"].is_object()
         || manifest["contributes"]["treeSitterGrammars"].is_array()
         || manifest["contributes"]["dotdirGit"].is_object()
         || manifest["contributes"]["remoteProtocols"].is_object()
@@ -1093,6 +1094,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
         requires_enablement: manifest["dotdirAdapter"].is_object()
             || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
+            || contributes["archiveFormat"].is_object()
             || contributes["dotdirViewer"].is_object()
             || contributes["treeSitterGrammars"].is_array()
             || contributes["dotdirGit"].is_object()

@@ -57,6 +57,7 @@ fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
         "dotdirShellPrompts"
+        | "archiveFormat"
         | "dotdirViewer"
         | "dotdirVirtualDocuments"
         | "configurationDefaults"
@@ -287,6 +288,14 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 }
             } else {
                 let (mut label, mut detail) = describe(item);
+                if key == "archiveFormat" {
+                    label = "Read-only archive".into();
+                    detail = items(&item["suffixes"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                }
                 if key == "jsonValidation" {
                     label = items(&item["fileMatch"])
                         .iter()
