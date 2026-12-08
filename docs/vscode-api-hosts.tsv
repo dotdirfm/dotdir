@@ -63,7 +63,7 @@ EnvironmentVariableMutatorType	unverified	unverified
 EvaluatableExpression	missing	missing
 EventEmitter	unverified	unverified
 ExtensionKind	unverified	unverified
-ExtensionMode	missing	unverified
+ExtensionMode	working (probe)	working (probe)
 FileChangeType	unverified	unverified
 FileCoverage	missing	missing
 FileDecoration	working (probe)	working (probe)
@@ -74,7 +74,7 @@ FoldingRange	missing	unverified
 FoldingRangeKind	missing	unverified
 FunctionBreakpoint	missing	missing
 Hover	unverified	unverified
-IndentAction	missing	unverified
+IndentAction	working (probe)	working (probe)
 InlayHint	unverified	unverified
 InlayHintKind	unverified	unverified
 InlayHintLabelPart	unverified	unverified
@@ -168,7 +168,7 @@ TestMessageStackFrame	missing	missing
 TestRunProfileKind	missing	unverified
 TestRunRequest	missing	missing
 TestTag	missing	missing
-TextDocumentChangeReason	missing	unverified
+TextDocumentChangeReason	working (probe)	working (probe)
 TextDocumentSaveReason	unverified	unverified
 TextEdit	unverified	unverified
 TextEditorCursorStyle	working (probe)	working (probe)
@@ -183,7 +183,7 @@ TreeItem	unverified	unverified
 TreeItemCheckboxState	unverified	unverified
 TreeItemCollapsibleState	unverified	unverified
 TypeHierarchyItem	missing	unverified
-UIKind	missing	unverified
+UIKind	working (probe)	working (probe)
 Uri	unverified	unverified
 ViewColumn	unverified	unverified
 WorkspaceEdit	unverified	unverified

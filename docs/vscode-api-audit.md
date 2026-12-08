@@ -32,6 +32,8 @@ Pass a local declaration file as the first argument to compare another release o
 - **Missing** means lookup failed. **Placeholder** identifies shared no-op implementations by function identity. **Partial** records manually reviewed gaps in comments and URI dispatch. **Dynamic** means a language proxy returned a registration function. **Unverified** includes other present exports, getters and possible stubs.
 - **Working (probe)** applies only to the exercised behavior. Checks cover version agreement, named localization arguments, Quick Pick resource labels, prompts, button placement and toggling, and semantic range refresh and disposal. A separate account fixture checks optional ID token preservation. These checks do not exercise native rendering.
 
+Both hosts expose the same numeric and reverse mappings for `UIKind`, `ExtensionMode`, `IndentAction` and `TextDocumentChangeReason`. An edit reports Undo or Redo only when the editor identifies a history replay. Ordinary edits and combined snapshots with an uncertain origin leave the reason undefined.
+
 ## Review before raising the target
 
 1. Pin the candidate release and checksum. Review the signature changes and update [the issue tracker](https://github.com/dotdirfm/dotdir/issues/27).
