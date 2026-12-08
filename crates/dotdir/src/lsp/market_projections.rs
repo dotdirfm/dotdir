@@ -324,9 +324,9 @@ mod tests {
         check(&settings, false);
         settings.enabled.push("dotdirfm.astro".into());
         check(&settings, true);
-        crate::native_package::set_disabled(&directory, true).unwrap();
+        crate::native_package::set_disabled(&directory, crate::native_package::ID, true).unwrap();
         check(&settings, false);
-        crate::native_package::set_disabled(&directory, false).unwrap();
+        crate::native_package::set_disabled(&directory, crate::native_package::ID, false).unwrap();
         check(&settings, true);
         crate::open_vsx::uninstall(&directory, "dotdirfm.astro").unwrap();
         check(&settings, false);

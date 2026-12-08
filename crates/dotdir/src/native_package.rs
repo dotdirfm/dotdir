@@ -7,6 +7,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+#[cfg(test)]
 pub const ID: &str = "dotdirfm.typescript";
 #[cfg(test)]
 const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/extension.yaml");
@@ -25,6 +26,7 @@ fn legacy_fixture(raw: &str) -> Result<serde_json::Value> {
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
+    kind: &'static str,
     pub binary: PathBuf,
     pub digest: String,
 }
@@ -53,8 +55,34 @@ pub fn hash(path: &Path) -> Result<String> {
 #[cfg(test)]
 thread_local! { pub(crate) static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }
 
-pub fn verify(root: &Path, version: &str) -> Result<Verified> {
-    verify_provider(root, version, ID)
+pub(crate) fn projected_service(m: &serde_json::Value) -> bool {
+    m["dotdirNative"]["capabilities"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|v| v == "projectedDocuments"))
+}
+fn verify_projected(root: &Path, id: &str, version: &str) -> Result<Verified> {
+    let v = verify_provider(root, version, id)?;
+    ensure!(
+        v.kind == "projectedDocuments",
+        "Expected a projected language service"
+    );
+    Ok(v)
+}
+pub(crate) fn check_projected(root: &Path, id: &str, version: &str) -> Result<()> {
+    verify_projected(root, id, version).map(drop)
+}
+pub(crate) fn valid_projection_inventory(root: &Path, m: &serde_json::Value) -> bool {
+    // Legacy dependencies trust this identity as a native-only package. Keep it
+    // reserved against unsigned JavaScript impersonation, independently of dispatch.
+    let id = format!(
+        "{}.{}",
+        m["publisher"].as_str().unwrap_or_default(),
+        m["name"].as_str().unwrap_or_default()
+    );
+    if !projected_service(m) {
+        return !id.eq_ignore_ascii_case("dotdirfm.typescript");
+    }
+    matches!(service_kind(&id, m), Ok("projectedDocuments")) && check_inventory(root, m).is_ok()
 }
 fn verify_provider(root: &Path, version: &str, id: &str) -> Result<Verified> {
     verify_with_id(
@@ -141,12 +169,13 @@ pub(crate) fn repository_declaration(
 fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
     let native = &m["dotdirNative"];
-    let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
+    let projected = projected_service(&m);
+    let viewer = m["contributes"]["dotdirViewer"].is_object();
     let source_control = repository_declaration(&m["contributes"])?.is_some();
     let processes = m["contributes"].get("processPanel").is_some();
     let remote = m["contributes"].get("remoteProtocols").is_some();
 
-    let archive = id != ID && m["contributes"]["archiveFormat"].is_object();
+    let archive = m["contributes"]["archiveFormat"].is_object();
     ensure!(
         [
             archive,
@@ -156,7 +185,7 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
             source_control,
             viewer,
             m["contributes"].get("dotdirVirtualDocuments").is_some(),
-            id == ID
+            projected
         ]
         .into_iter()
         .filter(|v| *v)
@@ -186,12 +215,27 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
         "sourceControl"
     } else if viewer {
         "viewer"
-    } else if id == ID {
+    } else if projected {
+        ensure!(
+            ["standardLibraries", "readOnlyWorkspace"]
+                .iter()
+                .all(|cap| native["capabilities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == *cap))
+                && ["main", "browser", "dotdirQuickJs", "dotdirAdapter"]
+                    .iter()
+                    .all(|k| m.get(*k).is_none())
+                && m.get("contributes")
+                    .is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())),
+            "Invalid projected language service"
+        );
         "projectedDocuments"
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control && !processes && !remote && !grammar && !archive {
+    if !projected && !viewer && !source_control && !processes && !remote && !grammar && !archive {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -227,7 +271,8 @@ fn verify_with_id(
         "Signed provider package identity mismatch"
     );
     node_semver::Version::parse(version)?;
-    let grammar = service_kind(id, &m)? == "treeSitter";
+    let kind = service_kind(id, &m)?;
+    let grammar = kind == "treeSitter";
     let native = &m["dotdirNative"];
     let expected = native["platforms"][target]
         .as_str()
@@ -250,7 +295,11 @@ fn verify_with_id(
         digest == expected,
         "provider executable does not match the signed package"
     );
-    Ok(Verified { binary, digest })
+    Ok(Verified {
+        binary,
+        digest,
+        kind,
+    })
 }
 
 #[cfg(test)]
@@ -373,34 +422,53 @@ mod tests {
 
 pub(crate) const LEGACY_BUILTIN: &str = "dotdirfm.typescript-1.0.0-builtin";
 
-pub fn disabled(dir: &Path) -> bool {
-    !matches!(dir.join(".typescript-disabled").try_exists(), Ok(false))
+fn disabled_marker(dir: &Path, id: &str) -> PathBuf {
+    // Preserve the original provider's preference across upgrades.
+    if id == "dotdirfm.typescript" {
+        dir.join(".typescript-disabled")
+    } else {
+        dir.join(format!(
+            ".projected-{:x}-disabled",
+            Sha256::digest(id.as_bytes())
+        ))
+    }
 }
-
-pub fn set_disabled(dir: &Path, value: bool) -> Result<()> {
-    let marker = dir.join(".typescript-disabled");
+pub fn disabled(dir: &Path, id: &str) -> bool {
+    !matches!(disabled_marker(dir, id).try_exists(), Ok(false))
+}
+pub fn set_disabled(dir: &Path, id: &str, value: bool) -> Result<()> {
+    let marker = disabled_marker(dir, id);
     if value {
-        fs::write(marker, b"")?;
+        fs::write(marker, b"")?
     } else if marker.try_exists()? {
-        fs::remove_file(marker)?;
+        fs::remove_file(marker)?
     }
     Ok(())
 }
-
 pub(crate) fn installed_package(dir: &Path) -> Result<crate::open_vsx::Installed> {
-    ensure!(
-        !disabled(dir),
-        "TypeScript is disabled. Enable it in Extensions."
-    );
-    crate::open_vsx::installed(dir)
-        .remove(ID)
-        .context("Install TypeScript from the DotDir Marketplace (F11)")
+    select_projected(dir, &crate::policy::current())
 }
-
+fn select_projected(
+    dir: &Path,
+    policy: &crate::policy::Snapshot,
+) -> Result<crate::open_vsx::Installed> {
+    let mut providers = crate::open_vsx::installed(dir)
+        .into_iter()
+        .filter(|(id, p)| {
+            p.projected && !disabled(dir, id) && crate::open_vsx::verify_install(p, policy).is_ok()
+        });
+    let (_, package) = providers
+        .next()
+        .context("Install and enable a TypeScript provider from the DotDir Marketplace (F11)")?;
+    ensure!(
+        providers.next().is_none(),
+        "Multiple TypeScript providers are enabled. Keep one enabled in Extensions."
+    );
+    Ok(package)
+}
 pub fn resolve(dir: &Path) -> Result<PathBuf> {
     let package = installed_package(dir)?;
-    crate::open_vsx::verify_install(&package, &crate::policy::current())?;
-    let verified = verify(&package.root, &package.entry.version)?;
+    let verified = verify_projected(&package.root, &package.entry.id(), &package.entry.version)?;
     cache_binary(dir, verified)
 }
 pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
@@ -408,11 +476,15 @@ pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
     ensure!(
-        package.root == root && package.entry.id() == id && id != ID,
+        package.root == root && package.entry.id() == id,
         "Projection identity mismatch"
     );
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
     let verified = verify_provider(root, &package.entry.version, id)?;
+    ensure!(
+        verified.kind != "projectedDocuments",
+        "Use the projected language launcher"
+    );
     cache_binary(&crate::profile::config().join("extensions"), verified)
 }
 /// Only signed metadata can choose the service protocol. The executable is
@@ -524,7 +596,6 @@ pub(crate) fn process_service(dir: &Path, enabled: &[String]) -> Option<(Service
 }
 
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
-    ensure!(id != ID, "Invalid projection identity");
     verify_provider(root, version, id)?;
     Ok(())
 }
@@ -605,8 +676,8 @@ fn fresh_profiles_and_legacy_descriptors_require_a_marketplace_install() -> Resu
 
 // Probe a private executable copy only after policy and signature checks.
 // The unpacked package stays byte-for-byte identical to its receipt.
-pub fn probe(root: &Path, version: &str) -> Result<()> {
-    let verified = verify(root, version)?;
+pub fn probe(root: &Path, id: &str, version: &str) -> Result<()> {
+    let verified = verify_projected(root, id, version)?;
     let dir = tempfile::tempdir_in(root.parent().context("Missing staging directory")?)?;
     let exe = dir
         .path()
@@ -621,10 +692,10 @@ pub fn probe(root: &Path, version: &str) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     }
-    describe(&exe, version)
+    describe(&exe, id, version)
 }
 
-fn describe(exe: &Path, version: &str) -> Result<()> {
+fn describe(exe: &Path, id: &str, version: &str) -> Result<()> {
     use std::{
         process::Stdio,
         time::{Duration, Instant},
@@ -660,7 +731,7 @@ fn describe(exe: &Path, version: &str) -> Result<()> {
             .take(4096),
     )?;
     ensure!(
-        info["id"] == ID
+        info["id"] == id
             && info["version"] == version
             && info["protocol"] == 1
             && [
@@ -690,11 +761,11 @@ fn offline_provider_roundtrip() -> Result<()> {
     let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
     let run = || resolve(&dir);
     let exe = run()?;
-    describe(&exe, &package.entry.version)?;
-    assert!(describe(&exe, "0.0.0").is_err());
-    set_disabled(&dir, true)?;
+    describe(&exe, &package.entry.id(), &package.entry.version)?;
+    assert!(describe(&exe, &package.entry.id(), "0.0.0").is_err());
+    set_disabled(&dir, ID, true)?;
     assert!(run().is_err());
-    set_disabled(&dir, false)?;
+    set_disabled(&dir, ID, false)?;
     fs::write(package.root.join("extension.sig"), [0; 64])?;
     assert!(run().is_err());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
@@ -766,6 +837,10 @@ fn install_released_yaml_packages() -> Result<()> {
         crate::open_vsx::verify_install(&package, &crate::policy::current())?;
         verify_provider(&package.root, &package.entry.version, &id)?;
         ensure!(crate::open_vsx::installed(&dir).contains_key(&id));
+        if package.projected {
+            let exe = resolve(&dir)?;
+            describe(&exe, &id, &package.entry.version)?;
+        }
         println!("Installed and verified {id} {}", package.entry.version);
     }
     Ok(())
@@ -888,6 +963,62 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     assert_eq!(remote["s3"].id, "example.storage");
     fs::write(service.root.join("package.sig"), [0; 64])?;
     assert!(process_service(tmp.path(), &enabled).is_none());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
+    Ok(())
+}
+
+#[test]
+fn projected_service_selection_uses_signed_capabilities() -> Result<()> {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let target = crate::open_vsx::target_platform().unwrap();
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let install = |name: &str, mixed: bool| -> Result<PathBuf> {
+        let root = dir.join(name).join("extension");
+        let bin = root.join("bin").join(target);
+        fs::create_dir_all(&bin)?;
+        let exe = bin.join(format!("dotdir-{name}{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&exe, b"test executable")?;
+        let mut m = legacy_fixture(MANIFEST)?;
+        m["publisher"] = "example".into();
+        m["name"] = name.into();
+        m["dotdirNative"]["platforms"][target] = hash(&exe)?.into();
+        if mixed {
+            m["main"] = "extension.js".into();
+        }
+        let bytes = serde_json::to_vec(&m)?;
+        fs::write(root.join("package.json"), &bytes)?;
+        fs::write(
+            root.join("package.sig"),
+            pair.sign(&[DOMAIN, &bytes].concat()).as_ref(),
+        )?;
+        Ok(root)
+    };
+    install("mixed", true)?;
+    assert!(installed_package(dir).is_err());
+    let root = install("alternative", false)?;
+    assert_eq!(installed_package(dir)?.entry.id(), "example.alternative");
+    assert_eq!(fs::read(resolve(dir)?)?, b"test executable");
+    let mut policy = crate::policy::Snapshot::default();
+    policy.policy.allowed = Some(serde_json::from_str(r#"{"example.alternative":false}"#)?);
+    assert!(select_projected(dir, &policy).is_err());
+    install("second", false)?;
+    assert!(
+        installed_package(dir)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Multiple")
+    );
+    set_disabled(dir, "example.second", true)?;
+    set_disabled(dir, ID, true)?;
+    assert_eq!(installed_package(dir)?.entry.id(), "example.alternative");
+    fs::write(root.join("package.sig"), [0; 64])?;
+    assert!(resolve(dir).is_err());
+    set_disabled(dir, "example.second", false)?;
+    assert_eq!(installed_package(dir)?.entry.id(), "example.second");
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }

@@ -358,8 +358,8 @@ fn dependency_errors(
                 node_semver::Version::parse(version)?.satisfies(&constraint),
                 "{id} requires {name} {range}. Installed version is {version}. Choose a compatible version in Extensions."
             );
-            let enabled = if dep == crate::native_package::ID {
-                !crate::native_package::disabled(directory)
+            let enabled = if crate::native_package::projected_service(m) {
+                !crate::native_package::disabled(directory, &dep)
             } else {
                 (!m["main"].is_string()
                     && !m["dotdirQuickJs"].is_string()
@@ -435,11 +435,13 @@ fn native_dependency_graph_checks_versions_cycles_and_disablement() -> anyhow::R
     );
     let errors = || dependency_errors(dir, &packages, &settings);
     assert_eq!(errors().len(), 2);
-    packages.insert(provider.into(), package(serde_json::json!({})));
+    let mut service = package(serde_json::json!({}));
+    service.2["dotdirNative"] = serde_json::json!({"capabilities":["projectedDocuments"]});
+    packages.insert(provider.into(), service);
     assert!(dependency_errors(dir, &packages, &settings).is_empty());
-    crate::native_package::set_disabled(dir, true)?;
+    crate::native_package::set_disabled(dir, provider, true)?;
     assert_eq!(dependency_errors(dir, &packages, &settings).len(), 2);
-    crate::native_package::set_disabled(dir, false)?;
+    crate::native_package::set_disabled(dir, provider, false)?;
     packages.insert(provider.into(), package(serde_json::json!({"a":"^1"})));
     assert!(dependency_errors(dir, &packages, &settings)["a"].contains("Circular"));
     packages.insert(provider.into(), package(serde_json::json!({"a":"^2"})));
@@ -535,7 +537,6 @@ fn discover_permitted(
         }
         let messages = locale.manifest(root);
         if let Some(entries) = contributions.get("dotdirShellPrompts")
-            && !crate::native_package::disabled(root)
             && (!manifest["main"].is_string() || settings.enabled(id))
         {
             let mut entries = entries.clone();

@@ -104,9 +104,7 @@ impl DependencyInstaller<'_> {
 
     fn enable_if_new(&mut self, package: &Installed) {
         let id = package.entry.id();
-        if !self.installed.contains_key(&id)
-            && (package.requires_enablement || id == crate::native_package::ID)
-        {
+        if !self.installed.contains_key(&id) && (package.requires_enablement || package.projected) {
             self.enable.push(id);
         }
     }
@@ -175,8 +173,8 @@ impl DependencyInstaller<'_> {
                 required.unwrap_or("*")
             );
             verify_install(&package, &crate::policy::current())?;
-            if id == crate::native_package::ID {
-                crate::native_package::verify(&package.root, &package.entry.version)?;
+            if package.projected {
+                crate::native_package::check_projected(&package.root, id, &package.entry.version)?;
             }
             // Existing packages can also have missing transitive dependencies.
             return self.install_dependencies(&package);

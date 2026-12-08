@@ -234,3 +234,16 @@ fields in wire order, each with a label and positive width fraction) and
 supported schemes to labels. Different workers can serve different schemes.
 For duplicate registrations the first enabled, eligible package in ID order
 wins. The host checks policy and verifies the executable before starting it.
+
+### Projected TypeScript services
+
+A signed native protocol 1 package advertises `projectedDocuments`,
+`standardLibraries` and `readOnlyWorkspace`. Its `describe` response must match
+the installed package ID, version and protocol. Keep component converters and
+other contributions in separate packages.
+
+Enable one eligible service at a time in F11. If multiple services qualify,
+DotDir asks you to disable the others. Each package keeps its own preference.
+A converter's explicit package dependency still requires that exact package
+and a compatible version. The original TypeScript package retains its existing
+disable preference and protection against unsigned replacements.
