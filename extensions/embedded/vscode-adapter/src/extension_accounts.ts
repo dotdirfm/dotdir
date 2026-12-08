@@ -47,7 +47,7 @@ function extensionAuthentication(extension: string) {
       _options: vscode.AuthenticationProviderOptions = {},
     ) {
       if (accountProviders.has(id))
-        throw new Error('Authentication provider already registered: ' + id);
+        throw new Error(`Authentication provider already registered: ${id}`);
       const info = { id, label },
         grants = new Set<string>();
       const entry = { info, provider, grants, owner: extension };
@@ -56,7 +56,7 @@ function extensionAuthentication(extension: string) {
         accountChanges.fire({ provider: info });
       };
       const sub = provider.onDidChangeSessions(notify);
-      const command = 'dotdir.accounts.' + id;
+      const command = `dotdir.accounts.${id}`;
       const action = commandLog.run(extension, () =>
         api.commands.registerCommand(command, async () => {
           const sessions = await provider.getSessions(undefined, {});
@@ -66,15 +66,12 @@ function extensionAuthentication(extension: string) {
               description: s.scopes.join(', '),
               id: s.id,
             })),
-            { title: 'Sign out of ' + label },
+            { title: `Sign out of ${label}` },
           );
           if (!selected || accountProviders.get(id) !== entry) return;
           if (
-            (await ask(
-              'Sign out of ' + label + ' as ' + selected.label + '?',
-              'Sign Out',
-              'Cancel',
-            )) !== 'Sign Out'
+            (await ask(`Sign out of ${label} as ${selected.label}?`, 'Sign Out', 'Cancel')) !==
+            'Sign Out'
           )
             return;
           await provider.removeSession(selected.id);
@@ -82,7 +79,7 @@ function extensionAuthentication(extension: string) {
         }),
       );
       const status = commandLog.run(extension, () => createStatusBarItem(command, 2, 0));
-      status.text = '$(account) ' + label;
+      status.text = `$(account) ${label}`;
       status.tooltip = 'Manage accounts';
       status.command = command;
       status.show();
@@ -99,7 +96,7 @@ function extensionAuthentication(extension: string) {
     },
     async getAccounts(id: string) {
       const entry = accountProviders.get(id);
-      if (!entry) throw new Error('No authentication provider for ' + id);
+      if (!entry) throw new Error(`No authentication provider for ${id}`);
       const sessions = await entry.provider.getSessions(undefined, {});
       return [
         ...new Map(
@@ -115,7 +112,7 @@ function extensionAuthentication(extension: string) {
       const entry = accountProviders.get(id);
       if (!entry) {
         if (options.silent) return;
-        throw new Error('No authentication provider for ' + id);
+        throw new Error(`No authentication provider for ${id}`);
       }
       const { provider, grants, info } = entry;
       const requested = [...new Set(scopes)].sort();
@@ -139,7 +136,7 @@ function extensionAuthentication(extension: string) {
             label: s.account.label,
             session: s,
           })),
-          { title: 'Choose account for ' + extension },
+          { title: `Choose account for ${extension}` },
         );
         if (!choice) return;
         session = (choice as { session: vscode.AuthenticationSession }).session;
@@ -148,7 +145,7 @@ function extensionAuthentication(extension: string) {
         if (!options.createIfNone && !options.forceNewSession) return;
         if (
           (await ask(
-            extension + ' requests sign-in with ' + info.label + ' (' + requested.join(', ') + ').',
+            `${extension} requests sign-in with ${info.label} (${requested.join(', ')}).`,
             'Continue',
             'Cancel',
           )) !== 'Continue'
@@ -159,16 +156,9 @@ function extensionAuthentication(extension: string) {
       }
       const grant = key(session);
       const decision = await ask(
-        'Allow ' +
-          extension +
-          ' to use ' +
-          info.label +
-          ' (' +
-          entry.owner +
-          ') as ' +
-          session.account.label +
-          '? Permissions: ' +
-          (session.scopes.join(', ') || 'account access'),
+        `Allow ${extension} to use ${info.label} (${entry.owner}) as ${
+          session.account.label
+        }? Permissions: ${session.scopes.join(', ') || 'account access'}`,
         'Allow',
         'Cancel',
       );

@@ -61,7 +61,7 @@ Object.assign(providerTypes, {
   ChatResultFeedbackKind: { Unhelpful: 0, Helpful: 1 },
 });
 function createParticipant(id: string, requestHandler: any) {
-  if (participants.has(id)) throw new Error('Duplicate chat participant ' + id);
+  if (participants.has(id)) throw new Error(`Duplicate chat participant ${id}`);
   const owner = commandLog.getStore(),
     feedback = new EventEmitter(),
     panels = new Set<ReturnType<typeof createWebviewPanel>>();
@@ -111,9 +111,9 @@ host.postMessage({ready:true});
 function openConversation(id: string) {
   requireModelTrust();
   const entry = participants.get(id);
-  if (!entry) throw new Error('Chat participant is unavailable: ' + id);
+  if (!entry) throw new Error(`Chat participant is unavailable: ${id}`);
   return commandLog.run(entry.owner, () => {
-    const panel = createWebviewPanel('dotdir.chat', 'Chat · ' + id, 1, {
+    const panel = createWebviewPanel('dotdir.chat', `Chat · ${id}`, 1, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [],
@@ -162,9 +162,9 @@ function openConversation(id: string) {
         else if (part instanceof ChatResponseFileTreePart) {
           const tree = (items: any, indent = '') =>
             items
-              .map((i: any) => indent + i.name + '\n' + tree(i.children ?? [], indent + '  '))
+              .map((i: any) => `${indent}${i.name}\n${tree(i.children ?? [], `${indent}  `)}`)
               .join('');
-          row.text += '\n' + tree(v);
+          row.text += `\n${tree(v)}`;
         } else if (
           part instanceof ChatResponseAnchorPart ||
           part instanceof ChatResponseReferencePart

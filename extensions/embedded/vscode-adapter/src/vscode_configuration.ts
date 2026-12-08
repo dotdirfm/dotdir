@@ -58,7 +58,7 @@ function changedWorkspaceSettings(
             !scope.languageId ||
             !languages ||
             languages.includes(scope.languageId)) &&
-          (section === key || key.startsWith(section + '.') || section.startsWith(key + '.')),
+          (section === key || key.startsWith(`${section}.`) || section.startsWith(`${key}.`)),
       );
     },
   });
@@ -92,9 +92,9 @@ function getConfiguration(
         const name = prefix + key;
         if (!prefix && key.startsWith('[') && key.endsWith(']') && isRecord(value)) {
           result.push([key, allowed(value, '')]);
-        } else if (!restricted.some((id) => name === id || name.startsWith(id + '.'))) {
-          if (!restricted.some((id) => id.startsWith(name + '.'))) result.push([key, value]);
-          else if (isRecord(value)) result.push([key, allowed(value, name + '.')]);
+        } else if (!restricted.some((id) => name === id || name.startsWith(`${id}.`))) {
+          if (!restricted.some((id) => id.startsWith(`${name}.`))) result.push([key, value]);
+          else if (isRecord(value)) result.push([key, allowed(value, `${name}.`)]);
         }
       }
       return Object.fromEntries(result);
@@ -118,7 +118,7 @@ function getConfiguration(
   }
   const languageValues = (layer: Settings) => {
     if (!language) return {};
-    const single = '[' + language + ']';
+    const single = `[${language}]`;
     let result: Settings = {};
     for (const [key, block] of Object.entries(layer)) {
       if (
@@ -142,8 +142,8 @@ function getConfiguration(
       if (
         section &&
         key !== section &&
-        !key.startsWith(section + '.') &&
-        !section.startsWith(key + '.')
+        !key.startsWith(`${section}.`) &&
+        !section.startsWith(`${key}.`)
       )
         continue;
       values[key] = merge(values[key], value);
@@ -163,7 +163,7 @@ function getConfiguration(
       }
       return value;
     }
-    const prefix = key ? key + '.' : '';
+    const prefix = key ? `${key}.` : '';
     const result: Settings = {};
     for (const [name, value] of Object.entries(values)) {
       if (!name.startsWith(prefix)) continue;

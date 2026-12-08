@@ -50,7 +50,7 @@ function customDefinition(task: vscode.Task) {
           literal
         );
       if (key.startsWith('command:') || key.startsWith('input:'))
-        throw Error('Interactive task variable unavailable: ' + key);
+        throw Error(`Interactive task variable unavailable: ${key}`);
       return Object.hasOwn(vars, key) ? (vars[key] ?? literal) : literal;
     });
   }
@@ -204,9 +204,7 @@ function taskOptions(task: vscode.Task) {
     const powershell = /(^|[\\/])(pwsh|powershell)(\.exe)?$/i.test(shellPath);
     const quoted = (value: string | vscode.ShellQuotedString) => {
       const s = typeof value === 'string' ? value : value.value;
-      return powershell
-        ? "'" + s.replaceAll("'", "''") + "'"
-        : "'" + s.replaceAll("'", "'\\''") + "'";
+      return powershell ? `'${s.replaceAll("'", "''")}'` : `'${s.replaceAll("'", "'\\''")}'`;
     };
     const line =
       e.commandLine ??
@@ -224,7 +222,7 @@ function taskOptions(task: vscode.Task) {
   };
 }
 const tasks = {
-  ...Object.fromEntries(Object.entries(taskEvents).map(([k, v]) => ['onDid' + k, v.event])),
+  ...Object.fromEntries(Object.entries(taskEvents).map(([k, v]) => [`onDid${k}`, v.event])),
   get taskExecutions() {
     return [...runningTasks.values()];
   },

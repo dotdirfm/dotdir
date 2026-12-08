@@ -14,6 +14,9 @@ pnpm build
 pnpm check
 ```
 
+Run `pnpm lint:fix` before building to apply safe Oxlint fixes, including converting
+string concatenation to template literals. Review the diff and run `pnpm check`.
+
 Commit the sources, `src/generated.d.ts` and `dist/adapter.mjs` together.
 Rebuild DotDir to test the embedded copy. An enabled signed marketplace override
 takes precedence over the embedded copy.

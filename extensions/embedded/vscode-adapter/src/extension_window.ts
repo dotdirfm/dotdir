@@ -266,7 +266,7 @@ async function terminalProviderEvent(e: any) {
         await record?.metadata.activate();
       }
       const entry = profiles.get(id);
-      if (!entry) throw Error('No terminal profile provider for ' + id);
+      if (!entry) throw Error(`No terminal profile provider for ${id}`);
       const profile = await commandLog.run(entry.owner, () =>
         entry.provider.provideTerminalProfile(source.token),
       );
@@ -567,7 +567,7 @@ function updateShell(t: any, item: any) {
     const integration = t.shellIntegration ?? {
       executeCommand(command: any, args: any[]) {
         if (!terminalList.includes(t)) throw Error('Terminal closed');
-        const quote = (s: any) => "'" + String(s).replaceAll("'", "'\\''") + "'";
+        const quote = (s: any) => `'${String(s).replaceAll("'", "'\\''")}'`;
         const line = args ? [command, ...args].map(quote).join(' ') : command;
         const result = execution(line, this.cwd, true);
         t.queue.push(result);

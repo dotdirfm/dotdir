@@ -161,7 +161,7 @@ async function managedOpenTextDocument(
   else {
     uri = Uri.from({
       scheme: 'untitled',
-      path: 'Untitled-' + ++nextUntitledDocument,
+      path: `Untitled-${++nextUntitledDocument}`,
       query: String(process.pid),
     });
     ({ content, language } = value);
@@ -656,7 +656,7 @@ function updateEditors({ panes, active }: { panes: any; active: any }) {
 const decorationTypes = new Map();
 let nextDecoration = 0;
 function createTextEditorDecorationType(options: vscode.DecorationRenderOptions = {}) {
-  const key = 'dotdir-decoration-' + ++nextDecoration;
+  const key = `dotdir-decoration-${++nextDecoration}`;
   decorationTypes.set(key, options);
   return {
     key,

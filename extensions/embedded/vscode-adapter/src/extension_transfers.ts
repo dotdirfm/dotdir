@@ -60,7 +60,7 @@ class DocumentDropOrPasteEditKind {
     return new DocumentDropOrPasteEditKind([this.value, ...parts].filter(Boolean).join('.'));
   }
   contains(other: vscode.DocumentDropOrPasteEditKind) {
-    return !this.value || this.value === other.value || other.value.startsWith(this.value + '.');
+    return !this.value || this.value === other.value || other.value.startsWith(`${this.value}.`);
   }
   intersects(other: vscode.DocumentDropOrPasteEditKind) {
     return this.contains(other) || other.contains(this);

@@ -46,13 +46,13 @@ export function startTransport() {
   if (languageSession) {
     languageSession.registeredCommands = () => [
       ...registered.keys(),
-      ...Array.from(participants.keys(), (id) => 'dotdir.chat.' + id),
-      ...Array.from(definitionProviders.keys(), (id) => 'dotdir.mcp.' + id),
-      ...Array.from(customProviders.keys(), (id) => 'dotdir.custom.' + id),
-      ...Array.from(taskProviders.keys(), (entry) => 'dotdir.task.' + entry.type),
-      ...Array.from(extensionTrees.keys(), (id) => 'dotdir.view.' + id),
+      ...Array.from(participants.keys(), (id) => `dotdir.chat.${id}`),
+      ...Array.from(definitionProviders.keys(), (id) => `dotdir.mcp.${id}`),
+      ...Array.from(customProviders.keys(), (id) => `dotdir.custom.${id}`),
+      ...Array.from(taskProviders.keys(), (entry) => `dotdir.task.${entry.type}`),
+      ...Array.from(extensionTrees.keys(), (id) => `dotdir.view.${id}`),
       'dotdir.colorPresentation',
-      ...Object.keys(hierarchyDirections).map((id) => 'dotdir.hierarchy.' + id),
+      ...Object.keys(hierarchyDirections).map((id) => `dotdir.hierarchy.${id}`),
     ];
     languageSession.start(async (request: Activation, context) => {
       updateEnvironment(request.configurationOverrides);

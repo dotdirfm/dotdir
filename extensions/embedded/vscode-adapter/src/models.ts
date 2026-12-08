@@ -155,7 +155,7 @@ async function cancellableModel(token: vscode.CancellationToken, work: any) {
   }
 }
 function registerModel(vendor: string, provider: any) {
-  if (modelProviders.has(vendor)) throw new Error('Duplicate model vendor ' + vendor);
+  if (modelProviders.has(vendor)) throw new Error(`Duplicate model vendor ${vendor}`);
   const requests = new Map(),
     models = new Map();
   function forget(id: string) {
@@ -428,7 +428,7 @@ function toolInfo(name: string) {
   return { name, description: name, tags: [] };
 }
 function registerTool(name: string, tool: any) {
-  if (registeredTools.has(name)) throw new Error('Duplicate tool ' + name);
+  if (registeredTools.has(name)) throw new Error(`Duplicate tool ${name}`);
   const registration = { tool, owner: commandLog.getStore(), pending: new Set<any>() };
   registeredTools.set(name, registration);
   return new Disposable(() => {
@@ -451,7 +451,7 @@ async function invokeTool(
     if (owner) await activatePackage(owner);
   }
   const registration = registeredTools.get(name);
-  if (!registration) throw LanguageModelError.NotFound('No registered tool ' + name);
+  if (!registration) throw LanguageModelError.NotFound(`No registered tool ${name}`);
   const { tool, owner, pending } = registration;
   const source = new CancellationTokenSource();
   pending.add(source);
@@ -465,7 +465,7 @@ async function invokeTool(
         const confirmation = prepared?.confirmationMessages;
         const detail = confirmation?.message?.value ?? confirmation?.message ?? '';
         const answer = await api.window.showWarningMessage(
-          'Allow ' + owner + ' to run ' + name + '?',
+          `Allow ${owner} to run ${name}?`,
           { modal: true, detail: [confirmation?.title, detail].filter(Boolean).join('\n') },
           'Allow',
           'Cancel',
@@ -483,7 +483,7 @@ async function invokeTool(
   }
 }
 function registerDefinitions(id: string, provider: any) {
-  if (definitionProviders.has(id)) throw new Error('Duplicate MCP provider ' + id);
+  if (definitionProviders.has(id)) throw new Error(`Duplicate MCP provider ${id}`);
   const entry = { provider, owner: commandLog.getStore(), revision: 0 };
   const sub = provider.onDidChangeMcpServerDefinitions?.(() => entry.revision++);
   definitionProviders.set(id, entry);
@@ -526,7 +526,7 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
   if (entry.provider.resolveMcpServerDefinition) {
     if (
       (await api.window.showWarningMessage(
-        'Allow ' + entry.owner + ' to resolve ' + server.label + '?',
+        `Allow ${entry.owner} to resolve ${server.label}?`,
         'Allow',
         'Cancel',
       )) !== 'Allow'
@@ -541,7 +541,7 @@ async function inspectDefinitions(token = new CancellationTokenSource().token, o
   if (!resolved) return;
   const type = resolved instanceof McpHttpServerDefinition ? 'HTTP' : 'stdio';
   return api.window.showInformationMessage(
-    resolved.label + ' (' + type + '). Definition available. No connection started.',
+    `${resolved.label} (${type}). Definition available. No connection started.`,
   );
 }
 Object.assign(languageModels, {

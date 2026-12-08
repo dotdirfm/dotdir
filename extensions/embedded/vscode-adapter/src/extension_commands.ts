@@ -29,7 +29,7 @@ class SnippetString {
     return this;
   }
   appendTabstop(number = this.#next++) {
-    this.value += '$' + number;
+    this.value += `$${number}`;
     return this;
   }
   #nested(value: string | ((snippet: SnippetString) => void)) {
@@ -41,16 +41,16 @@ class SnippetString {
     return child.value;
   }
   appendPlaceholder(value: string | ((snippet: SnippetString) => void), number = this.#next++) {
-    this.value += '${' + number + ':' + this.#nested(value) + '}';
+    this.value += `\${${number}:${this.#nested(value)}}`;
     return this;
   }
   appendChoice(values: string[], number = this.#next++) {
     const choices = values.map((value) => value.replace(/[\\,|]/g, '\\$&'));
-    this.value += '${' + number + '|' + choices.join(',') + '|}';
+    this.value += `\${${number}|${choices.join(',')}|}`;
     return this;
   }
   appendVariable(name: string, fallback?: string | ((snippet: SnippetString) => void)) {
-    this.value += '${' + name + (fallback === undefined ? '' : ':' + this.#nested(fallback)) + '}';
+    this.value += `\${${name}${fallback === undefined ? '' : `:${this.#nested(fallback)}`}}`;
     return this;
   }
 }
@@ -71,7 +71,7 @@ class MarkdownString {
     return this.appendMarkdown(value.replace(/[\\`*_{}[\]()#+.!<>~-]/g, '\\$&'));
   }
   appendCodeblock(value: string, language = '') {
-    return this.appendMarkdown('\n```' + language + '\n' + value + '\n```\n');
+    return this.appendMarkdown(`\n\`\`\`${language}\n${value}\n\`\`\`\n`);
   }
 }
 
@@ -169,7 +169,7 @@ const providerTypes = {
       return new CodeActionKind([this.value, value].filter(Boolean).join('.'));
     }
     contains(kind: vscode.CodeActionKind) {
-      return !this.value || kind.value === this.value || kind.value.startsWith(this.value + '.');
+      return !this.value || kind.value === this.value || kind.value.startsWith(`${this.value}.`);
     }
     intersects(kind: vscode.CodeActionKind) {
       return this.contains(kind) || kind.contains(this);
@@ -524,7 +524,7 @@ function unpack(data: unknown): unknown {
   if (Array.isArray(data)) return data.map(unpack);
   if (!('type' in data)) throw Error('Missing extension command result type');
   const v = 'value' in data ? data.value : undefined;
-  const invalid = () => new TypeError('Invalid extension command result: ' + String(data.type));
+  const invalid = () => new TypeError(`Invalid extension command result: ${String(data.type)}`);
 
   switch (data.type) {
     case 'undefined':
@@ -627,7 +627,7 @@ async function executeLocalCommand(id: string, args: unknown[]) {
     await activatePackage(contributed.get(id), extensions.get(commandLog.getStore() ?? ''));
     entry = registered.get(id);
   }
-  if (!entry) throw new Error('Unsupported command ' + id);
+  if (!entry) throw new Error(`Unsupported command ${id}`);
   return commandLog.run(entry.owner.metadata.id, () => entry.callback(...args));
 }
 function commandResponse(event: {

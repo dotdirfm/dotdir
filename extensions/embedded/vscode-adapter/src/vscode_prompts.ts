@@ -103,7 +103,7 @@ class ExtensionQuickInput {
     ]) {
       const emitter = new EventEmitter();
       this.events[name] = emitter;
-      Reflect.set(this, 'on' + name, emitter.event);
+      Reflect.set(this, `on${name}`, emitter.event);
     }
     this.state = {
       title: undefined,

@@ -177,7 +177,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Stdout carries protocol messages only, including when an extension logs.
 const protocol = process.stdout.write.bind(process.stdout);
-const send = (message: unknown) => protocol(JSON.stringify(message) + '\n');
+const send = (message: unknown) => protocol(`${JSON.stringify(message)}\n`);
 
 function errorDetails(reason: unknown) {
   const error =
@@ -268,11 +268,11 @@ class Uri {
     query?: string;
     fragment?: string;
   }) {
-    const host = authority || scheme === 'file' ? '//' + authority : '';
+    const host = authority || scheme === 'file' ? `//${authority}` : '';
     const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-    const search = query ? '?' + encodeURIComponent(query) : '';
-    const hash = fragment ? '#' + encodeURIComponent(fragment) : '';
-    return Uri.parse(scheme + ':' + host + encodedPath + search + hash);
+    const search = query ? `?${encodeURIComponent(query)}` : '';
+    const hash = fragment ? `#${encodeURIComponent(fragment)}` : '';
+    return Uri.parse(`${scheme}:${host}${encodedPath}${search}${hash}`);
   }
   static joinPath(uri: vscode.Uri, ...parts: string[]) {
     return uri.with({ path: posix.join(uri.path, ...parts) });
@@ -297,7 +297,7 @@ class Uri {
   }
   with(change: Partial<ReturnType<Uri['toJSON']>>) {
     const url = new URL(this.url);
-    if (change.scheme !== undefined) url.protocol = change.scheme + ':';
+    if (change.scheme !== undefined) url.protocol = `${change.scheme}:`;
     if (change.authority !== undefined) url.host = change.authority;
     if (change.path !== undefined)
       url.pathname = change.path.split('/').map(encodeURIComponent).join('/');
@@ -336,7 +336,7 @@ function translate(
       : messageOrOptions;
   const { message, comment, args: values = {} } = options;
   const note = Array.isArray(comment) ? comment.join('') : comment;
-  const key = note ? message + '/' + note : message;
+  const key = note ? `${message}/${note}` : message;
   const messages = localization()?.bundle?.messages;
   const text = messages && Object.hasOwn(messages, key) ? messages[key] : message;
   return text.replace(/\{([^{}]+)\}/g, (placeholder: string, name: string) =>
@@ -460,7 +460,7 @@ async function withProgress<T>(
             percent = Math.max(0, Math.min(100, (percent ?? 0) + step.increment));
           if (repository)
             repository(
-              [options.title, message, percent == null ? '' : percent + '%']
+              [options.title, message, percent == null ? '' : `${percent}%`]
                 .filter(Boolean)
                 .join(' · '),
             );
@@ -490,12 +490,12 @@ function createOutputChannel(name: string, options?: string | { log: true }) {
   function append(text: string) {
     if (disposed || !text) return;
     emit('append', { text });
-    commandLog.run(owner, () => console.error('[' + name + ']', text.trimEnd()));
+    commandLog.run(owner, () => console.error(`[${name}]`, text.trimEnd()));
   }
   const channel = {
     name,
     append,
-    appendLine: (value: string) => append(value + '\n'),
+    appendLine: (value: string) => append(`${value}\n`),
     clear: () => emit('replace', { text: '' }),
     replace: (text: string) => emit('replace', { text }),
     show(columnOrPreserveFocus?: vscode.ViewColumn | boolean, preserveFocus = false) {
@@ -515,7 +515,7 @@ function createOutputChannel(name: string, options?: string | { log: true }) {
       (level: string, severity: number) =>
       (...args: unknown[]) => {
         if (hostLevel !== logLevels.Off && severity >= hostLevel)
-          channel.appendLine('[' + level + '] ' + formatLog(...args));
+          channel.appendLine(`[${level}] ${formatLog(...args)}`);
       };
     return {
       ...channel,
@@ -631,7 +631,7 @@ class TextDocument {
           if (rule.language === this.languageId && rule.wordPattern) pattern = rule.wordPattern;
     }
     pattern ??= /[\p{L}\p{N}_]+/u;
-    const matches = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, '') + 'g');
+    const matches = new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, '')}g`);
     for (const match of this.lineAt(position).text.matchAll(matches)) {
       if (!match[0].length || match.index > position.character) continue;
       const end = match.index + match[0].length;
@@ -685,7 +685,7 @@ function visibleFolders(): vscode.WorkspaceFolder[] {
 }
 function containsPath(root: string, path: string) {
   const rel = relative(root, path);
-  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 function containingFolder(uri: vscode.Uri) {
   if (uri.scheme !== 'file') return undefined;
@@ -830,7 +830,7 @@ async function updateCommandConfiguration(
     global &&
     !commandConfiguration.isTrusted &&
     commandConfiguration.restrictedConfigurations?.some(
-      (id: string) => id === key || key.startsWith(id + '.') || id.startsWith(key + '.'),
+      (id: string) => id === key || key.startsWith(`${id}.`) || id.startsWith(`${key}.`),
     )
   ) {
     throw new Error('This setting requires a trusted workspace');
@@ -871,13 +871,13 @@ function extensionMetadata(id: string) {
 }
 async function activateOptionalPackage(entry: Metadata) {
   if (!entry.packageJSON.main) return;
-  if (!languageSession) throw Error(entry.id + ' is outside this extension host');
+  if (!languageSession) throw Error(`${entry.id} is outside this extension host`);
   const packages = await windowRequest<import('./generated.js').CommandPackage[]>({
     kind: 'optionalPackage',
     extension: entry.id,
     node: process.versions.node,
   });
-  if (registry?.get(entry.id) !== entry) throw Error(entry.id + ' changed during activation');
+  if (registry?.get(entry.id) !== entry) throw Error(`${entry.id} changed during activation`);
   for (const pkg of packages) {
     const visible = registry?.get(pkg.extension);
     if (
@@ -889,7 +889,7 @@ async function activateOptionalPackage(entry: Metadata) {
       visible.packageJSON.version !== pkg.localization.packageJson.version ||
       (extensions.has(pkg.extension) && !matchingPackage(visible))
     )
-      throw Error(pkg.extension + ' changed during activation');
+      throw Error(`${pkg.extension} changed during activation`);
   }
   for (const pkg of packages) {
     if (extensions.has(pkg.extension)) continue;
@@ -983,7 +983,7 @@ function installPackages(packages: import('./generated.js').CommandPackage[]) {
     const id = request.extension;
     const manifest = request.localization.packageJson;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
-      throw TypeError('Invalid extension manifest: ' + id);
+      throw TypeError(`Invalid extension manifest: ${id}`);
     const record: ExtensionRecord = {
       request,
       active: false,
@@ -1088,7 +1088,7 @@ function registerOwnedProvider<T>(
   provider: T,
   label: string,
 ) {
-  if (registry.has(key)) throw Error(label + ' already registered for ' + key);
+  if (registry.has(key)) throw Error(`${label} already registered for ${key}`);
   const entry = { owner: commandLog.getStore(), provider };
   registry.set(key, entry);
   return new Disposable(() => {
@@ -1103,9 +1103,7 @@ async function activatePackage(
   if (!record) throw Error('Extension is unavailable in this host');
   if (record.active) return record.exports;
   if (caller?.activating && waitsFor(record, caller)) {
-    throw new Error(
-      'Circular extension activation: ' + caller.metadata.id + ' → ' + record.metadata.id,
-    );
+    throw new Error(`Circular extension activation: ${caller.metadata.id} → ${record.metadata.id}`);
   }
   if (caller?.activating) caller.waiting.add(record);
   try {
@@ -1124,7 +1122,7 @@ async function activatePackage(
             }
             if (!dependency)
               throw new Error(
-                record.metadata.id + ' requires an enabled extension in this host: ' + id,
+                `${record.metadata.id} requires an enabled extension in this host: ${id}`,
               );
             await activatePackage(dependency, record);
           }
@@ -1426,9 +1424,9 @@ async function workspaceFiles(
   ): { uri: Uri; bytes?: never } | { bytes: Buffer; uri?: never } | undefined {
     for (let i = history.length - 1; i >= 0; i--) {
       const step = history[i];
-      if (step.newUri && (key === step.newUri || key.startsWith(step.newUri + '/'))) {
+      if (step.newUri && (key === step.newUri || key.startsWith(`${step.newUri}/`))) {
         key = step.uri + key.slice(step.newUri.length);
-      } else if (key === step.uri || key.startsWith(step.uri + '/')) {
+      } else if (key === step.uri || key.startsWith(`${step.uri}/`)) {
         return key === step.uri && step.bytes !== undefined ? { bytes: step.bytes } : undefined;
       }
     }
@@ -1483,23 +1481,23 @@ async function workspaceFiles(
             !item?.range ||
             (typeof item.newText !== 'string' && typeof item.snippet?.value !== 'string')
           ) {
-            throw new Error('Unsupported workspace edit in ' + uri.fsPath);
+            throw new Error(`Unsupported workspace edit in ${uri.fsPath}`);
           }
           return { range: item.range, newText: item.newText, snippet: item.snippet?.value };
         },
       );
       if (!edits.length) continue;
       const file = projected(key);
-      if (!file) throw new Error('Workspace edit target no longer exists: ' + key);
+      if (!file) throw new Error(`Workspace edit target no longer exists: ${key}`);
       const original = file.uri?.toString();
       const open = original === undefined ? undefined : documents.get(original);
       if (open?.version !== (original === undefined ? undefined : baseline.versions.get(original)))
-        throw new Error('Document changed: ' + original);
+        throw new Error(`Document changed: ${original}`);
       const source = file.bytes ?? open?.getText() ?? (await readFile(file.uri!.fsPath));
       if (file.uri && !open) {
         const info = await stat(file.uri.fsPath);
         if (Math.max(info.mtimeMs, info.ctimeMs) > baseline.started)
-          throw new Error('File changed: ' + file.uri.fsPath);
+          throw new Error(`File changed: ${file.uri.fsPath}`);
       }
       if (edits.some((e) => e.snippet !== undefined)) {
         const doc = new TextDocument({ uri, text: source.toString(), version: 1 });
@@ -1689,7 +1687,7 @@ const identityListeners = new Set<(event: IdentityEvent) => void>();
 function registerIdentity(scheme: string, provider: IdentityProvider) {
   const key = scheme.toLowerCase();
   if (identityProviders.has(key))
-    throw new Error('Identity provider already registered for ' + key);
+    throw new Error(`Identity provider already registered for ${key}`);
   const registration = { provider };
   identityProviders.set(key, registration);
   return new Disposable(() => {
@@ -2074,13 +2072,13 @@ const api = {
             action: 'callbackRoute',
             extension: url.host.toLowerCase(),
           });
-          url.search += (url.search ? '&' : '') + '_dotdirRoute=' + route;
+          url.search += `${url.search ? '&' : ''}_dotdirRoute=${route}`;
         }
         return Uri.parse(url.href);
       }
       // Both hosts run locally. There is no tunnel or remote authority mapping.
       if (['http', 'https', 'mailto', 'file'].includes(uri.scheme)) return uri;
-      throw new Error('Cannot forward URI scheme ' + uri.scheme);
+      throw new Error(`Cannot forward URI scheme ${uri.scheme}`);
     },
   },
   l10n: {
@@ -2344,7 +2342,7 @@ const api = {
     ) {
       const owner = extensions.get(commandLog.getStore() ?? current?.extensionId ?? '');
       if (!owner || registered.has(id) || typeof callback !== 'function') {
-        throw new Error('Cannot register command ' + id);
+        throw new Error(`Cannot register command ${id}`);
       }
       const entry = { owner, callback: callback.bind(thisArg) };
       registered.set(id, entry);
@@ -2408,7 +2406,7 @@ const api = {
           result = callback.call(thisArg, editor, builder, ...args);
         });
         const [ok, value] = await Promise.all([applied, result]);
-        if (!ok) throw new Error('Editor changed before applying ' + id);
+        if (!ok) throw new Error(`Editor changed before applying ${id}`);
         return value;
       });
     },
@@ -2434,9 +2432,9 @@ const api = {
         const query = args[0] ?? '';
         if (typeof query !== 'string' || (action !== 'search' && !/^[\w-]+\.[\w-]+$/.test(query)))
           throw new TypeError(
-            id +
-              ' expects ' +
-              (action === 'search' ? 'a search string' : 'a publisher.name extension ID'),
+            `${id} expects ${
+              action === 'search' ? 'a search string' : 'a publisher.name extension ID'
+            }`,
           );
         if (action === 'install' && args[1] && Object.keys(args[1]).length)
           throw new Error('Only standard marketplace installations are supported');
@@ -2478,7 +2476,7 @@ const api = {
       if (id.startsWith('dotdir.task.')) return pickTask(id.slice(12));
       if (id.startsWith('dotdir.view.')) {
         const view = id.slice(12);
-        if (registered.has(view + '.focus')) return executeLocalCommand(view + '.focus', []);
+        if (registered.has(`${view}.focus`)) return executeLocalCommand(`${view}.focus`, []);
         const open = extensionTrees.get(view);
         if (!open) throw new Error('This view is unavailable in the current workspace.');
         return open();
@@ -2618,8 +2616,8 @@ registerHooks({
     const module = apiModules.get(url);
     if (!module) return next(url, context);
     const source = [
-      'const api = globalThis[Symbol.for("dotdir.vscode.api")].get(' + JSON.stringify(url) + ');',
-      ...Object.keys(module).map((key) => 'exports.' + key + ' = api.' + key + ';'),
+      `const api = globalThis[Symbol.for("dotdir.vscode.api")].get(${JSON.stringify(url)});`,
+      ...Object.keys(module).map((key) => `exports.${key} = api.${key};`),
     ].join('\n');
     return { format: 'commonjs', source, shortCircuit: true };
   },
@@ -2671,7 +2669,7 @@ async function loadExtension(record: ExtensionRecord) {
   const require = createRequire(resolve(root, 'package.json'));
   const entry = realpathSync.native(require.resolve(resolve(root, request.main)));
   const inside = relative(root, entry);
-  if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) {
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
     throw new Error('Extension entry point is outside its package');
   }
   const module = await import(pathToFileURL(entry).href);
@@ -2732,7 +2730,7 @@ async function run(request: import('./generated.js').Invocation) {
   let error = null;
   try {
     const record = extensions.get(request.extension);
-    if (!record) throw new Error('Extension is not enabled in this host: ' + request.extension);
+    if (!record) throw new Error(`Extension is not enabled in this host: ${request.extension}`);
     await activatePackage(record);
     await api.commands.executeCommand(
       request.command,
@@ -2818,9 +2816,9 @@ async function openWalkthrough(target: unknown) {
   const owner = extensions.get(commandLog.getStore() ?? '');
   const contributions = owner?.metadata.packageJSON.contributes;
   const tour = contributions?.walkthroughs?.find(
-    (item) => key === item.id || key === owner?.metadata.id + '#' + item.id,
+    (item) => key === item.id || key === `${owner?.metadata.id}#${item.id}`,
   );
-  if (!tour) throw Error('Unknown walkthrough ' + key);
+  if (!tour) throw Error(`Unknown walkthrough ${key}`);
   const commands = new Set((contributions?.commands ?? []).map((item) => item.command));
   const items = [];
   for (const step of tour.steps ?? []) {

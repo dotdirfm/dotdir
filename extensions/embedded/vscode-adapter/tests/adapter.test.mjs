@@ -54,7 +54,7 @@ for (const event of [
   { kind: 'grantTrust', root: '/fixture' },
 ]) {
   test(
-    'command host exits on enveloped ' + event.kind + ' while stdin stays open',
+    `command host exits on enveloped ${event.kind} while stdin stays open`,
     { timeout: 5000 },
     async (t) => {
       const child = spawn(
@@ -71,7 +71,7 @@ for (const event of [
         errors += data;
       });
       const exit = once(child, 'exit');
-      child.stdin.write(JSON.stringify({ type: 'window', event: { protocol: 1, event } }) + '\n');
+      child.stdin.write(`${JSON.stringify({ type: 'window', event: { protocol: 1, event } })}\n`);
       assert.equal((await exit)[0], 0, errors);
     },
   );

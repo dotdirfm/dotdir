@@ -152,7 +152,7 @@ class SemanticTokensBuilder {
     let modifiers = 0;
     for (const modifier of names) {
       const index = this.legend.tokenModifiers.indexOf(modifier);
-      if (index < 0 || index >= 32) throw new Error('Invalid semantic token modifier: ' + modifier);
+      if (index < 0 || index >= 32) throw new Error(`Invalid semantic token modifier: ${modifier}`);
       modifiers |= 1 << index;
     }
     this.tokens.push([
@@ -281,7 +281,7 @@ const navigationProviders = {
 function editingPattern(value: unknown) {
   if (!(value instanceof RegExp)) return value;
   const flags = value.flags.replace(/[^ims]/g, '');
-  return (flags ? '(?' + flags + ')' : '') + value.source;
+  return (flags ? `(?${flags})` : '') + value.source;
 }
 
 function documentMatches(
@@ -340,15 +340,13 @@ function paintColors(state: Interaction, entries: vscode.ColorInformation[]) {
   for (const { range, color } of entries) {
     const channels = [color.red, color.green, color.blue, color.alpha];
     if (!channels.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) continue;
-    const hex =
-      '#' +
-      channels
-        .map((n) =>
-          Math.round(n * 255)
-            .toString(16)
-            .padStart(2, '0'),
-        )
-        .join('');
+    const hex = `#${channels
+      .map((n) =>
+        Math.round(n * 255)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')}`;
     if (!groups.has(hex)) groups.set(hex, { color, ranges: [] });
     groups.get(hex)!.ranges.push({ range, hoverMessage: hex });
   }
@@ -753,7 +751,7 @@ class LanguageSession {
         if (!command || session.editor !== this || command.document !== document) return false;
         const edits = collectEditorEdits(document, callback);
         if (!edits.length) return true;
-        const id = 'editor-edit:' + ++session.nextEdit;
+        const id = `editor-edit:${++session.nextEdit}`;
         return new Promise((resolve) => {
           session.editReplies.set(id, resolve);
           session.send({
@@ -865,7 +863,7 @@ class LanguageSession {
         provider: vscode.TextDocumentContentProvider,
       ) {
         if (session.contentProviders.has(scheme))
-          throw new Error('Content provider already registered for ' + scheme);
+          throw new Error(`Content provider already registered for ${scheme}`);
         session.contentProviders.set(scheme, provider);
         const changes = provider.onDidChange?.((uri: vscode.Uri) => {
           for (const view of session.virtualViews.values()) {
@@ -962,7 +960,7 @@ class LanguageSession {
       return managedShowTextDocument(value, options, preserveFocus);
     if (this.editor?.document.uri.toString() === uri.toString()) return this.editor;
     const provider = this.contentProviders.get(uri.scheme);
-    if (!provider) throw new Error('No virtual document provider for ' + uri.scheme);
+    if (!provider) throw new Error(`No virtual document provider for ${uri.scheme}`);
     const source = this.editor?.document.uri.toString();
     if (!source) throw new Error('Showing a virtual document requires a source editor');
     if (typeof options === 'number') options = { viewColumn: options, preserveFocus };
@@ -970,7 +968,7 @@ class LanguageSession {
       const id = ++this.nextVirtualView;
       const view: Record<string, any> = { id, uri, provider, open: false, dirty: false };
       this.virtualViews.set(id, view);
-      const reply = 'virtual-view:' + id;
+      const reply = `virtual-view:${id}`;
       try {
         const text = value.uri ? value.getText() : await this.virtualText(view, true);
         const document = value.uri
@@ -1037,7 +1035,7 @@ class LanguageSession {
       const text = await view.provider.provideTextDocumentContent(view.uri, token);
       if (typeof text === 'string') return text;
     }
-    throw new Error('No content for ' + view.uri.toString());
+    throw new Error(`No content for ${view.uri.toString()}`);
   }
 
   async refreshVirtualView(view: any) {
@@ -1092,7 +1090,7 @@ class LanguageSession {
     language?: string,
   ) {
     const { global, update: params } = configurationUpdate(key, value, target, language);
-    const id = 'configuration:' + ++this.nextEdit;
+    const id = `configuration:${++this.nextEdit}`;
     const ack = new Promise<any>((resolve) => this.editReplies.set(id, resolve));
     this.send({
       id,
@@ -1456,7 +1454,7 @@ class LanguageSession {
             resolve,
           });
         for (const child of symbol.children ?? [])
-          visit(child, parent ? parent + '.' + symbol.name : symbol.name);
+          visit(child, parent ? `${parent}.${symbol.name}` : symbol.name);
       };
       for (const symbol of symbols) visit(symbol, '');
     }
@@ -1647,7 +1645,7 @@ class LanguageSession {
       ({ action }) => options?.preferred !== true || action.isPreferred,
     );
     if (!choices.length) {
-      command.result = { type: 'status', message: 'No source actions available for ' + kind };
+      command.result = { type: 'status', message: `No source actions available for ${kind}` };
       return;
     }
     const apply = typeof options?.apply === 'string' ? options.apply.toLowerCase() : 'never';
@@ -1707,7 +1705,7 @@ class LanguageSession {
       if (file.edits && !this.documents.has(file.uri))
         this.beforeWorkspaceWrite.fire(Uri.parse(file.uri).fsPath);
     }
-    const id = 'workspace-edit:' + ++this.nextEdit;
+    const id = `workspace-edit:${++this.nextEdit}`;
     const ack = new Promise<any>((resolve) => this.editReplies.set(id, resolve));
     this.send({
       id,
@@ -1850,7 +1848,7 @@ class LanguageSession {
     const length = Buffer.byteLength(body);
     if (length > 64 * 1024 * 1024)
       throw new Error('Extension message exceeds the 64 MiB transport limit');
-    protocol('Content-Length: ' + length + '\r\n\r\n' + body);
+    protocol(`Content-Length: ${length}\r\n\r\n${body}`);
   }
 
   stop() {
@@ -2568,9 +2566,7 @@ function languageResult(kind: string, result: any) {
         value: contents
           .map((item: any) => {
             if (typeof item === 'string') return item;
-            return item.language
-              ? '\n```' + item.language + '\n' + item.value + '\n```\n'
-              : item.value;
+            return item.language ? `\n\`\`\`${item.language}\n${item.value}\n\`\`\`\n` : item.value;
           })
           .join('\n\n'),
       },

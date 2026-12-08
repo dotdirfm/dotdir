@@ -90,7 +90,7 @@ function registerFileSystemProvider(
     ['file', 'ext-logs', 'ftp', 'webdav', 'smb', 's3'].includes(scheme) ||
     fileProviders.has(scheme)
   )
-    throw new Error('Unavailable filesystem scheme: ' + scheme);
+    throw new Error(`Unavailable filesystem scheme: ${scheme}`);
   const record: FileProvider = { watches: new Map(), provider, readonly: !!options.isReadonly };
   fileProviders.set(scheme, record);
   filesystemSend({ op: 'register', scheme, readonly: record.readonly });
@@ -180,7 +180,7 @@ function transfer(
   target: vscode.Uri,
   overwrite: boolean,
 ) {
-  if (!provider[method]) throw FileSystemError.Unavailable(method + ' on ' + uri);
+  if (!provider[method]) throw FileSystemError.Unavailable(`${method} on ${uri}`);
   return provider[method](uri, target, { overwrite });
 }
 async function workspaceFileCall<T>(
@@ -310,7 +310,7 @@ async function receiveFilesystem(message: FileMessage) {
     let record = fileProviders.get(uri.scheme);
     if (!record) {
       const owner = [...extensions.values()].find((ext) =>
-        ext.metadata.packageJSON.activationEvents?.includes('onFileSystem:' + uri.scheme),
+        ext.metadata.packageJSON.activationEvents?.includes(`onFileSystem:${uri.scheme}`),
       );
       if (owner) await activatePackage(owner);
       if (!active()) return;
@@ -343,7 +343,7 @@ async function receiveFilesystem(message: FileMessage) {
         const listed = await Promise.all(
           entries.slice(i, i + 16).map(async ([name, type]) => {
             if (!name || name === '.' || name === '..' || /[/\\]/.test(name))
-              throw new Error('Invalid filesystem entry: ' + name);
+              throw new Error(`Invalid filesystem entry: ${name}`);
             let info;
             try {
               info = await record.provider.stat(Uri.joinPath(uri, name));
@@ -430,7 +430,7 @@ function pathMatches(
     const base = glob.baseUri?.fsPath ?? glob.base;
     if (!base) return false;
     path = relative(base, path);
-    if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) return false;
+    if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) return false;
     glob = glob.pattern;
   }
   return (

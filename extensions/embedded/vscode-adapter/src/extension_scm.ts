@@ -10,7 +10,7 @@ const repositories = new Set<any>();
 let repositorySerial = 0;
 function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   const owner = commandLog.getStore();
-  const key = 'dotdir.scm.' + ++repositorySerial;
+  const key = `dotdir.scm.${++repositorySerial}`;
   const groups = new Set<any>(),
     changed = new EventEmitter(),
     selected = new EventEmitter();
@@ -42,7 +42,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
   const edit: Record<string, any> = {},
     submit: Record<string, any> = {};
   const command = (suffix: string, run: any) => {
-    const name = key + '.' + suffix;
+    const name = `${key}.${suffix}`;
     subscriptions.push(api.commands.registerCommand(name, run));
     return { command: name, title: suffix };
   };
@@ -66,7 +66,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
     if (disposed || !view) return;
     const n = count ?? [...groups].reduce((sum, g) => sum + g.resourceStates.length, 0);
     const busy = [...progress.values()].at(-1);
-    status.text = (busy ? '$(sync~spin) ' : '$(source-control) ') + label + ' ' + n;
+    status.text = `${busy ? '$(sync~spin)' : '$(source-control)'} ${label} ${n}`;
     status.tooltip = [rootUri?.fsPath, busy].filter(Boolean).join(' · ');
     view.description = busy ?? rootUri?.fsPath;
     changed.fire(undefined);
@@ -129,7 +129,7 @@ function createSourceControl(id: string, label: string, rootUri: vscode.Uri) {
       while (commandItems.length > entries.length) commandItems.pop().dispose();
       entries.forEach((entry: any, index: number) => {
         const item = (commandItems[index] ??= makeStatusItem(
-          key + '.status.' + index,
+          `${key}.status.${index}`,
           1,
           -1 - index,
           undefined,

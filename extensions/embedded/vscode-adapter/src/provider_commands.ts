@@ -38,7 +38,7 @@ const providerCommands = Object.fromEntries(
     ['TypeDefinition', 'typeDefinition'],
     ['FormatDocument', 'format'],
     ['FormatRange', 'formatRange'],
-  ].map(([name, method]) => ['vscode.execute' + name + 'Provider', method]),
+  ].map(([name, method]) => [`vscode.execute${name}Provider`, method]),
 );
 
 function emptyProviderResult(id: string) {
@@ -79,7 +79,7 @@ async function runProviderCommand(id: string, args: any[]) {
         token,
       );
     if (method === 'implementation' || method === 'declaration' || method === 'typeDefinition')
-      return await session.navigationTargets('textDocument/' + method, uri, position, token);
+      return await session.navigationTargets(`textDocument/${method}`, uri, position, token);
     if (method === 'codeActions') {
       const only = typeof option === 'string' ? new api.CodeActionKind(option) : option;
       const entries = await session.collectCodeActions(document, position, token, only);
@@ -94,7 +94,7 @@ async function runProviderCommand(id: string, args: any[]) {
     const [kind, provide] =
       method === 'references'
         ? ['Reference', 'provideReferences']
-        : providerKinds.get('textDocument/' + (method === 'completions' ? 'completion' : method))!;
+        : providerKinds.get(`textDocument/${method === 'completions' ? 'completion' : method}`)!;
     const results = [];
     let incomplete = false;
     for (const entry of session.providers.get(kind) ?? []) {

@@ -36,7 +36,7 @@ function registerCustomEditorProvider(
   provider: vscode.CustomEditorProvider & Partial<vscode.CustomTextEditorProvider>,
   options: Parameters<typeof vscode.window.registerCustomEditorProvider>[2] & {} = {},
 ) {
-  if (customProviders.has(type)) throw Error('Duplicate custom editor ' + type);
+  if (customProviders.has(type)) throw Error(`Duplicate custom editor ${type}`);
   const owner = commandLog.getStore(),
     entry = { owner, provider, options };
   const subscription = provider.onDidChangeCustomDocument?.((event) => {
@@ -113,9 +113,9 @@ async function backupCustom(doc: CustomState) {
 async function loadCustom(entry: any, type: string, uri: vscode.Uri, key: string) {
   const { provider, owner } = entry;
   const context = extensions.get(owner)?.customContext;
-  if (!context) throw Error('Custom editor extension is not active: ' + owner);
+  if (!context) throw Error(`Custom editor extension is not active: ${owner}`);
   const storage = context.globalState,
-    backupKey = 'dotdir.backup.' + key;
+    backupKey = `dotdir.backup.${key}`;
   const text = !!provider.resolveCustomTextEditor;
   const backupId = text ? undefined : storage.get(backupKey);
   const source = new CancellationTokenSource();
@@ -164,7 +164,7 @@ async function openCustom(
     if (owner) await activatePackage(owner, extensions.get(commandLog.getStore() ?? ''));
   }
   const entry = customProviders.get(type);
-  if (!entry) throw Error('Custom editor unavailable: ' + type);
+  if (!entry) throw Error(`Custom editor unavailable: ${type}`);
   if (commandLog.getStore() !== entry.owner)
     return commandLog.run(entry.owner, () => openCustom(type, uri, options));
   const key = JSON.stringify([type, uri.toString()]);
@@ -282,7 +282,7 @@ async function customAction(handle: number, action: string) {
     if (action === 'close' || action === 'detach') {
       if (!doc.text && doc.views.size === 1 && dirtyCustom(doc)) {
         const answer = await api.window.showWarningMessage(
-          'Save changes to ' + panel.title + ' before closing?',
+          `Save changes to ${panel.title} before closing?`,
           'Save',
           'Discard',
           'Cancel',
@@ -315,7 +315,7 @@ async function customAction(handle: number, action: string) {
     else if (action === 'revert') {
       if (
         (await api.window.showWarningMessage(
-          'Discard changes to ' + panel.title + '?',
+          `Discard changes to ${panel.title}?`,
           'Revert',
           'Cancel',
         )) !== 'Revert'

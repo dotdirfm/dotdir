@@ -204,10 +204,10 @@ function commandFileEvents() {
   const events: Record<string, any> = {};
   for (const [kind, did] of Object.entries(fileEmitters)) {
     for (const [phase, field] of [
-      ['Will', 'will' + kind],
+      ['Will', `will${kind}`],
       ['Did', did],
     ]) {
-      events['on' + phase + kind + 'Files'] = (...args: any[]) => {
+      events[`on${phase}${kind}Files`] = (...args: any[]) => {
         const owner = commandLog.getStore() ?? current?.extensionId;
         if (!owner) throw Error('Missing extension identity for file listener');
         let session = commandFileSessions.get(owner);
@@ -259,7 +259,7 @@ async function commandFileOperation({
         const docs = new Map(
           api.workspace.textDocuments.map((doc: vscode.TextDocument) => [doc.uri.toString(), doc]),
         );
-        edits = await session.prepareFileEdits(session['will' + kind], paths, source.token, docs);
+        edits = await session.prepareFileEdits(session[`will${kind}`], paths, source.token, docs);
       } finally {
         clearTimeout(timer);
         source.dispose();

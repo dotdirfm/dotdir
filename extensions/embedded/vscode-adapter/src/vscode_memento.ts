@@ -53,15 +53,21 @@ export async function extensionMementos(
   const store = stores.get(extension) ?? createStore();
   stores.set(extension, store);
   await request({ kind: 'storage', extension, data: { action: 'snapshot' } });
-  function memento(scope: () => string): Memento & { setKeysForSync(keys: readonly string[]): void } {
+  function memento(
+    scope: () => string,
+  ): Memento & { setKeysForSync(keys: readonly string[]): void } {
     return {
       get<T>(key: string, fallback?: T) {
         const value = store.read(scope()).get(key);
-        return value === undefined ? fallback : structuredClone(value) as T;
+        return value === undefined ? fallback : (structuredClone(value) as T);
       },
       keys: () => [...store.read(scope()).keys()].sort(),
       async update(key, value) {
-        const change = { scope: scope(), key, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+        const change = {
+          scope: scope(),
+          key,
+          value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)),
+        };
         store.pending.add(change);
         try {
           await request({ kind: 'storage', extension, data: { action: 'update', ...change } });
@@ -74,6 +80,6 @@ export async function extensionMementos(
   }
   return {
     globalState: memento(() => 'global'),
-    workspaceState: memento(() => 'workspace:' + (workspace() ?? '')),
+    workspaceState: memento(() => `workspace:${workspace() ?? ''}`),
   };
 }

@@ -35,7 +35,7 @@ function createTreeView<T>(
     canSelectMany = false,
   }: { treeDataProvider: vscode.TreeDataProvider<T>; canSelectMany?: boolean },
 ) {
-  if (extensionTrees.has(id)) throw new Error('View already registered: ' + id);
+  if (extensionTrees.has(id)) throw new Error(`View already registered: ${id}`);
   const picker = api.window.createQuickPick();
   const byItem = new WeakMap<vscode.QuickPickItem, TreeRow<T>>();
   picker.canSelectMany = canSelectMany;
@@ -127,7 +127,7 @@ function createTreeView<T>(
     picker.placeholder = typeof message === 'string' ? message : message?.value;
   }
   function show() {
-    if (disposed) throw new Error('View disposed: ' + id);
+    if (disposed) throw new Error(`View disposed: ${id}`);
     if (!visible) {
       visible = true;
       heading();

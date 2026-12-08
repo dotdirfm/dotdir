@@ -138,7 +138,7 @@ export function createWebviewService({
     const owner = ownerId();
     const root = owner ? extensions.get(owner)?.metadata.extensionUri : undefined;
     const host = panelUUID().replaceAll('-', '');
-    const origin = process.platform === 'win32' ? 'http://dotdir.' + host : 'dotdir://' + host;
+    const origin = process.platform === 'win32' ? `http://dotdir.${host}` : `dotdir://${host}`;
     const messages = new EventEmitter(),
       changed = new EventEmitter<vscode.WebviewPanelOnDidChangeViewStateEvent>(),
       closed = new EventEmitter<void>();
@@ -166,7 +166,7 @@ export function createWebviewService({
       if (embedded) {
         const { kind, ...body } = data;
         if (launched) sendToTab(kind, body);
-      } else if (child?.stdin.writable) child.stdin.write(JSON.stringify(data) + '\n');
+      } else if (child?.stdin.writable) child.stdin.write(`${JSON.stringify(data)}\n`);
     };
     const updateSerializer = () => {
       if (embedded && launched && !disposed && owner)
@@ -216,7 +216,7 @@ export function createWebviewService({
       processHandle.stdin.on('error', () => {});
       function exit(failed: boolean) {
         if (child !== processHandle || disposed) return;
-        if (failed) getApi().window.showErrorMessage('Could not open webview: ' + title);
+        if (failed) getApi().window.showErrorMessage(`Could not open webview: ${title}`);
         panel.dispose();
       }
       processHandle.once('error', () => exit(true));
@@ -231,7 +231,7 @@ export function createWebviewService({
         }
         receive(event);
       });
-      if (processHandle.stdin.writable) processHandle.stdin.write(JSON.stringify(config) + '\n');
+      if (processHandle.stdin.writable) processHandle.stdin.write(`${JSON.stringify(config)}\n`);
     }
     function receive(event: unknown) {
       if (disposed || !isPanelEvent(event)) return;
@@ -300,7 +300,7 @@ export function createWebviewService({
       asWebviewUri(uri: vscode.Uri) {
         if (uri.scheme !== 'file') return uri;
         const url = new URL(uri.toString());
-        return Uri.parse(origin + '/resource' + url.pathname + url.search + url.hash);
+        return Uri.parse(`${origin}/resource${url.pathname}${url.search}${url.hash}`);
       },
       onDidReceiveMessage: messages.event,
       async postMessage(value: unknown) {
@@ -375,7 +375,7 @@ export function createWebviewService({
     const views = Object.values(owner!.metadata.packageJSON.contributes?.views ?? {}).flat();
     const title = views.find((view) => view.id === id)?.name ?? id;
     let panel: ReturnType<typeof createWebviewPanel> | undefined;
-    const focus = getApi().commands.registerCommand(id + '.focus', async (options) => {
+    const focus = getApi().commands.registerCommand(`${id}.focus`, async (options) => {
       if (panel) return panel.reveal(undefined, options?.preserveFocus);
       const current = (panel = createWebviewPanel(id, title, { viewColumn: -1 }, {}));
       const visibility = new EventEmitter<void>();

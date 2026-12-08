@@ -23,7 +23,7 @@ function gitFallback(id: string) {
       id,
       extensionKind: 2,
       extensionPath: '',
-      extensionUri: Uri.parse('dotdir:/' + id),
+      extensionUri: Uri.parse(`dotdir:/${id}`),
       packageJSON: { publisher: 'vscode', name: id.slice(7), version: '1.0.0', isBuiltin: true },
       get isActive() {
         return !!exports;
@@ -47,8 +47,8 @@ function gitFallback(id: string) {
             },
             onDidChangeEnablement: changed.event,
             getAPI(version: number) {
-              if (!enabled()) throw Error(id + ' is disabled');
-              if (version !== 1) throw Error('Unsupported Git API version ' + version);
+              if (!enabled()) throw Error(`${id} is disabled`);
+              if (version !== 1) throw Error(`Unsupported Git API version ${version}`);
               return service;
             },
             ...(id === 'vscode.git'
@@ -170,7 +170,7 @@ function gitDisplayPath(path: string) {
 }
 function gitContains(root: string, path: string) {
   const rel = relative(gitDisplayPath(root), gitDisplayPath(path));
-  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 type GitRef = { type: number; name: string };
 type RefQuery = {
@@ -297,7 +297,7 @@ function gitRepository(
         state.HEAD.name === name
           ? state.HEAD
           : state.refs.find((r) => r.type !== 2 && r.name === name);
-      if (!ref) throw Error('Unknown Git branch ' + name);
+      if (!ref) throw Error(`Unknown Git branch ${name}`);
       return ref;
     },
   };
