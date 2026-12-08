@@ -252,7 +252,6 @@ pub(crate) struct Market {
     pub query: String,
     pub page: SearchPage,
     pub installed: BTreeMap<String, Installed>,
-    pub bundled_adapter: bool,
     pub installed_only: bool,
     pub selected: Option<Entry>,
     pub detail: Option<Detail>,

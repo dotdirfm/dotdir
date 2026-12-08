@@ -9,6 +9,7 @@ pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
 // Adapter feature compatibility is independent of the shared service envelope.
 // Version 2 requires editor registration routing and per-document editing rules.
 const ADAPTER_PROTOCOL: u64 = 3;
+#[cfg(test)]
 const MANIFEST: &[u8] =
     include_bytes!("../../../extensions/embedded/vscode-adapter/extension.yaml");
 fn compatible(manifest: &[u8]) -> Result<()> {
@@ -37,10 +38,6 @@ fn compatible(manifest: &[u8]) -> Result<()> {
         "No compatible VS Code adapter protocol"
     );
     Ok(())
-}
-
-pub(crate) fn bundled_available() -> bool {
-    compatible(MANIFEST).is_ok()
 }
 
 fn snapshot(bytes: &[u8]) -> Result<tempfile::TempPath> {
@@ -96,26 +93,15 @@ pub(crate) fn verify(
 }
 
 pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
-    select_program(installed, Some(super::bundle::HOST.as_bytes()))
-}
-fn select_program(installed: Option<&Path>, fallback: Option<&[u8]>) -> Result<tempfile::TempPath> {
-    if let Some(root) = installed {
-        crate::open_vsx::check_host_package(root)?;
-        let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;
-        return snapshot(&bytes);
-    }
-    compatible(MANIFEST)?;
-    snapshot(fallback.context("No embedded fallback")?)
+    let root = installed.context("VS Code Compatibility is not installed")?;
+    crate::open_vsx::check_host_package(root)?;
+    let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;
+    snapshot(&bytes)
 }
 
 #[test]
-fn embedded_adapter_runs_without_adjacent_resources() -> Result<()> {
-    assert!(bundled_available());
-    let script = program(None)?;
-    assert_eq!(fs::read(&script)?, super::bundle::HOST.as_bytes());
-    let path = script.to_path_buf();
-    drop(script);
-    assert!(!path.exists());
+fn adapter_requires_marketplace_installation() -> Result<()> {
+    assert!(program(None).is_err());
     let mut manifest: serde_json::Value = dotdir_extension_api::manifest_bytes(MANIFEST)?;
     manifest["contributes"]["extensionAdapters"][0]["protocols"] = serde_json::json!([1]);
     assert!(compatible(&serde_json::to_vec(&manifest)?).is_err());
@@ -184,21 +170,15 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
         ensure!(status.success(), "Adapter parity fixture failed");
         Ok(())
     };
-    probe(
-        "Embedded",
-        &program(None)?,
-        format!("{:x}", Sha256::digest(super::bundle::HOST)),
-    )?;
-    assert!(select_program(None, None).is_err());
-    let script = select_program(selected(&settings).as_deref(), None)?;
-    assert_eq!(fs::read(&script)?, super::bundle::HOST.as_bytes());
+    assert!(program(None).is_err());
+    program(selected(&settings).as_deref())?;
     let upgrade = PathBuf::from(std::env::var("DOTDIR_TEST_UPGRADE")?);
     let next = open_vsx::install_from_vsix(&upgrade, &dir)?
         .root
         .canonicalize()?;
     assert_eq!(selected(&settings).as_ref(), Some(&next));
     check_client(&settings);
-    let upgraded = select_program(selected(&settings).as_deref(), None)?;
+    let upgraded = program(selected(&settings).as_deref())?;
     let digest = signed(&next)?.0["dotdirAdapter"]["sha256"]
         .as_str()
         .unwrap()
@@ -235,7 +215,7 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     fs::write(root.join("adapter.mjs"), "tampered")?;
     assert!(program(Some(&root)).is_err());
     assert_eq!(selected(&settings), None);
-    assert!(program(None).is_ok());
+    assert!(program(None).is_err());
     check_client(&settings);
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
     fs::write(root.join("extension.sig"), [0; 64])?;
@@ -274,8 +254,8 @@ fn install_published_adapter() -> Result<()> {
     settings.enabled.push(ID.into());
     let (_, catalog) = super::discover_with_catalog(&dir, &settings);
     assert_eq!(catalog.vscode_adapter, Some(installed.root.canonicalize()?));
-    let script = select_program(catalog.vscode_adapter.as_deref(), None)?;
-    assert_eq!(fs::read(script)?, super::bundle::HOST.as_bytes());
+    let script = program(catalog.vscode_adapter.as_deref())?;
+    assert!(!fs::read(&script)?.is_empty());
     settings.enabled.clear();
     assert!(
         super::discover_with_catalog(&dir, &settings)
@@ -283,6 +263,6 @@ fn install_published_adapter() -> Result<()> {
             .vscode_adapter
             .is_none()
     );
-    assert!(program(None).is_ok());
+    assert!(program(None).is_err());
     Ok(())
 }
