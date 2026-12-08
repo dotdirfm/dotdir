@@ -126,10 +126,6 @@ impl Document {
         self.save.release();
     }
 
-    pub(crate) fn commit_save(&mut self, version: u64, saved: ContentHash) {
-        self.save.commit(version, saved);
-    }
-
     pub(crate) fn cancel_save(&mut self) {
         self.save.cancel();
     }
@@ -155,5 +151,59 @@ impl Document {
                 .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved())
         };
         self.save.reconcile(self.version, matches)
+    }
+
+    /// Apply a successful write. Path retargeting, draft cleanup and baseline
+    /// reconciliation are document state; the caller keeps LSP, status and
+    /// focus effects.
+    pub(super) fn complete_save(
+        &mut self,
+        target: Location,
+        version: u64,
+        saved: ContentHash,
+        remote_edit: Option<RemoteDocument>,
+        cx: &App,
+    ) {
+        self.save.commit(version, saved);
+        retarget_document(&mut self.path, &mut self.untitled, target);
+        self.settings_draft_root = None;
+        self.draft_cache.replace(None);
+        self.remote_edit = remote_edit;
+        // An edit and its Undo can both finish while a save is pending.
+        self.reconcile_saved_text(cx);
+        self.edited = self.dirty();
+        self.last_disk_revision = None;
+    }
+}
+
+/// Move a saved document to its new target, dropping an untitled marker.
+/// Returns whether the target changed. UI effects stay with the caller.
+fn retarget_document(
+    path: &mut Location,
+    untitled: &mut Option<(String, String)>,
+    target: Location,
+) -> bool {
+    if *path == target {
+        return false;
+    }
+    *path = target;
+    *untitled = None;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn save_completion_retargets_to_a_new_path() {
+        let mut path = Location::Local("/tmp/old.txt".into());
+        let mut untitled = Some(("untitled:Untitled-1".into(), "plaintext".into()));
+        let target = Location::Local("/tmp/new.txt".into());
+        assert!(retarget_document(&mut path, &mut untitled, target.clone()));
+        assert_eq!(path, target);
+        assert!(untitled.is_none());
+        assert!(!retarget_document(&mut path, &mut untitled, target));
+        assert!(untitled.is_none());
     }
 }
