@@ -959,11 +959,18 @@ impl DotDir {
             Event::Installed(source, result, mut enable) => {
                 self.market.installing = None;
                 let mut enable_error = None;
-                if enable.iter().any(|id| id == crate::native_package::ID) {
-                    enable.retain(|id| id != crate::native_package::ID);
-                    enable_error =
-                        crate::native_package::set_disabled(&self.extensions_directory(), false)
-                            .err();
+                if !enable.is_empty() {
+                    let dir = self.extensions_directory();
+                    let installed = crate::open_vsx::installed(&dir);
+                    enable.retain(|id| {
+                        if !installed.get(id).is_some_and(|p| p.projected) {
+                            return true;
+                        }
+                        if let Err(e) = crate::native_package::set_disabled(&dir, id, false) {
+                            enable_error = Some(e);
+                        }
+                        false
+                    });
                 }
                 if !enable.is_empty()
                     && let Err(error) = self.workspace.update_settings(|settings| {
@@ -2217,13 +2224,16 @@ impl DotDir {
                     cx,
                 ));
             }
-            if id == crate::native_package::ID {
-                let disabled = crate::native_package::disabled(&self.extensions_directory());
+            if current.projected {
+                let service = id.clone();
+                let disabled =
+                    crate::native_package::disabled(&self.extensions_directory(), &service);
                 actions = actions.child(self.button(
                     "toggle-native",
                     if disabled { "Enable" } else { "Disable" },
                     move |a, _, cx| match crate::native_package::set_disabled(
                         &a.extensions_directory(),
+                        &service,
                         !disabled,
                     ) {
                         Ok(()) => a.reload_shared_extensions(cx),

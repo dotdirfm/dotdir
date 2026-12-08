@@ -232,6 +232,7 @@ pub(crate) struct Detail {
 
 #[derive(Clone)]
 pub(crate) struct Installed {
+    pub projected: bool,
     pub verification_failed: bool,
     pub entry: Entry,
     pub root: PathBuf,
@@ -720,8 +721,8 @@ fn install_package_with_dependencies(
     {
         crate::native_package::check_provider(&root, &package.entry.id(), &package.entry.version)?;
     }
-    if package.entry.id() == crate::native_package::ID {
-        crate::native_package::probe(&root, &package.entry.version)?;
+    if package.projected {
+        crate::native_package::probe(&root, &package.entry.id(), &package.entry.version)?;
         ensure!(
             *policy() == *approvals,
             "Extension policy changed during provider validation"
@@ -971,17 +972,7 @@ pub(crate) fn allowed_manifest(
     root: &Path,
     manifest: &serde_json::Value,
 ) -> bool {
-    // This reserved provider is launched only via the verified native protocol.
-    if manifest["publisher"]
-        .as_str()
-        .is_some_and(|s| s.eq_ignore_ascii_case("dotdirfm"))
-        && manifest["name"]
-            .as_str()
-            .is_some_and(|s| s.eq_ignore_ascii_case("typescript"))
-        && ["main", "browser", "contributes"]
-            .iter()
-            .any(|key| manifest.get(key).is_some())
-    {
+    if !crate::native_package::valid_projection_inventory(root, manifest) {
         return false;
     }
     if !policy.restricts_packages() {
@@ -1043,7 +1034,14 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
     let manifest = discovery::read(root, importer)?;
     if verify_identity {
         discovery::check_manifest(root, &manifest)?;
-        if manifest["dotdirManifestSha256"].is_string() && manifest["dotdirNative"].is_object() {
+        ensure!(
+            crate::native_package::valid_projection_inventory(root, &manifest),
+            "Invalid projected service identity or signature"
+        );
+        if !crate::native_package::projected_service(&manifest)
+            && manifest["dotdirManifestSha256"].is_string()
+            && manifest["dotdirNative"].is_object()
+        {
             crate::native_package::check_inventory(root, &manifest)?;
         }
     }
@@ -1070,6 +1068,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             .parent()
             .is_some_and(|p| p.join(VSIX_MANIFEST).is_file());
     let mut installed = Installed {
+        projected: crate::native_package::projected_service(&manifest),
         verification_failed: false,
         entry: Entry {
             namespace,
