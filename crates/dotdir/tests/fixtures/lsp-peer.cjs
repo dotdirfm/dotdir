@@ -1,5 +1,6 @@
 // Deterministic LSP peer for protocol resilience tests.
-// Modes: echo (default), reorder, server-request, delay, disconnect.
+// Modes: echo (default), reorder, server-request, delay, disconnect,
+// incremental, full, close.
 'use strict';
 
 const mode = process.argv[2] || 'echo';
@@ -7,6 +8,8 @@ let buffer = Buffer.alloc(0);
 let configResult = null;
 let firstHover = null;
 let pendingHovers = [];
+let pendingReports = [];
+const events = [];
 
 function send(message) {
   const body = JSON.stringify(message);
@@ -23,11 +26,35 @@ function answerHover(message) {
 }
 
 function onMessage(message) {
+  if (
+    message.method === 'textDocument/didOpen' ||
+    message.method === 'textDocument/didChange' ||
+    message.method === 'textDocument/didClose' ||
+    message.method === 'textDocument/didSave'
+  ) {
+    events.push({ method: message.method, params: message.params });
+    if (mode === 'close' && message.method === 'textDocument/didClose') {
+      for (const report of pendingReports.splice(0)) {
+        respond(report.id, { events });
+      }
+    }
+  }
   if (message.method === 'initialize') {
     respond(message.id, {
-      capabilities: { textDocumentSync: 1, hoverProvider: true },
+      capabilities: {
+        textDocumentSync: { openClose: true, change: mode === 'full' ? 1 : 2 },
+        hoverProvider: true
+      },
       serverInfo: { name: 'fake-peer' }
     });
+    return;
+  }
+  if (message.method === 'fake/report') {
+    if (mode === 'close') {
+      pendingReports.push(message);
+    } else {
+      respond(message.id, { events });
+    }
     return;
   }
   if (message.method === 'initialized') {

@@ -143,3 +143,43 @@ fn standard_semantic_tokens_prefer_ranges_and_require_a_usable_legend() {
         assert_eq!(providers.semantic_legend.is_some(), expected.is_some());
     }
 }
+
+#[test]
+fn sync_negotiation_selects_full_incremental_or_none() {
+    use lsp_types::TextDocumentSyncKind;
+
+    assert_eq!(
+        document_sync_kind(&json!({"textDocumentSync": 1})),
+        TextDocumentSyncKind::FULL
+    );
+    assert_eq!(
+        document_sync_kind(&json!({"textDocumentSync": {"change": 2, "openClose": true}})),
+        TextDocumentSyncKind::INCREMENTAL
+    );
+    // Servers that omit the capability keep the previous incremental behavior.
+    assert_eq!(
+        document_sync_kind(&json!({})),
+        TextDocumentSyncKind::INCREMENTAL
+    );
+
+    let old = Rope::from("a\r\n😀b");
+    let new = Rope::from("a\r\n😀c");
+    assert_eq!(
+        document_change(TextDocumentSyncKind::FULL, &old, &new),
+        Some(json!({"text": "a\r\n😀c"}))
+    );
+    assert_eq!(
+        document_change(TextDocumentSyncKind::FULL, &old, &old),
+        None
+    );
+    assert_eq!(
+        document_change(TextDocumentSyncKind::NONE, &old, &new),
+        None
+    );
+    let incremental = document_change(TextDocumentSyncKind::INCREMENTAL, &old, &new).unwrap();
+    assert_eq!(
+        incremental["range"]["start"],
+        json!({"line": 1, "character": 2})
+    );
+    assert_eq!(incremental["text"], "c");
+}

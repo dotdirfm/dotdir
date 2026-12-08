@@ -7,6 +7,9 @@
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
+//! - Document changes follow the server's negotiated `textDocumentSync` kind:
+//!   full changes send the whole buffer, incremental changes send UTF-16
+//!   ranges, and `None` suppresses change notifications.
 //! - `Buffer` is the application-facing view of one document in a session: the
 //!   text snapshot and revision sent to the server, provider capabilities,
 //!   diagnostics and pending actions. The application feeds it changes and
@@ -2184,6 +2187,32 @@ fn editor_range(text: &Rope, range: Range) -> Range {
     )
 }
 
+fn document_sync_kind(capabilities: &Value) -> lsp_types::TextDocumentSyncKind {
+    use lsp_types::{TextDocumentSyncCapability, TextDocumentSyncKind};
+    match serde_json::from_value::<TextDocumentSyncCapability>(
+        capabilities["textDocumentSync"].clone(),
+    ) {
+        Ok(TextDocumentSyncCapability::Kind(kind)) => kind,
+        Ok(TextDocumentSyncCapability::Options(options)) => {
+            options.change.unwrap_or(TextDocumentSyncKind::INCREMENTAL)
+        }
+        // Servers that omit sync negotiate the client's previous behavior.
+        Err(_) => TextDocumentSyncKind::INCREMENTAL,
+    }
+}
+
+fn document_change(sync: lsp_types::TextDocumentSyncKind, old: &Rope, new: &Rope) -> Option<Value> {
+    use lsp_types::TextDocumentSyncKind;
+    if sync == TextDocumentSyncKind::NONE {
+        return None;
+    }
+    if sync == TextDocumentSyncKind::FULL {
+        let same = old.len() == new.len() && old.bytes().eq(new.bytes());
+        return (!same).then(|| json!({"text": new.to_string()}));
+    }
+    incremental_change(old, new)
+}
+
 fn incremental_change(old: &Rope, new: &Rope) -> Option<Value> {
     let prefix = old
         .bytes()
@@ -2467,6 +2496,7 @@ fn standard_servers_cannot_call_adapter_services() {
 
 struct Server {
     dependencies: HashMap<String, projection::Dependency>,
+    sync: lsp_types::TextDocumentSyncKind,
     projection_epoch: u64,
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
@@ -2622,6 +2652,7 @@ impl Server {
             dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
+            sync: lsp_types::TextDocumentSyncKind::INCREMENTAL,
             configuration: Value::Null,
             prepare_rename: false,
             pull_diagnostics: false,
@@ -2725,6 +2756,7 @@ impl Server {
                         "Unsupported language server position encoding"
                     );
                     self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
+                    self.sync = document_sync_kind(capabilities);
                     if standard_lsp {
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
@@ -3123,7 +3155,7 @@ impl Server {
             let change = if let Some(view) = &mut document.view {
                 Some(view.refresh(&text)?)
             } else {
-                incremental_change(&document.text, &text)
+                document_change(self.sync, &document.text, &text)
             };
             document.text = text;
             document.revision = revision;
