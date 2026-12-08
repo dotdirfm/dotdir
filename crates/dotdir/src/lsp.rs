@@ -1398,6 +1398,7 @@ impl Buffer {
             let p = self.providers.borrow();
             return !self.closed.get()
                 && match command {
+                    "dotdir.colorPresentation" => p.document_colors,
                     "dotdir.hierarchy.incoming-calls" | "dotdir.hierarchy.outgoing-calls" => {
                         p.call_hierarchy
                     }

@@ -13,6 +13,14 @@ function commandProvider(kind) {
     };
     session.publishEditorProviders = () => publishCommandProviders();
     const entry = {handle, owner, kind, selector, provider, session};
+    // Decorations are refreshed by window snapshots outside the original request.
+    // Keep the extension identity and the provider receiver for lazy callbacks.
+    entry.interactions = {};
+    for (const method of ['provideDocumentHighlights','provideDocumentLinks','resolveDocumentLink',
+                          'provideFoldingRanges','provideDocumentColors','provideColorPresentations']) {
+      if (typeof provider[method]==='function')
+        entry.interactions[method]=(...args)=>commandLog.run(owner,()=>provider[method](...args));
+    }
     commandProviders.set(handle,entry);
     let registration;
     const dispose = () => {
@@ -38,6 +46,9 @@ function publishCommandProviders() {
       if (documentMatches(selector,document)) next.set(document.uri.toString(),document);
     }
     for (const [uri,doc] of session.documents) if (next.get(uri)!==doc) {
+      session.semanticCache.delete(doc);
+      session.semanticRequests.delete(doc);
+      session.signatures.delete(doc);
       session.lenses.delete(uri);
       session.codeActions.delete(uri);
       session.completionLists.delete(uri);
@@ -45,7 +56,7 @@ function publishCommandProviders() {
     session.documents = next;
     session.send = ({params}) => {
       const doc = next.get(params.uri);
-      docs.push({handle,owner,uri:params.uri,revision:documentRevisions.get(doc),providers:params});
+      docs.push({handle,owner,uri:params.uri,revision:documentRevisions.get(doc),providers:{...params,willSave:false}});
     };
     LanguageSession.prototype.publishEditorProviders.call(session);
   }
@@ -77,6 +88,11 @@ async function commandProviderRequest(event) {
         await browseHierarchy(request,direction,doc,asPoint(params.active),token);
         return request.commandRequest.result ?? null;
       }
+      if (method==='dotdir/executeCommand' && params.command==='dotdir.colorPresentation') {
+        const editor=liveEditors?.visible.find(e=>e.document===doc);
+        if (!editor) throw Error('Color editor closed');
+        return chooseColor({document:doc,selection:{active:asPoint(params.active)},edit:fn=>editor.edit(fn)},token);
+      }
       if (method==='dotdir/visibleLenses') {
         // The desktop buffer can attach long after the extension opened the document.
         const lenses=await session.visibleLenses({...params,version:doc.version},token);
@@ -85,7 +101,7 @@ async function commandProviderRequest(event) {
       if (method==='dotdir/executeCommand' && params.command==='dotdir.runLens')
         return session.runLens(doc,{...params.lens,version:doc.version});
       if (method==='dotdir/performCodeAction') return session.performCodeAction(params.action,token);
-      if (method==='textDocument/codeAction') params.version=doc.version;
+      if (method==='textDocument/codeAction' || method==='dotdir/semanticTokens') params.version=doc.version;
       return session.handle(method,params,token);
     });
     if (!token.isCancellationRequested) windowEvent({kind:'editorResult',id,result:result??null});

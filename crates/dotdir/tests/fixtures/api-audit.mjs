@@ -272,6 +272,57 @@
         const query=register(kind,{['provide'+action](d){assert.equal(d.getText(),snapshot.text);return [location];}});
         assert.equal((await query('textDocument/'+action[0].toLowerCase()+action.slice(1)))[0].uri,uri);
       }
+      const edit=v.TextEdit.replace(range,'formatted');
+      for(const [kind,method,provide] of [
+        ['DocumentFormattingEdit','formatting','provideDocumentFormattingEdits'],
+        ['DocumentRangeFormattingEdit','rangeFormatting','provideDocumentRangeFormattingEdits'],
+        ['OnTypeFormattingEdit','onTypeFormatting','provideOnTypeFormattingEdits']
+      ]){
+        const query=register(kind,{[provide](d){assert.equal(d.getText(),snapshot.text);return [edit];}},';');
+        const result=await query('textDocument/'+method,{range:method==='rangeFormatting'?range:undefined,ch:';',options:{}});
+        assert.equal(result[0].newText,'formatted');
+      }
+      const linked=register('LinkedEditingRange',{provideLinkedEditingRanges:()=>new v.LinkedEditingRanges([range,range],/abc/)});
+      assert.equal((await linked('textDocument/linkedEditingRange')).ranges.length,2);
+      const selection=register('SelectionRange',{provideSelectionRanges:()=>[new v.SelectionRange(range)]});
+      assert.equal((await selection('dotdir/selectionRanges'))[0].end.character,5);
+      const hints=register('InlayHints',{provideInlayHints:()=>[new v.InlayHint(position,'hint')]});
+      assert.equal((await hints('textDocument/inlayHint',{range}))[0].label,'hint');
+      const inline=register('InlineCompletionItem',{provideInlineCompletionItems:()=>[new v.InlineCompletionItem('suggested')]});
+      assert.equal((await inline('textDocument/inlineCompletion',{context:{triggerKind:1}}))[0].insertText,'suggested');
+      for(const mode of ['full','range']){
+        const legend=new v.SemanticTokensLegend(['variable']);
+        let resolved=false;
+        const build=()=>{const b=new v.SemanticTokensBuilder(legend);b.push(0,0,5,0,0);return b.build('first');};
+        const query=mode==='full'?register('DocumentSemanticTokens',{
+          provideDocumentSemanticTokens:build,
+          provideDocumentSemanticTokensEdits(d,id){assert.equal(id,'first');resolved=true;return build();}
+        },legend):register('DocumentRangeSemanticTokens',{provideDocumentRangeSemanticTokens:build},legend);
+        const session=s??commandProviders.get(nextProvider).session;
+        const params={range,generation:session.semanticGeneration,version:s?doc.version:987};
+        assert.deepEqual((await query('dotdir/semanticTokens',params)).data,[0,0,5,0,0]);
+        if(mode==='full'){await query('dotdir/semanticTokens',params);assert.ok(resolved);}
+        regs.pop().dispose();
+      }
+      const marks=[],changes=[];
+      const editor=liveEditors.visible[0];
+      editor.setDecorations=(_,ranges)=>marks.push(ranges);
+      editor.edit=fn=>fn({replace:(_,text)=>changes.push(text)});
+      register('DocumentHighlight',{provideDocumentHighlights:()=>[new v.DocumentHighlight(range)]});
+      register('FoldingRange',{provideFoldingRanges:()=>[new v.FoldingRange(0,2)]});
+      const colors=register('Color',{provideDocumentColors:()=>[new v.ColorInformation(range,new v.Color(1,0,0,1))],
+        provideColorPresentations:()=>[new v.ColorPresentation('red')]});
+      await new Promise(resolve=>setTimeout(resolve,130));
+      assert.ok(marks.some(items=>items[0]===range));
+      assert.ok(events.some(e=>e.kind==='folds'&&e.ranges[0]?.[1]===2));
+      const pick=showQuickPick;
+      try{
+        showQuickPick=async choices=>choices[0];
+        if(s)await chooseColor(editor,{});
+        else await colors('dotdir/executeCommand',{command:'dotdir.colorPresentation',active:position});
+        assert.deepEqual(changes,['red']);
+      }finally{showQuickPick=pick;}
+      for(const name of ['DocumentHighlight','FoldingRange','SelectionRange','LinkedEditingRanges','SemanticTokensLegend','SemanticTokensBuilder'])verified.add(name);
       const hover=register('Hover',{provideHover(){return {contents:['details']};}});
       assert.equal((await hover('textDocument/hover')).contents.value,'details');
       const rename=register('Rename',{prepareRename:()=>range,provideRenameEdits(d,p,name){
