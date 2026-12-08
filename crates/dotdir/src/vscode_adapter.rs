@@ -6,6 +6,9 @@ use std::fs;
 use std::{io::Write, path::Path};
 
 pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
+// Adapter feature compatibility is independent of the shared service envelope.
+// Version 2 requires editor registration routing and per-document editing rules.
+const ADAPTER_PROTOCOL: u64 = 2;
 const MANIFEST: &[u8] =
     include_bytes!("../../../extensions/embedded/vscode-adapter/extension.yaml");
 fn compatible(manifest: &[u8]) -> Result<()> {
@@ -30,9 +33,7 @@ fn compatible(manifest: &[u8]) -> Result<()> {
     ensure!(
         adapter["protocols"]
             .as_array()
-            .is_some_and(|versions| versions
-                .iter()
-                .any(|v| v == dotdir_extension_api::services::VERSION)),
+            .is_some_and(|versions| versions.iter().any(|v| v == ADAPTER_PROTOCOL)),
         "No compatible VS Code adapter protocol"
     );
     Ok(())
@@ -95,13 +96,16 @@ pub(crate) fn verify(
 }
 
 pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
+    select_program(installed, Some(super::bundle::HOST.as_bytes()))
+}
+fn select_program(installed: Option<&Path>, fallback: Option<&[u8]>) -> Result<tempfile::TempPath> {
     if let Some(root) = installed {
         crate::open_vsx::check_host_package(root)?;
         let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;
         return snapshot(&bytes);
     }
     compatible(MANIFEST)?;
-    snapshot(super::bundle::HOST.as_bytes())
+    snapshot(fallback.context("No embedded fallback")?)
 }
 
 #[test]
@@ -113,7 +117,7 @@ fn embedded_adapter_runs_without_adjacent_resources() -> Result<()> {
     drop(script);
     assert!(!path.exists());
     let mut manifest: serde_json::Value = dotdir_extension_api::manifest_bytes(MANIFEST)?;
-    manifest["contributes"]["extensionAdapters"][0]["protocols"] = serde_json::json!([999]);
+    manifest["contributes"]["extensionAdapters"][0]["protocols"] = serde_json::json!([1]);
     assert!(compatible(&serde_json::to_vec(&manifest)?).is_err());
     Ok(())
 }
@@ -168,7 +172,25 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
             .vscode_adapter
             .is_none()
     );
-    let script = program(Some(&root))?;
+    let probe = |label: &str, script: &Path, digest: String| -> Result<()> {
+        println!("{label} / adapter protocol {ADAPTER_PROTOCOL} / SHA-256 {digest}");
+        let status = std::process::Command::new(
+            std::env::var_os("DOTDIR_TEST_PYTHON").context("Python interpreter")?,
+        )
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/adapter-parity.py"))
+        .arg(script)
+        .arg(digest)
+        .status()?;
+        ensure!(status.success(), "Adapter parity fixture failed");
+        Ok(())
+    };
+    probe(
+        "Embedded",
+        &program(None)?,
+        format!("{:x}", Sha256::digest(super::bundle::HOST)),
+    )?;
+    assert!(select_program(None, None).is_err());
+    let script = select_program(selected(&settings).as_deref(), None)?;
     assert_eq!(fs::read(&script)?, super::bundle::HOST.as_bytes());
     let upgrade = PathBuf::from(std::env::var("DOTDIR_TEST_UPGRADE")?);
     let next = open_vsx::install_from_vsix(&upgrade, &dir)?
@@ -176,7 +198,21 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
         .canonicalize()?;
     assert_eq!(selected(&settings).as_ref(), Some(&next));
     check_client(&settings);
-    let upgraded = program(Some(&next))?;
+    let upgraded = select_program(selected(&settings).as_deref(), None)?;
+    let digest = signed(&next)?.0["dotdirAdapter"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    probe(
+        "Installed signed upgrade, fallback unavailable",
+        &upgraded,
+        digest,
+    )?;
+    super::tests::exercise_trust(Some(&upgrade))?;
+    settings.enabled.retain(|id| id != ID);
+    assert_eq!(selected(&settings), None);
+    check_client(&settings);
+    settings.enabled.push(ID.into());
     assert!(fs::read_to_string(&upgraded)?.contains("// upgraded adapter"));
     let mut child = super::extension_node(Path::new("node"))
         .env_remove("DOTDIR_VSCODE_LANGUAGE")

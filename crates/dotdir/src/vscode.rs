@@ -2991,6 +2991,9 @@ mod tests {
     #[test]
     #[ignore = "requires Node.js 22.15 or newer"]
     fn restricted_command_host_respects_grant_and_revocation() -> anyhow::Result<()> {
+        exercise_trust(None)
+    }
+    pub(super) fn exercise_trust(adapter: Option<&std::path::Path>) -> anyhow::Result<()> {
         use serde_json::{Value, json};
         use std::{fs, time::Instant};
         let temp = tempfile::tempdir()?;
@@ -3029,7 +3032,7 @@ mod tests {
                 };"#,
             )?;
         }
-        let settings = Settings {
+        let mut settings = Settings {
             enabled: ["limited", "full", "blocked", "dependent"]
                 .map(|id| format!("fixture.{id}"))
                 .into(),
@@ -3048,6 +3051,16 @@ mod tests {
             })
             .to_string(),
         )?;
+        if let Some(archive) = adapter {
+            let package = crate::open_vsx::install_from_vsix(archive, &root)?;
+            settings.enabled.push(super::adapter::ID.into());
+            assert_eq!(
+                super::discover_with_catalog(&root, &settings)
+                    .1
+                    .vscode_adapter,
+                Some(package.root.canonicalize()?)
+            );
+        }
         let packages = discover(&root, &settings);
         let (send, events) = mpsc::channel();
         let mut host = Host::new(
