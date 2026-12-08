@@ -32,6 +32,11 @@ jobs:
           npm install --global pnpm@10.26.2
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm check
+      - name: Check standalone Node hosts and generated modules
+        working-directory: crates/dotdir/node-hosts
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm check
       - name: Exercise both embedded extension hosts
         run: |
           rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"

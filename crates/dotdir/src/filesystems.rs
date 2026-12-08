@@ -955,18 +955,22 @@ impl NodeProvider {
         let address =
             json!({"uri": path.to_string(), "scheme": path.scheme, "segments": path.parts})
                 .to_string();
-        let mut child = vscode::host_command(&node, &cache, include_str!("filesystem_host.mjs"))
-            .arg("--")
-            .arg(&self.entry)
-            .arg(operation)
-            .arg(address)
-            .arg(limit.to_string())
-            .current_dir(&self.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("Starting filesystem extension {}", self.id))?;
+        let mut child = vscode::host_command(
+            &node,
+            &cache,
+            include_str!("../node-hosts/dist/filesystem_host.mjs"),
+        )
+        .arg("--")
+        .arg(&self.entry)
+        .arg(operation)
+        .arg(address)
+        .arg(limit.to_string())
+        .current_dir(&self.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("Starting filesystem extension {}", self.id))?;
         self.logs
             .capture(self.id.clone(), child.stderr.take().expect("piped stderr"));
         let output = child.stdout.take().expect("piped stdout");
