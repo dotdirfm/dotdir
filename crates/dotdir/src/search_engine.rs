@@ -799,6 +799,7 @@ fn advance(p: &mut lsp_types::Position, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vscode::PrepareWorkspaceEdit;
     use std::{
         fs,
         io::{Cursor, Write},

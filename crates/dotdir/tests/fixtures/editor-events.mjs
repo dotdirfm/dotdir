@@ -31,7 +31,9 @@ function item(id) {
     snapshot:{uri,fileName:'test'+id,version:1,revision:'1',text:'😀x',...selection}};
 }
 const a=item(1), b=item(2);
-const show=(active,...panes)=>receiveWindow({kind:'editors',active,panes});
+check.throws(() => receiveServiceFrame({kind:'editors'}), /Unsupported host service protocol/);
+check.throws(() => receiveServiceFrame({protocol:2,event:{kind:'editors'}}), /Unsupported host service protocol/);
+const show=(active,...panes)=>receiveServiceFrame({protocol:1,event:{kind:'editors',active,panes}});
 show(0,[a],[b]);
 const editor=w.activeTextEditor;
 check.equal(editor.selection.active.character,2);

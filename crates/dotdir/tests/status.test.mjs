@@ -13,8 +13,8 @@ test('both hosts distinguish Markdown status tooltips from literal text', async 
       source + '\nreturn createStatusBarItem;',
     )(
       new Map(),
-      language ? { send: ({ params }) => events.push(params) } : null,
-      ({ event }) => events.push(event),
+      language ? { send: ({ params }) => events.push(params.event) } : null,
+      ({ event }) => events.push(event.event),
       { getStore: () => 'fixture' },
       class {},
     );
@@ -42,7 +42,7 @@ test('tooltip links honor command trust, arguments, item lifetime and ordinary s
     'extensions',
     'languageSession', 'send', 'commandLog', 'EventEmitter', 'api',
     source + '\nreturn {create:createStatusBarItem,receive:receiveWindow};',
-  )(new Map(), null, ({event}) => events.push(event), {getStore: () => 'fixture', run: (_, f) => f()},
+  )(new Map(), null, ({event}) => events.push(event.event), {getStore: () => 'fixture', run: (_, f) => f()},
     class {}, {commands:{executeCommand: (...args) => calls.push(args)}});
   const item = create('fixture.status');
   item.text = '$(source-control)';

@@ -1071,30 +1071,10 @@ pub(crate) struct ResourceOptions {
     pub recursive: bool,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct WorkspaceTextEdit {
-    pub uri: lsp_types::Uri,
-    pub digest: [u8; 32],
-    pub edits: Vec<lsp_types::TextEdit>,
+pub(crate) use dotdir_extension_api::services::{Edit, WorkspaceTextEdit};
+pub(crate) trait PrepareWorkspaceEdit {
+    fn prepare(&self, text: &Rope) -> Result<EditBatch>;
 }
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct Edit {
-    start: Position,
-    end: Position,
-    text: String,
-}
-
-impl From<lsp_types::TextEdit> for Edit {
-    fn from(edit: lsp_types::TextEdit) -> Self {
-        Self {
-            start: edit.range.start,
-            end: edit.range.end,
-            text: edit.new_text,
-        }
-    }
-}
-
 pub(crate) struct EditBatch {
     edits: Vec<(Range<usize>, String)>,
     pub range: Range<usize>,
@@ -1294,6 +1274,7 @@ enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
     Window {
+        #[serde(deserialize_with = "dotdir_extension_api::services::decode")]
         event: crate::extension_window::Event,
     },
     UpdateUserConfiguration {
@@ -1979,7 +1960,9 @@ impl Process {
             window: {
                 let tx = input.clone();
                 crate::extension_window::endpoint(move |event| {
-                    let _ = tx.send(Request::Window { event });
+                    let _ = tx.send(Request::Window {
+                        event: dotdir_extension_api::services::frame(event),
+                    });
                 })
             },
             input,

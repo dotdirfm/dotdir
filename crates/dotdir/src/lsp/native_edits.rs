@@ -165,6 +165,7 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vscode::PrepareWorkspaceEdit;
     #[test]
     fn native_actions_hide_disabled_empty_and_command_dependent_edits() {
         let base = Baseline::capture(&HashMap::new());

@@ -49,7 +49,7 @@ test('repositories isolate drafts, resources, progress and disposal', async () =
       return view;
     },
     null,
-    ({ event }) => events.push(event),
+    ({ event }) => events.push(event.event),
     async () => 'draft',
   );
   const repos = ['a', 'b'].map((fsPath) => create('git', 'Git', { fsPath }));

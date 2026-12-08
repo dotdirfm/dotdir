@@ -8,3 +8,4 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 node-semver = { version = "2", default-features = false }
+lsp-types = "0.97"
