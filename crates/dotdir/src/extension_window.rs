@@ -25,6 +25,7 @@ pub(crate) struct Endpoint(
     pub Box<dyn Fn(Value) + Send + Sync>,
     std::sync::atomic::AtomicUsize,
     std::sync::OnceLock<Authority>,
+    pub crate::lsp::command_files::PendingFiles,
 );
 // Only the desktop grants identities. A catalog describes availability inside
 // that grant and cannot promote a restricted host or claim another host's IDs.
@@ -137,6 +138,10 @@ pub(crate) enum Event {
     },
     EditorRegistrations {
         docs: Vec<crate::lsp::command::Registration>,
+    },
+    FileEdits {
+        id: String,
+        files: Value,
     },
     EditorResult {
         id: String,
@@ -577,6 +582,7 @@ mod tests {
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
     Arc::new(Endpoint(
         Box::new(send),
+        Default::default(),
         Default::default(),
         Default::default(),
     ))

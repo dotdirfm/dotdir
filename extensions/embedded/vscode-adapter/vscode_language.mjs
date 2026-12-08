@@ -1037,9 +1037,9 @@ class LanguageSession {
     return this.prepareFileEdits(this.willRename, paths, token);
   }
 
-  async prepareFileEdits(emitter, paths, token) {
+  async prepareFileEdits(emitter, paths, token, documents=this.documents) {
     if (token.isCancellationRequested || !emitter.listeners.size) return [];
-    const baseline = workspaceBaseline(this.documents);
+    const baseline = workspaceBaseline(documents);
     const pending = [];
     for (const listener of emitter.listeners) {
       let dispatching = true;
@@ -1048,7 +1048,7 @@ class LanguageSession {
         pending.push(Promise.resolve(value).then(edit => {
           if (!(edit instanceof WorkspaceEdit)) return [];
           if (edit.operations.some(op => !op.text)) throw new Error('File event participants must return text edits');
-          return workspaceFiles(edit, this.documents, baseline);
+          return workspaceFiles(edit, documents, baseline);
         }));
       };
       try {

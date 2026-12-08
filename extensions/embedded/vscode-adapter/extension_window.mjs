@@ -153,6 +153,7 @@ function receiveServiceFrame(frame) {
   return receiveWindow(servicePayload(frame));
 }
 function receiveWindow(event) {
+  if(event.kind==='fileOperation')return commandFileOperation(event);
   if(event.kind==='editorRequest')return commandProviderRequest(event);
   if(event.kind==='terminalProvider')return terminalProviderEvent(event).catch(err=>console.warn(err.message));
   if(event.kind==='transfer')return receiveTransfer(event);

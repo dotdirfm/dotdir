@@ -395,17 +395,17 @@ workspace.onDidChangeTextDocument	unverified	unverified
 workspace.onDidChangeWorkspaceFolders	working (probe)	working (probe)
 workspace.onDidCloseNotebookDocument	missing	unverified
 workspace.onDidCloseTextDocument	unverified	unverified
-workspace.onDidCreateFiles	missing	unverified
-workspace.onDidDeleteFiles	missing	unverified
+workspace.onDidCreateFiles	working (probe)	working (probe)
+workspace.onDidDeleteFiles	working (probe)	working (probe)
 workspace.onDidGrantWorkspaceTrust	working (probe)	working (probe)
 workspace.onDidOpenNotebookDocument	missing	unverified
 workspace.onDidOpenTextDocument	unverified	unverified
-workspace.onDidRenameFiles	missing	unverified
+workspace.onDidRenameFiles	working (probe)	working (probe)
 workspace.onDidSaveNotebookDocument	missing	unverified
 workspace.onDidSaveTextDocument	unverified	unverified
-workspace.onWillCreateFiles	missing	unverified
-workspace.onWillDeleteFiles	missing	unverified
-workspace.onWillRenameFiles	missing	unverified
+workspace.onWillCreateFiles	working (probe)	working (probe)
+workspace.onWillDeleteFiles	working (probe)	working (probe)
+workspace.onWillRenameFiles	working (probe)	working (probe)
 workspace.onWillSaveNotebookDocument	missing	missing
 workspace.onWillSaveTextDocument	unverified	unverified
 workspace.openNotebookDocument	missing	missing

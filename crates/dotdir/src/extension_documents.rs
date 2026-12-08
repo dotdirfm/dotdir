@@ -1124,6 +1124,7 @@ impl DotDir {
             let Some(endpoint) = peer.upgrade() else {
                 continue;
             };
+            endpoint.3.expire();
             let index = cache
                 .iter()
                 .position(|(p, _)| p.ptr_eq(peer))

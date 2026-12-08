@@ -10,6 +10,8 @@ use std::{
 pub(crate) struct Catalog {
     #[serde(default)]
     pub extensions: BTreeSet<String>,
+    #[serde(default, rename = "fileListeners")]
+    pub files: HashMap<String, crate::lsp::command_files::Interest>,
     commands: BTreeSet<String>,
     documents: BTreeSet<String>,
     root: Option<PathBuf>,
@@ -273,6 +275,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
     fn catalog(root: Option<&str>, commands: &[&str]) -> Catalog {
         Catalog {
+            files: Default::default(),
             extensions: Default::default(),
             commands: commands.iter().map(|s| s.to_string()).collect(),
             documents: Default::default(),

@@ -34,6 +34,8 @@ Pass a local declaration file as the first argument to compare another release o
 
 Both hosts expose the same numeric and reverse mappings for `UIKind`, `ExtensionMode`, `IndentAction` and `TextDocumentChangeReason`. An edit reports Undo or Redo only when the editor identifies a history replay. Ordinary edits and combined snapshots with an uncertain origin leave the reason undefined.
 
+Both hosts participate in local create, rename and delete operations. Command listeners receive changes within their workspace and trust scope. When both hosts register for the same extension and root, the language host takes precedence. Call `waitUntil` during dispatch to propose text edits. The transfer worker waits up to 15 seconds and the editor checks content before applying edits after success. Filesystem watcher notifications do not trigger this protocol.
+
 Command-activated completion, CodeLens, code action and document link providers run in the process that registered them. The editor sends queries only for visible documents shared with that host. Lazy results and command arguments stay with the registration. Closing the document, disposing the registration or disconnecting the host retires the route.
 
 ## Review before raising the target
@@ -99,10 +101,9 @@ provider. A standalone participant can respond without one.
 
 ### CodeLens
 
-The language host displays CodeLens actions after the source text on each
+DotDir displays CodeLens actions after the source text on each
 line. These overlays leave line heights, selection and caret positions unchanged.
 Long lines can leave too little room for an action. Providers supply the document
 list once per revision or refresh. Only visible, unfolded rows are resolved.
 Commands retain their original arguments in the provider host. Set
-`editor.codeLens` to false to hide the actions. The command-only host exposes
-the constructor but does not render providers.
+`editor.codeLens` to false to hide the actions.

@@ -2126,6 +2126,11 @@ impl DotDir {
             crate::extension_window::Event::EditorRegistrations { docs } => {
                 self.register_editor_providers(peer, docs)
             }
+            crate::extension_window::Event::FileEdits { id, files } => {
+                if let Some(endpoint) = peer.upgrade() {
+                    endpoint.3.finish(&id, files)
+                }
+            }
             crate::extension_window::Event::EditorResult { id, result, error } => {
                 for doc in self.documents.values() {
                     if doc

@@ -2,6 +2,7 @@
 mod astro;
 mod bundled;
 pub(crate) mod command;
+pub(crate) mod command_files;
 #[cfg(test)]
 mod components;
 mod external_projection;
@@ -968,7 +969,10 @@ struct RenameReply {
 }
 
 #[derive(Default)]
-pub struct RenameListeners(HashMap<(String, PathBuf), Rc<Connection>>);
+pub struct RenameListeners(
+    HashMap<(String, PathBuf), Rc<Connection>>,
+    command_files::Participants,
+);
 
 impl RenameListeners {
     pub fn prepare(self, source: &Path, destination: &Path, ready: mpsc::Sender<MovePreparation>) {
@@ -997,6 +1001,14 @@ impl RenameListeners {
     }
     pub fn committed(self, path: &Path, kind: FileChange) {
         if let Some(uri) = file_uri(path) {
+            self.dispatch(
+                match kind {
+                    FileChange::Create => "dotdir/didCreate",
+                    FileChange::Delete => "dotdir/didDelete",
+                },
+                &json!([uri]),
+                None,
+            );
             for c in self.0.into_values() {
                 let _ = c.send(Event::Committed(kind, uri.clone()));
             }
@@ -1009,9 +1021,10 @@ impl RenameListeners {
         ready: mpsc::Sender<MovePreparation>,
     ) {
         // Signal interest, then retain a sender until each host has synchronized.
-        if !self.0.is_empty() {
+        if !self.0.is_empty() || !self.1.is_empty() {
             let _ = ready.send(MovePreparation::Listening);
         }
+        self.dispatch(method, &files, Some(&ready));
         for connection in self.0.into_values() {
             let reply = RenameReply {
                 ready: ready.clone(),
@@ -1027,6 +1040,11 @@ impl RenameListeners {
 
     pub fn notify(self, source: &Path, destination: &Path) {
         if let (Some(old_uri), Some(new_uri)) = (file_uri(source), file_uri(destination)) {
+            self.dispatch(
+                "dotdir/didRenameFiles",
+                &json!([{"oldUri":old_uri,"newUri":new_uri}]),
+                None,
+            );
             for connection in self.0.into_values() {
                 let _ = connection.send(Event::FilesRenamed {
                     old_uri: old_uri.clone(),
