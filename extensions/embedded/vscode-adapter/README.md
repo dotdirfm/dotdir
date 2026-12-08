@@ -6,7 +6,7 @@ either the command transport or the language transport, so stopping the process
 also stops the adapter. VSIX files retain their own identities and settings.
 
 The build assembles the JavaScript into one self-contained entry point. Both
-Cargo and the distribution packager stage the same two files, `extension.json`
+Cargo and the distribution packager stage the same two files, `extension.yaml`
 and `adapter.mjs`. The desktop executable contains the expected manifest and
 SHA-256 digest. It selects a common service protocol, verifies the program and
 runs a private snapshot of those bytes. The adapter checks the selected protocol

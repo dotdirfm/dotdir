@@ -184,9 +184,11 @@ impl WorkspaceMarkers {
     pub fn bundled() -> Self {
         let mut markers = Self(HashMap::new());
         let manifest =
-            include_str!("../../../extensions/embedded/javascript-workspace/extension.json");
+            include_str!("../../../extensions/embedded/javascript-workspace/extension.yaml");
         markers
-            .register(serde_json::from_str(manifest).expect("bundled workspace manifest"))
+            .register(
+                dotdir_extension_api::manifest_str(manifest).expect("bundled workspace manifest"),
+            )
             .expect("valid bundled workspace markers");
         markers
     }

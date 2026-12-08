@@ -1,0 +1,24 @@
+format: 1
+id: dotdir.shell-bash
+name: Bash Shell Integration
+version: 1.0.0
+api_version: 1
+runtime: declarative
+contributes:
+  shellIntegrations:
+  - executables:
+    - bash
+    prompt: '{path}{fg:green}$'
+    startup: bash
+    script: integration.bash
+    label: Bash
+    searchDirectories:
+      macos:
+      - /opt/homebrew/bin
+      - /usr/local/bin
+      - /bin
+      - /usr/bin
+      linux:
+      - /usr/local/bin
+      - /usr/bin
+      - /bin

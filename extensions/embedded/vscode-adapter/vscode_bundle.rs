@@ -69,5 +69,5 @@ pub(crate) fn setup(host: &str) -> &str {
 pub(crate) fn stage(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("adapter.mjs"), HOST)?;
-    std::fs::write(dir.join("extension.json"), include_bytes!("extension.json"))
+    std::fs::write(dir.join("extension.yaml"), include_bytes!("extension.yaml"))
 }

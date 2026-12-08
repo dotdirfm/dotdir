@@ -4,8 +4,9 @@ use anyhow::{Result, ensure};
 use dotdir_extension_api::ExtensionManifest;
 
 pub(crate) fn declaration(raw: &str) -> ExtensionManifest {
-    let m = ExtensionManifest::dotdir(serde_json::from_str(raw).expect("bundled JSON"))
-        .expect("valid bundled manifest");
+    let m =
+        ExtensionManifest::dotdir(dotdir_extension_api::manifest_str(raw).expect("bundled YAML"))
+            .expect("valid bundled manifest");
     assert!(m.runtimes.is_empty());
     m
 }
@@ -22,8 +23,10 @@ pub(crate) struct Linked {
 }
 impl Linked {
     pub fn new(raw: &str, available: bool) -> Self {
-        let m = ExtensionManifest::source(serde_json::from_str(raw).expect("embedded JSON"))
-            .expect("valid native source manifest");
+        let m = ExtensionManifest::source(
+            dotdir_extension_api::manifest_str(raw).expect("embedded YAML"),
+        )
+        .expect("valid native source manifest");
         assert!(matches!(
             m.runtimes.as_slice(),
             [dotdir_extension_api::Runtime::Native { .. }]
@@ -62,7 +65,7 @@ impl Linked {
 
 macro_rules! linked {
     ($($key:ident => $folder:literal, $available:expr;)+) => {
-        $(pub(crate) static $key:LazyLock<Linked> = LazyLock::new(||Linked::new(include_str!(concat!("../../../extensions/embedded/",$folder,"/extension.json")), $available));)+
+        $(pub(crate) static $key:LazyLock<Linked> = LazyLock::new(||Linked::new(include_str!(concat!("../../../extensions/embedded/",$folder,"/extension.yaml")), $available));)+
         pub(crate) fn all()->impl Iterator<Item=&'static Linked> {
             [$(&*$key),+].into_iter().chain(crate::archive_extensions::PACKAGES.iter())
         }
@@ -170,7 +173,7 @@ fn every_embedded_directory_has_a_valid_source_manifest() -> Result<()> {
             continue;
         }
         let raw: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path.join("extension.json"))?)?;
+            dotdir_extension_api::manifest_bytes(&std::fs::read(path.join("extension.yaml"))?)?;
         let manifest = ExtensionManifest::source(raw.clone())?;
         if raw["runtime"] == "native" {
             assert!(

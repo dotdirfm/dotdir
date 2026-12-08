@@ -28,7 +28,7 @@ macro_rules! hook {
             crate::bundled::declaration(include_str!(concat!(
                 "../../../../extensions/embedded/shell-",
                 $name,
-                "/extension.json"
+                "/extension.yaml"
             ))),
             $file,
             include_str!(concat!(
@@ -142,10 +142,12 @@ fn providers(profile: Option<&Path>, shell: Option<&str>) -> Vec<(Contribution, 
             }
         }
         for path in paths {
-            let Ok(bytes) = std::fs::read(path.join("extension.json")) else {
+            let Ok(bytes) = dotdir_extension_host::discovery::portable_path(&path)
+                .and_then(|p| Ok(std::fs::read(p)?))
+            else {
                 continue;
             };
-            let Some(manifest) = serde_json::from_slice::<Value>(&bytes)
+            let Some(manifest) = dotdir_extension_api::manifest_bytes(&bytes)
                 .ok()
                 .filter(|raw| raw["runtime"] == "declarative")
                 .and_then(|raw| dotdir_extension_api::ExtensionManifest::dotdir(raw).ok())
@@ -475,7 +477,7 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     let root = dir.path().join("extensions/test");
     std::fs::create_dir_all(&root).unwrap();
     let manifest = r#"{"id":"test","api_version":1,"runtime":"declarative","shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}"#;
-    std::fs::write(root.join("extension.json"), manifest).unwrap();
+    std::fs::write(root.join("extension.yaml"), manifest).unwrap();
     std::fs::write(root.join("hook"), "hello").unwrap();
     let lookup = || provider("mybash", Some(dir.path()));
     assert!(lookup().is_none());
@@ -526,7 +528,7 @@ fn discovery_requires_approval_and_finds_custom_installations_without_execution(
         }]
     })
     .to_string();
-    fs::write(ext.join("extension.json"), &manifest).unwrap();
+    fs::write(ext.join("extension.yaml"), &manifest).unwrap();
     fs::write(ext.join("hook"), "hook").unwrap();
     let lookup = |dirs: &[std::path::PathBuf]| {
         discover(Some(root), dirs)
@@ -579,8 +581,8 @@ fn portable_bash_uses_the_same_contribution_and_requires_local_approval() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path().join("extensions/bash");
     fs::create_dir_all(&root).unwrap();
-    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.json");
-    fs::write(root.join("extension.json"), bytes).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.yaml");
+    fs::write(root.join("extension.yaml"), bytes).unwrap();
     fs::write(root.join("integration.bash"), "local script").unwrap();
     let lookup = || provider("bash", Some(profile.path())).unwrap();
     let bundled = provider("bash", None).unwrap();
@@ -606,13 +608,13 @@ fn installed_shell_requires_matching_package_and_separate_script_approval() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path().join("extensions/bash/extension");
     fs::create_dir_all(&root).unwrap();
-    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.json");
-    let m: Value = serde_json::from_slice(bytes).unwrap();
+    let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.yaml");
+    let m: Value = dotdir_extension_api::manifest_bytes(bytes).unwrap();
     let compat = json!({"publisher":"dotdir","name":"shell-bash","version":m["version"],
         "displayName":m["name"],"description":m["description"],"contributes":m["contributes"],
         "dotdirManifestSha256":format!("{:x}",Sha256::digest(bytes))});
     fs::write(root.join("package.json"), compat.to_string()).unwrap();
-    fs::write(root.join("extension.json"), bytes).unwrap();
+    fs::write(root.join("extension.yaml"), bytes).unwrap();
     fs::write(root.join("integration.bash"), "installed").unwrap();
     let lookup = || provider("bash", Some(profile.path())).unwrap().script;
     let bundled = provider("bash", None).unwrap().script;
@@ -633,8 +635,8 @@ fn installed_shell_requires_matching_package_and_separate_script_approval() {
 
 #[test]
 fn older_hook_cannot_shadow_the_bundled_version() {
-    let mut raw: Value = serde_json::from_str(include_str!(
-        "../../../../extensions/embedded/shell-bash/extension.json"
+    let mut raw: Value = dotdir_extension_api::manifest_str(include_str!(
+        "../../../../extensions/embedded/shell-bash/extension.yaml"
     ))
     .unwrap();
     for (version, expected) in [("0.9.9", false), ("1.0.0", true), ("1.1.0", true)] {

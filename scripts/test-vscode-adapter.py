@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import yaml
 import shutil
 import runpy
 import sqlite3
@@ -66,8 +67,8 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copytree(root / adapter, source / adapter)
     (source / "scripts").mkdir()
     shutil.copy(root / "scripts/stage-vscode-adapter.rs", source / "scripts")
-    manifest = source / adapter / "extension.json"
-    data = json.loads(manifest.read_bytes())
+    manifest = source / adapter / "extension.yaml"
+    data = yaml.safe_load(manifest.read_bytes())
     data["version"] = "99.0.0"
     manifest.write_text(json.dumps(data))
     with (source / adapter / "vscode_transport.mjs").open("a") as f:

@@ -79,6 +79,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: platforms
+      - run: python3 -m pip install PyYAML==6.0.3
       - name: Require a compatible public desktop and registry before signing
         if: inputs.provider == 'vscode-adapter'
         env:
@@ -89,13 +90,17 @@ jobs:
           git fetch --unshallow origin "refs/tags/$stable:refs/tags/$stable"
           # First desktop revision that verifies and loads signed updates.
           git merge-base --is-ancestor 802ccac228c16361d318576a72eafc1e0a21b06a "$stable"
-          git show "$stable:extensions/embedded/vscode-adapter/extension.json" > released.json
-          jq -e --slurpfile old released.json '
-            .contributes.extensionAdapters[0] as $new |
-            $old[0].contributes.extensionAdapters[0] as $old |
-            $new.format == $old.format and $new.runtime == $old.runtime and
-            any($new.protocols[]; . as $v | $old.protocols | index($v) != null)
-          ' extensions/embedded/vscode-adapter/extension.json
+          git show "$stable:extensions/embedded/vscode-adapter/extension.yaml" > released.yaml
+          python3 - <<'PYTHON'
+          import yaml
+          def adapter(path):
+              with open(path) as f:
+                  return yaml.safe_load(f)["contributes"]["extensionAdapters"][0]
+          old = adapter("released.yaml")
+          new = adapter("extensions/embedded/vscode-adapter/extension.yaml")
+          if any(old[k] != new[k] for k in ("format", "runtime")) or not set(old["protocols"]).intersection(new["protocols"]):
+              raise SystemExit("Release a compatible desktop before publishing the adapter")
+          PYTHON
           curl -fsS https://extensions.dotdir.dev/api/-/capabilities |
             jq -e '.version == 1 and (.adapters | type == "array") and (.packages | index("dotdirext") != null)'
           rustc --edition=2024 scripts/stage-vscode-adapter.rs -o assemble

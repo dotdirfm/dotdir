@@ -54,7 +54,7 @@ pub(crate) fn loose<'a>(directory: &Path, policy: &Snapshot) -> BTreeMap<String,
         };
         let Ok(raw) = dotdir_extension_host::discovery::read(
             &root,
-            dotdir_extension_host::discovery::importer("extension.json").unwrap(),
+            dotdir_extension_host::discovery::importer("extension.yaml").unwrap(),
         ) else {
             continue;
         };
@@ -143,7 +143,7 @@ pub(crate) fn register(
 pub(crate) fn portable_theme(root: &Path) -> anyhow::Result<Value> {
     let raw = dotdir_extension_host::discovery::read(
         root,
-        dotdir_extension_host::discovery::importer("extension.json")?,
+        dotdir_extension_host::discovery::importer("extension.yaml")?,
     )?;
     let manifest = ExtensionManifest::dotdir(raw)?;
     crate::bundled::check_external(&manifest.identity.id())?;
@@ -174,7 +174,7 @@ mod tests {
             });
             let (file, manifest) = if portable {
                 (
-                    "extension.json",
+                    "extension.yaml",
                     json!({"format":1,"api_version":1,"id":"sample.tools","version":"1.0.0","name":"Tools","runtime":"declarative","contributes":groups}),
                 )
             } else {

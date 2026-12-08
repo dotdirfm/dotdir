@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import yaml
 from pathlib import Path, PurePosixPath
 import re
 from xml.etree import ElementTree as ET
@@ -40,7 +41,7 @@ def write_archive(destination, target, manifest, portable, raw, files, sig=None)
     types = ET.Element(
         "Types", xmlns="http://schemas.openxmlformats.org/package/2006/content-types"
     )
-    for ext in ["vsixmanifest", "json", "md", "txt", "html", "sig", "exe"]:
+    for ext in ["vsixmanifest", "yaml", "json", "md", "txt", "html", "sig", "exe"]:
         ET.SubElement(
             types, "Default", Extension=ext, ContentType="application/octet-stream"
         )
@@ -50,7 +51,7 @@ def write_archive(destination, target, manifest, portable, raw, files, sig=None)
         for name, content in [
             ("extension.vsixmanifest", ET.tostring(xml)),
             ("[Content_Types].xml", ET.tostring(types)),
-            ("extension/extension.json", portable),
+            ("extension/extension.yaml", portable),
             ("extension/package.json", raw),
             *([("extension/package.sig", sig)] if sig is not None else []),
         ]:
@@ -66,8 +67,8 @@ def write_archive(destination, target, manifest, portable, raw, files, sig=None)
 
 
 def build(source, destination, assets):
-    portable = (source / "extension.json").read_bytes()
-    m = json.loads(portable)
+    portable = (source / "extension.yaml").read_bytes()
+    m = yaml.safe_load(portable)
     if m.get("format") != 1 or m.get("api_version") != 1 or m.get("runtime") not in ("quickjs", "declarative"):
         raise ValueError("Expected a format 1 declarative or QuickJS extension")
     if not re.fullmatch(r"[a-z0-9_-]+[.][a-z0-9_-]+", m["id"]) or not re.fullmatch(r"[0-9A-Za-z.+-]+", m["version"]):
@@ -87,7 +88,7 @@ def build(source, destination, assets):
         assets = [m["main"], *assets]
     elif "main" in m:
         raise ValueError("Declarative extensions cannot specify main")
-    reserved = {"extension.json", "package.json", "package.sig"}
+    reserved = {"extension.yaml", "extension.json", "package.json", "package.sig"}
     for asset in assets:
         path = PurePosixPath(asset)
         file = (source / path).resolve(strict=True)

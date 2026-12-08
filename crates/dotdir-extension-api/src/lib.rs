@@ -101,7 +101,7 @@ impl ExtensionManifest {
         let dependencies = package::dependencies(&value)?;
         let fields = value
             .as_object_mut()
-            .context("Expected extension.json object")?;
+            .context("Expected extension.yaml object")?;
         let display_name = take_string(fields, "name");
         let description = take_string(fields, "description");
         let api_version = fields
@@ -171,3 +171,22 @@ fn take_string(fields: &mut Map<String, Value>, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+/// Normalize YAML at the package boundary. Preserve the exact bytes separately
+/// for signatures and local shell hook approvals.
+pub fn manifest_bytes(bytes: &[u8]) -> Result<Value> {
+    ensure!(bytes.len() <= 256 * 1024, "Oversized extension manifest");
+    Ok(serde_saphyr::from_slice(bytes)?)
+}
+pub fn manifest_str(raw: &str) -> Result<Value> {
+    manifest_bytes(raw.as_bytes())
+}
+#[test]
+fn yaml_manifest_types_and_duplicate_keys() {
+    let m = manifest_str("format: 1\nname: Example\nvalue: false\nversion: '1.0'\n").unwrap();
+    assert_eq!(m["format"], 1);
+    assert_eq!(m["value"], false);
+    assert_eq!(m["version"], "1.0");
+    assert!(manifest_str(r#"{"id":"a","id":"b"}"#).is_err());
+    assert!(manifest_str("id: first\nid: second").is_err());
+}

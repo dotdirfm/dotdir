@@ -16,7 +16,7 @@ def test(root, importer):
     source.mkdir()
     manifest = dict(format=1, api_version=1, id="dotdirfm.fixture",
                     name="Fixture", version="1.0.0", runtime="quickjs", main="main.js")
-    (source / "extension.json").write_text(json.dumps(manifest))
+    (source / "extension.yaml").write_text(json.dumps(manifest))
     (source / "main.js").write_text("// fixture")
     (source / "private").write_text("must stay local")
     archive = build(source, root, [])
@@ -25,7 +25,7 @@ def test(root, importer):
         assert "extension/main.js" in z.namelist()
         legacy = json.loads(z.read("extension/package.json"))
         assert "main" not in legacy and legacy["dotdirQuickJs"] == "main.js"
-    for asset in ["extension.json", "../src/main.js", "main.js"]:
+    for asset in ["extension.yaml", "../src/main.js", "main.js"]:
         try:
             build(source, root, [asset])
         except ValueError:
@@ -42,7 +42,7 @@ def test(root, importer):
         assert (files / "sha256.txt").read_text().strip() == hashlib.sha256(archive.read_bytes()).hexdigest()
     shell = Path(__file__).resolve().parents[1] / "extensions/embedded/shell-bash"
     with ZipFile(build(shell, root, ["integration.bash"])) as z:
-        assert z.read("extension/extension.json") == (shell / "extension.json").read_bytes()
+        assert z.read("extension/extension.yaml") == (shell / "extension.yaml").read_bytes()
         assert z.read("extension/integration.bash") == (shell / "integration.bash").read_bytes()
 
 

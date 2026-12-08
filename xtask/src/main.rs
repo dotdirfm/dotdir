@@ -334,7 +334,7 @@ mod tests {
                 fs::read(docs.join("vscode-adapter/adapter.mjs"))?,
                 adapter::HOST.as_bytes()
             );
-            assert!(docs.join("vscode-adapter/extension.json").is_file());
+            assert!(docs.join("vscode-adapter/extension.yaml").is_file());
             assert_eq!(fs::read(package.join(executable))?, b"binary");
             let helper = if platform == Platform::Windows {
                 "dotdir-typescript.exe"
@@ -371,17 +371,17 @@ fn stage_provider(workspace: &Path, root: &Path, id: &str, binary: &Path) -> Res
     }
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(program)?, &mut hash)?;
-    let mut manifest: Value = serde_json::from_slice(&fs::read(
+    let mut manifest: Value = serde_saphyr::from_slice(&fs::read(
         workspace
             .join("extensions/embedded")
             .join(id)
-            .join("extension.json"),
+            .join("extension.yaml"),
     )?)?;
     let platform = target::target_platform().context("Unsupported package platform")?;
     manifest["native"]["platforms"][platform] = format!("{:x}", hash.finalize()).into();
     fs::write(
-        dir.join("extension.json"),
-        serde_json::to_vec_pretty(&manifest)?,
+        dir.join("extension.yaml"),
+        serde_saphyr::to_string(&manifest)?,
     )?;
     Ok(())
 }

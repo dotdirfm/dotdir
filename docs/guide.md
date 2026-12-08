@@ -1495,7 +1495,7 @@ theme when the extension rewrites its icon manifest.
 Use **F1 → Selection: Show Summary** for the selected item count.
 
 DotDir loads JavaScript extensions from
-`<config>/extensions/<extension-name>/extension.json`. For an interactive table, copy
+`<config>/extensions/<extension-name>/extension.yaml`. For an interactive table, copy
 [`examples/virtual-panel`](../examples/virtual-panel) into the same extensions
 directory, restart, select files and run **Review selected files** from F1.
 Press Enter to toggle review marks. **Clear review marks** refreshes the open table.

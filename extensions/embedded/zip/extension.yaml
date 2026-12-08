@@ -1,0 +1,17 @@
+format: 1
+api_version: 1
+id: dotdir.zip
+name: ZIP Archives
+description: Browse and create ZIP archives.
+version: 2.10.0
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - archive
+contributes:
+  archiveFormat:
+    sessionId: dotdir.zip
+    suffixes:
+    - zip
+    writable: true

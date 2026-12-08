@@ -33,7 +33,7 @@ jobs:
           resources="dist/macos/DotDir.app/Contents/Resources"
           grep -q 'alacritty_terminal' "$resources/THIRD-PARTY-NOTICES.txt"
           test -s "$resources/RUST-STD-NOTICES.html"
-          test -s "$resources/vscode-adapter/extension.json"
+          test -s "$resources/vscode-adapter/extension.yaml"
           test -s "$resources/vscode-adapter/adapter.mjs"
 
       - name: Verify TypeScript is distributed separately
@@ -120,7 +120,7 @@ jobs:
           if ((Get-FileHash "$installDir\THIRD-PARTY-NOTICES.txt").Hash -ne (Get-FileHash dist/windows/THIRD-PARTY-NOTICES.txt).Hash) { throw 'Installed notices mismatch' }
           if ((Get-FileHash "$installDir\RUST-STD-NOTICES.html").Hash -ne (Get-FileHash dist/windows/RUST-STD-NOTICES.html).Hash) { throw 'Installed notices mismatch' }
           if (Test-Path "$installDir\dotdir-typescript.exe") { throw 'Unexpected installed TypeScript executable' }
-          foreach ($file in 'extension.json', 'adapter.mjs') {
+          foreach ($file in 'extension.yaml', 'adapter.mjs') {
             if ((Get-FileHash "$installDir/vscode-adapter/$file").Hash -ne (Get-FileHash "dist/windows/vscode-adapter/$file").Hash) { throw 'Installed adapter mismatch' }
           }
           $expected = (Get-FileHash dist/windows/dotdir.exe).Hash

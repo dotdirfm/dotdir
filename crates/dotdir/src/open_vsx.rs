@@ -1645,7 +1645,7 @@ mod tests {
             let value = serde_json::json!({"format":1,"api_version":1,"id":id,"name":"Tools","version":version,"runtime":"quickjs","main":"main.js",
                 "contributes":{"commands":[{"command":"hello","title":"Say hello","enablement":"isWorkspaceTrusted"}],
                 "keybindings":[{"command":"hello","key":"ctrl+h"}]}});
-            fs::write(dir.join("extension.json"), value.to_string())?;
+            fs::write(dir.join("extension.yaml"), value.to_string())?;
             let status = std::process::Command::new("python3")
                 .arg("-B")
                 .arg(concat!(
@@ -1700,7 +1700,7 @@ mod tests {
             )
             .recv()??;
         assert_eq!(reply.message.as_deref(), Some("hello"));
-        fs::write(newer.root.join("extension.json"), "{}")?;
+        fs::write(newer.root.join("extension.yaml"), "{}")?;
         assert!(lookup().ends_with("example.tools-1.5.0/extension"));
         Ok(())
     }

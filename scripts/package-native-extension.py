@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import yaml
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -40,7 +41,7 @@ def build(inputs, destination, key, public, name="typescript"):
         source = (SOURCE / path).resolve()
         if path.is_absolute() or ".." in path.parts or not source.is_relative_to(SOURCE.resolve()) or not source.is_file():
             raise ValueError(f"Invalid extension asset {asset}")
-        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.json"}:
+        if path.parts[0] == "bin" or path.as_posix() in {"package.json", "package.sig", "extension.yaml"}:
             raise ValueError(f"Reserved extension asset path {asset}")
         files[path.as_posix()] = source
     for folder in inputs:
@@ -66,7 +67,7 @@ def build(inputs, destination, key, public, name="typescript"):
     manifest["dotdirNative"]["platforms"] = platforms
     if not platforms:
         raise ValueError("At least one platform is required")
-    portable = json.dumps({
+    portable = yaml.safe_dump({
         "format": 1,
         "api_version": 1,
         "id": f"dotdirfm.{name}",
