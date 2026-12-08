@@ -43,6 +43,9 @@ def build(inputs, destination, key, public, name="typescript"):
     files = {"README.md": SOURCE / "README.md"}
     assets = list(manifest["dotdirNative"].get("assets", []))
     assets.extend(grammar["path"] for grammar in manifest.get("contributes", {}).get("grammars", []))
+    rules = manifest.get("contributes", {}).get("treeSitterGrammars", [])
+    queries = {rule[key] for rule in rules for key in ("highlights", "injections", "locals") if key in rule}
+    assets.extend(sorted(queries))
     for license_file in SOURCE.glob("LICENSE*"):
         if license_file.is_file():
             assets.append(license_file.name)
@@ -70,7 +73,7 @@ def build(inputs, destination, key, public, name="typescript"):
         ):
             raise ValueError(f"Invalid or duplicate platform {target}")
         binary = "dotdir-" + name + (".exe" if target.startswith("win32") else "")
-        if name == "tree-sitter":
+        if rules:
             binary = {"darwin": "libdotdir_tree_sitter.dylib", "linux": "libdotdir_tree_sitter.so",
                       "win32": "dotdir_tree_sitter.dll"}[target.split("-")[0]]
         for asset in [binary, "THIRD-PARTY-NOTICES.txt", "RUST-STD-NOTICES.html"]:
@@ -80,6 +83,8 @@ def build(inputs, destination, key, public, name="typescript"):
     manifest["dotdirNative"]["platforms"] = platforms
     if not platforms:
         raise ValueError("At least one platform is required")
+    if rules:
+        manifest["dotdirNative"]["queries"] = {p: hashlib.sha256(files[p].read_bytes()).hexdigest() for p in queries}
     portable = yaml.safe_dump({
         "format": 1,
         "api_version": 1,

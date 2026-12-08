@@ -114,12 +114,17 @@ fn verify_with_id(
 ) -> Result<Verified> {
     let m = signed_manifest(root, key)?;
     dotdir_extension_host::discovery::check_manifest(root, &m)?;
-    let name = id
-        .strip_prefix("dotdirfm.")
+    let grammar = m["contributes"]["treeSitterGrammars"].is_array();
+    let (publisher, local) = id.split_once('.').context("Missing publisher")?;
+    ensure!(
+        publisher == "dotdirfm" || grammar,
+        "Unexpected provider publisher"
+    );
+    let name = Some(local)
         .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
         .context("Expected a signed .dir provider")?;
     ensure!(
-        m["publisher"] == "dotdirfm" && m["name"] == name && m["version"] == version,
+        m["publisher"] == publisher && m["name"] == name && m["version"] == version,
         "Signed provider package identity mismatch"
     );
     node_semver::Version::parse(version)?;
@@ -129,10 +134,12 @@ fn verify_with_id(
     let processes = id == "dotdirfm.processes";
     let remote = id == "dotdirfm.remote";
     let git = id == "dotdirfm.git";
-    let grammar = id == crate::syntax::PACKAGE;
+
     let capability = if grammar {
         ensure!(
-            m["contributes"]["treeSitter"]["version"] == 1,
+            m["contributes"]["treeSitterGrammars"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty()),
             "Missing Tree-sitter contribution"
         );
         "treeSitter"
@@ -244,13 +251,13 @@ mod tests {
         sign(&m)?;
         let library = bin.join(libloading::library_filename("dotdir_tree_sitter"));
         fs::copy(&path, &library)?;
-        let grammar = serde_json::json!({"publisher":"dotdirfm","name":"tree-sitter","version":"1.0.0",
+        let grammar = serde_json::json!({"publisher":"other","name":"languages","version":"1.0.0",
             "dotdirNative":{"protocol":1,"capabilities":["treeSitter"],"platforms":{"test":hash(&library)?}},
-            "contributes":{"treeSitter":{"version":1}}});
+            "contributes":{"treeSitterGrammars":[{"language":"rust"}]}});
         sign(&grammar)?;
-        verify_with_id(crate::syntax::PACKAGE, root, "1.0.0", "test", key)?;
+        verify_with_id("other.languages", root, "1.0.0", "test", key)?;
         fs::write(&library, b"tampered")?;
-        assert!(verify_with_id(crate::syntax::PACKAGE, root, "1.0.0", "test", key).is_err());
+        assert!(verify_with_id("other.languages", root, "1.0.0", "test", key).is_err());
         sign(&m)?;
         let mut panel: serde_json::Value = serde_json::from_str(include_str!(
             "../../../extensions/marketplace/processes/package.json"

@@ -198,11 +198,7 @@ fn main() {
         let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
         if let Err(error) = syntax::register(
             &config.join("extensions"),
-            workspace
-                .snapshot()
-                .settings
-                .vscode
-                .enabled(syntax::PACKAGE),
+            &workspace.snapshot().settings.vscode.enabled,
         ) {
             eprintln!("Cannot load Tree-sitter Languages: {error:#}");
         }

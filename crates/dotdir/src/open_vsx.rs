@@ -707,7 +707,7 @@ fn install_package_with_dependencies(
     );
     let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&root)?;
     if manifest["contributes"]["dotdirViewer"].is_object()
-        || manifest["contributes"]["treeSitter"].is_object()
+        || manifest["contributes"]["treeSitterGrammars"].is_array()
         || manifest["contributes"]["dotdirGit"].is_object()
         || manifest["contributes"]["remoteProtocols"].is_object()
         || manifest["contributes"]["processPanel"].is_object()
@@ -1093,7 +1093,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
             || contributes["dotdirViewer"].is_object()
-            || contributes["treeSitter"].is_object()
+            || contributes["treeSitterGrammars"].is_array()
             || contributes["dotdirGit"].is_object()
             || contributes["remoteProtocols"].is_object()
             || contributes["processPanel"].is_object()
