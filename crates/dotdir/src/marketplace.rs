@@ -52,7 +52,6 @@ impl DotDir {
     }
 
     pub(crate) fn refresh_market_installed(&mut self) {
-        self.market.bundled_adapter = crate::vscode::adapter::bundled_available();
         self.market.installed = open_vsx::installed(&self.extensions_directory());
         let locale = crate::vscode_nls::Locale::detect(self.settings.vscode.locale.as_deref());
         for package in self.market.installed.values_mut() {
@@ -638,11 +637,7 @@ impl DotDir {
             return;
         }
         if id == crate::vscode::adapter::ID {
-            let message = if crate::vscode::adapter::bundled_available() {
-                "DotDir will use its bundled adapter. Your VS Code extensions will remain installed."
-            } else {
-                "There is no working bundled adapter. Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility."
-            };
+            let message = "Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility.";
             let answer = window.prompt(
                 PromptLevel::Warning,
                 "Remove VS Code Compatibility update?",
@@ -1978,8 +1973,6 @@ impl DotDir {
             let adapter = crate::vscode::adapter::ID;
             let label = if self.config_catalog.vscode_adapter.is_some() {
                 "VS Code Compatibility · Installed"
-            } else if self.market.bundled_adapter {
-                "VS Code Compatibility · Bundled"
             } else {
                 "VS Code Compatibility · Setup required"
             };
@@ -2245,11 +2238,8 @@ impl DotDir {
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
             if id == crate::vscode::adapter::ID {
-                actions = actions.child(text(if self.market.bundled_adapter {
-                    "Disable or remove this update to use the bundled adapter."
-                } else {
-                    "No bundled fallback is available. Keep this adapter enabled to run VS Code extensions."
-                }));
+                actions =
+                    actions.child(text("Keep this adapter enabled to run VS Code extensions."));
             }
             if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {
