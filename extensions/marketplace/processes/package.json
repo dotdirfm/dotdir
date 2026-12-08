@@ -1,12 +1,17 @@
 {
-  "format": 1,
-  "api_version": 1,
-  "id": "dotdir.processes",
-  "name": "Processes",
+  "publisher": "dotdirfm",
+  "name": "processes",
+  "version": "1.0.0",
+  "displayName": "Processes",
   "description": "Inspect running processes, CPU and memory usage, and terminate selected processes.",
-  "version": "2.10.0",
-  "runtime": "native",
-  "native": {
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "dotdirNative": {
     "protocol": 1,
     "capabilities": [
       "panel"

@@ -38,7 +38,7 @@ dotdir-archive-api = { path = "../dotdir-archive-api" }
 dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }
 dotdir-git = { path = "../../extensions/embedded/git" }
-dotdir-processes = { path = "../../extensions/embedded/processes" }
+dotdir-provider-api = { path = "../dotdir-provider-api" }
 dotdir-remote = { path = "../../extensions/embedded/remote" }
 dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }

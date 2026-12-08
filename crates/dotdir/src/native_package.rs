@@ -118,7 +118,14 @@ fn verify_with_id(
     let native = &m["dotdirNative"];
     let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
     let source_control = id != ID && m["contributes"]["dotdirSourceControl"].is_object();
-    let capability = if source_control {
+    let processes = id == "dotdirfm.processes";
+    let capability = if processes {
+        ensure!(
+            m["contributes"]["processPanel"].is_object(),
+            "Missing process panel"
+        );
+        "panel"
+    } else if source_control {
         let contribution = &m["contributes"]["dotdirSourceControl"];
         ensure!(
             !viewer
@@ -139,7 +146,7 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control {
+    if id != ID && !viewer && !source_control && !processes {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -201,6 +208,18 @@ mod tests {
             )?;
             Ok(())
         };
+        sign(&m)?;
+        let mut panel: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../extensions/marketplace/processes/package.json"
+        ))?;
+        let worker = bin.join(format!("dotdir-processes{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(&path, &worker)?;
+        panel["dotdirNative"]["platforms"]["test"] = hash(&worker)?.into();
+        sign(&panel)?;
+        verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key)?;
+        panel["dotdirNative"]["capabilities"] = serde_json::json!(["viewer"]);
+        sign(&panel)?;
+        assert!(verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key).is_err());
         sign(&m)?;
         let verified = verify_with_id(ID, root, &version, "test", key)?;
         assert_eq!(verified.binary, path);

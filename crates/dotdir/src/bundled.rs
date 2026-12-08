@@ -70,7 +70,6 @@ macro_rules! linked {
 }
 linked! {
     GIT => "git", true;
-    PROCESSES => "processes", true;
     MEDIA => "image-viewer", true;
     JSON => "json-language", true;
     REMOTE => "remote", dotdir_remote::Protocol::ALL.into_iter().any(dotdir_remote::Protocol::enabled);

@@ -2460,7 +2460,7 @@ dependencies = [
  "dotdir-extension-host",
  "dotdir-git",
  "dotdir-language-protocol",
- "dotdir-processes",
+ "dotdir-provider-api",
  "dotdir-remote",
  "dotdir-sevenz",
  "dotdir-tar",
@@ -2679,10 +2679,20 @@ dependencies = [
 
 [[package]]
 name = "dotdir-processes"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dotdir-provider-api",
+ "sysinfo",
+]
+
+[[package]]
+name = "dotdir-provider-api"
 version = "2.10.0"
 dependencies = [
  "anyhow",
- "sysinfo",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

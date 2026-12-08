@@ -64,6 +64,7 @@ mod panel_menu;
 mod panels;
 mod path_input;
 mod policy;
+mod process_client;
 mod profile;
 mod project_settings;
 mod prompts;

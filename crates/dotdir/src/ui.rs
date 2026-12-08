@@ -2166,7 +2166,7 @@ impl DotDir {
         };
         if t.pending_on_exit()
             || t.pid()
-                .is_some_and(|pid| dotdir_processes::process_parents().contains(&pid))
+                .is_some_and(|pid| crate::process_client::process_parents().contains(&pid))
         {
             self.prompt(PromptKind::CloseTerminal(t.id),"Close Terminal","This terminal has running or pending work. Closing it may interrupt the command and removes its saved history.".into(),String::new(),window,cx);
             return;
@@ -4090,10 +4090,7 @@ impl DotDir {
                             ("Send to Temporary Panel", "temp-send"),
                         ][..],
                     ),
-                    (
-                        crate::bundled::PROCESSES.name(),
-                        &[("Processes", "processes")][..],
-                    ),
+                    ("Processes", &[("Processes", "processes")][..]),
                     (
                         crate::bundled::MEDIA.name(),
                         &[("View selected file", "view")][..],

@@ -1,26 +1,53 @@
 //! Native process sampling. Keep one System across samples for CPU deltas.
 use anyhow::{Context, Result, ensure};
-use std::path::PathBuf;
+
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind, Users,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct Identity {
-    pub pid: u32,
-    pub started: u64,
+use dotdir_provider_api::{processes::*, recv, send};
+fn main() -> Result<()> {
+    ensure!(
+        std::env::args().nth(1).as_deref() == Some("--dotdir-v1"),
+        "Expected provider protocol v1"
+    );
+    let mut monitor = Monitor::default();
+    let mut input = std::io::stdin().lock();
+    while !std::io::BufRead::fill_buf(&mut input)?.is_empty() {
+        let reply: Response = match recv(&mut input)? {
+            Request::Sample => Ok(monitor.sample()),
+            Request::Terminate {
+                identity,
+                force,
+                host,
+            } => {
+                if identity.pid == host {
+                    Err("Cannot terminate DotDir".into())
+                } else {
+                    identity
+                        .terminate(force)
+                        .map(|_| vec![])
+                        .map_err(|e| e.to_string())
+                }
+            }
+        };
+        send(std::io::stdout(), &reply)?;
+    }
+    Ok(())
 }
-impl Identity {
+trait Control: Sized {
+    fn of(p: &Process) -> Self;
+
+    fn terminate(self, force: bool) -> Result<()>;
+}
+impl Control for Identity {
     fn of(p: &Process) -> Self {
         Self {
             pid: p.pid().as_u32(),
             started: p.start_time(),
         }
     }
-    pub fn can_stop(self) -> bool {
-        self.pid > 1 && self.pid != std::process::id() && self.started != 0
-    }
-    pub fn terminate(self, force: bool) -> Result<()> {
+    fn terminate(self, force: bool) -> Result<()> {
         ensure!(
             self.can_stop(),
             "This process cannot be stopped from DotDir"
@@ -48,31 +75,6 @@ impl Identity {
         Ok(())
     }
 }
-#[derive(Clone)]
-pub struct Info {
-    pub id: Identity,
-    pub name: String,
-    pub cpu: Option<f32>,
-    pub bytes: u64,
-    pub virtual_bytes: u64,
-    pub read_bytes: u64,
-    pub written_bytes: u64,
-    pub user: String,
-    pub status: String,
-    pub exe: Option<PathBuf>,
-    pub parent: Option<u32>,
-    pub uptime: u64,
-}
-/// A lightweight exit check, including background jobs and shells without hooks.
-pub fn process_parents() -> std::collections::HashSet<u32> {
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    sys.processes()
-        .values()
-        .filter_map(|p| p.parent().map(|id| id.as_u32()))
-        .collect()
-}
-
 pub struct Monitor {
     sys: System,
     users: Users,
@@ -118,7 +120,10 @@ impl Monitor {
                         .and_then(|u| self.users.get_user_by_id(u))
                         .map_or_else(|| "—".into(), |u| u.name().to_owned()),
                     status: p.status().to_string(),
-                    exe: p.exe().map(ToOwned::to_owned),
+                    exe: p
+                        .exe()
+                        .filter(|p| p.to_str().is_some())
+                        .map(ToOwned::to_owned),
                     parent: p.parent().map(Pid::as_u32),
                     uptime: p.run_time(),
                 }

@@ -1,29 +1,52 @@
 use super::*;
 use crate::virtual_panel::{Cell, Key, Listing, Provider, Row};
-use dotdir_processes::{Identity, Info, Monitor};
+use dotdir_provider_api::{
+    Worker,
+    processes::{Identity, Info, Request, Response},
+};
+const ID: &str = "dotdirfm.processes";
+const TITLE: &str = "processes://  ·  F3 details   Enter reveal executable   Delete terminate";
+struct Monitor {
+    root: PathBuf,
+    worker: Worker,
+}
+impl Monitor {
+    fn start(root: PathBuf) -> anyhow::Result<Self> {
+        let binary = crate::native_package::provider_binary(&root, ID)?;
+        Ok(Self {
+            root,
+            worker: Worker::start(&binary)?,
+        })
+    }
+    fn call(&mut self, request: Request) -> anyhow::Result<Vec<Info>> {
+        self.worker.send(&request)?;
+        self.worker
+            .recv::<Response>()?
+            .map_err(|s| anyhow::anyhow!(s))
+    }
+}
+static SCHEMA: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../extensions/marketplace/processes/package.json"
+    ))
+    .unwrap()
+});
 
 static PROVIDER: std::sync::LazyLock<Provider> = std::sync::LazyLock::new(|| {
-    let manifest = &*crate::bundled::PROCESSES;
     static COLUMNS: std::sync::LazyLock<Vec<(&str, f32)>> = std::sync::LazyLock::new(|| {
-        serde::Deserialize::deserialize(
-            &crate::bundled::PROCESSES.contributions["processPanel"]["columns"],
-        )
-        .expect("valid process columns")
+        serde::Deserialize::deserialize(&SCHEMA["contributes"]["processPanel"]["columns"])
+            .expect("valid process columns")
     });
     Provider {
-        title: manifest.name(),
+        title: "Processes",
         columns: &COLUMNS,
         actions: &[],
     }
 });
 impl Listing {
     pub(crate) fn process_table() -> Self {
-        let mut list = Listing::new(
-            &PROVIDER,
-            "processes://  ·  F3 details   Enter reveal executable   Delete terminate".into(),
-            vec![],
-        );
-        let visible = crate::bundled::PROCESSES.contributions["processPanel"]["visibleColumns"]
+        let mut list = Listing::new(&PROVIDER, TITLE.into(), vec![]);
+        let visible = SCHEMA["contributes"]["processPanel"]["visibleColumns"]
             .as_u64()
             .expect("visible process columns") as usize;
         list.hide_columns(visible..PROVIDER.columns.len());
@@ -132,7 +155,31 @@ impl DotDir {
         };
         self.processes.entries.get(&id)
     }
+    fn process_package(&self) -> anyhow::Result<PathBuf> {
+        self.market
+            .installed
+            .get(ID)
+            .filter(|_| self.settings.vscode.enabled(ID))
+            .map(|p| p.root.clone())
+            .ok_or_else(|| {
+                anyhow::anyhow!("Install and enable Processes in F11 → .dir to use this panel")
+            })
+    }
+    pub(super) fn terminate_process(&self, identity: Identity, force: bool) -> anyhow::Result<()> {
+        let host = std::process::id();
+        anyhow::ensure!(
+            identity.pid > 1 && identity.pid != host && identity.started != 0,
+            "Cannot stop this process"
+        );
+        Monitor::start(self.process_package()?)?.call(Request::Terminate {
+            identity,
+            force,
+            host,
+        })?;
+        Ok(())
+    }
     pub(crate) fn open_processes(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_market_installed();
         let index = if let Some(i) = self.panes[pane].tabs.iter().position(
             |t| matches!(&t.content,TabContent::Listing{snapshot,..} if snapshot.processes()),
         ) {
@@ -168,18 +215,30 @@ impl DotDir {
         self.processes.busy = true;
         self.processes.last = Some(Instant::now());
         let monitor = self.processes.monitor.take();
+        let package = self.process_package();
         let sample = cx.background_executor().spawn(async move {
-            let mut monitor = monitor.unwrap_or_default();
-            let rows = monitor.sample();
-            (monitor, rows)
+            let root = package?;
+            let mut monitor = match monitor.filter(|m| m.root == root) {
+                Some(m) => m,
+                None => Monitor::start(root)?,
+            };
+            let rows = monitor.call(Request::Sample)?;
+            Ok::<_, anyhow::Error>((monitor, rows))
         });
         cx.spawn(async move |this, cx| {
-            let (monitor, entries) = sample.await;
+            let result = sample.await;
             let _ = this.update(cx, |app, cx| {
-                app.processes.monitor = Some(monitor);
+                let (entries, title) = match result {
+                    Ok((monitor, entries)) => {
+                        app.processes.monitor = Some(monitor);
+                        (entries, TITLE.to_owned())
+                    }
+                    Err(e) => (vec![], format!("processes://  ·  {e:#}")),
+                };
                 app.processes.busy = false;
                 for pane in 0..2 {
                     if let Some(list) = app.listing_mut(pane).filter(|l| l.processes()) {
+                        list.title = title.clone();
                         list.parents = entries
                             .iter()
                             .filter_map(|p| Some((p.id, p.parent?)))

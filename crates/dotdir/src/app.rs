@@ -726,7 +726,7 @@ impl DotDir {
                     }
                 }
                 PromptKind::Terminate { identity, force } => {
-                    identity.terminate(force)?;
+                    self.terminate_process(identity, force)?;
                     self.processes.last = None;
                 }
                 PromptKind::RemoveLocal { paths, permanent } => {
@@ -5724,7 +5724,7 @@ pub(crate) enum PromptKind {
     ForgetCollection(i64, String),
     CloseTerminal(u64),
     Terminate {
-        identity: dotdir_processes::Identity,
+        identity: dotdir_provider_api::processes::Identity,
         force: bool,
     },
     SaveAs(u64),
@@ -12033,7 +12033,7 @@ Selected entries will be permanently removed from the archive."
         if self.terminals.is_empty() {
             return 0;
         }
-        let parents = dotdir_processes::process_parents();
+        let parents = crate::process_client::process_parents();
         self.terminals
             .iter()
             .filter(|t| t.pending_on_exit() || t.pid().is_some_and(|pid| parents.contains(&pid)))
