@@ -129,7 +129,7 @@ Original files stay in place.
 
 ## Processes
 
-Open **Processes** from F1, F11 or the panel location menu. Click a column
+Install and enable **Processes** from the .dir marketplace in F11. Open **Processes** from F1 or the panel location menu. Click a column
 heading to sort. CPU and resident memory refresh about once a second while
 the panel is visible. CPU can exceed 100% for a multithreaded process.
 

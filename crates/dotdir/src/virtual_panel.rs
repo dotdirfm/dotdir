@@ -44,7 +44,7 @@ struct Filter {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
-    Process(dotdir_processes::Identity),
+    Process(dotdir_provider_api::processes::Identity),
     File(Location),
     Guest(String),
 }
@@ -107,7 +107,7 @@ impl Render for Resize {
 #[derive(Clone)]
 pub(crate) struct Listing {
     pub tree: bool,
-    pub parents: std::collections::HashMap<dotdir_processes::Identity, u32>,
+    pub parents: std::collections::HashMap<dotdir_provider_api::processes::Identity, u32>,
     pub depths: Vec<usize>,
     pub collection_id: Option<i64>,
     filter: Filter,
