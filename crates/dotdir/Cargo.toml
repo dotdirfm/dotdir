@@ -86,7 +86,7 @@ markup5ever_rcdom = "0.3"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 smallvec = "1"
-irosashi = "0.3.2"
+irosashi = { version = "0.3.2", default-features = false }
 color = "0.3.3"
 fontsan = { version = "0.7", default-features = false, features = ["libz-rs", "woff2"] }
 ttf-parser = "0.25"

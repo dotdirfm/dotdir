@@ -1,0 +1,12 @@
+format: 1
+api_version: 1
+id: dotdirfm.textmate
+name: TextMate Languages
+version: 1.0.0
+description: Syntax highlighting for over 250 languages, including XML, C#, SQL, Ruby and JSX.
+runtime: declarative
+contributes:
+  textMateCatalog: grammars
+  grammars:
+    - {language: ini, scopeName: source.ini, path: ini.json}
+    - {language: ignore, scopeName: source.ignore, path: ignore.json}
