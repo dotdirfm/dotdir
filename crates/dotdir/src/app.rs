@@ -1108,9 +1108,17 @@ impl DotDir {
         filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            self.remote_package(),
+            crate::native_package::remote_services(
+                &self.extensions_directory(),
+                &self.settings.vscode.enabled,
+            ),
         );
         let directory = self.settings_path.with_file_name("extensions");
+        self.processes
+            .configure(crate::native_package::process_service(
+                &directory,
+                &self.settings.vscode.enabled,
+            ));
         crate::git_client::configure(&directory, &self.settings.vscode.enabled);
         for pane in &mut self.panes {
             for tab in &mut pane.tabs {
@@ -7010,23 +7018,17 @@ impl DotDir {
         self.refresh_directories(|path| matches!(path, Location::Provider(_)));
     }
 
-    fn remote_package(&self) -> Option<PathBuf> {
-        let id = "dotdirfm.remote";
-        self.settings
-            .vscode
-            .enabled(id)
-            .then(|| {
-                crate::open_vsx::installed(&self.extensions_directory())
-                    .remove(id)
-                    .map(|p| p.root)
-            })
-            .flatten()
+    pub(crate) fn has_remote_provider(&self) -> bool {
+        self.filesystems.has_remote_provider()
     }
     pub(crate) fn refresh_remote_connections(&mut self) {
         self.filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            self.remote_package(),
+            crate::native_package::remote_services(
+                &self.extensions_directory(),
+                &self.settings.vscode.enabled,
+            ),
         );
         self.refresh_provider_directories();
     }

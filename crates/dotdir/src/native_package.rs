@@ -138,38 +138,34 @@ pub(crate) fn repository_declaration(
     Declaration::read(c)
 }
 
-fn verify_with_id(
-    id: &str,
-    root: &Path,
-    version: &str,
-    target: &str,
-    key: &[u8],
-) -> Result<Verified> {
-    let m = signed_manifest(root, key)?;
-    dotdir_extension_host::discovery::check_manifest(root, &m)?;
+fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
-    let (publisher, local) = id.split_once('.').context("Missing publisher")?;
-    ensure!(
-        publisher == "dotdirfm" || grammar || repository_declaration(&m["contributes"])?.is_some(),
-        "Unexpected provider publisher"
-    );
-    let name = Some(local)
-        .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
-        .context("Expected a signed .dir provider")?;
-    ensure!(
-        m["publisher"] == publisher && m["name"] == name && m["version"] == version,
-        "Signed provider package identity mismatch"
-    );
-    node_semver::Version::parse(version)?;
     let native = &m["dotdirNative"];
     let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
     let source_control = repository_declaration(&m["contributes"])?.is_some();
-    let processes = id == "dotdirfm.processes";
-    let remote = id == "dotdirfm.remote";
+    let processes = m["contributes"].get("processPanel").is_some();
+    let remote = m["contributes"].get("remoteProtocols").is_some();
 
     let archive = id != ID && m["contributes"]["archiveFormat"].is_object();
+    ensure!(
+        [
+            archive,
+            grammar,
+            remote,
+            processes,
+            source_control,
+            viewer,
+            m["contributes"].get("dotdirVirtualDocuments").is_some(),
+            id == ID
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+            == 1,
+        "Expected one native service"
+    );
     let capability = if archive {
-        crate::archive_registry::validate(id, &m)?;
+        crate::archive_registry::validate(id, m)?;
         "archive"
     } else if grammar {
         ensure!(
@@ -180,16 +176,10 @@ fn verify_with_id(
         );
         "treeSitter"
     } else if remote {
-        ensure!(
-            m["contributes"]["remoteProtocols"].is_object(),
-            "Missing remote protocols"
-        );
+        protocols(m)?;
         "filesystem"
     } else if processes {
-        ensure!(
-            m["contributes"]["processPanel"].is_object(),
-            "Missing process panel"
-        );
+        process_layout(m)?;
         "panel"
     } else if source_control {
         ensure!(!viewer, "Ambiguous Source Control contribution");
@@ -217,6 +207,28 @@ fn verify_with_id(
                 .is_some_and(|c| c.iter().any(|x| x == capability)),
         "Incompatible native provider protocol"
     );
+    Ok(capability)
+}
+fn verify_with_id(
+    id: &str,
+    root: &Path,
+    version: &str,
+    target: &str,
+    key: &[u8],
+) -> Result<Verified> {
+    let m = signed_manifest(root, key)?;
+    dotdir_extension_host::discovery::check_manifest(root, &m)?;
+    let (publisher, local) = id.split_once('.').context("Missing publisher")?;
+    let name = Some(local)
+        .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        .context("Expected a signed .dir provider")?;
+    ensure!(
+        m["publisher"] == publisher && m["name"] == name && m["version"] == version,
+        "Signed provider package identity mismatch"
+    );
+    node_semver::Version::parse(version)?;
+    let grammar = service_kind(id, &m)? == "treeSitter";
+    let native = &m["dotdirNative"];
     let expected = native["platforms"][target]
         .as_str()
         .with_context(|| format!("No provider binary for {target}"))?;
@@ -286,6 +298,26 @@ mod tests {
         panel["dotdirNative"]["platforms"]["test"] = hash(&worker)?.into();
         sign(&panel)?;
         verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key)?;
+        let mut alternate = panel.clone();
+        alternate["publisher"] = "other".into();
+        alternate["name"] = "alternate".into();
+        fs::copy(
+            &worker,
+            bin.join(format!("dotdir-alternate{}", std::env::consts::EXE_SUFFIX)),
+        )?;
+        sign(&alternate)?;
+        verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        alternate["contributes"]["processPanel"]["columns"] = serde_json::json!([]);
+        sign(&alternate)?;
+        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
+        alternate["contributes"] = serde_json::json!({"remoteProtocols":{"s3":"Storage"}});
+        alternate["dotdirNative"]["capabilities"] = serde_json::json!(["filesystem"]);
+        sign(&alternate)?;
+        verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        assert_eq!(protocols(&alternate)?, ["s3"]);
+        alternate["contributes"]["remoteProtocols"]["unknown"] = "Unsupported".into();
+        sign(&alternate)?;
+        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
         panel["dotdirNative"]["capabilities"] = serde_json::json!(["viewer"]);
         sign(&panel)?;
         assert!(verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key).is_err());
@@ -406,7 +438,8 @@ pub(crate) fn services<'a>(
             }
             crate::open_vsx::verify_install(&p, &crate::policy::current()).ok()?;
             let m = signed_manifest(&p.root, &publisher_key().ok()?).ok()?;
-            if m != inventory
+            if service_kind(&id, &m).ok()? != capability
+                || m != inventory
                 || format!("{}.{}", m["publisher"].as_str()?, m["name"].as_str()?) != id
             {
                 return None;
@@ -417,6 +450,77 @@ pub(crate) fn services<'a>(
             }
             Some((id, p.root, m))
         })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Service {
+    pub id: String,
+    pub root: PathBuf,
+}
+impl Service {
+    pub fn binary(&self) -> Result<PathBuf> {
+        provider_binary(&self.root, &self.id)
+    }
+}
+
+fn protocols(m: &serde_json::Value) -> Result<Vec<String>> {
+    let map = m["contributes"]["remoteProtocols"]
+        .as_object()
+        .context("Missing remote protocols")?;
+    ensure!(
+        !map.is_empty()
+            && map
+                .iter()
+                .all(|(scheme, label)| dotdir_remote::Protocol::ALL
+                    .iter()
+                    .any(|p| p.scheme() == scheme)
+                    && label.as_str().is_some_and(|s| !s.trim().is_empty())),
+        "Invalid remote protocol"
+    );
+    Ok(map.keys().cloned().collect())
+}
+pub(crate) fn remote_services(
+    dir: &Path,
+    enabled: &[String],
+) -> std::collections::BTreeMap<String, Service> {
+    let mut providers = std::collections::BTreeMap::new();
+    for (id, root, m) in services(dir, enabled, "filesystem") {
+        if let Ok(schemes) = protocols(&m) {
+            for scheme in schemes {
+                providers.entry(scheme).or_insert_with(|| Service {
+                    id: id.clone(),
+                    root: root.clone(),
+                });
+            }
+        }
+    }
+    providers
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProcessLayout {
+    pub columns: Vec<(String, f32)>,
+    pub visible: usize,
+}
+fn process_layout(m: &serde_json::Value) -> Result<ProcessLayout> {
+    let panel = &m["contributes"]["processPanel"];
+    let columns: Vec<(String, f32)> = serde_json::from_value(panel["columns"].clone())?;
+    let visible: usize = serde_json::from_value(panel["visibleColumns"].clone())?;
+    // Process protocol v1 returns eleven fields in a fixed order.
+    ensure!(
+        columns.len() == 11
+            && (1..=columns.len()).contains(&visible)
+            && columns.iter().all(|(label, width)| !label.trim().is_empty()
+                && width.is_finite()
+                && *width > 0.
+                && *width <= 1.),
+        "Invalid process columns"
+    );
+    Ok(ProcessLayout { columns, visible })
+}
+pub(crate) fn process_service(dir: &Path, enabled: &[String]) -> Option<(Service, ProcessLayout)> {
+    services(dir, enabled, "panel")
+        .find_map(|(id, root, m)| Some((Service { id, root }, process_layout(&m).ok()?)))
 }
 
 pub fn check_provider(root: &Path, id: &str, version: &str) -> Result<()> {
@@ -736,6 +840,54 @@ fn repository_provider_upgrade() -> Result<()> {
     fs::write(root.join("extension.sig"), [0; 64])?;
     client::configure(&dir, &enabled);
     ensure!(!client::available());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
+    Ok(())
+}
+
+#[test]
+fn enabled_services_follow_signed_declarations() -> Result<()> {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let tmp = tempfile::tempdir()?;
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let target = crate::open_vsx::target_platform().unwrap();
+    for (name, raw) in [
+        (
+            "monitor",
+            include_str!("../../../extensions/marketplace/processes/package.json"),
+        ),
+        (
+            "storage",
+            include_str!("../../../extensions/marketplace/remote/package.json"),
+        ),
+    ] {
+        let mut m: serde_json::Value = serde_json::from_str(raw)?;
+        m["publisher"] = "example".into();
+        m["name"] = name.into();
+        m["dotdirNative"]["platforms"][target] = "0".repeat(64).into();
+        if name == "storage" {
+            m["contributes"]["remoteProtocols"] = serde_json::json!({"s3":"Storage"});
+        }
+        let root = tmp.path().join(name).join("extension");
+        fs::create_dir_all(&root)?;
+        let bytes = serde_json::to_vec(&m)?;
+        fs::write(root.join("package.json"), &bytes)?;
+        fs::write(
+            root.join("package.sig"),
+            pair.sign(&[DOMAIN, &bytes].concat()).as_ref(),
+        )?;
+    }
+    let enabled = ["example.monitor".into(), "example.storage".into()];
+    assert!(process_service(tmp.path(), &[]).is_none());
+    assert!(remote_services(tmp.path(), &[]).is_empty());
+    let (service, layout) = process_service(tmp.path(), &enabled).unwrap();
+    assert_eq!(service.id, "example.monitor");
+    assert_eq!(layout.visible, 6);
+    let remote = remote_services(tmp.path(), &enabled);
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote["s3"].id, "example.storage");
+    fs::write(service.root.join("package.sig"), [0; 64])?;
+    assert!(process_service(tmp.path(), &enabled).is_none());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }

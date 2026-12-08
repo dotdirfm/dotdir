@@ -318,9 +318,7 @@ impl DotDir {
         let form_layout = || div().flex().flex_col().gap(px(10.));
         let Some(form) = form else {
             let mut view = form_layout();
-            if !self.settings.vscode.enabled("dotdirfm.remote")
-                || !self.market.installed.contains_key("dotdirfm.remote")
-            {
+            if !self.has_remote_provider() {
                 view=view.child("Install and enable Remote Connections in F11 → .dir to connect. Saved profiles stay here.");
             }
             for (index, profile) in self.settings.remote_connections.iter().enumerate() {

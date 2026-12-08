@@ -1,18 +1,18 @@
 use super::*;
+use crate::native_package::{ProcessLayout, Service};
 use crate::virtual_panel::{Cell, Key, Listing, Provider, Row};
 use dotdir_provider_api::{
     Worker,
     processes::{Identity, Info, Request, Response},
 };
-const ID: &str = "dotdirfm.processes";
 const TITLE: &str = "processes://  ·  F3 details   Enter reveal executable   Delete terminate";
 struct Monitor {
-    root: PathBuf,
+    root: Service,
     worker: Worker,
 }
 impl Monitor {
-    fn start(root: PathBuf) -> anyhow::Result<Self> {
-        let binary = crate::native_package::provider_binary(&root, ID)?;
+    fn start(root: Service) -> anyhow::Result<Self> {
+        let binary = root.binary()?;
         Ok(Self {
             root,
             worker: Worker::start(&binary)?,
@@ -25,32 +25,15 @@ impl Monitor {
             .map_err(|s| anyhow::anyhow!(s))
     }
 }
-static SCHEMA: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!(
-        "../../../extensions/marketplace/processes/package.json"
-    ))
-    .unwrap()
-});
-
-static PROVIDER: std::sync::LazyLock<Provider> = std::sync::LazyLock::new(|| {
-    static COLUMNS: std::sync::LazyLock<Vec<(&str, f32)>> = std::sync::LazyLock::new(|| {
-        serde::Deserialize::deserialize(&SCHEMA["contributes"]["processPanel"]["columns"])
-            .expect("valid process columns")
-    });
-    Provider {
-        title: "Processes",
-        columns: &COLUMNS,
-        actions: &[],
-    }
-});
+// A restored tab can exist before extensions load. Populate columns on attachment.
+static PROVIDER: Provider = Provider {
+    title: "Processes",
+    columns: &[("Process", 1.)],
+    actions: &[],
+};
 impl Listing {
     pub(crate) fn process_table() -> Self {
-        let mut list = Listing::new(&PROVIDER, TITLE.into(), vec![]);
-        let visible = SCHEMA["contributes"]["processPanel"]["visibleColumns"]
-            .as_u64()
-            .expect("visible process columns") as usize;
-        list.hide_columns(visible..PROVIDER.columns.len());
-        list
+        Listing::new(&PROVIDER, TITLE.into(), vec![])
     }
     // Walk already sorted siblings. Missing parents become roots, including
     // parents removed by filtering. Visit cyclic leftovers once as well.
@@ -99,10 +82,21 @@ impl Listing {
 }
 #[derive(Default)]
 pub(super) struct State {
+    provider: Option<(Service, ProcessLayout)>,
+    generation: u64,
     monitor: Option<Monitor>,
     busy: bool,
     pub(super) last: Option<Instant>,
     entries: std::collections::HashMap<Identity, Info>,
+}
+impl State {
+    pub(super) fn configure(&mut self, provider: Option<(Service, ProcessLayout)>) {
+        *self = Self {
+            provider,
+            generation: self.generation.wrapping_add(1),
+            ..Default::default()
+        };
+    }
 }
 fn memory(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / 1048576.)
@@ -155,20 +149,20 @@ impl DotDir {
         };
         self.processes.entries.get(&id)
     }
-    fn process_package(&self) -> anyhow::Result<PathBuf> {
-        self.market
-            .installed
-            .get(ID)
-            .filter(|_| self.settings.vscode.enabled(ID))
-            .map(|p| p.root.clone())
-            .ok_or_else(|| {
-                anyhow::anyhow!("Install and enable Processes in F11 → .dir to use this panel")
-            })
+    fn process_package(&self) -> anyhow::Result<Service> {
+        self.processes
+            .provider
+            .as_ref()
+            .map(|(p, _)| p.clone())
+            .ok_or_else(|| anyhow::anyhow!("Install and enable a process provider in F11 → .dir"))
     }
     pub(super) fn terminate_process(&self, identity: Identity, force: bool) -> anyhow::Result<()> {
         let host = std::process::id();
         anyhow::ensure!(
-            identity.pid > 1 && identity.pid != host && identity.started != 0,
+            self.processes.entries.contains_key(&identity)
+                && identity.pid > 1
+                && identity.pid != host
+                && identity.started != 0,
             "Cannot stop this process"
         );
         Monitor::start(self.process_package()?)?.call(Request::Terminate {
@@ -201,7 +195,8 @@ impl DotDir {
         }
         if !self.panels_visible || !(0..2).any(|i| self.process_list(i).is_some()) {
             if self.processes.monitor.is_some() {
-                self.processes = State::default();
+                self.processes.monitor = None;
+                self.processes.last = None;
             }
             return;
         }
@@ -215,6 +210,7 @@ impl DotDir {
         self.processes.busy = true;
         self.processes.last = Some(Instant::now());
         let monitor = self.processes.monitor.take();
+        let generation = self.processes.generation;
         let package = self.process_package();
         let sample = cx.background_executor().spawn(async move {
             let root = package?;
@@ -228,6 +224,10 @@ impl DotDir {
         cx.spawn(async move |this, cx| {
             let result = sample.await;
             let _ = this.update(cx, |app, cx| {
+                if app.processes.generation != generation {
+                    return;
+                }
+                let layout = app.processes.provider.as_ref().map(|(_, l)| l.clone());
                 let (entries, title) = match result {
                     Ok((monitor, entries)) => {
                         app.processes.monitor = Some(monitor);
@@ -238,6 +238,9 @@ impl DotDir {
                 app.processes.busy = false;
                 for pane in 0..2 {
                     if let Some(list) = app.listing_mut(pane).filter(|l| l.processes()) {
+                        if let Some(layout) = &layout {
+                            list.apply_process_columns(layout);
+                        }
                         list.title = title.clone();
                         list.parents = entries
                             .iter()

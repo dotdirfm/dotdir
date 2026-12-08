@@ -220,3 +220,13 @@ recognizes regular marker files for linked worktrees. Neither version follows
 marker symlinks. The host checks package approval and signatures before launch.
 Read-only repository discovery and status must work without running workspace
 hooks, filters or commands in Restricted Mode.
+
+### Process and remote services
+
+Enabled, signed native providers declare their services in the manifest. For
+protocol 1, a `panel` worker supplies `processPanel.columns` (the eleven process
+fields in wire order, each with a label and positive width fraction) and
+`visibleColumns`. A `filesystem` worker supplies `remoteProtocols`, mapping
+supported schemes to labels. Different workers can serve different schemes.
+For duplicate registrations the first enabled, eligible package in ID order
+wins. The host checks policy and verifies the executable before starting it.

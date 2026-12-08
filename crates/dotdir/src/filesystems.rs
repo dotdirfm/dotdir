@@ -390,13 +390,13 @@ impl Filesystems {
 
     #[cfg(test)]
     pub fn set_remote_profiles(&mut self, profiles: &[Profile], settings_path: &Path) {
-        self.configure_remote(profiles, settings_path, None)
+        self.configure_remote(profiles, settings_path, Default::default())
     }
     pub fn configure_remote(
         &mut self,
         profiles: &[Profile],
         settings_path: &Path,
-        package: Option<PathBuf>,
+        packages: std::collections::BTreeMap<String, crate::native_package::Service>,
     ) {
         let namespace = credential_namespace(settings_path);
         self.remote = Arc::new(
@@ -419,7 +419,7 @@ impl Filesystems {
                     (
                         protocol.scheme().to_owned(),
                         RemoteProvider {
-                            package: package.clone(),
+                            package: packages.get(protocol.scheme()).cloned(),
                             namespace: namespace.clone(),
                             mounts,
                         },
@@ -453,6 +453,9 @@ impl Filesystems {
             .is_some_and(|provider| provider.mount(path).is_ok())
     }
 
+    pub fn has_remote_provider(&self) -> bool {
+        self.remote.values().any(|p| p.package.is_some())
+    }
     pub fn is_remote(&self, path: &ProviderPath) -> bool {
         self.remote.contains_key(&path.scheme)
     }
@@ -694,9 +697,9 @@ impl Filesystems {
             let root = self
                 .remote
                 .get(&path.scheme)
-                .and_then(|p| p.package.as_deref())
+                .and_then(|p| p.package.as_ref())
                 .context("Remote Connections is disabled. Your edits are still open.")?;
-            crate::native_package::provider_binary(root, "dotdirfm.remote")?;
+            root.binary()?;
         }
         let current = self
             .remote
@@ -785,7 +788,7 @@ struct Mount {
 }
 
 struct RemoteProvider {
-    package: Option<PathBuf>,
+    package: Option<crate::native_package::Service>,
     namespace: String,
     mounts: std::collections::BTreeMap<String, Mount>,
 }
@@ -812,15 +815,14 @@ impl RemoteProvider {
             return Ok(connection.clone());
         }
         #[cfg(not(test))]
-        let binary = crate::native_package::provider_binary(
-            self.package
-                .as_deref()
-                .context("Install and enable Remote Connections in F11 → .dir")?,
-            "dotdirfm.remote",
-        )?;
+        let binary = self
+            .package
+            .as_ref()
+            .context("Install and enable a provider for this protocol in F11 → .dir")?
+            .binary()?;
         #[cfg(test)]
         let binary = if let Some(root) = &self.package {
-            crate::native_package::provider_binary(root, "dotdirfm.remote")?
+            root.binary()?
         } else {
             test_remote_binary()
         };
