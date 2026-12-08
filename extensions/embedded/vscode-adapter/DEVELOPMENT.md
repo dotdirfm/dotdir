@@ -1,0 +1,59 @@
+# Developing the VS Code adapter
+
+Cargo embeds the committed `dist/adapter.mjs`. The marketplace signer reads the
+same bytes through `vscode_bundle.rs`. Building DotDir from a checkout requires
+no JavaScript build step. Running VS Code extensions still requires Node.
+
+## Editing the adapter
+
+Use Node 24 and pnpm 10.26.2 in this directory.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+pnpm check
+```
+
+Commit the source changes and the generated `dist/adapter.mjs` together.
+Rebuild DotDir to test the embedded copy. An enabled signed marketplace override
+takes precedence over the embedded copy.
+
+The first type check fetches Microsoft's reviewed VS Code declarations and
+verifies the SHA-256 shared with the runtime audit. Subsequent runs reuse
+`target/vscode-audit`. For offline development, populate that cache and the
+pnpm store beforehand. The editor reads the generated `.types/vscode.d.ts`.
+
+- Write new modules in strict TypeScript. Use type-only imports for VS Code.
+  The runtime supplies the API to extensions.
+- The default editor project checks JavaScript and TypeScript together with
+  `checkJs`. A second compiler pass enforces strict types on every TypeScript
+  module. Convert the remaining JavaScript modules incrementally when
+  changing a service. Avoid widening the public API to silence a diagnostic.
+- Keep command message shapes in `src/protocol.ts` aligned with Rust's
+  `Request`. These types describe trusted desktop messages. Runtime checks
+  still validate protocol versions and extension permissions.
+- Keep startup in `src/index.ts`. Both host modes share the same program.
+  Some services refer back to the host. Read those bindings inside callbacks
+  after initialization. The Rust fixtures replace the final transport call
+  to exercise the initialized API without reading stdin.
+
+`pnpm check` checks types, lints, compares a fresh in-memory bundle with the
+committed bytes and runs tests. Both PR checks and marketplace packaging run it.
+For local stack traces, `pnpm debug` emits a separate `dist/debug.mjs` with a
+linked source map. Run that file under Node with `--enable-source-maps` in a
+host harness. The signed artifact does not ship maps or TypeScript sources.
+
+## Integration checks
+
+From the repository root, run the following with Node 24 available.
+
+```sh
+rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o /tmp/dotdir-host-tests
+/tmp/dotdir-host-tests
+node --test crates/dotdir/tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
+python3 scripts/test-vscode-adapter.py
+```
+
+The Python test uses disposable keys and profiles. See the
+[API audit and release guide](../../../docs/vscode-api-audit.md) for prerequisites
+and public delivery checks. Bump the adapter version before publishing changed bytes.

@@ -97,14 +97,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # Exercise upgrading an installed adapter without changing the checkout.
     source = folder / "next"
     adapter = Path("extensions/embedded/vscode-adapter")
-    shutil.copytree(root / adapter, source / adapter)
+    shutil.copytree(root / adapter, source / adapter, ignore=shutil.ignore_patterns("node_modules", ".types", "*.map", "debug.mjs"))
     (source / "scripts").mkdir()
     shutil.copy(root / "scripts/stage-vscode-adapter.rs", source / "scripts")
     manifest = source / adapter / "extension.yaml"
     data = yaml.safe_load(manifest.read_bytes())
     data["version"] = "99.0.0"
     manifest.write_text(json.dumps(data))
-    with (source / adapter / "vscode_transport.mjs").open("a") as f:
+    with (source / adapter / "dist" / "adapter.mjs").open("a") as f:
         f.write("\n// upgraded adapter\n")
     runpy.run_path(str(root / "scripts/package-vscode-adapter.py"))["build"](
         private, source, ["universal"], source=source)

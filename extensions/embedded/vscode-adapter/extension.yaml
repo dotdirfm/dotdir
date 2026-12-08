@@ -3,7 +3,7 @@ api_version: 1
 id: dotdirfm.vscode-adapter
 name: VS Code Compatibility
 description: Runs VS Code extensions in supervised Node.js sessions.
-version: 1.0.0
+version: 1.0.1
 runtime: declarative
 contributes:
   extensionAdapters:
