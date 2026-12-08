@@ -52,6 +52,7 @@ impl DotDir {
     }
 
     pub(crate) fn refresh_market_installed(&mut self) {
+        self.market.bundled_adapter = crate::vscode::adapter::bundled_available();
         self.market.installed = open_vsx::installed(&self.extensions_directory());
         let locale = crate::vscode_nls::Locale::detect(self.settings.vscode.locale.as_deref());
         for package in self.market.installed.values_mut() {
@@ -612,12 +613,16 @@ impl DotDir {
         if self.market.installing.is_some() {
             return;
         }
-        let dependents = open_vsx::dependents(&self.extensions_directory(), &id);
         if id == crate::vscode::adapter::ID {
+            let message = if crate::vscode::adapter::bundled_available() {
+                "DotDir will use its bundled adapter. Your VS Code extensions will remain installed."
+            } else {
+                "There is no working bundled adapter. Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility."
+            };
             let answer = window.prompt(
                 PromptLevel::Warning,
                 "Remove VS Code Compatibility update?",
-                Some("DotDir will use its bundled adapter. Your VS Code extensions will remain installed."),
+                Some(message),
                 &["Cancel", "Remove Update"],
                 cx,
             );
@@ -629,6 +634,7 @@ impl DotDir {
             .detach();
             return;
         }
+        let dependents = open_vsx::dependents(&self.extensions_directory(), &id);
         if dependents.is_empty() {
             self.uninstall_extension(id, cx);
             return;
@@ -1925,6 +1931,25 @@ impl DotDir {
             .gap(px(6.))
             .text_size(px(12.));
         let approvals = crate::policy::current();
+        if self.vscode_extensions.iter().any(|e| e.id == id) {
+            let adapter = crate::vscode::adapter::ID;
+            let label = if self.config_catalog.vscode_adapter.is_some() {
+                "VS Code Compatibility · Installed"
+            } else if self.market.bundled_adapter {
+                "VS Code Compatibility · Bundled"
+            } else {
+                "VS Code Compatibility · Setup required"
+            };
+            actions = actions.child(self.button(
+                "manage-vscode-adapter",
+                label,
+                move |app, window, cx| {
+                    let entry = app.market.installed.get(adapter).map(|p| p.entry.clone());
+                    app.open_market_query(adapter, entry, window, cx);
+                },
+                cx,
+            ));
+        }
         if let Some(deps) = self.config_catalog.native_requirements.get(&id) {
             for (name, range) in deps {
                 let key = name.clone();
@@ -2171,9 +2196,11 @@ impl DotDir {
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
             if id == crate::vscode::adapter::ID {
-                actions = actions.child(text(
-                    "Disable or remove this update to use the bundled adapter.",
-                ));
+                actions = actions.child(text(if self.market.bundled_adapter {
+                    "Disable or remove this update to use the bundled adapter."
+                } else {
+                    "No bundled fallback is available. Keep this adapter enabled to run VS Code extensions."
+                }));
             }
             if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {

@@ -68,7 +68,7 @@ fn compatible(manifest: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn load(dir: &Path) -> Result<tempfile::TempPath> {
+fn bundled_bytes(dir: &Path) -> Result<Vec<u8>> {
     let manifest = fs::read(dir.join("extension.json"))?;
     ensure!(
         manifest == MANIFEST,
@@ -80,7 +80,11 @@ fn load(dir: &Path) -> Result<tempfile::TempPath> {
         &Sha256::digest(&bytes)[..] == DIGEST,
         "Bundled adapter integrity check failed"
     );
-    snapshot(&bytes)
+    Ok(bytes)
+}
+
+pub(crate) fn bundled_available() -> bool {
+    directory().and_then(|dir| bundled_bytes(&dir)).is_ok()
 }
 
 fn snapshot(bytes: &[u8]) -> Result<tempfile::TempPath> {
@@ -133,25 +137,35 @@ pub(crate) fn verify(
 }
 
 pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
+    resolve(installed, directory)
+}
+
+fn resolve(
+    installed: Option<&Path>,
+    bundled: impl FnOnce() -> Result<PathBuf>,
+) -> Result<tempfile::TempPath> {
     if let Some(root) = installed {
         crate::open_vsx::check_host_package(root)?;
         let (_, bytes) = signed(root).context("Checking installed VS Code Compatibility")?;
         return snapshot(&bytes);
     }
-    let dir = directory()?;
-    load(&dir).with_context(|| format!("Loading VS Code Compatibility from {}", dir.display()))
+    let dir = bundled()?;
+    let bytes = bundled_bytes(&dir).with_context(|| format!(
+        "VS Code Compatibility is unavailable at {}. Open Extensions (F11) to install or enable the signed adapter, or reinstall DotDir.", dir.display()
+    ))?;
+    snapshot(&bytes)
 }
 
 #[test]
 fn adapter_requires_compatible_verified_resources() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    assert!(load(root).is_err());
+    assert!(resolve(None, || Ok(root.into())).is_err());
     fs::write(root.join("extension.json"), MANIFEST)?;
     fs::write(root.join("adapter.mjs"), "modified")?;
-    assert!(load(root).is_err());
+    assert!(resolve(None, || Ok(root.into())).is_err());
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
-    let script = load(root)?;
+    let script = resolve(None, || Ok(root.into()))?;
     fs::write(root.join("adapter.mjs"), "changed after validation")?;
     assert_eq!(fs::read(&script)?, super::bundle::HOST.as_bytes());
     let path = script.to_path_buf();
@@ -173,10 +187,28 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     assert!(open_vsx::install_from_vsix(&archive, &dir).is_err());
     let der = fs::read(std::env::var("DOTDIR_TEST_PUBLIC_DER")?)?;
     FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(der[12..].to_vec()));
+    // A pre-adapter profile already owns its VSIX and enablement settings.
+    let client = dir.join("example.client");
+    fs::create_dir_all(&client)?;
+    fs::write(
+        client.join("package.json"),
+        r#"{"publisher":"example","name":"client","version":"1.0.0","main":"main.js"}"#,
+    )?;
+    fs::write(client.join("main.js"), "exports.activate = () => {};")?;
+    let mut settings = super::Settings::default();
+    settings.enabled.push("example.client".into());
+    let check_client = |settings: &super::Settings| {
+        let (extensions, _) = super::discover_with_catalog(&dir, settings);
+        assert!(
+            extensions
+                .iter()
+                .any(|e| e.id == "example.client" && settings.enabled(&e.id))
+        );
+    };
+    check_client(&settings);
     let package = open_vsx::install_from_vsix(&archive, &dir)?;
     assert!(package.requires_enablement);
     let root = package.root.canonicalize()?;
-    let mut settings = super::Settings::default();
     let selected = |settings: &super::Settings| {
         super::discover_with_catalog(&dir, settings)
             .1
@@ -201,7 +233,10 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
         .root
         .canonicalize()?;
     assert_eq!(selected(&settings).as_ref(), Some(&next));
-    let upgraded = program(Some(&next))?;
+    check_client(&settings);
+    let upgraded = resolve(Some(&next), || {
+        panic!("installed adapter must work without bundled resources")
+    })?;
     assert!(fs::read_to_string(&upgraded)?.contains("// upgraded adapter"));
     let mut child = super::extension_node(Path::new("node"))
         .env_remove("DOTDIR_VSCODE_LANGUAGE")
@@ -225,6 +260,9 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     assert!(program(Some(&root)).is_err());
     assert_eq!(selected(&settings), None);
     assert!(program(None).is_ok());
+    check_client(&settings);
+    let missing = resolve(None, || Ok(tmp.path().join("absent"))).unwrap_err();
+    assert!(missing.to_string().contains("F11"));
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
     fs::write(root.join("package.sig"), [0; 64])?;
     assert!(program(Some(&root)).is_err());
