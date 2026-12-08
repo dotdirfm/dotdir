@@ -334,3 +334,21 @@ if (languageSession) {
     filesystemSend = previous;
   }
 }
+
+// A listener can outlive activation and run in a different extension's turn.
+{
+  const previous = windowEvent, emitter = new EventEmitter();
+  let request;
+  windowEvent = e => {
+    request = e;
+    receiveWindow({kind:'documentResponse', id:e.id, value:[]});
+  };
+  try {
+    commandLog.run('subscriber.tools', () => emitter.event(() => getLanguages()));
+    commandLog.run('publisher.tools', () => emitter.fire());
+    check.equal(request.owner, 'subscriber.tools');
+  } finally {
+    emitter.dispose();
+    windowEvent = previous;
+  }
+}

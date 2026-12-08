@@ -2,6 +2,9 @@ import { existsSync, watch } from 'node:fs';
 import { matchesGlob } from 'node:path';
 import * as localFiles from 'node:fs/promises';
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+const commandLog = new AsyncLocalStorage();
+
 class Disposable {
   constructor(dispose) { this.dispose = dispose; }
   static from(...items) { return new Disposable(() => items.forEach(item => item.dispose())); }
@@ -10,7 +13,10 @@ class Disposable {
 class EventEmitter {
   listeners = new Set();
   event = (listener, receiver, subscriptions) => {
-    const callback = event => listener.call(receiver, event);
+    // Dispatch under the subscriber's identity even when another extension fires the event.
+    const owner = commandLog.getStore();
+    const callback = owner === undefined ? event => listener.call(receiver, event)
+      : event => commandLog.run(owner, () => listener.call(receiver, event));
     this.listeners.add(callback);
     const disposable = new Disposable(() => this.listeners.delete(callback));
     subscriptions?.push(disposable);

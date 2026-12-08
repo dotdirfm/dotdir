@@ -1,5 +1,6 @@
 use super::*;
 use crate::extension_window::Peer;
+use dotdir_extension_api::services::ui::TerminalAction;
 use serde_json::Value;
 
 struct CachedPrompt {
@@ -176,17 +177,18 @@ impl DotDir {
     pub(crate) fn terminal_event(
         &mut self,
         peer: Peer,
-        action: &str,
+        action: TerminalAction,
         data: Value,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(action, "providers" | "links") {
-            self.provider_response(peer, action, data);
+        use TerminalAction::*;
+        if matches!(action, Providers | Links) {
+            self.provider_response(peer, action == Providers, data);
             cx.notify();
             return;
         }
-        if action == "environment" {
+        if action == Environment {
             let Some(extension) = data["extension"].as_str() else {
                 return;
             };
@@ -221,7 +223,7 @@ impl DotDir {
         if self.terminal_root(&peer).is_none() {
             failed = request;
             self.status = "Extension terminals require a trusted workspace".into();
-        } else if action == "create" {
+        } else if action == Create {
             let Some(request) = request else { return };
             let root = self.terminal_root(&peer).unwrap().to_owned();
             let cwd = data["cwd"].as_str().map_or(root.clone(), |s| root.join(s));
@@ -262,7 +264,7 @@ impl DotDir {
                     .get(&t.id)
                     .is_some_and(|(p, r)| p.ptr_eq(&peer) && Some(*r) == request)
         }) {
-            if action.starts_with("pty")
+            if matches!(action, PtyWrite | PtyName | PtyExit)
                 && !self
                     .terminal_bridge
                     .owners
@@ -272,30 +274,30 @@ impl DotDir {
                 return;
             }
             match action {
-                "ptyWrite" => {
+                PtyWrite => {
                     self.terminals[i].virtual_output(data["text"].as_str().unwrap_or_default())
                 }
-                "ptyName" => {
+                PtyName => {
                     if let Some(name) = data["name"].as_str() {
                         *self.terminals[i].title.lock().unwrap() = name.into()
                     }
                 }
-                "ptyExit" => {
+                PtyExit => {
                     self.terminals[i].virtual_finish(data["code"].as_u64().unwrap_or(1) as u32)
                 }
-                "show" => {
+                Show => {
                     self.terminal_active = i;
                     self.terminal_visible = true;
                     if data["preserveFocus"] != true {
                         self.terminal_focus.focus(window, cx);
                     }
                 }
-                "hide" if i == self.terminal_active => {
+                Hide if i == self.terminal_active => {
                     self.terminal_visible = false;
                     self.panels_visible = true;
                     self.focus_pane(self.active, window, cx);
                 }
-                "send" => {
+                Send => {
                     if let Some(text) = data["text"].as_str() {
                         let mut bytes = text.replace("\r\n", "\n").replace('\n', "\r");
                         if data["shouldExecute"] != false && !bytes.ends_with('\r') {
@@ -306,7 +308,7 @@ impl DotDir {
                         }
                     }
                 }
-                "dispose" => self.remove_terminal(i, window, cx),
+                Dispose => self.remove_terminal(i, window, cx),
                 _ => {}
             }
         }
@@ -657,12 +659,12 @@ impl DotDir {
         }
         cx.notify();
     }
-    fn provider_response(&mut self, p: Peer, action: &str, data: Value) {
+    fn provider_response(&mut self, p: Peer, providers: bool, data: Value) {
         if self.terminal_root(&p).is_none() {
             return;
         }
         let state = &mut self.terminal_bridge.providers;
-        if action == "providers" {
+        if providers {
             state
                 .peers
                 .retain(|(q, _)| !q.ptr_eq(&p) && q.strong_count() > 0);

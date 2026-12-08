@@ -50,72 +50,8 @@ const DEBOUNCE: Duration = Duration::from_millis(250);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Debug, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EditorProviders {
-    pub hover: Option<bool>,
-    pub definition: Option<bool>,
-    #[serde(default)]
-    pub inline_completion: bool,
-    pub completion: Option<bool>,
-    #[serde(skip)]
-    pub completion_resolve: bool,
-    #[serde(skip)]
-    completion_triggers: Vec<String>,
-    #[serde(default)]
-    pub supported_code_action: String,
-    pub semantic_tokens: Option<SemanticMode>,
-    // VS Code providers send a per-response legend. Standard LSP negotiates it once.
-    #[serde(skip)]
-    pub semantic_legend: Option<Arc<lsp_types::SemanticTokensLegend>>,
-    #[serde(default)]
-    pub semantic_generation: u64,
-    #[serde(default)]
-    pub code_lens: bool,
-    #[serde(default)]
-    pub lens_generation: u64,
-    pub inlay_hints: bool,
-    pub inlay_generation: u64,
-    pub signature_help: bool,
-    pub signature_triggers: Vec<String>,
-    pub signature_retriggers: Vec<String>,
-    #[serde(default)]
-    pub selection_ranges: bool,
-    pub document_symbols: bool,
-    pub workspace_symbols: bool,
-    pub references: bool,
-    pub implementation: bool,
-    #[serde(default)]
-    pub declaration: bool,
-    pub type_definition: bool,
-    pub rename: bool,
-    #[serde(default)]
-    pub document_colors: bool,
-    #[serde(default)]
-    pub call_hierarchy: bool,
-    #[serde(default)]
-    pub type_hierarchy: bool,
-    #[serde(default)]
-    pub language_configuration: Option<Value>,
-    #[serde(default)]
-    pub on_type_triggers: Vec<String>,
-    #[serde(default)]
-    pub linked_editing: bool,
-    #[serde(default)]
-    pub editing_generation: u64,
-    pub formatting: bool,
-    pub range_formatting: bool,
-    #[serde(default)]
-    pub will_save: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SemanticMode {
-    Range,
-    Full,
-}
-
+use bundled::StandardProviders;
+pub use dotdir_extension_api::services::language::{EditorProviders, SemanticMode};
 fn semantic_capabilities() -> Value {
     json!({
         "requests":{"range":true,"full":true},
@@ -128,26 +64,6 @@ fn semantic_capabilities() -> Value {
         "multilineTokenSupport":false,
         "overlappingTokenSupport":false
     })
-}
-
-impl EditorProviders {
-    fn negotiate_semantics(&mut self, provider: &Value) {
-        let supported = |key: &str| provider[key] == true || provider[key].is_object();
-        let mode = if supported("range") {
-            SemanticMode::Range
-        } else if supported("full") {
-            SemanticMode::Full
-        } else {
-            return;
-        };
-        if let Ok(legend) =
-            serde_json::from_value::<lsp_types::SemanticTokensLegend>(provider["legend"].clone())
-            && !legend.token_types.is_empty()
-        {
-            self.semantic_tokens = Some(mode);
-            self.semantic_legend = Some(Arc::new(legend));
-        }
-    }
 }
 
 #[derive(serde::Deserialize)]
@@ -6277,6 +6193,7 @@ mod tests {
             if let Ok(Notice::Window(
                 peer,
                 crate::extension_window::Event::Document {
+                    owner: _,
                     id,
                     request: operation,
                 },

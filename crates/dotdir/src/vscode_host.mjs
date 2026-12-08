@@ -2,7 +2,7 @@ import { format as formatLog } from 'node:util';
 import { createHash } from 'node:crypto';
 import { readFile, stat, lstat } from 'node:fs/promises';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { createRequire, flushCompileCache, registerHooks, syncBuiltinESMExports } from 'node:module';
 import childProcess from 'node:child_process';
 import { basename, isAbsolute, posix, relative, resolve, sep } from 'node:path';
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // Stdout carries protocol messages only, including when an extension logs.
 const protocol = process.stdout.write.bind(process.stdout);
 const send = (message) => protocol(JSON.stringify(message) + '\n');
-const commandLog = new AsyncLocalStorage();
+
 
 function errorDetails(error) {
   const message = String(error?.message ?? error);

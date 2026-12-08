@@ -1,6 +1,7 @@
 //! Progress belongs to the originating host. Closing a task's channel removes
 //! its presentation, including when a process exits without sending an end.
 use async_channel::{Receiver, Sender};
+pub(crate) use dotdir_extension_api::services::ui::{Progress as Request, Report};
 use gpui_kit::{
     component::{
         Sizable,
@@ -12,35 +13,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use serde::Deserialize;
 use std::collections::HashMap;
-
-#[derive(Default, Deserialize)]
-pub(crate) struct Report {
-    pub message: String,
-    pub percent: Option<f32>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub(crate) enum Request {
-    Begin {
-        id: u64,
-        title: String,
-        notification: bool,
-        cancellable: bool,
-        command: Option<u64>,
-        activating: bool,
-    },
-    Report {
-        id: u64,
-        #[serde(flatten)]
-        report: Report,
-    },
-    End {
-        id: u64,
-    },
-}
 
 struct Active {
     command: Option<u64>,

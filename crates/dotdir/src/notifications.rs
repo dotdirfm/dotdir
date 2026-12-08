@@ -265,6 +265,7 @@ mod tests {
         use crate::{app::extension_documents::Request, extension_window::Event};
         use serde_json::json;
         let Event::Document {
+            owner: _,
             id,
             request:
                 Request::PickPaths {

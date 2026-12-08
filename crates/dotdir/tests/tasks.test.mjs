@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ test('task resolution, fast exit, cancellation, disposal and trust', async () =>
     messages = [];
   const { tasks, Task, ShellExecution, ProcessExecution, updateTerminals } = Function(
     'api',
-    'windowEvent',
+    'windowEvent', 'commandLog',
     `
  class EventEmitter${emitter}
  class Disposable{constructor(dispose){this.dispose=dispose}}
@@ -22,7 +23,7 @@ test('task resolution, fast exit, cancellation, disposal and trust', async () =>
  const terminalOpened=${terminal}
  ${read('extension_tasks')}
  return {tasks,Task,ShellExecution,ProcessExecution,updateTerminals}`,
-  )(api, (m) => messages.push(m));
+  )(api, (m) => messages.push(m), new AsyncLocalStorage());
   const task = (e) => new Task({ type: 'demo' }, 2, 'build', 'fixture', e);
   const sub = tasks.registerTaskProvider('demo', {
     provideTasks: () => [task(new ProcessExecution('tool', ['a b']))],

@@ -2157,7 +2157,7 @@ impl DotDir {
                 crate::extension_secrets::request(peer, id, extension, key, action, value, allowed);
             }
             crate::extension_window::Event::Terminal { action, data } => {
-                self.terminal_event(peer, &action, data, window, cx)
+                self.terminal_event(peer, action, data, window, cx)
             }
             crate::extension_window::Event::Diagnostics { uri, items } => {
                 self.command_router.diagnostics(peer, uri, items)
@@ -2170,7 +2170,16 @@ impl DotDir {
             crate::extension_window::Event::Decorations { key, uri, data } => {
                 self.set_extension_decorations(peer, key, uri, data, cx)
             }
-            crate::extension_window::Event::Document { id, request } => {
+            crate::extension_window::Event::Document { id, owner, request } => {
+                // Finalizers release peer-scoped leases outside an extension callback.
+                if !matches!(request, extension_documents::Request::Release { .. })
+                    && !owner
+                        .as_deref()
+                        .is_some_and(|id| endpoint.owns(id) && self.settings.vscode.enabled(id))
+                {
+                    return crate::extension_window::Reply { peer, id }
+                        .error("Document request has no enabled owner in this host");
+                }
                 self.extension_document_request(peer, id, request, window, cx)
             }
             crate::extension_window::Event::Catalog { catalog } => {
