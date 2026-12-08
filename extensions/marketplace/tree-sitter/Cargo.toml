@@ -1,0 +1,27 @@
+[package]
+name = "dotdir-tree-sitter"
+version = "1.0.0"
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json.workspace = true
+tree-sitter-language = "0.1"
+ts-parser-perl = "2.1.2"
+tree-sitter-bash = "0.23"
+tree-sitter-c = "0.24"
+tree-sitter-css = "0.23"
+tree-sitter-go = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-python = "0.23"
+tree-sitter-rust = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-typescript = "0.23"
+tree-sitter-yaml = "0.7"
+
+[dev-dependencies]
+tree-sitter = "0.26"

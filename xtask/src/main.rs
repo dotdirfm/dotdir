@@ -142,6 +142,17 @@ fn validate_marketplace_extension(workspace: &Path, name: &str) -> Result<()> {
         "Invalid Marketplace extension name"
     );
     let root = workspace.join("extensions/marketplace").join(name);
+    if root.join("extension.yaml").is_file() {
+        let manifest: Value = serde_saphyr::from_slice(&fs::read(root.join("extension.yaml"))?)?;
+        ensure!(
+            manifest["id"] == format!("dotdirfm.{name}")
+                && manifest["runtime"] == "native"
+                && manifest["native"]["protocol"] == 1
+                && root.join("Cargo.toml").is_file(),
+            "Invalid native manifest"
+        );
+        return Ok(());
+    }
     let manifest: Value = serde_json::from_slice(
         &fs::read(root.join("package.json"))
             .with_context(|| format!("Unknown Marketplace extension {name}"))?,
@@ -168,7 +179,11 @@ fn build(
         "--locked",
         "--package",
         &target,
-        "--bins",
+        if standalone == Some("tree-sitter") {
+            "--lib"
+        } else {
+            "--bins"
+        },
         "--message-format=json-render-diagnostics",
     ]);
     if release {
@@ -191,6 +206,17 @@ fn build(
             continue;
         };
         if message["reason"] == "compiler-artifact" {
+            if standalone == Some("tree-sitter")
+                && message["target"]["name"] == "dotdir_tree_sitter"
+            {
+                executable = message["filenames"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .find(|f| f.ends_with(std::env::consts::DLL_SUFFIX))
+                    .map(PathBuf::from);
+            }
             manifests.insert(PathBuf::from(
                 message["manifest_path"]
                     .as_str()

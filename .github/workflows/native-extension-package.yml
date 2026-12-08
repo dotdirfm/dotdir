@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: Native extension directory, textmate or vscode-adapter (build artifacts)
+        description: Native extension directory, textmate or vscode-adapter (publishes on main)
         type: string
         required: true
         default: typescript
@@ -20,10 +20,10 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install PyYAML==6.0.3
-      - run: python3 scripts/package-textmate.py --out dist
+      - run: python3 scripts/package-textmate.py --out dist --registry
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: textmate
+          name: signed-textmate
           path: dist/*.dotdirext
   build:
     if: inputs.provider != 'textmate'
@@ -64,7 +64,11 @@ jobs:
         run: |
           cargo dist extension "$PROVIDER"
           mv "dist/$PROVIDER" stage
-          if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - stage/dotdir-$PROVIDER; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            binary="stage/dotdir-$PROVIDER"
+            if [[ "$PROVIDER" == tree-sitter ]]; then binary=stage/libdotdir_tree_sitter.dylib; fi
+            codesign --force --sign - "$binary"
+          fi
           if [[ "$PROVIDER" == astro ]]; then
             echo '["Page.astro","<h1>Hello</h1>"]' | stage/dotdir-astro${{ matrix.suffix }} --dotdir-project-v1
             exit 0

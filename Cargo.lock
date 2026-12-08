@@ -2531,7 +2531,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "trash",
- "ts-parser-perl",
+ "tree-sitter",
  "ttf-parser",
  "url",
  "webkit2gtk",
@@ -2797,6 +2797,28 @@ dependencies = [
  "lzma-rust2",
  "tar",
  "zstd",
+]
+
+[[package]]
+name = "dotdir-tree-sitter"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-css",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-language",
+ "tree-sitter-md",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
+ "ts-parser-perl",
 ]
 
 [[package]]
@@ -4082,18 +4104,6 @@ dependencies = [
  "smol",
  "tracing",
  "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-c",
- "tree-sitter-css",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-md",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "uuid",
