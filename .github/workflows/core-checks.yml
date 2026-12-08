@@ -42,7 +42,7 @@ jobs:
           rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"
           "$RUNNER_TEMP/host-tests"
       - name: Test extension host JavaScript
-        run: node --test crates/dotdir/tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
+        run: node --test crates/dotdir/node-tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
       - name: Test portable Rust crates
         env:
           DOTDIR_TEST_SECOND_VOLUME: /dev/shm
