@@ -1,5 +1,5 @@
 //! Deterministic stdio peer tests for request routing, server requests,
-//! delayed replies and disconnects.
+//! delayed replies, disconnects and document sync.
 //!
 //! These tests need Node.js and are opt-in:
 //! `cargo test -p dotdir lsp::tests::resilience -- --ignored`.
@@ -8,6 +8,10 @@ use super::*;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn start(mode: &'static str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>) {
+    start_with(mode, "line 0\nline 1\n")
+}
+
+fn start_with(mode: &'static str, text: &str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>) {
     let node = crate::node_runtime::resolve(None, &[]).expect("Node.js 22.15 or newer is required");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -18,7 +22,7 @@ fn start(mode: &'static str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>)
     )
     .unwrap();
     let path = root.join("main.fixture");
-    fs::write(&path, "line 0\nline 1\n").unwrap();
+    fs::write(&path, text).unwrap();
     let mut servers = LanguageServers::new(root.join("profile"), ExtensionLogs::default(), |_| {});
     let project = Project {
         trusted: true,
@@ -46,12 +50,23 @@ fn start(mode: &'static str) -> (tempfile::TempDir, LanguageServers, Rc<Buffer>)
             project,
             1,
             &path,
-            Rope::from("line 0\nline 1\n"),
+            Rope::from(text),
             "fixture",
             launch,
         )
         .expect("fake peer buffer");
     (temp, servers, buffer)
+}
+
+fn report(buffer: &Rc<Buffer>) -> anyhow::Result<async_channel::Receiver<Result<Value>>> {
+    buffer.request("fake/report", json!({}))
+}
+
+fn reported(receiver: async_channel::Receiver<Result<Value>>) -> Vec<Value> {
+    receive(receiver).expect("peer report")["events"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn hover(buffer: &Rc<Buffer>, line: u32) -> anyhow::Result<async_channel::Receiver<Result<Value>>> {
@@ -123,4 +138,59 @@ fn fake_peer_disconnect_closes_pending_replies() {
         .map(|receiver| receive(receiver).is_err())
         .unwrap_or(true);
     assert!(failed, "disconnect must close the pending reply");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_incremental_sync_preserves_utf16_and_crlf() {
+    let (_temp, _servers, buffer) = start_with("incremental", "a\r\n😀b");
+    buffer.change(Rope::from("a\r\n😀c"));
+    let events = reported(report(&buffer).unwrap());
+    let open = events
+        .iter()
+        .find(|event| event["method"] == "textDocument/didOpen")
+        .expect("didOpen");
+    assert_eq!(open["params"]["textDocument"]["text"], "a\r\n😀b");
+    let change = events
+        .iter()
+        .find(|event| event["method"] == "textDocument/didChange")
+        .expect("didChange");
+    let edits = change["params"]["contentChanges"].as_array().unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0]["range"]["start"],
+        json!({"line": 1, "character": 2})
+    );
+    assert_eq!(edits[0]["range"]["end"], json!({"line": 1, "character": 3}));
+    assert_eq!(edits[0]["text"], "c");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_full_sync_sends_the_whole_document() {
+    let (_temp, _servers, buffer) = start_with("full", "a");
+    buffer.change(Rope::from("b😀"));
+    let events = reported(report(&buffer).unwrap());
+    let change = events
+        .iter()
+        .find(|event| event["method"] == "textDocument/didChange")
+        .expect("didChange");
+    let edits = change["params"]["contentChanges"].as_array().unwrap();
+    assert_eq!(edits.len(), 1);
+    assert!(edits[0].get("range").is_none());
+    assert_eq!(edits[0]["text"], "b😀");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_close_reports_did_close() {
+    let (_temp, _servers, buffer) = start_with("close", "text");
+    let report = report(&buffer).unwrap();
+    buffer.close();
+    let events = reported(report);
+    assert!(
+        events
+            .iter()
+            .any(|event| event["method"] == "textDocument/didClose")
+    );
 }
