@@ -163,8 +163,8 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
                 list("suffixes"),
             ),
             "remoteProtocols" => {
-                for p in dotdir_remote::Protocol::ALL.into_iter() {
-                    add(p.label().into(), p.scheme().into())
+                for (scheme, label) in value.as_object().into_iter().flatten() {
+                    add(label.as_str().unwrap_or(scheme).into(), scheme.clone())
                 }
             }
             "mediaViewer" => {
