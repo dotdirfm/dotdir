@@ -59,6 +59,7 @@ use std::{
 mod appearance;
 mod command_line;
 mod document_format;
+mod document_impl;
 mod file_launch;
 use file_launch::LaunchTarget;
 mod code_lenses;
@@ -2562,135 +2563,6 @@ pub(crate) struct Document {
     pub _subscription: Subscription,
 }
 
-impl Document {
-    pub(crate) fn requested_language(&self) -> Option<&str> {
-        self.language_override
-            .as_deref()
-            .or(self.detected_language.as_deref())
-    }
-    pub(crate) fn vim_label(&self) -> &'static str {
-        self.vim.label()
-    }
-
-    fn can_reload(&self) -> bool {
-        !self.edited && !self.saving
-    }
-
-    fn reload(&mut self, update: TextUpdate, window: &mut Window, cx: &mut App) {
-        let TextUpdate {
-            text,
-            hash,
-            appended_lines,
-        } = update;
-        let text: SharedString = text.into();
-        for editor in std::iter::once(&self.input).chain(self.inactive_editor()) {
-            editor.update(cx, |editor, cx| {
-                let cursor = CursorPosition::capture(editor);
-                let last = editor.text().offset_to_position(editor.text().len()).line;
-                let last_content_line = if editor.text().line_len(last as usize) == 0 {
-                    last.saturating_sub(1)
-                } else {
-                    last
-                };
-                let follow = appended_lines
-                    && editor.selected_range().is_empty()
-                    && editor.cursor_position().line >= last_content_line;
-                editor.set_value(text.clone(), window, cx);
-                if follow {
-                    let end = editor.text().len();
-                    editor.set_selected_range(end..end, cx);
-                    cursor.restore_scroll(editor, cx);
-                    editor.set_scroll_y_f64(-f64::from(f32::MAX), cx);
-                } else {
-                    cursor.restore(editor, cx);
-                }
-            });
-        }
-        self.saved = hash;
-        self.clear_diagnostic_decorations(cx);
-    }
-
-    fn enable_editing(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.untitled.is_some() || self.path.editable() || self.remote_edit.is_some(),
-            "The S3 server did not provide a usable ETag for editing."
-        );
-        self.readonly = false;
-        Ok(())
-    }
-
-    pub(crate) fn inactive_editor(&self) -> Option<&Entity<EditorState>> {
-        self.inactive_view.as_ref().map(|view| &view.input)
-    }
-
-    fn diagnostic_styles(&self, cx: &App) -> DiagnosticStyles {
-        self.services
-            .primary()
-            .and_then(|buffer| {
-                let diagnostics = buffer.diagnostics();
-                diagnostics
-                    .as_ref()
-                    .map(|set| DiagnosticStyles::new(self.input.read(cx).text(), set, cx))
-            })
-            .unwrap_or_default()
-    }
-
-    fn refresh_diagnostic_decorations(&mut self, cx: &mut App) {
-        let styles = self.diagnostic_styles(cx);
-        if let Some(view) = &mut self.inactive_view {
-            view.diagnostics.set(&view.input, styles.clone(), cx);
-        }
-        self.diagnostics.set(&self.input, styles, cx);
-    }
-
-    fn clear_diagnostic_decorations(&mut self, cx: &mut App) {
-        self.diagnostics.clear(cx);
-        if let Some(view) = &mut self.inactive_view {
-            view.diagnostics.clear(cx);
-        }
-    }
-
-    fn clear_language_server(&mut self, status: Option<String>, cx: &mut App) {
-        self.services.clear();
-        self.refresh_editing(cx);
-        self.restricted_folder = None;
-        self.lsp_status = status;
-        self.input.update(cx, |state, cx| {
-            state.dismiss_lsp_overlays(cx);
-            let lsp = state.lsp_mut();
-            lsp.completion_provider = None;
-            lsp.hover_provider = None;
-            lsp.definition_provider = None;
-            lsp.code_action_providers.clear();
-            lsp.show_definition = None;
-            cx.notify();
-        });
-        self.clear_diagnostic_decorations(cx);
-    }
-
-    pub fn dirty(&self) -> bool {
-        !self.readonly && self.version != self.saved_version
-    }
-
-    fn reconcile_saved_text(&mut self, cx: &App) -> bool {
-        if !self.dirty() {
-            return false;
-        }
-        let text = self.input.read(cx).text();
-        let matches = if self.codec == Default::default() {
-            self.saved.matches_chunks(text.len(), text.chunks())
-        } else {
-            self.codec
-                .encode(&text.to_string())
-                .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved)
-        };
-        if !matches {
-            return false;
-        }
-        self.saved_version = self.version;
-        true
-    }
-}
 pub(crate) enum TabContent {
     Webview(Box<webview_tabs::View>),
     Custom(Box<custom_editors::View>),
