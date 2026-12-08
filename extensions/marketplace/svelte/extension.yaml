@@ -1,0 +1,29 @@
+format: 1
+api_version: 1
+id: dotdirfm.svelte
+name: Svelte for .dir
+version: 1.0.1
+description: Navigate Svelte scripts, runes, components and template expressions with native TypeScript.
+  No Node.js required.
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - projection
+dependencies:
+  dotdirfm.typescript: ^1.0.0
+contributes:
+  languages:
+  - id: svelte
+    extensions:
+    - .svelte
+    aliases:
+    - Svelte
+  grammars:
+  - language: svelte
+    scopeName: text.html.svelte
+    path: ./svelte.tmLanguage.json
+  dotdirVirtualDocuments:
+  - version: 1
+    extension: svelte
+    native: true
