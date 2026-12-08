@@ -32,6 +32,13 @@ Treat the revision as opaque and return the value supplied by the editor.
 Workspace text edits carry a SHA-256 digest of the expected contents. The desktop
 checks the revision or digest and validates ranges before applying edits.
 
+Snapshot and selection requests use the neutral
+`dotdir_extension_api::services::document::Service` contract. The desktop
+implements it against the live editor buffer, and the shared dispatch decides
+which verbs are pure document operations. Requests that move tabs, open or save
+documents, focus the window or show dialogs stay with the desktop host. Revision
+checks and undo guarantees remain host-side regardless of the transport.
+
 Request IDs and registration handles belong to the connection that issued them.
 A document response carries the same ID and either a value or an error. Dropping
 the host invalidates its weak reply endpoints. Reusing an ID in another host

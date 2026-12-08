@@ -280,5 +280,6 @@ impl FileRequest {
     }
 }
 
+pub mod document;
 pub mod language;
 pub mod ui;

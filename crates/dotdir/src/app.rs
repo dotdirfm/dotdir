@@ -62,6 +62,7 @@ mod appearance;
 mod command_line;
 mod document_format;
 mod document_impl;
+mod document_service;
 mod file_launch;
 use file_launch::LaunchTarget;
 mod code_lenses;
