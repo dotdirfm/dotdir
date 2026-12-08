@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-archive-api"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-api"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "lsp-types",
@@ -2619,7 +2619,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-host"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "dotdir-extension-api",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-provider-api"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote-api"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2865,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vcs-api"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -14421,7 +14421,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.12.0"
+version = "2.13.0"
 dependencies = [
  "anyhow",
  "serde-saphyr",
