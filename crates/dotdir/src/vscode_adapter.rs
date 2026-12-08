@@ -9,7 +9,7 @@ use std::{
 
 pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
 const MANIFEST: &[u8] =
-    include_bytes!("../../../extensions/embedded/vscode-adapter/extension.json");
+    include_bytes!("../../../extensions/embedded/vscode-adapter/extension.yaml");
 const DIGEST: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/adapter.sha256"));
 
 fn directory() -> Result<PathBuf> {
@@ -39,9 +39,9 @@ fn directory() -> Result<PathBuf> {
 }
 
 fn compatible(manifest: &[u8]) -> Result<()> {
-    let raw = serde_json::from_slice(manifest)?;
+    let raw = dotdir_extension_api::manifest_bytes(manifest)?;
     let package = dotdir_extension_api::adapter::resolve(
-        "extension.json",
+        "extension.yaml",
         dotdir_extension_api::adapter::PROTOCOL,
     )?
     .import(raw)?;
@@ -69,7 +69,7 @@ fn compatible(manifest: &[u8]) -> Result<()> {
 }
 
 fn bundled_bytes(dir: &Path) -> Result<Vec<u8>> {
-    let manifest = fs::read(dir.join("extension.json"))?;
+    let manifest = fs::read(dir.join("extension.yaml"))?;
     ensure!(
         manifest == MANIFEST,
         "Bundled adapter manifest differs from this build"
@@ -101,7 +101,10 @@ fn snapshot(bytes: &[u8]) -> Result<tempfile::TempPath> {
 fn signed(root: &Path) -> Result<(serde_json::Value, Vec<u8>)> {
     let signed = crate::native_package::adapter_manifest(root)?;
     dotdir_extension_host::discovery::check_manifest(root, &signed)?;
-    let declaration = crate::native_package::bytes(&root.join("extension.json"), 256 * 1024)?;
+    let declaration = crate::native_package::bytes(
+        &dotdir_extension_host::discovery::portable_path(root)?,
+        256 * 1024,
+    )?;
     ensure!(
         signed["dotdirManifestSha256"] == format!("{:x}", Sha256::digest(&declaration)),
         "Adapter declaration changed"
@@ -161,7 +164,7 @@ fn adapter_requires_compatible_verified_resources() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     assert!(resolve(None, || Ok(root.into())).is_err());
-    fs::write(root.join("extension.json"), MANIFEST)?;
+    fs::write(root.join("extension.yaml"), MANIFEST)?;
     fs::write(root.join("adapter.mjs"), "modified")?;
     assert!(resolve(None, || Ok(root.into())).is_err());
     fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
@@ -171,7 +174,7 @@ fn adapter_requires_compatible_verified_resources() -> Result<()> {
     let path = script.to_path_buf();
     drop(script);
     assert!(!path.exists());
-    let mut manifest: serde_json::Value = serde_json::from_slice(MANIFEST)?;
+    let mut manifest: serde_json::Value = dotdir_extension_api::manifest_bytes(MANIFEST)?;
     manifest["contributes"]["extensionAdapters"][0]["protocols"] = serde_json::json!([999]);
     assert!(compatible(&serde_json::to_vec(&manifest)?).is_err());
     Ok(())

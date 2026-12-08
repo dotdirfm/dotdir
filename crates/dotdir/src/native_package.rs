@@ -247,7 +247,7 @@ mod tests {
         let portable = serde_json::json!({"format":1,"api_version":1,"id":ID,"version":version,
             "name":m["displayName"],"description":m["description"],"runtime":"native",
             "native":m["dotdirNative"],"contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
-        let file = root.join("extension.json");
+        let file = root.join("extension.yaml");
         fs::write(&file, serde_json::to_vec(&portable)?)?;
         m["dotdirManifestSha256"] = hash(&file)?.into();
         sign(&m)?;

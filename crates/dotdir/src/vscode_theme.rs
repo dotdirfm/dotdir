@@ -31,7 +31,7 @@ impl ThemeSource {
         if path.is_file()
             && path
                 .file_name()
-                .is_some_and(|name| name != "package.json" && name != "extension.json")
+                .is_some_and(|name| name != "package.json" && name != "extension.yaml")
         {
             let root = path
                 .parent()
@@ -48,15 +48,15 @@ impl ThemeSource {
             path
         } else if path.join("package.json").is_file() {
             path.join("package.json")
-        } else if path.join("extension.json").is_file() {
-            path.join("extension.json")
+        } else if path.join("extension.yaml").is_file() {
+            path.join("extension.yaml")
         } else {
             path.join("extension/package.json")
         };
         let root = manifest
             .parent()
             .context("Extension manifest has no parent folder")?;
-        let value: serde_json::Value = if manifest.ends_with("extension.json") {
+        let value: serde_json::Value = if manifest.ends_with("extension.yaml") {
             crate::contributions::portable_theme(root)?
         } else {
             read_json(&manifest)?

@@ -400,7 +400,7 @@ impl Guest {
         cache: &Path,
         expected: Option<&str>,
     ) -> Result<(Self, LoadedExtension)> {
-        let importer = discovery::importer("extension.json")?;
+        let importer = discovery::importer("extension.yaml")?;
         let raw = discovery::read(directory, importer)?;
         let manifest = Manifest::deserialize(&raw)?;
         let imported = importer.import(raw)?;
@@ -697,7 +697,7 @@ mod tests {
         let dir = temp.path().join("extension");
         fs::create_dir(&dir).unwrap();
         fs::write(
-            dir.join("extension.json"),
+            dir.join("extension.yaml"),
             r#"{"id":"test","name":"Test","version":"1","api_version":1,"main":"main.js"}"#,
         )
         .unwrap();
@@ -715,7 +715,7 @@ mod tests {
         "#,
         );
         fs::write(
-            dir.join("extension.json"),
+            dir.join("extension.yaml"),
             r#"{"id":"test","name":"Test","version":"1","api_version":1,"main":"main.js",
           "locationAliases":{"src":"/tmp"},
           "commandLineCommands":[{"prefix":"go:","command":"jump"}],
@@ -938,7 +938,7 @@ mod tests {
         let (_b, other, _) =
             fixture("dotdir.registerCommand('fast','Fast',()=>({message:'ready'}));");
         fs::write(
-            other.join("extension.json"),
+            other.join("extension.yaml"),
             r#"{"id":"other","name":"Other","version":"1","api_version":1,"main":"main.js"}"#,
         )
         .unwrap();

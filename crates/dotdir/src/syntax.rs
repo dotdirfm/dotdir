@@ -17,7 +17,7 @@ pub(crate) fn configuration_language(path: &Path) -> Option<&'static ConfigLangu
     LANGUAGES
         .get_or_init(|| {
             let manifest = crate::bundled::declaration(include_str!(
-                "../../../extensions/embedded/config-languages/extension.json"
+                "../../../extensions/embedded/config-languages/extension.yaml"
             ));
             serde_json::from_value(manifest.contributions["languages"].clone())
                 .expect("embedded configuration languages")

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 macro_rules! bind_archives {
     ($($folder:literal, $feature:literal => $provider:expr),+ $(,)?) => {
         pub(crate) static PACKAGES: LazyLock<Vec<Linked>> = LazyLock::new(||vec![$(
-            Linked::new(include_str!(concat!("../../../extensions/embedded/", $folder, "/extension.json")),cfg!(feature=$feature))
+            Linked::new(include_str!(concat!("../../../extensions/embedded/", $folder, "/extension.yaml")),cfg!(feature=$feature))
         ),+]);
         pub(crate) static BUNDLED:ArchiveFormats=ArchiveFormats::new(&[
             $(#[cfg(feature=$feature)] $provider),+
@@ -49,14 +49,14 @@ pub(crate) fn image_reader(
 static ISO_INFO: std::sync::OnceLock<FormatInfo> = std::sync::OnceLock::new();
 #[cfg(feature = "iso-extension")]
 static ISO: Native = Native::new(
-    include_str!("../../../extensions/embedded/iso/extension.json"),
+    include_str!("../../../extensions/embedded/iso/extension.yaml"),
     &ISO_INFO,
 );
 #[cfg(feature = "dmg-extension")]
 static DMG_INFO: std::sync::OnceLock<FormatInfo> = std::sync::OnceLock::new();
 #[cfg(feature = "dmg-extension")]
 static DMG: Native = Native::new(
-    include_str!("../../../extensions/embedded/dmg/extension.json"),
+    include_str!("../../../extensions/embedded/dmg/extension.yaml"),
     &DMG_INFO,
 );
 
@@ -98,8 +98,8 @@ impl Native {
         };
         let folder = root.join("providers").join(id);
         let program = folder.join(name);
-        let mut manifest: serde_json::Value = serde_json::from_slice(
-            &crate::native_package::bytes(&folder.join("extension.json"), 1024 * 1024)?,
+        let mut manifest: serde_json::Value = dotdir_extension_api::manifest_bytes(
+            &crate::native_package::bytes(&folder.join("extension.yaml"), 1024 * 1024)?,
         )?;
         let platform =
             crate::open_vsx::target_platform().context("Unsupported archive platform")?;
@@ -108,7 +108,7 @@ impl Native {
             .and_then(|m| m.remove("platforms"))
             .context("Missing archive provider hashes")?;
         ensure!(
-            manifest == serde_json::from_str::<serde_json::Value>(self.manifest)?
+            manifest == dotdir_extension_api::manifest_str(self.manifest)?
                 && hashes[platform] == crate::native_package::hash(&program)?,
             "Mismatched {id} archive package"
         );

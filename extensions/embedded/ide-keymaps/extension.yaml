@@ -1,0 +1,92 @@
+format: 1
+id: dotdir.ide-keymaps
+name: IDE Keymaps
+version: 1.0.0
+api_version: 1
+runtime: declarative
+contributes:
+  keymaps:
+  - id: vscode
+    label: VS Code
+    bindings:
+    - key: ctrl-p
+      mac: cmd-p
+      command: find
+    - key: ctrl-shift-p
+      mac: cmd-shift-p
+      command: palette
+    - key: f12
+      command: definition
+      context: TextEditor
+    - key: f2
+      command: rename-symbol
+    - key: ctrl-`
+      mac: ctrl-`
+      command: terminal
+  - id: visual-studio
+    label: Visual Studio
+    bindings:
+    - key: ctrl-t
+      mac: cmd-t
+      command: find
+    - key: f12
+      command: definition
+      context: TextEditor
+    - key: ctrl-r ctrl-r
+      mac: cmd-r cmd-r
+      command: rename-symbol
+    - key: ctrl-k ctrl-d
+      mac: cmd-k cmd-d
+      command: format-document
+    - key: ctrl-k ctrl-c
+      mac: cmd-k cmd-c
+      command: editor.action.commentLine
+  - id: jetbrains
+    label: JetBrains
+    bindings:
+    - key: ctrl-shift-n
+      mac: cmd-shift-o
+      command: find
+    - key: ctrl-shift-a
+      mac: cmd-shift-a
+      command: palette
+    - key: ctrl-b
+      mac: cmd-b
+      command: definition
+      context: TextEditor
+    - key: alt-f7
+      command: references
+    - key: ctrl-alt-l
+      mac: cmd-alt-l
+      command: format-document
+  - id: zed
+    label: Zed
+    bindings:
+    - key: ctrl-p
+      mac: cmd-p
+      command: find
+    - key: ctrl-shift-p
+      mac: cmd-shift-p
+      command: palette
+    - key: f12
+      command: definition
+      context: TextEditor
+    - key: f2
+      command: rename-symbol
+    - key: alt-shift-f
+      command: format-document
+  - id: norton-commander
+    label: Norton Commander
+    bindings:
+    - key: f3
+      command: view
+    - key: f4
+      command: edit
+    - key: f5
+      command: copy
+    - key: f6
+      command: rename-move
+    - key: f7
+      command: mkdir
+    - key: f8
+      command: trash

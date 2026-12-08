@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import yaml
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,8 +23,8 @@ def build(key, out, targets, *, source=ROOT):
         subprocess.run(["rustc", "--edition=2024", source / "scripts/stage-vscode-adapter.rs",
                         "-o", tool], check=True)
         subprocess.run([tool, stage], check=True)
-        portable = (stage / "extension.json").read_bytes()
-        declaration = json.loads(portable)
+        portable = (stage / "extension.yaml").read_bytes()
+        declaration = yaml.safe_load(portable)
         program = stage / "adapter.mjs"
         publisher, name = declaration["id"].split(".")
         digest = hashlib.sha256(program.read_bytes()).hexdigest()

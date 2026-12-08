@@ -34,12 +34,32 @@ pub fn package_root(directory: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Older signed packages bind the digest to their original JSON bytes.
+/// Never fall back after finding a damaged YAML declaration.
+pub fn portable_path(root: &Path) -> Result<PathBuf> {
+    let yaml = root.join("extension.yaml");
+    let old = root.join("extension.json");
+    if old.try_exists()? {
+        ensure!(!yaml.try_exists()?, "Ambiguous portable manifests");
+        return Ok(old);
+    }
+    Ok(yaml)
+}
 pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
-    let path = root.join(importer.filename).canonicalize()?;
+    let portable = importer.filename == "extension.yaml";
+    let path = if portable {
+        portable_path(root)?
+    } else {
+        root.join(importer.filename)
+    }
+    .canonicalize()?;
     ensure!(
         path.starts_with(root.canonicalize()?) && path.is_file(),
         "Extension manifest escapes its root or is not a file"
     );
+    if portable {
+        return dotdir_extension_api::manifest_bytes(&fs::read(path)?);
+    }
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
@@ -55,7 +75,7 @@ pub fn check_manifest(root: &Path, legacy: &serde_json::Value) -> Result<()> {
         );
         return Ok(());
     };
-    let path = root.join("extension.json");
+    let path = portable_path(root)?;
     ensure!(
         path.symlink_metadata()?.is_file(),
         "Expected regular portable manifest"
@@ -69,7 +89,7 @@ pub fn check_manifest(root: &Path, legacy: &serde_json::Value) -> Result<()> {
         expected.as_str() == Some(format!("{:x}", Sha256::digest(&raw)).as_str()),
         "DotDir manifest digest mismatch"
     );
-    let value: serde_json::Value = serde_json::from_slice(&raw)?;
+    let value: serde_json::Value = dotdir_extension_api::manifest_bytes(&raw)?;
     ensure!(value["format"] == 1, "Missing portable manifest version");
     let portable = dotdir_extension_api::ExtensionManifest::dotdir(value)?;
     let mut compat = dotdir_extension_api::package::import(legacy.clone())?;
@@ -118,4 +138,25 @@ mod tests {
         symlink(&outside, root.join("extension")).unwrap();
         assert!(package_root(&link).is_err());
     }
+}
+
+#[test]
+fn legacy_digest_is_bound_to_exact_bytes_and_one_file() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let raw=br#"{"format":1,"api_version":1,"id":"example.tools","name":"Tools","version":"1.0.0","runtime":"declarative","contributes":{}}"#;
+    let legacy = serde_json::json!({"publisher":"example","name":"tools","displayName":"Tools","version":"1.0.0","contributes":{},"dotdirManifestSha256":format!("{:x}",Sha256::digest(raw))});
+    fs::write(root.join("extension.json"), raw)?;
+    check_manifest(root, &legacy)?;
+    fs::write(root.join("extension.yaml"), raw)?;
+    assert!(check_manifest(root, &legacy).is_err());
+    fs::remove_file(root.join("extension.json"))?;
+    check_manifest(root, &legacy)?;
+    fs::write(
+        root.join("extension.yaml"),
+        [raw.as_slice(), b"\n"].concat(),
+    )?;
+    assert!(check_manifest(root, &legacy).is_err());
+    Ok(())
 }

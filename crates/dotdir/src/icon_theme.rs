@@ -151,7 +151,7 @@ impl IconTheme {
 
     fn package(extension: &Path) -> Result<Package> {
         if !extension.join("package.json").try_exists()?
-            && extension.join("extension.json").is_file()
+            && extension.join("extension.yaml").is_file()
         {
             return Ok(serde_json::from_value(
                 crate::contributions::portable_theme(extension)?,

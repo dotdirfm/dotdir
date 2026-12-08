@@ -16,7 +16,7 @@ pub struct Importer {
 const BUILTINS: &[Importer] = &[
     Importer {
         id: "dotdir",
-        filename: "extension.json",
+        filename: "extension.yaml",
         identify: crate::dotdir_identity,
         normalize: ExtensionManifest::dotdir,
     },
@@ -74,7 +74,7 @@ mod tests {
             "example.tools"
         );
         assert_eq!(
-            resolve("extension.json", PROTOCOL)
+            resolve("extension.yaml", PROTOCOL)
                 .unwrap()
                 .import(raw)
                 .unwrap()

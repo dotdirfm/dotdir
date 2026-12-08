@@ -1,4 +1,5 @@
 """Exercise offline and registry packaging with an ephemeral Ed25519 key."""
+import yaml
 import hashlib, json, subprocess, sys, tempfile
 from pathlib import Path
 from zipfile import ZipFile
@@ -41,11 +42,11 @@ with tempfile.TemporaryDirectory() as tmp:
         archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
             raw = z.read("extension/package.json")
-            portable = z.read("extension/extension.json")
+            portable = z.read("extension/extension.yaml")
             legacy = json.loads(raw)
             assert hashlib.sha256(portable).hexdigest() == legacy["dotdirManifestSha256"]
-            assert json.loads(portable)["native"] == legacy["dotdirNative"]
-            assert json.loads(portable)["id"] == "dotdirfm.typescript"
+            assert yaml.safe_load(portable)["native"] == legacy["dotdirNative"]
+            assert yaml.safe_load(portable)["id"] == "dotdirfm.typescript"
             assert len(z.read("extension/package.sig")) == 64
             assert f'TargetPlatform="{platform}"'.encode() in z.read(
                 "extension.vsixmanifest"

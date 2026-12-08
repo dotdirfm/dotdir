@@ -592,13 +592,13 @@ fn discover_permitted(
             .into_iter()
             .flatten()
             .flatten()
-            .map(|e| e.path().join("extension.json"))
+            .map(|e| e.path().join("extension.yaml"))
             .collect::<Vec<_>>();
         paths.sort();
         for path in paths {
             let Some(m) = fs::read(path)
                 .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .and_then(|b| dotdir_extension_api::manifest_bytes(&b).ok())
             else {
                 continue;
             };

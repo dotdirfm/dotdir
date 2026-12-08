@@ -1120,7 +1120,7 @@ impl DotDir {
         self.extensions.clear();
         self.pending_extensions.clear();
         self.extension_host = None;
-        // Legacy extension.json packages lack a VSIX publisher identity. Built-in
+        // Legacy extension.yaml packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
         if crate::policy::current().restricts_packages() {
             self.filesystems = filesystems;
@@ -1142,14 +1142,14 @@ impl DotDir {
         let mut scripts = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for path in paths {
-            let manifest_path = path.join("extension.json");
+            let manifest_path = path.join("extension.yaml");
             if !manifest_path.is_file() || !seen.insert(path.canonicalize().unwrap_or(path.clone()))
             {
                 continue;
             }
             if let Some(manifest) = std::fs::read(manifest_path)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .and_then(|bytes| dotdir_extension_api::manifest_bytes(&bytes).ok())
             {
                 if let Some(id) = manifest["id"].as_str()
                     && let Err(error) = crate::bundled::check_external(id)

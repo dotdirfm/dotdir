@@ -28,7 +28,7 @@ pub struct SevenZipFormat;
 impl ArchiveFormat for SevenZipFormat {
     fn info(&self) -> &'static FormatInfo {
         static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
-            FormatInfo::from_manifest(include_str!("../extension.json"))
+            FormatInfo::from_manifest(include_str!("../extension.yaml"))
                 .expect("valid archive declaration")
         });
         &INFO

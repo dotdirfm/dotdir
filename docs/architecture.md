@@ -125,7 +125,7 @@ lifetime rules independently of the UI.
 
 ## Extension API v1
 
-An extension directory has an `extension.json` manifest and a JavaScript module.
+An extension directory has an `extension.yaml` manifest and a JavaScript module.
 Top-level code calls `dotdir.registerCommand(id, title, callback)` or
 `dotdir.registerPanel(id, title, callback)`. The callback receives a context
 containing the active path, opposite path and selected entry metadata, plus an
@@ -248,10 +248,10 @@ contributed marker matches. For extensions without activation markers,
 DotDir also recognizes Git roots and falls back to the file's parent directory.
 
 Native extensions can declare root markers for any LSP language ID in
-`extension.json` using `"runtime": "declarative"`, `"api_version": 1`, and
+`extension.yaml` using `"runtime": "declarative"`, `"api_version": 1`, and
 a `workspaceRootMarkers` array. Each rule has a `languages` array and a
 `files` array of literal file names. The closest matching ancestor wins.
-The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.json)
+The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.yaml)
 supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
 
 A window keeps each language session alive for 30 seconds after its last
@@ -261,7 +261,7 @@ session and cancels shutdown.
 ## Keyboard shortcut profiles
 
 A declarative native extension can contribute selectable keyboard profiles in
-`<config>/extensions/<extension-name>/extension.json`. Use `"runtime": "declarative"`
+`<config>/extensions/<extension-name>/extension.yaml`. Use `"runtime": "declarative"`
 and `"api_version": 1`. Each entry in `keymaps` has an `id`, a display `label`,
 and a list of `bindings`. A binding specifies a `key` and a DotDir `command` ID.
 Use `mac` for a macOS override and `context` to change the command's usual
@@ -269,7 +269,7 @@ keyboard context. Separate keystrokes with spaces to define a chord. Restart
 or reload extensions after changing the manifest, then select the profile in
 **Preferences: Keyboard Shortcut Profile…**.
 
-The embedded [IDE Keymaps extension](../extensions/embedded/ide-keymaps/extension.json)
+The embedded [IDE Keymaps extension](../extensions/embedded/ide-keymaps/extension.yaml)
 shows the complete manifest format. Keymap contributions require no extension host.
 
 ## Filesystem extensions
@@ -291,7 +291,7 @@ access to the mount.
 
 To add a read-only DotDir provider, place a package in the native config directory's
 `extensions/` folder and choose **F11 → Extension Tools → Reload Extensions**. Give the package
-an `extension.json` manifest with an explicit Node.js runtime and a list of
+an `extension.yaml` manifest with an explicit Node.js runtime and a list of
 lowercase protocols.
 
 ```json
@@ -448,7 +448,7 @@ dependencies and contribution groups. An importer reads data without starting
 the extension. The desktop still verifies packages and applies policy to each
 original extension ID. An adapter cannot lend its own permissions to a guest.
 
-Today, bundled declarations and QuickJS guests use `extension.json`. Marketplace
+Today, bundled declarations and QuickJS guests use `extension.yaml`. Marketplace
 packages can carry native providers in the same `package.json` layout used by
 VSIX. The filename alone says nothing about whether Node is needed. For example,
 Astro contributes grammars, depends on TypeScript and ships a native provider.

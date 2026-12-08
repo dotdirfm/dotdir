@@ -17,7 +17,7 @@ pub(crate) struct Presets(BTreeMap<String, Preset>);
 impl Presets {
     pub fn bundled() -> Self {
         let manifest = crate::bundled::declaration(include_str!(
-            "../../../../extensions/embedded/shell-prompts/extension.json"
+            "../../../../extensions/embedded/shell-prompts/extension.yaml"
         ));
         let mut presets = Self::default();
         presets.register(

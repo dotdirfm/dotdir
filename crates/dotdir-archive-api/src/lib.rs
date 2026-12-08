@@ -48,7 +48,7 @@ impl FormatInfo {
             suffixes: Vec<&'a str>,
             writable: bool,
         }
-        let m: Manifest<'static> = serde_json::from_str(raw)?;
+        let m: Manifest<'static> = serde_saphyr::from_str(raw)?;
         let f = m.contributes.format;
         ensure!(
             !f.id.is_empty()

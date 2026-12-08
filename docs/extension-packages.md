@@ -1,22 +1,25 @@
 # DotDir package format 1
 
-A bundled or installed extension describes itself in `extension.json`. The host
+A bundled or installed extension describes itself in `extension.yaml`. The host
 determines where it came from. Keep the ID stable across releases so settings,
 permissions and disabled state continue to refer to the same owner.
 
-```json
-{
-  "format": 1,
-  "api_version": 1,
-  "id": "example.tools",
-  "name": "Tools",
-  "version": "1.2.0",
-  "runtime": "quickjs",
-  "main": "src/main.js",
-  "dependencies": { "example.base": "^1.0.0" },
-  "contributes": {}
-}
+```yaml
+format: 1
+api_version: 1
+id: example.tools
+name: Tools
+version: 1.2.0
+runtime: quickjs
+main: src/main.js
+dependencies:
+  example.base: ^1.0.0
+contributes: {}
 ```
+
+Use string keys and quote ambiguous strings such as `"on"` and `"off"`.
+The Python packaging scripts require PyYAML (`python3 -m pip install PyYAML`).
+VS Code extensions continue to use `package.json`.
 
 Use a lowercase publisher and name. Dependencies map IDs to semver ranges.
 Declarative packages omit `main`. QuickJS uses a relative script path.
@@ -36,12 +39,13 @@ The native packager still takes the existing marketplace source metadata.
 It emits a ZIP with the registry XML files at the root and the following
 files under `extension/`.
 
-- `extension.json` contains the portable declaration.
+- `extension.yaml` contains the portable declaration.
 - `package.json` retains compatibility metadata and a SHA-256 digest of the exact portable bytes.
 - `package.sig` authenticates the compatibility manifest using the existing Ed25519 signature domain.
 - `bin/<platform>/` contains the executable and notices.
 
-This lets older clients and registry importers keep using the same paths.
+Release a YAML-aware desktop before publishing these packages. Previously signed
+packages may still carry extension.json. Shipping both manifests is ambiguous.
 DotDir checks agreement on identity, display metadata, dependencies, runtimes
 and contributions. Missing or changed portable bytes invalidate a package that
 declares the digest. Existing signed packages without the digest continue to
