@@ -1,7 +1,6 @@
-import {readFileSync} from 'node:fs';
+import { read } from './adapter-fixture.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-const read=name=>readFileSync(new URL('../extensions/embedded/vscode-adapter/'+name+'.mjs',import.meta.url),'utf8');
 const section=(name,a,b)=>read(name).split(a)[1].split(b)[0];
 test('Stream, follow up, cancel and isolate conversations',async()=>{
   const panels=[];
@@ -11,7 +10,7 @@ test('Stream, follow up, cancel and isolate conversations',async()=>{
     panels.push(panel);return panel;
   }
   const host=Function('createWebviewPanel',[
-    'class Disposable'+section('vscode_fs','class Disposable','class FileSystemError'),
+    read('events').slice(read('events').indexOf('class Disposable')),
     'class CancellationTokenSource'+section('vscode_prompts','class CancellationTokenSource','function transmitQuickInput'),
     'class MarkdownString{constructor(value){this.value=value}}',
     'const api={workspace:{isTrusted:true},CancellationError:class extends Error{}},providerTypes={},commandLog={getStore:()=>"fixture",run:(_,f)=>f()},remoteCommands=[];',
@@ -26,6 +25,8 @@ test('Stream, follow up, cancel and isolate conversations',async()=>{
   p.followupProvider={provideFollowups:r=>r.metadata.ok?[{prompt:'again'}]:[]};
   host.openConversation('echo');host.openConversation('echo');
   const [a,b]=panels;
+  await a.send(null);
+  await a.send({ask:42});
   await a.send({ask:'first'});assert.equal(a.state.rows[1].text,'0 done');
   assert.equal(a.state.rows[1].actions[0].label,'example.txt');
   await a.send({action:1});assert.equal(a.state.rows[3].text,'2 done');

@@ -11,6 +11,10 @@ parity. Notebook execution, debugging and test runners remain deferred.
 Both hosts can register editor providers. Coverage varies by provider. Consult the per-host table below before relying on an API.
 Proposed APIs and VS Code workbench commands have separate coverage.
 
+## Adapter development
+
+See the [TypeScript build and test instructions](../extensions/embedded/vscode-adapter/DEVELOPMENT.md). The adapter and this audit share the reviewed declaration hash in `scripts/vscode-declarations.mjs`.
+
 ## Adapter compatibility
 
 The adapter manifest now requires protocol 2 for editor registrations, file events and language configuration. Older desktops reject this override and retain their bundled implementation. The shared service envelope remains version 1. The advertised VS Code API version is unchanged.

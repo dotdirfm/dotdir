@@ -49,6 +49,13 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Verify the adapter before packaging
+        if: inputs.provider == 'vscode-adapter' && runner.os == 'Linux'
+        working-directory: extensions/embedded/vscode-adapter
+        run: |
+          npm install --global pnpm@10.26.2
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm check
       - name: Check both adapter modes on the target OS
         if: inputs.provider == 'vscode-adapter'
         shell: bash

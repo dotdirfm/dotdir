@@ -79,3 +79,68 @@ without a caller because the desktop also checks the issuing connection.
 During migration some aggregate events (such as consolidated diagnostics) still
 belong to a host. An adapter must enforce the identity of callbacks within its
 own process. Use separate processes for mutually untrusted executable code.
+
+## Settings, state and credentials
+
+Use `contributes.configuration` in a marketplace manifest for preferences that
+people should be able to inspect or change in F9. Use private state for things
+like the last selected view or a dismissed hint. Store tokens in the OS
+credential store. Private state and settings are ordinary, unencrypted data.
+
+### QuickJS
+
+A command receives the effective values of its declared settings in
+`context.configuration`, keyed by the full setting ID. This snapshot respects
+workspace overrides and restricted settings. Edit these preferences in F9.
+
+```js
+dotdir.registerCommand('example.next', 'Next view', context => {
+  const count = context.workspaceState.get('visits', 0) + 1;
+  context.workspaceState.update('visits', count);
+  return { message: 'Visits in this workspace: ' + count };
+});
+```
+
+- `globalState` is shared across workspaces. `workspaceState` follows the
+  workspace at invocation. With no workspace it uses a separate empty scope.
+- Both expose synchronous `get(key, fallback?)`, `keys()` and `update(key, value)`.
+  Values must be JSON. Passing `undefined` removes a key. JSON null is a value.
+- `secrets.get(key)`, `secrets.store(key, string)` and `secrets.delete(key)`
+  use the platform credential store. Missing credentials return null.
+- `storagePaths()` creates and returns global and workspace directory paths.
+  The workspace path can be null. Paths grant no additional filesystem access.
+- The host binds the package identity. Unpackaged local scripts have a separate
+  namespace derived from their canonical directory.
+
+### Native provider request streams
+
+The Git and Processes worker transports support a nested
+`dotdir_provider_api::storage(input, output, workspace, request)` call while
+handling a request. Use the same buffered streams for the entire exchange.
+The desktop binds the verified provider ID. Supply the workspace root or None.
+This protocol is specific to synchronous framed workers. Other transports
+such as archive and language servers need their own integration.
+
+| Request action | Fields | Result |
+| --- | --- | --- |
+| `get` | scope, key | Empty array if absent, otherwise a single JSON value in an array |
+| `keys` | scope | Sorted keys |
+| `update` | scope, key, optional value | Null after commit. Omit value to delete |
+| `paths` | None | Global and workspace paths |
+| `secret` | operation (get, store or delete), key, value for store | Credential, null or deletion result |
+
+Scope is `global` or `workspace`. A zero-length frame introduces the nested
+request. Ordinary replies keep their existing wire format.
+
+### VS Code adapter
+
+Adapter protocol 3 uses the same desktop service. Before activation, the host
+loads an extension's state into memory for synchronous Memento reads. Updates
+are visible immediately and resolve after SQLite commits. Failed writes reject
+and reveal the last committed value. The desktop broadcasts commits to other
+subscribed hosts in the same application process. Separate desktop processes
+read the latest snapshot on activation.
+
+Existing profiles retain their extension_state rows and hashed vscode-storage
+directories. No migration is required. Settings still use the configuration
+API, and secrets stay out of SQLite. Settings Sync is unavailable.

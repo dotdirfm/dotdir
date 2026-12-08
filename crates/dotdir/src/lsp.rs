@@ -2648,9 +2648,13 @@ impl Server {
                 .into_iter()
                 .flatten()
                 .filter_map(|p| p["extension"].as_str());
+            let database = options["storage"]
+                .as_str()
+                .map(|base| std::path::Path::new(base).with_file_name(crate::state_db::FILENAME));
             self.window.authorize(
                 true,
                 options["isTrusted"] == true,
+                database,
                 std::iter::once(id).chain(dependencies).map(str::to_owned),
             );
         }
@@ -3332,7 +3336,11 @@ impl Server {
                     if let crate::extension_window::Event::Status {value:Some(item),..} = &mut event {
                         item.session = Some(self.id);
                     }
-                    notify(Notice::Window(Arc::downgrade(&self.window),event));
+                    if let crate::extension_window::Event::Storage { id, extension, data } = &event {
+                        crate::extension_storage::serve(&self.window, *id, extension, data);
+                    } else {
+                        notify(Notice::Window(Arc::downgrade(&self.window), event));
+                    }
                 }
                 "dotdir/progress" => {
                     let outgoing = self.outgoing.clone();
@@ -6295,7 +6303,7 @@ mod tests {
                 };
                 assert_eq!(uri, buffer.uri());
                 let path = uri_to_path(&uri.parse().unwrap()).unwrap();
-                let mut value = json!(vscode::Snapshot::new(
+                let mut value = json!(vscode::editor_snapshot(
                     &path,
                     buffer.revision() as u64,
                     &buffer.text.borrow(),
@@ -6382,7 +6390,9 @@ mod tests {
                 r#"
                 const assert = require('node:assert/strict');
                 const v = require('vscode');
-                exports.activate = () => v.commands.registerCommand('fixture.inspect', async () => {
+                exports.activate = context => v.commands.registerCommand('fixture.inspect', async () => {
+                    await context.workspaceState.update('probe', {ok:true});
+                    assert.deepEqual(context.workspaceState.get('probe'), {ok:true});
                     const config = v.workspace.getConfiguration('basedpyright');
                     const info = config.inspect('disableLanguageServices');
                     assert.equal(info.defaultValue, true);
@@ -6462,7 +6472,7 @@ mod tests {
         );
         host.set_workspace(Some(root.clone()), true, &settings)?;
         let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
-        let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
+        let snapshot = vscode::editor_snapshot(&path, 1, &text, 0..0, false);
         host.run(
             &settings,
             &packages,

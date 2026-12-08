@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { read } from '../../../scripts/adapter-fixture.mjs';
 
 const source = ['extension_status', 'extension_window']
-  .map(name => readFileSync(new URL('../../../extensions/embedded/vscode-adapter/' + name + '.mjs', import.meta.url), 'utf8')).join('\n');
+  .map(read).join('\n');
 
 test('both hosts distinguish Markdown status tooltips from literal text', async () => {
   for (const language of [false, true]) {

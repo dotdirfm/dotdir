@@ -212,9 +212,9 @@ if (languageSession) {
 // Neo Git Graph reads the legacy path and subscribes to workspace and document
 // events during activation, before creating its webview.
 {
-  const base=dirname(fileURLToPath(import.meta.url));
+  const base=(await import('node:path')).dirname(fileURLToPath(import.meta.url));
   let root;
-  const context=extensionStorageContext(resolve(base,'state.sqlite3'),base,'fixture.graph',()=>root);
+  const context=extensionStorageContext(base,'fixture.graph',()=>root);
   check.equal(context.globalStoragePath,context.globalStorageUri.fsPath);
   check.equal(context.logPath,context.logUri.fsPath);
   check(existsSync(context.logPath));
@@ -350,5 +350,60 @@ if (languageSession) {
   } finally {
     emitter.dispose();
     windowEvent = previous;
+  }
+}
+
+{
+  const doc = new TextDocument({ fileName: '/example.txt', languageId: 'plaintext', text: 'ab\nc', version: 1 });
+  check.deepEqual(doc.validatePosition({line: -1, character: 2}), new Position(0, 0));
+  check.deepEqual(doc.validateRange(new Range(0, 7, 9, 0)), new Range(0, 2, 1, 1));
+  check.equal(doc.getText(), 'ab\nc');
+}
+
+// Both hosts must preserve extension object identity semantics across the wire,
+// and reject malformed tags before invoking an extension callback.
+{
+  const input = {
+    type: 'range', value: [1, 2], bytes: Uint8Array.of(0, 255),
+    location: new Range(1, 2, 3, 4), uri: api.Uri.file('/fixture.ts'),
+  };
+  const decoded = unpack(JSON.parse(JSON.stringify(pack(input))));
+  check.deepEqual(decoded.value, input.value);
+  check.deepEqual(decoded.bytes, input.bytes);
+  check(decoded.location.isEqual(input.location));
+  check.equal(decoded.uri.toString(), input.uri.toString());
+  for (const bad of [
+    { type: 'range', value: [1, 2] },
+    { type: 'position', value: [0, '1'] },
+    { type: 'object', value: [['key']] },
+    { type: 'workspaceEdit', value: null },
+  ]) check.throws(() => unpack(bad), /Invalid extension command result/);
+}
+
+{
+  const previous = filesystemSend, replies = [];
+  filesystemSend = message => replies.push(message);
+  let mutations = 0;
+  const provider = registerFileSystemProvider('readonlytest', {
+    readFile: () => Uint8Array.of(1, 2),
+    writeFile: () => mutations++,
+    privateMethod: () => mutations++,
+  }, { isReadonly: true });
+  const call = params => receiveFilesystem({
+    op: 'call', id: 33, params: { uri: 'readonlytest:/a', ...params },
+  });
+  try {
+    await call({ method: 'privateMethod' });
+    check.match(replies.at(-1).error, /Unknown filesystem operation/);
+    await call({ method: 'writeFile', data: 'YQ==' });
+    check.equal(replies.at(-1).code, 'NoPermissions');
+    check.equal(mutations, 0);
+    await call({ method: 'readFile', limit: 1 });
+    check.match(replies.at(-1).error, /read limit/);
+    await call({ method: 'readFile', limit: 2 });
+    check.equal(replies.at(-1).value, 'AQI=');
+  } finally {
+    provider.dispose();
+    filesystemSend = previous;
   }
 }

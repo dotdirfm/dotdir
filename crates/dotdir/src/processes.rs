@@ -14,8 +14,8 @@ impl Monitor {
     fn start(root: Service) -> anyhow::Result<Self> {
         let binary = root.binary()?;
         Ok(Self {
+            worker: crate::extension_storage::worker(&binary, &root.id)?,
             root,
-            worker: Worker::start(&binary)?,
         })
     }
     fn call(&mut self, request: Request) -> anyhow::Result<Vec<Info>> {

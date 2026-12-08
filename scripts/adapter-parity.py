@@ -56,6 +56,15 @@ class Host:
             else:
                 data = await self.p.stdout.readline()
             msg = json.loads(data)
+            frame = msg.get("params" if self.language else "event") or {}
+            event = frame.get("event", {}) if isinstance(frame, dict) else {}
+            if event.get("kind") == "storage":
+                reply = dict(kind="documentResponse", id=event["id"], value=None)
+                if self.language:
+                    self.rpc("dotdir/window", dict(protocol=1, event=reply))
+                else:
+                    self.window(**reply)
+                continue
             if msg.get("error"):
                 raise AssertionError(msg)
             if match(msg):
@@ -86,7 +95,6 @@ async def workspace(program, root, order):
         localization=dict(packageJson=manifest),
         configuration={},
         configurationOverrides={},
-        stateDatabase=str(root / "state.sqlite3"),
         storage=str(root / "storage"),
         trusted=True,
     )
@@ -128,7 +136,7 @@ async def workspace(program, root, order):
                     dict(
                         type="initialize",
                         packages=[package],
-                        stateDatabase=package["stateDatabase"],
+                        storage=package["storage"],
                         trusted=True,
                     )
                 )

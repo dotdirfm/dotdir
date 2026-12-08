@@ -1,5 +1,5 @@
-import { createWebviewService } from '../../../extensions/embedded/vscode-adapter/extension_webviews.mjs';
-import { quickIcon } from '../../../extensions/embedded/vscode-adapter/extension_icons.mjs';
+import { createWebviewService } from '../../../extensions/embedded/vscode-adapter/src/extension_webviews.ts';
+import { quickIcon } from '../../../extensions/embedded/vscode-adapter/src/extension_icons.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -165,4 +165,20 @@ test('sidebar views reuse their tab and resolve again after close', async () => 
   registration.dispose();
   assert.equal(commands.size, 0);
   assert.equal(events.at(-1).action, 'dispose');
+});
+
+test('malformed state frames cannot change panel visibility or column', async () => {
+  const events = [];
+  const {create, receive} = panelHost(event => events.push(event));
+  const panel = create('graph', 'Graph', 1, {});
+  await Promise.resolve();
+  const {host} = events[0];
+  receive(host, null);
+  receive(host, {event: 'state', visible: false, active: 'false', column: '2'});
+  assert.equal(panel.visible, true);
+  assert.equal(panel.viewColumn, 1);
+  receive(host, {event: 'state', visible: false, active: false, column: 2});
+  assert.equal(panel.visible, false);
+  assert.equal(panel.viewColumn, 2);
+  panel.dispose();
 });

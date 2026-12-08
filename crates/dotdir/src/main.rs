@@ -30,6 +30,7 @@ mod extension_inventory;
 mod extension_logs;
 mod extension_progress;
 mod extension_secrets;
+mod extension_storage;
 mod extension_window;
 #[cfg(target_os = "linux")]
 mod file_association;

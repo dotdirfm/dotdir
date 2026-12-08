@@ -1,7 +1,6 @@
-import {readFileSync} from 'node:fs';
+import { read } from './adapter-fixture.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-const read=name=>readFileSync(new URL('../extensions/embedded/vscode-adapter/'+name+'.mjs',import.meta.url),'utf8');
 function section(name,a,b){
   const src=read(name),i=src.indexOf(a),j=src.indexOf(b,i);
   assert(i>=0&&j>i);return src.slice(i,j);
@@ -12,11 +11,11 @@ function host(){
     registerCommand(id,fn){commands.set(id,async args=>api.pack(await fn(...api.unpack(args))));return {dispose:()=>commands.delete(id)}}
   }};
   return Function('api','commands',[
-    section('vscode_fs','class Disposable','class FileSystemError'),
+    read('events').slice(read('events').indexOf('class Disposable')),
     section('vscode_prompts','class CancellationTokenSource','function transmitQuickInput'),
     'class Uri{} class Position{} class Range{} class Selection{} class WorkspaceEdit{} class TextEdit{}',
     'const providerTypes={},remoteCommands={ [Symbol.iterator]:()=>commands.keys() };',
-    section('extension_commands','function pack(','function windowRequest('),
+    section('extension_commands','function pack(','function windowRequest'),
     'const extensions=new Map(),commandLog={getStore:()=>"fixture",run:(_,fn)=>fn()};',
     read('models'),
     `async function routeCommand(id,args){

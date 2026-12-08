@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-const HOST: &str = include_str!("archive_typescript.mjs");
+const HOST: &str = include_str!("../node-hosts/dist/archive_typescript.mjs");
 const EXTENSION_ID: &str = "typescriptteam.native-preview";
 
 pub(crate) type OpenFiles = Arc<RwLock<HashMap<Location, Rope>>>;

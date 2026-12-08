@@ -1,10 +1,7 @@
-use serde::Serialize;
+use dotdir_vscode_protocol::Bundle;
+pub(crate) use dotdir_vscode_protocol::ExtensionLocalization;
 use serde_json::{Map, Value};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fs, path::Path};
 
 type Messages = BTreeMap<String, String>;
 
@@ -125,21 +122,6 @@ impl ManifestMessages {
 fn message_key(text: &str) -> Option<&str> {
     let key = text.strip_prefix('%')?.strip_suffix('%')?;
     (!key.is_empty() && !key.contains('%')).then_some(key)
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ExtensionLocalization {
-    locale: String,
-    package_json: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bundle: Option<Bundle>,
-}
-
-#[derive(Clone, Serialize)]
-struct Bundle {
-    path: PathBuf,
-    messages: Messages,
 }
 
 fn read_bundle(root: &Path, path: &Path) -> Option<Bundle> {

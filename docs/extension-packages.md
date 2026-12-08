@@ -161,7 +161,7 @@ The desktop executable includes the adapter and its manifest. Disable a
 downloaded update to return to the embedded version. Switching keeps VSIX
 files, settings and enablement intact. Node is still required to run JavaScript.
 
-The [adapter packaging guide](../extensions/embedded/vscode-adapter/README.md)
+The [adapter packaging guide](vscode-api-audit.md#publishing-an-adapter-update)
 covers signing, service compatibility and the release sequence.
 
 

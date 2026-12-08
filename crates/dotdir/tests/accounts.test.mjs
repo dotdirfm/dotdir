@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const source = readFileSync(new URL('../../../extensions/embedded/vscode-adapter/extension_accounts.mjs', import.meta.url), 'utf8');
+import { read } from '../../../scripts/adapter-fixture.mjs';
+const source = read('extension_accounts');
 class EventEmitter {
   listeners = new Set();
   event = (f) => {

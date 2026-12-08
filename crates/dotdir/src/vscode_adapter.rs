@@ -8,7 +8,7 @@ use std::{io::Write, path::Path};
 pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
 // Adapter feature compatibility is independent of the shared service envelope.
 // Version 2 requires editor registration routing and per-document editing rules.
-const ADAPTER_PROTOCOL: u64 = 2;
+const ADAPTER_PROTOCOL: u64 = 3;
 const MANIFEST: &[u8] =
     include_bytes!("../../../extensions/embedded/vscode-adapter/extension.yaml");
 fn compatible(manifest: &[u8]) -> Result<()> {

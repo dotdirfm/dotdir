@@ -459,7 +459,12 @@ impl DotDir {
                     for (id, command, kind) in providers {
                         requests.push((
                             kind,
-                            host.invoke(id, command, event.clone(), json!({"type":kind})),
+                            host.invoke(
+                                id.clone(),
+                                command,
+                                this.guest_context(&id, event.clone()),
+                                json!({"type":kind}),
+                            ),
                         ));
                     }
                 }
