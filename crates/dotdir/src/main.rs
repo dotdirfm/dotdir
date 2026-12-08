@@ -6,6 +6,7 @@ mod archive;
 mod archive_extensions;
 mod archive_ops;
 mod archive_passwords;
+mod archive_registry;
 mod archive_typescript;
 mod bundled;
 mod callback;

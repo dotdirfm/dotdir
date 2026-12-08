@@ -7,7 +7,7 @@ macro_rules! bind_archives {
         pub(crate) static PACKAGES: LazyLock<Vec<Linked>> = LazyLock::new(||vec![$(
             Linked::new(include_str!(concat!("../../../extensions/embedded/", $folder, "/extension.yaml")),cfg!(feature=$feature))
         ),+]);
-        pub(crate) static BUNDLED:ArchiveFormats=ArchiveFormats::new(&[
+        pub(crate) static BUNDLED:ArchiveFormats=ArchiveFormats::with_installed(&[
             $(#[cfg(feature=$feature)] $provider),+
         ]);
     };

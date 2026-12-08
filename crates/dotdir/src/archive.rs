@@ -23,15 +23,25 @@ pub const SEEKABLE_LIMIT: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_DEPTH: usize = 8;
 pub(crate) static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-pub struct ArchiveFormats(&'static [&'static dyn ArchiveFormat]);
+pub struct ArchiveFormats(&'static [&'static dyn ArchiveFormat], bool);
 
 impl ArchiveFormats {
     pub const fn new(formats: &'static [&'static dyn ArchiveFormat]) -> Self {
-        Self(formats)
+        Self(formats, false)
     }
 
+    pub const fn with_installed(formats: &'static [&'static dyn ArchiveFormat]) -> Self {
+        Self(formats, true)
+    }
+    pub fn linked(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
+        self.0.iter().copied()
+    }
+    fn available(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
+        let installed = self.1.then(crate::archive_registry::formats);
+        self.linked().chain(installed.into_iter().flatten())
+    }
     pub fn iter(&self) -> impl Iterator<Item = &'static FormatInfo> + '_ {
-        self.0.iter().map(|format| format.info())
+        self.available().map(|format| format.info())
     }
 
     pub fn creators(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
@@ -44,9 +54,8 @@ impl ArchiveFormats {
     pub fn for_path(&self, path: &Path) -> Option<&'static dyn ArchiveFormat> {
         let name = path.file_name()?.to_string_lossy();
         let bytes = name.as_bytes();
-        self.0
-            .iter()
-            .flat_map(|&format| {
+        self.available()
+            .flat_map(|format| {
                 format.info().suffixes.iter().filter_map(move |suffix| {
                     let prefix = bytes.len().checked_sub(suffix.len() + 1)?;
                     (prefix > 0
@@ -59,8 +68,8 @@ impl ArchiveFormats {
             .map(|(_, format)| format)
     }
 
-    fn by_id(&self, id: &str) -> Option<&'static dyn ArchiveFormat> {
-        self.0.iter().copied().find(|format| format.info().id == id)
+    pub(crate) fn by_id(&self, id: &str) -> Option<&'static dyn ArchiveFormat> {
+        self.available().find(|format| format.info().id == id)
     }
 }
 
@@ -580,6 +589,7 @@ pub struct Archive {
 
 #[derive(Debug)]
 struct CachedArchive {
+    generation: u64,
     revision: ArchiveRevision,
     mounted: Weak<MountedArchive>,
 }
@@ -737,8 +747,10 @@ impl Archive {
             .map(fs::metadata)
             .transpose()?
             .map(ArchiveRevision::from);
+        let generation = crate::archive_registry::generation();
         let mut cache = self.cache.lock().unwrap();
         if let (Some(revision), Some(cached)) = (&revision, &*cache)
+            && cached.generation == generation
             && cached.revision == *revision
             && let Some(mounted) = cached.mounted.upgrade()
         {
@@ -782,6 +794,7 @@ impl Archive {
             && !source_protected
         {
             *cache = Some(CachedArchive {
+                generation,
                 revision,
                 mounted: Arc::downgrade(&mounted),
             });

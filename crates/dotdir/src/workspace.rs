@@ -381,6 +381,14 @@ impl Workspace {
         let mut settings = Settings::load(&settings_path);
         crate::policy::set_user(&settings.vscode);
         let logs = ExtensionLogs::with_error_file(&settings_path.with_file_name(ERROR_LOG_NAME));
+        // Resolve installed session IDs before restoring any saved locations.
+        if let Err(error) = crate::archive_registry::refresh(
+            &settings_path.with_file_name("extensions"),
+            &settings.vscode.enabled,
+        ) {
+            logs.source("dotdir", "Archives")
+                .error(&format!("{error:#}"));
+        }
         if settings.maintain_trust(crate::model::trust_now(), &[])
             && let Err(e) = settings.save_trust(&settings_path)
         {

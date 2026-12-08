@@ -1253,6 +1253,11 @@ impl DotDir {
     }
 
     pub(crate) fn load_vscode_extensions(&mut self, directory: &Path, cx: &mut Context<Self>) {
+        if let Err(error) =
+            crate::archive_registry::refresh(directory, &self.settings.vscode.enabled)
+        {
+            self.report_extension_error(format!("Cannot load archive providers: {error:#}"));
+        }
         if let Err(error) = crate::syntax::register(directory, &self.settings.vscode.enabled) {
             self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
         }
