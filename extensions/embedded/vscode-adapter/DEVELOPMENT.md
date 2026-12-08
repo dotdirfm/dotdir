@@ -1,8 +1,10 @@
 # Developing the VS Code adapter
 
-Cargo embeds the committed `dist/adapter.mjs`. The marketplace signer reads the
-same bytes through `vscode_bundle.rs`. Building DotDir from a checkout requires
-no JavaScript build step. Running VS Code extensions still requires Node.
+The adapter ships as a signed marketplace VSIX; it is no longer embedded in the
+desktop binary. Commit `src/generated.d.ts` and `dist/adapter.mjs` together so
+the marketplace signer and the desktop consume the same committed bytes.
+Building DotDir from a checkout requires no JavaScript build step. Running VS
+Code extensions still requires Node and the installed adapter.
 
 ## Editing the adapter
 
@@ -18,8 +20,7 @@ Run `pnpm lint:fix` before building to apply safe Oxlint fixes, including conver
 string concatenation to template literals. Review the diff and run `pnpm check`.
 
 Commit the sources, `src/generated.d.ts` and `dist/adapter.mjs` together.
-Rebuild DotDir to test the embedded copy. An enabled signed marketplace override
-takes precedence over the embedded copy.
+Install the signed package from the marketplace to exercise the adapter.
 
 The first type check fetches Microsoft's reviewed VS Code declarations and
 verifies the SHA-256 shared with the runtime audit. Subsequent runs reuse

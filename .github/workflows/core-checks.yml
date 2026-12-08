@@ -37,7 +37,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm check
-      - name: Exercise both embedded extension hosts
+      - name: Exercise both adapter host modes
         run: |
           rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o "$RUNNER_TEMP/host-tests"
           "$RUNNER_TEMP/host-tests"

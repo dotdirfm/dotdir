@@ -28,9 +28,6 @@ use std::{
 
 #[path = "vscode_adapter.rs"]
 pub(crate) mod adapter;
-#[allow(dead_code)]
-#[path = "../../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
-mod bundle;
 pub(crate) const API_VERSION: &str =
     include_str!("../../../extensions/embedded/vscode-adapter/vscode-version.txt").trim_ascii();
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -3313,64 +3310,5 @@ mod tests {
             event.reply.unwrap(),
             Reply::Done { id: 1, error: None }
         ));
-    }
-}
-
-#[test]
-#[ignore = "requires Node.js"]
-fn editor_events_in_both_hosts() {
-    let dir = tempfile::tempdir().unwrap();
-    for (language, host) in [("0", bundle::HOST), ("1", bundle::HOST)] {
-        let setup = bundle::setup(host);
-        let script = dir.path().join("editor-events.mjs");
-        std::fs::write(
-            &script,
-            format!(
-                "{setup}\n{}",
-                include_str!("../tests/fixtures/editor-events.mjs")
-            ),
-        )
-        .unwrap();
-        let output = std::process::Command::new(node_path(None).unwrap())
-            .env("DOTDIR_SERVICE_PROTOCOL", "1")
-            .env("DOTDIR_VSCODE_LANGUAGE", language)
-            .arg(script)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
-#[test]
-#[ignore = "requires Node 24 or newer"]
-fn audit_extension_hosts() {
-    let dir = tempfile::tempdir().unwrap();
-    for (name, language, host) in [
-        ("command", "0", bundle::HOST),
-        ("language", "1", bundle::HOST),
-    ] {
-        let setup = bundle::setup(host);
-        let script = dir.path().join("audit.mjs");
-        std::fs::write(
-            &script,
-            format!(
-                "{setup}\n{}",
-                include_str!("../tests/fixtures/api-audit.mjs")
-            ),
-        )
-        .unwrap();
-        let status = std::process::Command::new("node")
-            .env("DOTDIR_SERVICE_PROTOCOL", "1")
-            .env("DOTDIR_VSCODE_LANGUAGE", language)
-            .env("AUDIT_HOST", name)
-            .env("EXPECTED_VERSION", bundle::API_VERSION)
-            .arg(script)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{name} host audit failed");
     }
 }

@@ -217,7 +217,7 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     assert_eq!(selected(&settings), None);
     assert!(program(None).is_err());
     check_client(&settings);
-    fs::write(root.join("adapter.mjs"), super::bundle::HOST)?;
+    fs::write(root.join("adapter.mjs"), b"restored adapter")?;
     fs::write(root.join("extension.sig"), [0; 64])?;
     assert!(program(Some(&root)).is_err());
     assert_eq!(selected(&settings), None);
