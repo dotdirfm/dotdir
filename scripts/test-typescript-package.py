@@ -42,6 +42,9 @@ with tempfile.TemporaryDirectory() as tmp:
         archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
             assert "extension/package.json" not in z.namelist()
+            source = Path(__file__).resolve().parents[1] / "extensions/marketplace/typescript"
+            for asset in ("README.md", "icon.png"):
+                assert z.read("extension/" + asset) == (source / asset).read_bytes()
             portable = z.read("extension/extension.yaml")
             assert yaml.safe_load(portable)["id"] == "dotdirfm.typescript"
             assert len(z.read("extension/extension.sig")) == 64

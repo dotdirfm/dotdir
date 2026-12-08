@@ -1,24 +1,19 @@
 # Svelte for .dir
 
-Install **Svelte for .dir** from F11 and enable its **TypeScript** dependency.
-Open a trusted local project. Hover over a variable, complete a member in a
-template expression, or follow a component import with Cmd-click or Ctrl-click.
-Unsaved edits are included. No Node process or JavaScript SDK is required.
+Follow a component import, inspect a prop or complete an expression in a Svelte
+template. Results include unsaved edits.
 
-The MIT-licensed tree-sitter-svelte-ng grammar supplies script, tag and
-expression boundaries, including incomplete input. DotDir maps those ranges
-into an in-memory TypeScript document. This keeps the provider small and
-avoids running the project's Svelte compiler or preprocessors.
+Enable **TypeScript** alongside Svelte and open a trusted local project. Install
+project dependencies and generate SvelteKit route types if needed. Use **Cmd-click**
+on macOS or **Ctrl-click** on Windows and Linux to follow a definition.
 
-The first version covers JS and TS scripts, module scripts, basic if and each
-blocks, PascalCase components, legacy exported props, typed $props and common
-Svelte 5 runes. Rune types are approximations. Module and instance declarations
-share a scope. Complex blocks, directives, slots, stores, reactive transforms,
-CSS, preprocessors and SvelteKit-generated types can give incomplete results.
-Install project dependencies and generate route types separately where needed.
+## Coverage
 
-Auto prefers this provider for Svelte files. To use Svelte for VS Code for
-framework-specific checks, enable it and set editor.typescriptProvider to
-external under the [svelte] language override. Disable the native package
-to return to the external provider on older DotDir builds. Use a build with
-the native component resolver for extensionless aliases.
+Supports JavaScript and TypeScript scripts, basic if and each blocks, PascalCase
+components, exported props, typed `$props` and common Svelte 5 runes. Rune types are
+approximate. Complex directives, slots, stores and reactive transforms can give
+incomplete results.
+
+The native provider uses the MIT-licensed tree-sitter-svelte-ng grammar and runs
+without Node.js. For compiler-specific checks, enable Svelte for VS Code and choose
+**External** for **editor.typescriptProvider** under `[svelte]`.

@@ -1,5 +1,10 @@
 # Font Viewer
 
-Press F3 to open the viewer. Use the presentation selector at the bottom right to switch views.
+Try a typeface before installing it. Press **F3** on an OpenType, TrueType, WOFF or
+WOFF2 file. If another view opens, choose the font presentation at the bottom right.
 
-Preview OpenType, TrueType, WOFF and WOFF2 without installing fonts. Enter sample text and choose Apply. Use Next to browse collection faces.
+Enter your own sample and choose **Apply**. For coding fonts, try `Il1 O0 {} => !=` to
+compare similar characters and punctuation. Use **Next** to inspect other faces in a
+collection.
+
+Previewing leaves your system fonts unchanged.
