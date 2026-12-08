@@ -112,6 +112,43 @@ dotdir.registerCommand('example.next', 'Next view', context => {
 - The host binds the package identity. Unpackaged local scripts have a separate
   namespace derived from their canonical directory.
 
+#### QuickJS documents
+
+A command can read the active editor or another open document and apply
+revision-checked edits:
+
+```js
+dotdir.registerCommand('example.upper', 'Insert banner', async () => {
+  const doc = await dotdir.documents.active();
+  if (!doc) return { message: 'No active document' };
+  const updated = await dotdir.documents.applyEdits(doc.uri, doc.revision, [
+    {
+      start: { line: 0, character: 0 },
+      end: { line: 0, character: 0 },
+      text: '// banner\n'
+    }
+  ]);
+  return { message: updated ? 'Inserted' : 'Document changed; retry' };
+});
+```
+
+- `active()` returns a snapshot or null. `read(uri)` returns an open document
+  and rejects when it is not open. A snapshot carries `uri`, `languageId`,
+  `text`, `revision`, `isDirty`, and the selection as UTF-16 `anchor` and
+  `active` positions.
+- `applyEdits(uri, revision, edits)` checks the revision before applying all
+  edits as one undo transaction. A stale revision resolves to null.
+- `setSelection(uri, range)` moves the selection without focusing or showing
+  the document. The updated snapshot is returned.
+- Calls return Promises. They use the same versioned host-service frame and
+  desktop revision checks as the VS Code adapter, but the QuickJS guest runs on
+  a worker thread, so editor work is scheduled on the UI thread.
+- The host binds the guest identity. Only loaded extensions can call these
+  services, reads are limited to open documents, and read-only documents
+  reject edits. The API grants no filesystem access.
+- Document change subscription is not exposed yet; each edit returns the
+  current snapshot.
+
 ### Native provider request streams
 
 The Git and Processes worker transports support a nested

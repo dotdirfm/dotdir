@@ -43,6 +43,25 @@ pub struct SnippetEntry {
     pub vars: Variables,
 }
 
+/// Decode one versioned host-service frame, such as a QuickJS guest request.
+/// The frame shape matches the JSON carried by `window.event`.
+pub fn decode_value(value: Value) -> Result<Request, serde_json::Error> {
+    use serde::de::Error as _;
+    #[derive(Deserialize)]
+    struct Frame {
+        protocol: u32,
+        event: Value,
+    }
+    let frame = Frame::deserialize(value)?;
+    if frame.protocol != VERSION {
+        return Err(serde_json::Error::custom(format!(
+            "Unsupported host service protocol {} (expected {})",
+            frame.protocol, VERSION
+        )));
+    }
+    serde_json::from_value(frame.event)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(
     tag = "action",
@@ -128,6 +147,16 @@ pub enum Request {
         preserve_focus: bool,
         selection: Option<lsp_types::Range>,
     },
+    /// Read the active editor (`uri: None`) or one open document without
+    /// showing it. Returns the current snapshot or an error if it is not open.
+    Snapshot {
+        uri: Option<String>,
+    },
+    /// Move the selection of an open document. Does not focus or show it.
+    SetSelection {
+        uri: String,
+        range: lsp_types::Range,
+    },
     Edit {
         uri: String,
         revision: String,
@@ -176,6 +205,20 @@ fn version_is_required_before_dispatch_and_edits_preserve_revision() {
     assert!(decode::<Request, _>(json!({"protocol":VERSION+1,"event":edit})).is_err());
     let request: Request = decode(frame(edit.clone())).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap(), edit);
+}
+
+#[test]
+fn document_actions_decode_through_the_shared_versioned_frame() {
+    let decoded = decode_value(frame(json!({"action":"snapshot","uri":null}))).unwrap();
+    assert!(matches!(decoded, Request::Snapshot { uri: None }));
+    let decoded = decode_value(frame(json!({
+        "action":"setSelection",
+        "uri":"file:///test",
+        "range":{"start":{"line":1,"character":0},"end":{"line":1,"character":4}}
+    })))
+    .unwrap();
+    assert!(matches!(decoded, Request::SetSelection { .. }));
+    assert!(decode_value(json!({"protocol":VERSION+1,"event":{"action":"snapshot"}})).is_err());
 }
 
 /// Requests sent to a registered filesystem provider. IDs are scoped to a

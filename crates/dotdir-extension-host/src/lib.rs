@@ -314,6 +314,27 @@ const __contributions = [];
 const __providers = new Set();
 const __refresh = new Set();
 let __timers = [];
+let __serviceRequests = new Map();
+let __serviceId = 0;
+let __sendService = null;
+globalThis.__serviceCall = request => new Promise((resolve, reject) => {
+  if (typeof __sendService !== 'function') throw new Error('Host services are unavailable');
+  const id = __serviceSeed + (++__serviceId);
+  __serviceRequests.set(id, {resolve, reject});
+  const error = __sendService(id, JSON.stringify(request));
+  if (error) {
+    __serviceRequests.delete(id);
+    reject(new Error(error));
+  }
+});
+globalThis.__serviceReply = (id, payload) => {
+  const pending = __serviceRequests.get(id);
+  if (!pending) return;
+  __serviceRequests.delete(id);
+  const response = JSON.parse(payload);
+  if (response.error) pending.reject(new Error(String(response.error)));
+  else pending.resolve(response.value);
+};
 globalThis.__wake = () => {
   const now = Date.now();
   let wait = Infinity;
@@ -365,14 +386,34 @@ globalThis.dotdir = Object.freeze({
     if (!options || typeof options !== 'object' || !Array.isArray(options.patterns))
       throw new Error('Invalid native viewer options');
     __contributions.push({id, title: String(title), panel: false, viewer: options});
-  }
+  },
+  documents: Object.freeze({
+    active() {
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'snapshot', uri: null}});
+    },
+    read(uri) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid document URI');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'snapshot', uri}});
+    },
+    applyEdits(uri, revision, edits) {
+      if (typeof uri !== 'string' || !uri || typeof revision !== 'string' || !Array.isArray(edits))
+        throw new Error('Invalid document edit');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'edit', uri, revision, edits}});
+    },
+    setSelection(uri, range) {
+      if (typeof uri !== 'string' || !uri || !range || !range.start || !range.end)
+        throw new Error('Invalid document selection');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'setSelection', uri, range}});
+    }
+  })
 });
 globalThis.__list = () => JSON.stringify(__contributions);
-globalThis.__invoke = async (id, context, event, service) => {
+globalThis.__invoke = async (id, context, event, service, post) => {
   const handler = __commands.get(id);
   if (!handler) throw new Error('Unknown command: ' + id);
   __refresh.clear();
   __timers = [];
+  __sendService = (requestId, request) => post(requestId, request);
   const input = JSON.parse(context);
   const call = request => {
     const response = JSON.parse(service(JSON.stringify(request)));
@@ -402,8 +443,23 @@ globalThis.__invoke = async (id, context, event, service) => {
 "#;
 
 pub type StorageService = Arc<dyn Fn(&str, Option<&str>, Value) -> Result<Value> + Send + Sync>;
+
+/// One request for host services that live on the application's UI thread.
+/// The handler must not block; replies arrive through [`ExtensionHost::respond`].
+#[derive(Debug, Clone)]
+pub struct ServiceCall {
+    pub extension: String,
+    pub id: u64,
+    pub request: Value,
+}
+pub type ServiceHandler = Arc<dyn Fn(ServiceCall) + Send + Sync>;
+
 struct Guest {
+    id: String,
     storage: Option<(String, StorageService)>,
+    services: Option<ServiceHandler>,
+    responses: Arc<Mutex<Vec<Value>>>,
+    pending: Arc<Mutex<std::collections::HashSet<u64>>>,
     _runtime: Runtime,
     context: JsContext,
     deadline: Arc<Mutex<Instant>>,
@@ -425,10 +481,12 @@ impl Guest {
         cache: &Path,
         expected: Option<&str>,
         storage: Option<StorageService>,
+        services: Option<ServiceHandler>,
     ) -> Result<(Self, LoadedExtension)> {
         let importer = discovery::importer("extension.yaml")?;
         let raw = discovery::read(directory, importer)?;
         let manifest = Manifest::deserialize(&raw)?;
+        let id = manifest.id.clone();
         let imported = importer.import(raw)?;
         if let Some(expected) = expected {
             anyhow::ensure!(
@@ -480,10 +538,20 @@ impl Guest {
         );
         let path = cache.join(format!("{key}.qbc"));
         let mut cache_hit = false;
+        // Keep service ids unique across guest reloads. A stale reply must not
+        // resolve a promise created by a newer instance of the extension.
+        static NEXT_GUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let instance = NEXT_GUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0x1f_ffff;
         let contributions: Vec<Contribution> = context
             .with(|ctx| -> Result<Vec<Contribution>> {
                 ctx.eval::<(), _>(BOOTSTRAP)
                     .map_err(|e| anyhow::anyhow!("JS bootstrap: {e:?}"))?;
+                ctx.eval::<(), _>(format!(
+                    "globalThis.__serviceProtocol = {}; globalThis.__serviceSeed = {} * 4294967296;",
+                    dotdir_extension_api::services::VERSION,
+                    instance
+                ))
+                .map_err(|e| anyhow::anyhow!("JS service protocol: {e:?}"))?;
                 let bytes = fs::read(&path)
                     .ok()
                     .filter(|b| b.len() > 32 && Sha256::digest(&b[32..]).as_slice() == &b[..32]);
@@ -515,6 +583,7 @@ impl Guest {
         }
         Ok((
             Self {
+                id,
                 storage: storage.map(|service| {
                     (
                         expected.map(str::to_owned).unwrap_or_else(|| {
@@ -526,6 +595,9 @@ impl Guest {
                         service,
                     )
                 }),
+                services,
+                responses: Default::default(),
+                pending: Default::default(),
                 _runtime: runtime,
                 context,
                 deadline,
@@ -549,6 +621,8 @@ impl Guest {
         let raw = self.context.with(|ctx| -> Result<Option<String>> {
             use rquickjs::{CatchResultExt, Promise};
             if let Some((id, context, event)) = call.input.take() {
+                // A timed-out callback can leave ids that will never be answered.
+                self.pending.lock().unwrap().clear();
                 let invoke: Function = ctx.globals().get("__invoke")?;
                 let mut context = context;
                 let workspace = context
@@ -567,12 +641,54 @@ impl Guest {
                     }
                     .to_string()
                 })?;
+                let services = self.services.clone();
+                let extension = self.id.clone();
+                let pending = self.pending.clone();
+                let post = Function::new(ctx.clone(), move |id: u64, input: String| -> String {
+                    let Some(handler) = &services else {
+                        return "Host services are unavailable".into();
+                    };
+                    let request = match serde_json::from_str::<Value>(&input) {
+                        Ok(request) => request,
+                        Err(error) => return format!("Invalid host service request: {error}"),
+                    };
+                    if id == 0 {
+                        return "Invalid host service request id".into();
+                    }
+                    pending.lock().unwrap().insert(id);
+                    handler(ServiceCall {
+                        extension: extension.clone(),
+                        id,
+                        request,
+                    });
+                    String::new()
+                })?;
                 let promise: Promise =
-                    invoke.call((id, context.to_string(), event.to_string(), service))?;
+                    invoke.call((id, context.to_string(), event.to_string(), service, post))?;
                 ctx.globals().set("__pending", promise)?;
             }
             let promise: Promise = ctx.globals().get("__pending")?;
             loop {
+                let queued = std::mem::take(&mut *self.responses.lock().unwrap());
+                if !queued.is_empty() {
+                    let reply: Function = ctx.globals().get("__serviceReply")?;
+                    for frame in queued {
+                        let Some(id) = frame.get("id").and_then(Value::as_u64) else {
+                            continue;
+                        };
+                        self.pending.lock().unwrap().remove(&id);
+                        let payload = match frame.get("error") {
+                            Some(error) if !error.is_null() => {
+                                serde_json::json!({"error": error})
+                            }
+                            _ => serde_json::json!({
+                                "value": frame.get("value").cloned().unwrap_or(Value::Null)
+                            }),
+                        };
+                        reply.call::<_, ()>((id, payload.to_string()))?;
+                    }
+                    continue;
+                }
                 if Instant::now() >= deadline {
                     bail!("Extension callback timed out")
                 }
@@ -588,6 +704,11 @@ impl Guest {
                 let wake: Function = ctx.globals().get("__wake")?;
                 let ms: i64 = wake.call(())?;
                 if ms < 0 {
+                    if !self.pending.lock().unwrap().is_empty() {
+                        call.remaining = deadline.saturating_duration_since(Instant::now());
+                        call.wake = end;
+                        return Ok(None);
+                    }
                     bail!("Extension promise has no remaining work")
                 }
                 if ms > 0 {
@@ -641,6 +762,13 @@ impl WorkerGuest {
         }
         self.calls.front().map(|c| c.wake)
     }
+
+    fn receive_service(&mut self, frame: Value) {
+        self.guest.responses.lock().unwrap().push(frame);
+        if let Some(call) = self.calls.front_mut() {
+            call.wake = Instant::now();
+        }
+    }
 }
 
 enum Request {
@@ -656,6 +784,10 @@ enum Request {
         Value,
         mpsc::Sender<Result<ExtensionReply>>,
     ),
+    ServiceResponse {
+        extension: String,
+        frame: Value,
+    },
 }
 
 /// Dropping all handles closes the worker. No VM execution occurs on the UI thread.
@@ -665,9 +797,16 @@ pub struct ExtensionHost {
 }
 impl ExtensionHost {
     pub fn new(cache: PathBuf) -> Self {
-        Self::with_storage(cache, None)
+        Self::with_services(cache, None, None)
     }
     pub fn with_storage(cache: PathBuf, storage: Option<StorageService>) -> Self {
+        Self::with_services(cache, storage, None)
+    }
+    pub fn with_services(
+        cache: PathBuf,
+        storage: Option<StorageService>,
+        services: Option<ServiceHandler>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("dotdir-quickjs".into())
@@ -687,18 +826,23 @@ impl ExtensionHost {
                     };
                     match request {
                         Request::Load(path, expected, reply) => {
-                            let result =
-                                Guest::load(&path, &cache, expected.as_deref(), storage.clone())
-                                    .map(|(guest, loaded)| {
-                                        guests.insert(
-                                            loaded.manifest.id.clone(),
-                                            WorkerGuest {
-                                                guest,
-                                                calls: Default::default(),
-                                            },
-                                        );
-                                        loaded
-                                    });
+                            let result = Guest::load(
+                                &path,
+                                &cache,
+                                expected.as_deref(),
+                                storage.clone(),
+                                services.clone(),
+                            )
+                            .map(|(guest, loaded)| {
+                                guests.insert(
+                                    loaded.manifest.id.clone(),
+                                    WorkerGuest {
+                                        guest,
+                                        calls: Default::default(),
+                                    },
+                                );
+                                loaded
+                            });
                             let _ = reply.send(result);
                         }
                         Request::Invoke(extension, command, context, event, reply) => {
@@ -714,11 +858,21 @@ impl ExtensionHost {
                                 let _ = reply.send(Err(anyhow::anyhow!("Extension is not loaded")));
                             }
                         }
+                        Request::ServiceResponse { extension, frame } => {
+                            if let Some(guest) = guests.get_mut(&extension) {
+                                guest.receive_service(frame);
+                            }
+                        }
                     }
                 }
             })
             .expect("start QuickJS worker");
         Self { tx }
+    }
+    /// Deliver a host-service reply for a guest to the worker. The frame is the
+    /// same document response shape used by the extension window transport.
+    pub fn respond(&self, extension: String, frame: Value) {
+        let _ = self.tx.send(Request::ServiceResponse { extension, frame });
     }
     pub fn load(&self, path: PathBuf) -> mpsc::Receiver<Result<LoadedExtension>> {
         self.load_for(path, None)
@@ -864,6 +1018,58 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("saved"));
+    }
+    #[test]
+    fn documents_round_trip_through_host_services() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('edit','Edit',async ()=>{
+            const doc=await dotdir.documents.active();
+            const next=await dotdir.documents.applyEdits(doc.uri,doc.revision,[
+              {start:{line:0,character:0},end:{line:0,character:3},text:'after'}
+            ]);
+            return {message:next.text};
+          });"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "test".into(),
+            "edit".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.extension, "test");
+        assert_eq!(call.request["event"]["action"], "snapshot");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"uri":"file:///test","revision":"1:0","text":"before","isDirty":false}
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "edit");
+        assert_eq!(call.request["event"]["revision"], "1:0");
+        assert_eq!(call.request["event"]["edits"][0]["text"], "after");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"uri":"file:///test","revision":"1:1","text":"after","isDirty":true}
+            }),
+        );
+        let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("after"));
     }
     #[test]
     fn cached_module_executes_and_source_changes_invalidate() {

@@ -38,6 +38,7 @@ impl DotDir {
         self.extensions.clear();
         self.pending_extensions.clear();
         self.extension_host = None;
+        self.quickjs_endpoints.clear();
         // Legacy extension.yaml packages lack a VSIX publisher identity. Built-in
         // providers and bundled workspace markers are initialized separately.
         if crate::policy::current().restricts_packages() {
@@ -118,9 +119,17 @@ impl DotDir {
             let rx = self
                 .extension_host
                 .get_or_insert_with(|| {
-                    ExtensionHost::with_storage(
+                    let tx = self.tx.clone();
+                    ExtensionHost::with_services(
                         crate::profile::cache().join("quickjs"),
                         Some(Arc::new(crate::extension_storage::native)),
+                        Some(Arc::new(move |call: ServiceCall| {
+                            let _ = tx.send(Message::QuickJsService {
+                                extension: call.extension,
+                                id: call.id,
+                                request: call.request,
+                            });
+                        }) as ServiceHandler),
                     )
                 })
                 .load_for(path, expected);

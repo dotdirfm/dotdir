@@ -39,7 +39,9 @@ use dotdir_core::{
     copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyOptions},
     watch::FsWatcher,
 };
-use dotdir_extension_host::{ExtensionHost, ExtensionReply, LoadedExtension, PanelNode};
+use dotdir_extension_host::{
+    ExtensionHost, ExtensionReply, LoadedExtension, PanelNode, ServiceCall, ServiceHandler,
+};
 use gpui_kit::{
     component::input::{
         EditorState, GoToDefinition, InputEvent, InputState, RopeExt, ShowCompletions,
@@ -207,6 +209,11 @@ pub(crate) enum Message {
     HexSaved(anyhow::Result<()>),
 
     Extension(u64, anyhow::Result<LoadedExtension>),
+    QuickJsService {
+        extension: String,
+        id: u64,
+        request: serde_json::Value,
+    },
     VsCode(vscode::Event),
     ExtensionReply {
         origin: Option<(u64, Location)>,
@@ -2086,6 +2093,11 @@ impl DotDir {
                         Err(e) => self.report_extension_error(e.to_string()),
                     }
                 }
+                Message::QuickJsService {
+                    extension,
+                    id,
+                    request,
+                } => self.handle_quickjs_service(&extension, id, request, window, cx),
                 Message::ExtensionActivation(generation, event) => {
                     if !self
                         .activation_scan
@@ -3393,6 +3405,7 @@ pub(crate) struct DotDir {
     pub(crate) line_state: command_line::State,
     extension_generation: u64,
     extension_host: Option<ExtensionHost>,
+    quickjs_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,
@@ -3708,6 +3721,7 @@ impl DotDir {
             line_state: Default::default(),
             extension_generation: 0,
             extension_host: None,
+            quickjs_endpoints: HashMap::new(),
             grammars: Default::default(),
             viewer_hints: Default::default(),
             config_catalog: Default::default(),
