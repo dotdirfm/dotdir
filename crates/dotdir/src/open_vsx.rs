@@ -164,10 +164,7 @@ impl Entry {
 
     pub fn features(&self, local: Option<&Path>, locale: Option<&str>) -> Result<ManifestDetails> {
         let manifest = if let Some(root) = local {
-            let mut manifest = serde_json::from_slice(&read_bytes(
-                File::open(root.join("package.json"))?,
-                4 * 1024 * 1024,
-            )?)?;
+            let mut manifest = dotdir_extension_host::discovery::inventory(root)?;
             Locale::detect(locale)
                 .manifest(root)
                 .localize(&mut manifest);
@@ -708,8 +705,7 @@ fn install_package_with_dependencies(
         *policy() == *approvals && *initial == *approvals,
         "Extension policy changed during installation. Try again."
     );
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
+    let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&root)?;
     if manifest["contributes"]["dotdirViewer"].is_object()
         || manifest["contributes"]["treeSitter"].is_object()
         || manifest["contributes"]["dotdirGit"].is_object()
@@ -1006,7 +1002,7 @@ pub(crate) fn check_theme(path: &Path, policy: &crate::policy::Snapshot) -> Resu
     let path = path.canonicalize()?;
     let root = path
         .ancestors()
-        .find(|p| p.join("package.json").is_file())
+        .find(|p| p.join("package.json").is_file() || p.join("extension.yaml").is_file())
         .context("An extension approval list requires a theme with a package identity")?;
     verify_install(&read_installed(root)?, policy)
 }
@@ -1157,7 +1153,7 @@ fn apply_package_identity(entry: &mut Entry, xml: &str) -> Result<()> {
                 .attribute("Id")
                 .is_some_and(|v| v.eq_ignore_ascii_case(&entry.name))
             && identity.attribute("Version") == Some(entry.version.as_str()),
-        "The VSIX identity does not match extension/package.json"
+        "The VSIX identity does not match the extension manifest"
     );
     entry.target_platform = Some(
         identity

@@ -811,8 +811,7 @@ pub(in crate::app) fn discover_provider(
         })
         .filter_map(|(id, package)| {
             let manifest: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(package.root.join("package.json")).ok()?)
-                    .ok()?;
+                dotdir_extension_host::discovery::inventory(&package.root).ok()?;
             let contribution = &manifest["contributes"]["dotdirSourceControl"];
             let marker = contribution["marker"]
                 .as_str()

@@ -88,6 +88,14 @@ pub(crate) fn adapter_manifest(root: &Path) -> Result<serde_json::Value> {
     signed_payload(root, &publisher_key()?, b"dotdir.vscode.adapter.v1\0")
 }
 fn signed_payload(root: &Path, key: &[u8], domain: &[u8]) -> Result<serde_json::Value> {
+    if !root.join("package.json").try_exists()? {
+        let raw = bytes(&root.join("extension.yaml"), 256 * 1024)?;
+        let signature = bytes(&root.join("extension.sig"), 64)?;
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            .verify(&[domain, b"yaml\0", &raw].concat(), &signature)
+            .map_err(|_| anyhow::anyhow!("Invalid YAML publisher signature"))?;
+        return dotdir_extension_host::discovery::inventory_bytes(&raw);
+    }
     let raw = bytes(&root.join("package.json"), 256 * 1024)?;
     let signature = bytes(&root.join("package.sig"), 64)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
@@ -527,7 +535,7 @@ fn offline_provider_roundtrip() -> Result<()> {
     set_disabled(&dir, true)?;
     assert!(run().is_err());
     set_disabled(&dir, false)?;
-    fs::write(package.root.join("package.sig"), [0; 64])?;
+    fs::write(package.root.join("extension.sig"), [0; 64])?;
     assert!(run().is_err());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())

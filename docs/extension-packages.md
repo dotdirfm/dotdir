@@ -35,21 +35,7 @@ integrations, move `shellIntegrations` under `contributes` and use the bundled
 Bash extension as an example. Local hooks require renewed approval when the
 manifest or script bytes change. Unapproved hooks leave the bundled hook available.
 
-The native packager still takes the existing marketplace source metadata.
-It emits a ZIP with the registry XML files at the root and the following
-files under `extension/`.
-
-- `extension.yaml` contains the portable declaration.
-- `package.json` retains compatibility metadata and a SHA-256 digest of the exact portable bytes.
-- `package.sig` authenticates the compatibility manifest using the existing Ed25519 signature domain.
-- `bin/<platform>/` contains the executable and notices.
-
-Release a YAML-aware desktop before publishing these packages. Previously signed
-packages may still carry extension.json. Shipping both manifests is ambiguous.
-DotDir checks agreement on identity, display metadata, dependencies, runtimes
-and contributions. Missing or changed portable bytes invalidate a package that
-declares the digest. Existing signed packages without the digest continue to
-use their original manifest. An unreferenced sidecar has no authority.
+See [YAML packages](yaml-packages.md) for signing, registry compatibility and migration.
 
 ## Build and install
 

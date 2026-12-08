@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     "--target", "linux-x64", "--target", "win32-x64"], check=True)
     archive, = folder.glob("*-universal.dotdirext")
     with ZipFile(archive) as z:
-        assert len(z.read("extension/package.sig")) == 64
+        assert len(z.read("extension/extension.sig")) == 64
         assert b"function publishCommandCatalog" in z.read("extension/adapter.mjs")
     # Exercise the actual release index generator, intercepting GitHub publication.
     signed = folder / "signed"
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     publisher = runpy.run_path(str(root / "scripts/publish-extensions.py"))["main"]
     from contextlib import chdir
     with chdir(folder), patch.dict(os.environ, DOTDIR_UPDATE_KEY=private.read_text(),
-                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: None):
+                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: b"v2.10.0"):
         publisher()
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
                     "-inkey", public, "-in", signed / "extensions.json",

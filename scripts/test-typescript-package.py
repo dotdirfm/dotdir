@@ -41,17 +41,14 @@ with tempfile.TemporaryDirectory() as tmp:
         platform = target if len(inputs) == 1 else "universal"
         archive = next(root.glob("*-" + platform + ".dotdirext"))
         with ZipFile(archive) as z:
-            raw = z.read("extension/package.json")
+            assert "extension/package.json" not in z.namelist()
             portable = z.read("extension/extension.yaml")
-            legacy = json.loads(raw)
-            assert hashlib.sha256(portable).hexdigest() == legacy["dotdirManifestSha256"]
-            assert yaml.safe_load(portable)["native"] == legacy["dotdirNative"]
             assert yaml.safe_load(portable)["id"] == "dotdirfm.typescript"
-            assert len(z.read("extension/package.sig")) == 64
+            assert len(z.read("extension/extension.sig")) == 64
             assert f'TargetPlatform="{platform}"'.encode() in z.read(
                 "extension.vsixmanifest"
             )
-            for name, digest in json.loads(raw)["dotdirNative"]["platforms"].items():
+            for name, digest in yaml.safe_load(portable)["native"]["platforms"].items():
                 path = f"extension/bin/{name}/dotdir-typescript" + (
                     ".exe" if name.startswith("win") else ""
                 )

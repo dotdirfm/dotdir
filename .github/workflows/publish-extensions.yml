@@ -30,6 +30,7 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name==$repo and .head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/native-extension-package.yml" and .conclusion=="success"' run.json
           echo "SOURCE_SHA=$(jq -r .head_sha run.json)" >> "$GITHUB_ENV"
           gh run download "$RUN" -p 'signed-*' -D signed
+      - run: python3 -m pip install PyYAML==6.0.3
       - name: Sign registry index and publish offline installers
         env:
           GH_TOKEN: ${{ github.token }}
