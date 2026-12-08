@@ -40,11 +40,14 @@ function onMessage(message) {
     }
   }
   if (message.method === 'initialize') {
+    const sync = {
+      openClose: mode !== 'no-open-close',
+      change: mode === 'full' ? 1 : 2
+    };
+    if (mode === 'no-save') sync.save = false;
+    if (mode === 'save-text') sync.save = { includeText: true };
     respond(message.id, {
-      capabilities: {
-        textDocumentSync: { openClose: true, change: mode === 'full' ? 1 : 2 },
-        hoverProvider: true
-      },
+      capabilities: { textDocumentSync: sync, hoverProvider: true },
       serverInfo: { name: 'fake-peer' }
     });
     return;

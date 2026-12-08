@@ -149,18 +149,33 @@ fn sync_negotiation_selects_full_incremental_or_none() {
     use lsp_types::TextDocumentSyncKind;
 
     assert_eq!(
-        document_sync_kind(&json!({"textDocumentSync": 1})),
+        document_sync(&json!({"textDocumentSync": 1})).kind,
         TextDocumentSyncKind::FULL
     );
     assert_eq!(
-        document_sync_kind(&json!({"textDocumentSync": {"change": 2, "openClose": true}})),
+        document_sync(&json!({"textDocumentSync": {"change": 2, "openClose": true}})).kind,
         TextDocumentSyncKind::INCREMENTAL
     );
     // Servers that omit the capability keep the previous incremental behavior.
     assert_eq!(
-        document_sync_kind(&json!({})),
+        document_sync(&json!({})).kind,
         TextDocumentSyncKind::INCREMENTAL
     );
+
+    let sync = document_sync(&json!({
+        "textDocumentSync": {"change": 1, "openClose": false, "save": false}
+    }));
+    assert_eq!(sync.kind, TextDocumentSyncKind::FULL);
+    assert!(!sync.open_close);
+    assert!(!sync.save);
+    assert!(!sync.include_text);
+
+    let sync = document_sync(&json!({
+        "textDocumentSync": {"change": 2, "save": {"includeText": true}}
+    }));
+    assert!(sync.open_close);
+    assert!(sync.save);
+    assert!(sync.include_text);
 
     let old = Rope::from("a\r\n😀b");
     let new = Rope::from("a\r\n😀c");
