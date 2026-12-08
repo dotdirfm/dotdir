@@ -1,16 +1,19 @@
 //! Run the production host fixtures without linking the desktop application.
-#[path = "../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
-mod bundle;
+const HOST: &str = include_str!("../extensions/embedded/vscode-adapter/dist/adapter.mjs");
+const API_VERSION: &str =
+    include_str!("../extensions/embedded/vscode-adapter/vscode-version.txt").trim_ascii();
+
+fn setup(host: &str) -> &str {
+    host.strip_suffix("startTransport();\n")
+        .expect("production host entry point")
+}
 
 #[test]
 fn production_hosts() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("dotdir-host-tests-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    for (name, language, host) in [
-        ("command", "0", bundle::HOST),
-        ("language", "1", bundle::HOST),
-    ] {
+    for (name, language, host) in [("command", "0", HOST), ("language", "1", HOST)] {
         let script = dir.join(format!("{name}.mjs"));
         fs::write(&script, host).unwrap();
         assert!(
@@ -36,11 +39,11 @@ fn production_hosts() {
             include_str!("../crates/dotdir/tests/fixtures/editor-events.mjs"),
             include_str!("../crates/dotdir/tests/fixtures/api-audit.mjs"),
         ] {
-            fs::write(&script, format!("{}\n{fixture}", bundle::setup(host))).unwrap();
+            fs::write(&script, format!("{}\n{fixture}", setup(host))).unwrap();
             let status = Command::new("node")
                 .env("DOTDIR_SERVICE_PROTOCOL", "1")
                 .env("DOTDIR_VSCODE_LANGUAGE", language)
-                .env("EXPECTED_VERSION", bundle::API_VERSION)
+                .env("EXPECTED_VERSION", API_VERSION)
                 .env("AUDIT_HOST", name)
                 .arg(&script)
                 .status()
