@@ -1,5 +1,6 @@
 //! Deterministic stdio peer tests for request routing, server requests,
-//! delayed replies, disconnects and document sync.
+//! delayed replies, disconnects, document sync and save/open/close
+//! negotiation.
 //!
 //! These tests need Node.js and are opt-in:
 //! `cargo test -p dotdir lsp::tests::resilience -- --ignored`.
@@ -192,5 +193,49 @@ fn fake_peer_close_reports_did_close() {
         events
             .iter()
             .any(|event| event["method"] == "textDocument/didClose")
+    );
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_respects_disabled_save_notifications() {
+    let (_temp, _servers, buffer) = start("no-save");
+    buffer.save();
+    let events = reported(report(&buffer).unwrap());
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["method"] == "textDocument/didSave")
+    );
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_save_includes_text_when_requested() {
+    let (_temp, _servers, buffer) = start_with("save-text", "saved text");
+    buffer.save();
+    let events = reported(report(&buffer).unwrap());
+    let save = events
+        .iter()
+        .find(|event| event["method"] == "textDocument/didSave")
+        .expect("didSave");
+    assert_eq!(save["params"]["text"], "saved text");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_without_open_close_skips_did_open() {
+    let (_temp, _servers, buffer) = start("no-open-close");
+    buffer.save();
+    let events = reported(report(&buffer).unwrap());
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["method"] == "textDocument/didOpen")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["method"] == "textDocument/didSave")
     );
 }

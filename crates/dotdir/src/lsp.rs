@@ -7,9 +7,9 @@
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
-//! - Document changes follow the server's negotiated `textDocumentSync` kind:
-//!   full changes send the whole buffer, incremental changes send UTF-16
-//!   ranges, and `None` suppresses change notifications.
+//! - Document notifications follow the server's negotiated `textDocumentSync`
+//!   options: full, incremental or no changes; open/close; and save with or
+//!   without text.
 //! - `Buffer` is the application-facing view of one document in a session: the
 //!   text snapshot and revision sent to the server, provider capabilities,
 //!   diagnostics and pending actions. The application feeds it changes and
@@ -2187,17 +2187,50 @@ fn editor_range(text: &Rope, range: Range) -> Range {
     )
 }
 
-fn document_sync_kind(capabilities: &Value) -> lsp_types::TextDocumentSyncKind {
-    use lsp_types::{TextDocumentSyncCapability, TextDocumentSyncKind};
-    match serde_json::from_value::<TextDocumentSyncCapability>(
-        capabilities["textDocumentSync"].clone(),
-    ) {
-        Ok(TextDocumentSyncCapability::Kind(kind)) => kind,
-        Ok(TextDocumentSyncCapability::Options(options)) => {
-            options.change.unwrap_or(TextDocumentSyncKind::INCREMENTAL)
+#[derive(Clone, Copy)]
+struct SyncSettings {
+    kind: lsp_types::TextDocumentSyncKind,
+    open_close: bool,
+    save: bool,
+    include_text: bool,
+}
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+            open_close: true,
+            save: true,
+            include_text: false,
         }
+    }
+}
+
+fn document_sync(capabilities: &Value) -> SyncSettings {
+    use lsp_types::{TextDocumentSyncCapability, TextDocumentSyncSaveOptions};
+    let default = SyncSettings::default();
+    let Ok(capability) = serde_json::from_value::<TextDocumentSyncCapability>(
+        capabilities["textDocumentSync"].clone(),
+    ) else {
         // Servers that omit sync negotiate the client's previous behavior.
-        Err(_) => TextDocumentSyncKind::INCREMENTAL,
+        return default;
+    };
+    match capability {
+        TextDocumentSyncCapability::Kind(kind) => SyncSettings { kind, ..default },
+        TextDocumentSyncCapability::Options(options) => {
+            let (save, include_text) = match options.save {
+                Some(TextDocumentSyncSaveOptions::Supported(false)) => (false, false),
+                Some(TextDocumentSyncSaveOptions::SaveOptions(save)) => {
+                    (true, save.include_text.unwrap_or(false))
+                }
+                Some(TextDocumentSyncSaveOptions::Supported(true)) | None => (true, false),
+            };
+            SyncSettings {
+                kind: options.change.unwrap_or(default.kind),
+                open_close: options.open_close.unwrap_or(default.open_close),
+                save,
+                include_text,
+            }
+        }
     }
 }
 
@@ -2496,7 +2529,7 @@ fn standard_servers_cannot_call_adapter_services() {
 
 struct Server {
     dependencies: HashMap<String, projection::Dependency>,
-    sync: lsp_types::TextDocumentSyncKind,
+    sync: SyncSettings,
     projection_epoch: u64,
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
@@ -2652,7 +2685,7 @@ impl Server {
             dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
-            sync: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+            sync: SyncSettings::default(),
             configuration: Value::Null,
             prepare_rename: false,
             pull_diagnostics: false,
@@ -2756,7 +2789,7 @@ impl Server {
                         "Unsupported language server position encoding"
                     );
                     self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
-                    self.sync = document_sync_kind(capabilities);
+                    self.sync = document_sync(capabilities);
                     if standard_lsp {
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
@@ -2874,7 +2907,7 @@ impl Server {
                 } else {
                     &language
                 };
-                if self.dependencies.remove(&uri).is_some() {
+                if self.dependencies.remove(&uri).is_some() && self.sync.open_close {
                     self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
                 }
                 // A server tracks documents by URI. Retire any older buffer
@@ -2887,9 +2920,11 @@ impl Server {
                 {
                     self.close_document(old)?;
                 }
-                self.notify("textDocument/didOpen", json!({
-                    "textDocument": {"uri": uri, "languageId": language, "version": 1, "text": wire.to_string()},
-                }))?;
+                if self.sync.open_close {
+                    self.notify("textDocument/didOpen", json!({
+                        "textDocument": {"uri": uri, "languageId": language, "version": 1, "text": wire.to_string()},
+                    }))?;
+                }
                 self.documents.insert(
                     id,
                     TrackedDocument {
@@ -2954,10 +2989,14 @@ impl Server {
                 if let Some(document) = self.documents.get_mut(&id) {
                     let uri = document.uri.clone();
                     document.due = Some(Instant::now());
-                    self.notify(
-                        "textDocument/didSave",
-                        json!({"textDocument": {"uri": uri}}),
-                    )?;
+                    if self.sync.save {
+                        let params = if self.sync.include_text {
+                            json!({"textDocument": {"uri": uri}, "text": document.text.to_string()})
+                        } else {
+                            json!({"textDocument": {"uri": uri}})
+                        };
+                        self.notify("textDocument/didSave", params)?;
+                    }
                 }
             }
             Event::Close(id) => {
@@ -3137,10 +3176,14 @@ impl Server {
             self.requests.remove(&request);
             self.notify("$/cancelRequest", json!({"id": request}))?;
         }
-        self.notify(
-            "textDocument/didClose",
-            json!({"textDocument": {"uri": document.uri}}),
-        )
+        if self.sync.open_close {
+            self.notify(
+                "textDocument/didClose",
+                json!({"textDocument": {"uri": document.uri}}),
+            )
+        } else {
+            Ok(())
+        }
     }
 
     fn flush_document(&mut self, id: u64) -> Result<()> {
@@ -3155,7 +3198,7 @@ impl Server {
             let change = if let Some(view) = &mut document.view {
                 Some(view.refresh(&text)?)
             } else {
-                document_change(self.sync, &document.text, &text)
+                document_change(self.sync.kind, &document.text, &text)
             };
             document.text = text;
             document.revision = revision;

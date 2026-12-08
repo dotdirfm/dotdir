@@ -386,6 +386,12 @@ separate session partition when initialization options differ within a project
 (as for DotDir profile JSON). The shared connection owns stdio, capability
 negotiation, document synchronization and idle shutdown.
 
+Standard sessions follow the server's `textDocumentSync` capability: full,
+incremental or no change delivery; open and close notifications; and save
+notifications with text when the server requests it. Servers that omit the
+capability keep the client's incremental/open/save defaults. Extension-host
+sessions keep the adapter's declared options.
+
 TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
 Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
 `Protocol::ExtensionHost` for their extra messages and per-document capabilities.
