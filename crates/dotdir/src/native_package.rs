@@ -121,7 +121,14 @@ fn verify_with_id(
     let processes = id == "dotdirfm.processes";
     let remote = id == "dotdirfm.remote";
     let git = id == "dotdirfm.git";
-    let capability = if git {
+    let grammar = id == crate::syntax::PACKAGE;
+    let capability = if grammar {
+        ensure!(
+            m["contributes"]["treeSitter"]["version"] == 1,
+            "Missing Tree-sitter contribution"
+        );
+        "treeSitter"
+    } else if git {
         ensure!(
             m["contributes"]["dotdirGit"]["version"] == 1,
             "Missing Git contribution"
@@ -160,7 +167,7 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control && !processes && !remote && !git {
+    if id != ID && !viewer && !source_control && !processes && !remote && !git && !grammar {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -187,7 +194,11 @@ fn verify_with_id(
             "Linked native package directories are not allowed"
         );
     }
-    let binary = platform.join(format!("dotdir-{name}{}", std::env::consts::EXE_SUFFIX));
+    let binary = if grammar {
+        platform.join(libloading::library_filename("dotdir_tree_sitter"))
+    } else {
+        platform.join(format!("dotdir-{name}{}", std::env::consts::EXE_SUFFIX))
+    };
     let digest = hash(&binary)?;
     ensure!(
         digest == expected,
@@ -222,6 +233,16 @@ mod tests {
             )?;
             Ok(())
         };
+        sign(&m)?;
+        let library = bin.join(libloading::library_filename("dotdir_tree_sitter"));
+        fs::copy(&path, &library)?;
+        let grammar = serde_json::json!({"publisher":"dotdirfm","name":"tree-sitter","version":"1.0.0",
+            "dotdirNative":{"protocol":1,"capabilities":["treeSitter"],"platforms":{"test":hash(&library)?}},
+            "contributes":{"treeSitter":{"version":1}}});
+        sign(&grammar)?;
+        verify_with_id(crate::syntax::PACKAGE, root, "1.0.0", "test", key)?;
+        fs::write(&library, b"tampered")?;
+        assert!(verify_with_id(crate::syntax::PACKAGE, root, "1.0.0", "test", key).is_err());
         sign(&m)?;
         let mut panel: serde_json::Value = serde_json::from_str(include_str!(
             "../../../extensions/marketplace/processes/package.json"
@@ -352,7 +373,15 @@ fn cache_binary(dir: &Path, verified: Verified) -> Result<PathBuf> {
     let target = cache.join(format!(
         "provider-{}{}",
         verified.digest,
-        std::env::consts::EXE_SUFFIX
+        if verified
+            .binary
+            .to_string_lossy()
+            .ends_with(std::env::consts::DLL_SUFFIX)
+        {
+            std::env::consts::DLL_SUFFIX
+        } else {
+            std::env::consts::EXE_SUFFIX
+        }
     ));
     if !target.try_exists()? {
         let temp = tempfile::NamedTempFile::new_in(&cache)?;

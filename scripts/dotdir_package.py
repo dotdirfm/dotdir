@@ -66,7 +66,7 @@ def write_archive(destination, target, manifest, portable, raw, files, sig=None)
     return out
 
 
-def build(source, destination, assets):
+def build(source, destination, assets, target="universal"):
     portable = (source / "extension.yaml").read_bytes()
     m = yaml.safe_load(portable)
     if m.get("format") != 1 or m.get("api_version") != 1 or m.get("runtime") not in ("quickjs", "declarative"):
@@ -98,7 +98,7 @@ def build(source, destination, assets):
             raise ValueError(f"Invalid package asset {asset}")
         reserved.add(path.as_posix().casefold())
         files[path.as_posix()] = file
-    return write_archive(destination, "universal", manifest, portable,
+    return write_archive(destination, target, manifest, portable,
                          json.dumps(manifest, sort_keys=True).encode(), files)
 
 

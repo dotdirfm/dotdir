@@ -185,3 +185,23 @@ failure, replace the damaged package or reinstall the desktop application.
 
 The [adapter packaging guide](../extensions/embedded/vscode-adapter/README.md)
 covers signing, service compatibility and the release sequence.
+
+
+## Language packages
+
+The desktop ships the parsing engines and filename associations. Install
+`dotdirfm.textmate` for the data-only catalog. Its `contributes.textMateCatalog`
+points to a directory with an irosashi v1 index and grammar JSON files. The first
+valid catalog in extension ID order supplies defaults. Individual grammar
+contributions override its scopes.
+
+`dotdirfm.tree-sitter` supplies native tables and queries. The editor loads only
+that product-signed identity, checks the platform digest and keeps the library
+loaded until exit. Restart after changing it. The library exports
+`dotdir_grammar_v1` and passes C pointers and JSON across the boundary.
+
+Build locally with `python3 scripts/package-textmate.py --out dist` and
+`cargo dist extension tree-sitter`. After releasing a compatible desktop,
+dispatch **Package Marketplace extension** on main separately for `textmate`
+and `tree-sitter`. This publishes through the signed registry workflow.
+The mirror requires three platform entries even for identical grammar data.

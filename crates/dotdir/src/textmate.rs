@@ -156,7 +156,7 @@ impl Grammars {
                 return Some((language, scope));
             }
         }
-        if let Some((language, scope)) = crate::syntax::bundled_textmate(path) {
+        if let Some((language, scope)) = crate::syntax::textmate_hint(path) {
             return Some((
                 language,
                 self.languages.get(language).map_or(scope, String::as_str),
@@ -217,8 +217,8 @@ impl Grammars {
             );
             return;
         }
+        editor.clear_highlighter_factory(cx);
         if editor.language_name().as_ref() != builtin {
-            editor.clear_highlighter_factory(cx);
             editor.set_highlighter(builtin.to_owned(), cx);
         }
         // TextMate supplies colors while the native parser keeps its structural features.
@@ -226,7 +226,7 @@ impl Grammars {
             .filter(|(_, language, _)| {
                 self.languages.contains_key(*language)
                     || matches!(requested, Some("javascriptreact" | "typescriptreact"))
-                    || crate::syntax::bundled_textmate(path).is_some()
+                    || crate::syntax::textmate_hint(path).is_some()
                     || crate::syntax::configuration_language(path).is_some()
             })
             .and_then(|(registry, language, scope)| {
@@ -722,7 +722,7 @@ mod tests {
             assert_eq!(language, id);
             TextMate::new(language, scope, grams.registry.clone().unwrap(), None).unwrap();
         }
-        assert!(crate::syntax::bundled_textmate(Path::new("done")).is_none());
+        assert!(crate::syntax::textmate_hint(Path::new("done")).is_none());
     }
 
     #[test]

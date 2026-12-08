@@ -41,19 +41,9 @@ dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
 dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",
-    "tree-sitter-bash",
-    "tree-sitter-c",
-    "tree-sitter-css",
-    "tree-sitter-go",
-    "tree-sitter-javascript",
-    "tree-sitter-markdown",
-    "tree-sitter-python",
-    "tree-sitter-rust",
-    "tree-sitter-toml",
-    "tree-sitter-typescript",
-    "tree-sitter-yaml",
 ] }
-ts-parser-perl = "2.1.2"
+libloading = "0.8"
+tree-sitter = "0.26"
 dirs = "6"
 sys-locale = "0.3"
 chrono = "0.4"
@@ -112,7 +102,6 @@ dotdir-git = { path = "../../extensions/marketplace/git" }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-libloading = "0.8"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]

@@ -7,6 +7,7 @@ members = [
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
     "crates/dotdir-vcs-api",
+    "extensions/marketplace/tree-sitter",
     "extensions/marketplace/typescript",
     "extensions/marketplace/pdf",
     "extensions/marketplace/font",

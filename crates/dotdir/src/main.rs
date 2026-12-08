@@ -193,10 +193,19 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         app::prompt_ui::load_icon_font(cx);
-        syntax::register_perl();
         commands::bind(cx, &config.join("keybindings.json"));
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         let workspace = workspace::Workspace::load(config.join("settings.json"), cx);
+        if let Err(error) = syntax::register(
+            &config.join("extensions"),
+            workspace
+                .snapshot()
+                .settings
+                .vscode
+                .enabled(syntax::PACKAGE),
+        ) {
+            eprintln!("Cannot load Tree-sitter Languages: {error:#}");
+        }
         let mut sessions = workspace.startup_sessions();
         if let (Some(session), Some(path)) = (sessions.first_mut(), initial) {
             if session.has_drafts() {

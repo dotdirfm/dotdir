@@ -12,6 +12,7 @@ def main():
         raise ValueError("Expected three platform packages")
     with zipfile.ZipFile(files[0]) as z:
         m = json.loads(z.read("extension/package.json"))
+        needs_yaml = "extension/extension.yaml" in z.namelist()
     name, version = m["name"], m["version"]
     tag = f"extension-{name}-v{version}"
     if not re.fullmatch(r"extension-[a-z0-9-]+-v\d+\.\d+\.\d+", tag):
@@ -19,6 +20,13 @@ def main():
     expected = {f"dotdirfm.{name}-{version}-{t}.dotdirext" for t in ("darwin-arm64","linux-x64","win32-x64")}
     if {p.name for p in files} != expected:
         raise ValueError("Mismatched packages")
+    if needs_yaml:
+        # Older desktops cannot verify a YAML sidecar. Keep the existing
+        # marketplace version available until the compatible desktop ships.
+        stable = gh("release", "view", "--json", "tagName", "--jq", ".tagName").decode().strip()
+        declaration = ("marketplace/tree-sitter" if name in ("tree-sitter", "textmate")
+                       else "embedded/vscode-adapter")
+        gh("api", f"repos/{{owner}}/{{repo}}/contents/extensions/{declaration}/extension.yaml?ref={stable}", "--silent")
     # Keep the deployed mirror's signed filename contract during the transition.
     legacy = []
     for package in files:

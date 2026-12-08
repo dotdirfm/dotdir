@@ -325,7 +325,7 @@ and provider actions. Staging, unstaging, staged commits and local branch checko
 require a trusted workspace containing the repository root. Commit and checkout
 use system Git and can run hooks. Extensions needing other Git methods should
 use the Microsoft packages. Commit messages, interactive rebase plans and ignore
-files have bundled syntax highlighting.
+files get syntax highlighting from TextMate Languages.
 
 ## Extension editors and views
 
@@ -778,6 +778,12 @@ Click the language name at the bottom right of the editor or text viewer to
 search available languages. This choice overrides file associations for that
 path and survives restarts. Choose **Automatic** to forget it, or **Plain Text**
 to turn off syntax highlighting. Presentation remains a separate choice.
+
+The editor recognizes common filenames without installing a parser. For incremental
+parsing and structural highlighting, install and enable **Tree-sitter Languages**
+in F11 and restart DotDir. Restart again after updating, disabling or removing
+this native package. Both language packs are optional and can be used together.
+Without a matching grammar, files remain readable and editable.
 
 Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
 languages. Individual grammar extensions take precedence. You can also select an installed
