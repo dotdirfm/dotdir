@@ -1596,6 +1596,57 @@ impl DotDir {
                                         p.accent,
                                     )),
                             )
+                            .when_some(
+                                (!retained && active)
+                                    .then(|| self.suggested_grammar(id))
+                                    .flatten(),
+                                |bar, package| {
+                                    bar.child(
+                                        div()
+                                            .id(("suggest-grammar", viewer_tab))
+                                            .role(Role::Button)
+                                            .cursor_pointer()
+                                            .px_1()
+                                            .text_color(p.accent)
+                                            .hover(|s| s.underline())
+                                            .child("Add highlighting")
+                                            .tooltip(move |w, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(format!(
+                                                    "View {package} in Extensions"
+                                                ))
+                                                .build(w, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_market_query(package, None, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("dismiss-grammar", viewer_tab))
+                                            .role(Role::Button)
+                                            .aria_label(
+                                                "Dismiss highlighting suggestion for this session",
+                                            )
+                                            .cursor_pointer()
+                                            .px_1()
+                                            .text_color(p.muted)
+                                            .hover(|s| s.text_color(p.accent))
+                                            .child("×")
+                                            .tooltip(|w, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                    "Dismiss this suggestion for this window",
+                                                )
+                                                .build(w, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.market
+                                                    .dismissed_grammars
+                                                    .insert(package.into());
+                                                cx.notify();
+                                            })),
+                                    )
+                                },
+                            )
                             .when(!retained, |bar| {
                                 bar.child(
                                     div()

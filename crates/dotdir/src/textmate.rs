@@ -1,3 +1,5 @@
+#[path = "grammar_suggestions.rs"]
+mod suggestions;
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{
     Context, HighlightStyle, SharedString, Window,
@@ -15,6 +17,7 @@ impl gpui_kit::Global for ActiveTheme {}
 #[derive(Default)]
 pub(crate) struct Grammars {
     pub semantics: Arc<crate::semantic_theme::Contributions>,
+    installed: std::collections::HashSet<String>,
     registry: Option<Arc<Registry>>,
     languages: HashMap<String, String>,
     filenames: HashMap<String, String>,
@@ -31,6 +34,7 @@ impl Grammars {
             let source = crate::contributions::Source::package(id, root, manifest);
             sources.insert(id.clone(), source);
         }
+        result.installed.extend(sources.keys().cloned());
         // Fallback grammars use the same declarations and path checks as
         // individual grammars. Batch them so parsing stays lazy and installing
         // hundreds of languages doesn't copy the registry hundreds of times.
@@ -193,19 +197,13 @@ impl Grammars {
     pub fn configure(&self, path: &Path, editor: &mut EditorState, cx: &mut Context<EditorState>) {
         self.configure_as(path, None, editor, cx)
     }
-    pub fn configure_as(
-        &self,
-        path: &Path,
-        requested: Option<&str>,
-        editor: &mut EditorState,
-        cx: &mut Context<EditorState>,
-    ) {
+    fn parser_name<'a>(&'a self, path: &Path, requested: Option<&'a str>) -> &'a str {
         let native_parser = |id: &str| {
             gpui_kit::component::highlighter::LanguageRegistry::singleton()
                 .language(id)
                 .is_some_and(|c| c.has_grammar())
         };
-        let builtin = match requested {
+        match requested {
             Some(id) if native_parser(id) => id,
             None => {
                 let name = path
@@ -233,7 +231,16 @@ impl Grammars {
                 | "markdown" | "bash" | "c" | "go" | "python" | "perl"),
             ) => id,
             _ => "text",
-        };
+        }
+    }
+    pub fn configure_as(
+        &self,
+        path: &Path,
+        requested: Option<&str>,
+        editor: &mut EditorState,
+        cx: &mut Context<EditorState>,
+    ) {
+        let builtin = self.parser_name(path, requested);
         let grammar = self.registry.as_ref().and_then(|registry| {
             match requested {
                 Some(id) => self.scope(id).map(|scope| (id, scope)),
@@ -654,6 +661,8 @@ mod tests {
         let root = with_catalog();
         let g = Grammars::discover(root.path(), |e| panic!("{e}"));
         assert_eq!(g.scope("xml"), Some("text.xml"));
+        assert_eq!(g.recommendation(Path::new("x.xml"), None), None);
+        assert_eq!(g.recommendation(Path::new("x.rs"), None), None);
         for path in ["file.XML", "icon.svg", "sheet.xsl"] {
             assert_eq!(g.lookup(Path::new(path)), Some(("xml", "text.xml")));
         }
