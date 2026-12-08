@@ -54,6 +54,7 @@ pub(crate) const HOST: &str = concat!(
     "\n",
     include_str!("models.mjs"),
     "\n",
+    include_str!("command_providers.mjs"),
     include_str!("vscode_host.mjs"),
     "\n",
     include_str!("vscode_transport.mjs")

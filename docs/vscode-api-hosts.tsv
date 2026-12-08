@@ -54,7 +54,7 @@ DocumentDropEdit	working (probe)	working (probe)
 DocumentDropOrPasteEditKind	working (probe)	working (probe)
 DocumentHighlight	missing	unverified
 DocumentHighlightKind	missing	unverified
-DocumentLink	missing	unverified
+DocumentLink	unverified	unverified
 DocumentPasteEdit	working (probe)	working (probe)
 DocumentPasteTriggerKind	working (probe)	working (probe)
 DocumentSymbol	unverified	unverified
@@ -258,16 +258,16 @@ languages.getLanguages	working (probe)	working (probe)
 languages.match	unverified	unverified
 languages.onDidChangeDiagnostics	unverified	unverified
 languages.registerCallHierarchyProvider	missing	dynamic (unverified)
-languages.registerCodeActionsProvider	placeholder	dynamic (unverified)
-languages.registerCodeLensProvider	placeholder	working (probe)
+languages.registerCodeActionsProvider	working (probe)	dynamic (unverified)
+languages.registerCodeLensProvider	working (probe)	working (probe)
 languages.registerColorProvider	missing	working (probe)
-languages.registerCompletionItemProvider	placeholder	dynamic (unverified)
+languages.registerCompletionItemProvider	working (probe)	dynamic (unverified)
 languages.registerDeclarationProvider	missing	working (probe)
 languages.registerDefinitionProvider	missing	dynamic (unverified)
 languages.registerDocumentDropEditProvider	working (probe)	working (probe)
 languages.registerDocumentFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentHighlightProvider	missing	dynamic (unverified)
-languages.registerDocumentLinkProvider	placeholder	dynamic (unverified)
+languages.registerDocumentLinkProvider	working (probe)	dynamic (unverified)
 languages.registerDocumentPasteEditProvider	working (probe)	working (probe)
 languages.registerDocumentRangeFormattingEditProvider	missing	dynamic (unverified)
 languages.registerDocumentRangeSemanticTokensProvider	missing	working (probe)

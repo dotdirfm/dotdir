@@ -135,6 +135,15 @@ pub(crate) enum Event {
         extension: String,
         node: String,
     },
+    EditorRegistrations {
+        docs: Vec<crate::lsp::command::Registration>,
+    },
+    EditorResult {
+        id: String,
+        #[serde(default)]
+        result: Value,
+        error: Option<String>,
+    },
     TransferProviders {
         docs: Vec<crate::app::transfers::Registration>,
     },

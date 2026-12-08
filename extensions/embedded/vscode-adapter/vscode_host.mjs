@@ -647,6 +647,7 @@ async function activatePackage(record, caller) {
       } catch (error) {
         for (const [id, entry] of registered) if (entry.owner === record) registered.delete(id);
         for (const provider of decorationProviders.values()) if (provider.owner === record.metadata.id) provider.registration.dispose();
+        for (const entry of commandProviders.values()) if (entry.owner === record.metadata.id) entry.dispose();
         for (const entry of commandHovers) if (entry.owner === record.metadata.id) commandHovers.delete(entry);
         for (const registry of [commandContentProviders, webviewSerializers, uriHandlers]) {
           for (const [key, entry] of registry) if (entry.owner === record.metadata.id) registry.delete(key);
@@ -810,11 +811,11 @@ function workspaceBaseline(documents) {
   };
 }
 
-async function applyBackgroundText(edit) {
+async function applyBackgroundText(edit, baseline) {
   if (!edit.operations?.every(op=>op.text)) return false;
   const documents=knownTextDocuments(languageSession?.documents.values() ?? []);
   const docs=new Map(documents.map(d=>[d.uri.toString(),d]));
-  const files=await workspaceFiles(edit,docs,workspaceBaseline(docs));
+  const files=await workspaceFiles(edit,docs,baseline ?? workspaceBaseline(docs));
   return !files.length || windowRequest({kind:'document',action:'workspaceText',files});
 }
 
@@ -1102,16 +1103,17 @@ const api = {
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...transferTypes,
   TextEditorChangeKind:{Addition:1,Deletion:2,Modification:3},
+  DocumentLink:class {constructor(range,target){Object.assign(this,{range,target});}},
   ...runtimeEnums, ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration(language,configuration){
     const handle=++nextCommentRule;
     if(configuration.comments)windowEvent({kind:'commentRule',handle,language,comments:configuration.comments});
     return new Disposable(()=>windowEvent({kind:'commentRule',handle,language}));
-  },match:documentScore, ...transferLanguages,registerCodeActionsProvider:unsupportedRegistration,
-    registerCodeLensProvider:unsupportedRegistration,
-    registerDocumentLinkProvider:unsupportedRegistration,
-    registerCompletionItemProvider:unsupportedRegistration,
+  },match:documentScore, ...transferLanguages,registerCodeActionsProvider:commandProvider('CodeActions'),
+    registerCodeLensProvider:commandProvider('CodeLens'),
+    registerDocumentLinkProvider:commandProvider('DocumentLink'),
+    registerCompletionItemProvider:commandProvider('CompletionItem'),
     registerHoverProvider:registerCommandHover,createLanguageStatusItem,createDiagnosticCollection,getDiagnostics,onDidChangeDiagnostics:diagnosticChanges.event},
   LogLevel: logLevels,
   ProgressLocation: progressLocations,

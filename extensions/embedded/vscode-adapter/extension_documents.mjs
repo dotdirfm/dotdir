@@ -322,7 +322,8 @@ function updateEditors({panes,active}) {
   if (previous?.active !== liveEditors.active) (languageSession?.active ?? editorEvents.active).fire(liveEditors.active);
   for (const emit of pending) emit();
   publishTransfers();
-  if (languageSession) refreshInteractions();
+  if (!languageSession) publishCommandProviders();
+  if (languageSession || commandProviders.size || interactions.size) refreshInteractions();
 }
 
 const decorationTypes = new Map();

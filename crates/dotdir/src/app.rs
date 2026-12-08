@@ -2123,6 +2123,21 @@ impl DotDir {
                     Err(error) => reply.error(error),
                 }
             }
+            crate::extension_window::Event::EditorRegistrations { docs } => {
+                self.register_editor_providers(peer, docs)
+            }
+            crate::extension_window::Event::EditorResult { id, result, error } => {
+                for doc in self.documents.values() {
+                    if doc
+                        .services
+                        .buffers
+                        .iter()
+                        .any(|b| b.command_reply(&peer, &id, &result, error.as_deref()))
+                    {
+                        break;
+                    }
+                }
+            }
             crate::extension_window::Event::TransferProviders { docs } => {
                 self.transfer_register(peer, docs)
             }
