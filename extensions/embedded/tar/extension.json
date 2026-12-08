@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "api_version": 1,
+  "id": "dotdir.tar",
+  "name": "TAR Archives",
+  "description": "Browse TAR archives, including compressed archives.",
+  "version": "2.10.0",
+  "runtime": "native",
+  "native": {
+    "protocol": 1,
+    "capabilities": [
+      "archive"
+    ]
+  },
+  "contributes": {
+    "archiveFormat": {
+      "sessionId": "dotdir.tar",
+      "suffixes": [
+        "tar",
+        "tar.gz",
+        "tgz",
+        "tar.bz2",
+        "tbz2",
+        "tbz",
+        "tar.xz",
+        "txz",
+        "tar.zst",
+        "tzst"
+      ],
+      "writable": false
+    }
+  }
+}

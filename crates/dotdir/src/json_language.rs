@@ -8,11 +8,13 @@ use std::{collections::BTreeSet, path::Path};
 mod server;
 pub(crate) use server::serve;
 
-pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
-    id: ID,
-    restricted_mode: true,
-};
-pub const ID: &str = "dotdir.json-language";
+pub(crate) fn provider() -> crate::lsp::Registration {
+    let manifest = &*crate::bundled::JSON;
+    crate::lsp::Registration {
+        id: manifest.id(),
+        restricted_mode: manifest.contributions["languageService"]["restrictedMode"] == true,
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Associations {
@@ -92,21 +94,18 @@ impl Associations {
     }
 
     pub fn language(&self, path: &Path) -> Option<&'static str> {
-        if path.ends_with(".vscode/settings.json")
-            || path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("jsonc"))
-        {
+        if path.ends_with(".vscode/settings.json") {
             return Some("jsonc");
         }
-        if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-            || self.associated(path)
+        if let Some(ext) = path.extension().and_then(|s| s.to_str())
+            && let Some(language) =
+                crate::bundled::JSON.contributions["languageService"]["extensions"]
+                    [ext.to_ascii_lowercase()]
+                .as_str()
         {
-            return Some("json");
+            return Some(language);
         }
-        None
+        self.associated(path).then_some("json")
     }
 }
 
@@ -191,7 +190,7 @@ pub fn launch(catalog: &Catalog, trusted: bool, profile: bool) -> Launch {
     };
     Launch {
         protocol: crate::lsp::Protocol::Standard,
-        name: "JSON Language Service".into(),
+        name: crate::bundled::JSON.name().into(),
         script: None,
         command: Box::new(|| {
             #[cfg(test)]

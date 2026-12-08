@@ -1,6 +1,6 @@
 use crate::{
-    app::*, archive::Location, icon_theme::IconKind, media::VIEWER_TITLE, model::*,
-    operations::OperationKind, quick_actions, terminal, theme::Palette,
+    app::*, archive::Location, icon_theme::IconKind, model::*, operations::OperationKind,
+    quick_actions, terminal, theme::Palette,
     viewer_presentation::Presentation as ViewerPresentation, workspace,
 };
 use dotdir_core::copy::{ConflictPolicy, ConflictResolution, SymlinkMode};
@@ -4090,8 +4090,14 @@ impl DotDir {
                             ("Send to Temporary Panel", "temp-send"),
                         ][..],
                     ),
-                    ("Processes", &[("Processes", "processes")][..]),
-                    (VIEWER_TITLE, &[("View selected file", "view")][..]),
+                    (
+                        crate::bundled::PROCESSES.name(),
+                        &[("Processes", "processes")][..],
+                    ),
+                    (
+                        crate::bundled::MEDIA.name(),
+                        &[("View selected file", "view")][..],
+                    ),
                 ] {
                     let mut row = div()
                         .flex()

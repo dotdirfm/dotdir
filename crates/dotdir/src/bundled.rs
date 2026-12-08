@@ -10,19 +10,80 @@ pub(crate) fn declaration(raw: &str) -> ExtensionManifest {
     m
 }
 
+use std::sync::LazyLock;
+
+pub(crate) struct Linked {
+    pub contributions: serde_json::Map<String, serde_json::Value>,
+    pub available: bool,
+    id: String,
+    pub version: String,
+    name: String,
+    pub description: Option<String>,
+}
+impl Linked {
+    pub fn new(raw: &str, available: bool) -> Self {
+        let m = ExtensionManifest::source(serde_json::from_str(raw).expect("embedded JSON"))
+            .expect("valid native source manifest");
+        assert!(matches!(
+            m.runtimes.as_slice(),
+            [dotdir_extension_api::Runtime::Native { .. }]
+        ));
+        assert_eq!(m.api_version, Some(1));
+        assert!(
+            m.dependencies.is_empty(),
+            "linked dependencies must be compiled"
+        );
+        Self {
+            id: m.identity.id(),
+            version: m.identity.version().expect("linked version").into(),
+            name: m.display_name.expect("linked name"),
+            description: m.description,
+            contributions: m.contributions,
+            available,
+        }
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn require(&self, range: &node_semver::Range) -> Result<()> {
+        ensure!(self.available, "{} is unavailable in this build", self.id);
+        ensure!(
+            node_semver::Version::parse(&self.version)?.satisfies(range),
+            "Bundled {} {} does not satisfy {range}",
+            self.id,
+            self.version
+        );
+        Ok(())
+    }
+}
+
+macro_rules! linked {
+    ($($key:ident => $folder:literal, $available:expr;)+) => {
+        $(pub(crate) static $key:LazyLock<Linked> = LazyLock::new(||Linked::new(include_str!(concat!("../../../extensions/embedded/",$folder,"/extension.json")), $available));)+
+        pub(crate) fn all()->impl Iterator<Item=&'static Linked> {
+            [$(&*$key),+].into_iter().chain(crate::archive_extensions::PACKAGES.iter())
+        }
+    }
+}
+linked! {
+    GIT => "git", true;
+    PROCESSES => "processes", true;
+    MEDIA => "image-viewer", true;
+    JSON => "json-language", true;
+    REMOTE => "remote", dotdir_remote::Protocol::ALL.into_iter().any(dotdir_remote::Protocol::enabled);
+}
+pub(crate) fn find(id: &str) -> Option<&'static Linked> {
+    all().find(|m| m.id().eq_ignore_ascii_case(id))
+}
+
 pub(crate) fn check_external(id: &str) -> Result<()> {
-    let normalized = id.to_ascii_lowercase();
     ensure!(
-        !crate::archive_extensions::OWNERS.contains(&normalized.as_str())
-            && !matches!(
-                normalized.as_str(),
-                "dotdir.git"
-                    | "dotdir.processes"
-                    | "dotdir.remote"
-                    | "dotdir.json-language"
-                    | "dotdir.image-viewer"
-                    | "dotdir.named-folders"
-            ),
+        find(id).is_none()
+            && !id.eq_ignore_ascii_case("dotdir.disk-images")
+            && !id.eq_ignore_ascii_case("dotdir.named-folders"),
         "{id} is bound to a built-in implementation"
     );
     Ok(())
@@ -75,17 +136,78 @@ mod tests {
     #[test]
     fn external_packages_cannot_claim_linked_bindings() {
         assert!(check_external("DotDir.Git").is_err());
+        let mut ids = std::collections::HashSet::new();
+        for m in all() {
+            assert!(ids.insert(m.id()));
+            assert!(check_external(&m.id().to_uppercase()).is_err());
+        }
+        assert!(check_external("dotdir.disk-images").is_err());
         for format in crate::archive_extensions::BUNDLED.iter() {
-            // ISO is the historical session identifier, independent of package ID.
-            assert!(
-                check_external(if format.id == "iso" {
-                    "dotdir.disk-images"
-                } else {
-                    format.id
+            let m = all()
+                .find(|m| {
+                    m.contributions
+                        .get("archiveFormat")
+                        .is_some_and(|v| v["sessionId"] == format.id)
                 })
-                .is_err()
-            );
+                .unwrap();
+            assert!(m.available);
+            assert_eq!(m.name(), format.name);
+            assert_eq!(m.version, format.version);
         }
         assert!(check_external("other.zip").is_ok());
     }
+}
+
+#[test]
+fn every_embedded_directory_has_a_valid_source_manifest() -> Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/embedded");
+    for entry in std::fs::read_dir(root)? {
+        let path = entry?.path();
+        if !path.is_dir() || path.file_name().unwrap().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.join("extension.json"))?)?;
+        let manifest = ExtensionManifest::source(raw.clone())?;
+        if raw["runtime"] == "native" {
+            assert!(
+                ExtensionManifest::dotdir(raw).is_err(),
+                "unsigned source must not pass installed validation"
+            );
+            let m = find(&manifest.identity.id()).expect("registered native provider");
+            assert_eq!(crate::open_vsx::Entry::bundled(m).id(), m.id());
+            if m.available {
+                assert!(!crate::open_vsx_features::bundled(m).is_empty());
+            }
+            assert!(m.require(&node_semver::Range::parse(">9999")?).is_err());
+            assert_eq!(
+                m.require(&node_semver::Range::parse("*")?).is_ok(),
+                m.available
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iso-extension", feature = "dmg-extension"))]
+#[test]
+fn split_image_extensions_restore_old_nested_sessions() -> Result<()> {
+    use crate::{archive::SavedLocation, archive_extensions::BUNDLED};
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("outer.iso");
+    std::fs::write(&path, [])?;
+    let old = SavedLocation::Archive {
+        format: "iso".into(),
+        source: Box::new(SavedLocation::Archive {
+            format: "iso".into(),
+            source: Box::new(SavedLocation::Local(path)),
+            member: "inner.DMG".into(),
+        }),
+        member: "folder".into(),
+    };
+    let restored = old.restore(&BUNDLED).unwrap();
+    let saved = serde_json::to_value(SavedLocation::from(&restored))?;
+    assert_eq!(saved["format"], "dmg");
+    assert_eq!(saved["source"]["format"], "iso");
+    Ok(())
 }

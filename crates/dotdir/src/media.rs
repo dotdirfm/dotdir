@@ -18,23 +18,28 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const VIEWER_TITLE: &str = "Image & Video Viewer";
-pub(crate) const VIEWER_PRIORITY: i32 = 10;
-const IMAGE_PATTERNS: &[&str] = &[
-    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.webp", "*.ico", "*.svg", "*.avif", "*.tiff",
-    "*.tif",
-];
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "webm", "ogv", "ogg", "mov"];
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-const EXTRA_VIDEO_EXTENSIONS: &[&str] = &["mkv", "avi", "mpeg", "mpg", "wmv", "flv"];
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-const EXTRA_VIDEO_EXTENSIONS: &[&str] = &[];
-
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MediaDeclaration<'a> {
+    pub priority: i32,
+    #[serde(borrow)]
+    images: Vec<&'a str>,
+    #[serde(borrow)]
+    videos: Vec<&'a str>,
+    #[serde(borrow)]
+    mpv_videos: Vec<&'a str>,
+}
+pub(crate) static VIEWER: std::sync::LazyLock<MediaDeclaration> = std::sync::LazyLock::new(|| {
+    serde::Deserialize::deserialize(&crate::bundled::MEDIA.contributions["mediaViewer"])
+        .expect("valid media viewer")
+});
 fn video_extensions() -> impl Iterator<Item = &'static str> {
-    VIDEO_EXTENSIONS
-        .iter()
-        .chain(EXTRA_VIDEO_EXTENSIONS)
-        .copied()
+    let extra = if cfg!(any(target_os = "windows", target_os = "linux")) {
+        VIEWER.mpv_videos.as_slice()
+    } else {
+        &[]
+    };
+    VIEWER.videos.iter().chain(extra).copied()
 }
 
 #[derive(Clone)]
@@ -58,10 +63,12 @@ impl MediaFilter {
     pub(crate) fn bundled() -> &'static Self {
         static FILTER: OnceLock<MediaFilter> = OnceLock::new();
         FILTER.get_or_init(|| {
-            let patterns = IMAGE_PATTERNS
+            let patterns = VIEWER
+                .images
                 .iter()
-                .map(|pattern| (*pattern).to_owned())
-                .chain(video_extensions().map(|extension| format!("*.{extension}")));
+                .copied()
+                .chain(video_extensions())
+                .map(|extension| format!("*.{extension}"));
             Self::new(patterns).expect("valid bundled media patterns")
         })
     }

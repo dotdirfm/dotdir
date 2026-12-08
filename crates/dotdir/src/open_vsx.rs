@@ -134,6 +134,23 @@ pub(crate) struct ManifestDetails {
     pub node: Option<Vec<String>>,
 }
 impl Entry {
+    pub(crate) fn bundled(m: &crate::bundled::Linked) -> Self {
+        let (namespace, name) = m.id().split_once('.').expect("validated package ID");
+        Self {
+            namespace: namespace.into(),
+            name: name.into(),
+            display_name: Some(m.name().into()),
+            description: m.description.clone(),
+            version: m.version.clone(),
+            download_count: None,
+            average_rating: None,
+            pre_release: false,
+            target_platform: None,
+            repository: None,
+            files: Files::default(),
+        }
+    }
+
     pub fn id(&self) -> String {
         dotdir_extension_api::package_id(&self.namespace, &self.name)
     }

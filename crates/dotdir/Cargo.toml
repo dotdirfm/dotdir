@@ -7,7 +7,9 @@ edition.workspace = true
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
-default = ["sevenz-extension", "tar-extension", "zip-extension", "ftp-extension", "webdav-extension", "smb-extension", "s3-extension"]
+default = ["iso-extension", "dmg-extension", "sevenz-extension", "tar-extension", "zip-extension", "ftp-extension", "webdav-extension", "smb-extension", "s3-extension"]
+iso-extension = ["dep:dotdir-iso"]
+dmg-extension = ["dep:dotdir-dmg"]
 sevenz-extension = ["dep:dotdir-sevenz"]
 tar-extension = ["dep:dotdir-tar"]
 zip-extension = ["dep:dotdir-zip"]
@@ -40,7 +42,8 @@ dotdir-processes = { path = "../../extensions/embedded/processes" }
 dotdir-remote = { path = "../../extensions/embedded/remote" }
 dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
-dotdir-disk-images = { path = "../../extensions/embedded/disk-images" }
+dotdir-iso = { path = "../../extensions/embedded/iso", optional = true }
+dotdir-dmg = { path = "../../extensions/embedded/dmg", optional = true }
 dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",

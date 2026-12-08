@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "api_version": 1,
+  "id": "dotdir.processes",
+  "name": "Processes",
+  "description": "Inspect running processes, CPU and memory usage, and terminate selected processes.",
+  "version": "2.10.0",
+  "runtime": "native",
+  "native": {
+    "protocol": 1,
+    "capabilities": [
+      "panel"
+    ]
+  },
+  "contributes": {
+    "processPanel": {
+      "columns": [
+        [
+          "Process",
+          0.33
+        ],
+        [
+          "PID",
+          0.11
+        ],
+        [
+          "CPU",
+          0.11
+        ],
+        [
+          "Memory",
+          0.16
+        ],
+        [
+          "User",
+          0.15
+        ],
+        [
+          "Status",
+          0.14
+        ],
+        [
+          "Parent PID",
+          0.12
+        ],
+        [
+          "Uptime",
+          0.15
+        ],
+        [
+          "Virtual",
+          0.16
+        ],
+        [
+          "Read",
+          0.16
+        ],
+        [
+          "Written",
+          0.16
+        ]
+      ],
+      "visibleColumns": 6
+    }
+  }
+}

@@ -155,6 +155,11 @@ impl DependencyInstaller<'_> {
             "Circular extension dependency on {id}"
         );
         let requirement = required.map(node_semver::Range::parse).transpose()?;
+        if let Some(range) = &requirement
+            && let Some(linked) = crate::bundled::find(id)
+        {
+            return linked.require(range);
+        }
         let accepts = |entry: &Entry| {
             requirement.as_ref().is_none_or(|range| {
                 node_semver::Version::parse(&entry.version)

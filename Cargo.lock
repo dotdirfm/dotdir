@@ -2456,10 +2456,11 @@ dependencies = [
  "dispatch2",
  "dotdir-archive-api",
  "dotdir-core",
- "dotdir-disk-images",
+ "dotdir-dmg",
  "dotdir-extension-api",
  "dotdir-extension-host",
  "dotdir-git",
+ "dotdir-iso",
  "dotdir-language-protocol",
  "dotdir-processes",
  "dotdir-remote",
@@ -2548,6 +2549,8 @@ name = "dotdir-archive-api"
 version = "2.10.0"
 dependencies = [
  "anyhow",
+ "serde",
+ "serde_json",
  "zeroize",
 ]
 
@@ -2593,7 +2596,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dotdir-disk-images"
+name = "dotdir-dmg"
 version = "2.10.0"
 dependencies = [
  "anyhow",
@@ -2647,6 +2650,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "trash",
+]
+
+[[package]]
+name = "dotdir-iso"
+version = "2.10.0"
+dependencies = [
+ "anyhow",
+ "dotdir-archive-api",
 ]
 
 [[package]]

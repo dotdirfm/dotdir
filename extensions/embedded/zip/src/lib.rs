@@ -26,13 +26,10 @@ pub struct ZipFormat;
 
 impl ArchiveFormat for ZipFormat {
     fn info(&self) -> &'static FormatInfo {
-        static INFO: FormatInfo = FormatInfo {
-            id: "dotdir.zip",
-            name: "ZIP Archives",
-            version: env!("CARGO_PKG_VERSION"),
-            suffixes: &["zip"],
-            writable: true,
-        };
+        static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
+            FormatInfo::from_manifest(include_str!("../extension.json"))
+                .expect("valid archive declaration")
+        });
         &INFO
     }
 

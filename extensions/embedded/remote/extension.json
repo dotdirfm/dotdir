@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "api_version": 1,
+  "id": "dotdir.remote",
+  "name": "Remote Connections",
+  "description": "Browse and transfer files using the remote protocols included in this build.",
+  "version": "2.10.0",
+  "runtime": "native",
+  "native": {
+    "protocol": 1,
+    "capabilities": [
+      "filesystem"
+    ]
+  },
+  "contributes": {
+    "remoteProtocols": {
+      "ftp": "FTP / FTPS",
+      "webdav": "WebDAV",
+      "smb": "SMB",
+      "s3": "S3"
+    }
+  }
+}

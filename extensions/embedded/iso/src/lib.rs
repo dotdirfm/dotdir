@@ -8,6 +8,24 @@ use std::{
 };
 
 #[derive(Debug)]
+pub struct Format;
+pub static ISO: Format = Format;
+
+impl ArchiveFormat for Format {
+    fn info(&self) -> &'static FormatInfo {
+        static INFO: std::sync::LazyLock<FormatInfo> = std::sync::LazyLock::new(|| {
+            FormatInfo::from_manifest(include_str!("../extension.json"))
+                .expect("valid archive declaration")
+        });
+        &INFO
+    }
+
+    fn open(&self, source: VirtualFile, _: &dyn PasswordAccess) -> Result<Box<dyn ArchiveReader>> {
+        open(source)
+    }
+}
+
+#[derive(Debug)]
 struct Disc {
     source: VirtualFile,
     entries: BTreeMap<PathBuf, (bool, u64, u64)>,
@@ -78,7 +96,7 @@ fn name(record: &[u8], joliet: bool) -> Result<Option<String>> {
     );
     Ok(Some(name))
 }
-pub(super) fn open(mut source: VirtualFile) -> Result<Box<dyn ArchiveReader>> {
+fn open(mut source: VirtualFile) -> Result<Box<dyn ArchiveReader>> {
     source.seek(SeekFrom::Start(16 * 2048))?;
     let mut root = None;
     for _ in 0..128 {
@@ -205,14 +223,10 @@ mod tests {
     }
     #[test]
     fn reads_only_member_extent_and_rejects_traversal() -> Result<()> {
-        let disc = crate::DISK_IMAGES.open(image(b"FILE.TXT;1"), &NoPassword)?;
+        let disc = crate::ISO.open(image(b"FILE.TXT;1"), &NoPassword)?;
         let file = disc.seekable_member(Path::new("FILE.TXT"))?.unwrap();
         assert_eq!(std::io::read_to_string(file)?, "abc");
-        assert!(
-            crate::DISK_IMAGES
-                .open(image(b"../bad"), &NoPassword)
-                .is_err()
-        );
+        assert!(crate::ISO.open(image(b"../bad"), &NoPassword).is_err());
         Ok(())
     }
 }

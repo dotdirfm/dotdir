@@ -361,6 +361,15 @@ impl DotDir {
                     || package.entry.title().to_lowercase().contains(&query)
             })
             .map(|package| package.entry.clone())
+            .chain(
+                crate::bundled::all()
+                    .filter(|m| {
+                        !self.market.updates_only
+                            && m.available
+                            && (m.id().contains(&query) || m.name().to_lowercase().contains(&query))
+                    })
+                    .map(Entry::bundled),
+            )
             .collect()
     }
 
@@ -466,6 +475,21 @@ impl DotDir {
         self.market.detail = None;
         self.market.detail_error = None;
         self.market.details_scroll.set_offset(point(px(0.), px(0.)));
+        if self.market.installed_only
+            && let Some(m) = crate::bundled::find(&entry.id())
+        {
+            self.market.detail_request = None;
+            self.market.features = Some(Ok(open_vsx::ManifestDetails {
+                groups: crate::open_vsx_features::bundled(m),
+                node: None,
+            }));
+            self.market.detail = Some(Detail {
+                release: entry,
+                readme: None,
+            });
+            cx.notify();
+            return;
+        }
         if self.market.installed_only
             && self
                 .market
@@ -1177,7 +1201,9 @@ impl DotDir {
         for entry in entries {
             let id = entry.id();
             let is_selected = selected.as_ref() == Some(&id);
-            let row_status = if self.market.installing_open_vsx(&id) {
+            let row_status = if self.market.installed_only && crate::bundled::find(&id).is_some() {
+                Some("Bundled")
+            } else if self.market.installing_open_vsx(&id) {
                 Some("Installing…")
             } else if self
                 .workspace
@@ -1255,7 +1281,11 @@ impl DotDir {
             .marketplace
             .is_some();
         let subtitle = if self.market.installed_only {
-            format!("{} installed", self.market.installed.len())
+            format!(
+                "{} installed · {} bundled",
+                self.market.installed.len(),
+                crate::bundled::all().filter(|m| m.available).count()
+            )
         } else if self.market.search_request.is_some() {
             "Searching…".into()
         } else if self.market.query.is_empty() {
@@ -1536,16 +1566,17 @@ impl DotDir {
         let external = page.clone();
         let local_vsix =
             self.market.installed_only && installed.is_some_and(|package| package.local_vsix);
-        let mut actions =
-            self.market_install_controls(release, installed, cx)
-                .when(!local_vsix, |actions| {
-                    actions.child(self.button(
-                        "open-vsx-page",
-                        "Registry page ↗",
-                        move |_, _, cx| cx.open_url(&external),
-                        cx,
-                    ))
-                });
+        let mut actions = self.market_install_controls(release, installed, cx).when(
+            !local_vsix && crate::bundled::find(&id).is_none(),
+            |actions| {
+                actions.child(self.button(
+                    "open-vsx-page",
+                    "Registry page ↗",
+                    move |_, _, cx| cx.open_url(&external),
+                    cx,
+                ))
+            },
+        );
         if let Some(package) = installed {
             if package.color_theme {
                 let root = package.root.clone();
@@ -1930,6 +1961,11 @@ impl DotDir {
             .items_center()
             .gap(px(6.))
             .text_size(px(12.));
+        if crate::bundled::find(&id).is_some() {
+            return actions.child(
+                text("Bundled with DotDir · Updated with the application").text_color(p.muted),
+            );
+        }
         let approvals = crate::policy::current();
         if self.vscode_extensions.iter().any(|e| e.id == id) {
             let adapter = crate::vscode::adapter::ID;
@@ -1953,7 +1989,8 @@ impl DotDir {
         if let Some(deps) = self.config_catalog.native_requirements.get(&id) {
             for (name, range) in deps {
                 let key = name.clone();
-                let installed = self.market.installed.contains_key(name);
+                let installed = self.market.installed.contains_key(name)
+                    || crate::bundled::find(name).is_some_and(|m| m.available);
                 actions = actions.child(self.button(
                     SharedString::from(format!("dependency-{name}")),
                     format!(
@@ -1968,7 +2005,9 @@ impl DotDir {
                             .map_or(key.as_str(), |(_, name)| name)
                             .to_owned();
                         a.marketplace_tab(installed, w, cx);
-                        if let Some(pkg) = a.market.installed.get(&key) {
+                        if let Some(m) = crate::bundled::find(&key).filter(|m| m.available) {
+                            a.select_market_entry(Entry::bundled(m), cx);
+                        } else if let Some(pkg) = a.market.installed.get(&key) {
                             a.select_market_entry(pkg.entry.clone(), cx);
                         }
                     },
