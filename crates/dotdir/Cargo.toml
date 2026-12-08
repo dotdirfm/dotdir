@@ -7,11 +7,6 @@ edition.workspace = true
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
-default = ["sevenz-extension", "tar-extension", "zip-extension"]
-sevenz-extension = ["dep:dotdir-sevenz"]
-tar-extension = ["dep:dotdir-tar"]
-zip-extension = ["dep:dotdir-zip"]
-
 [dependencies]
 dotdir-extension-api = { path = "../dotdir-extension-api" }
 similar = "2.7"
@@ -34,9 +29,6 @@ dotdir-vcs-api = { path = "../dotdir-vcs-api" }
 
 dotdir-provider-api = { path = "../dotdir-provider-api" }
 dotdir-remote = { package="dotdir-remote-api", path = "../dotdir-remote-api" }
-dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
-dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
-dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }
 gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter",
 ] }
@@ -95,6 +87,9 @@ cc = "1"
 embed-resource = "3"
 
 [dev-dependencies]
+dotdir-zip = { path = "../../extensions/marketplace/zip" }
+dotdir-tar = { path = "../../extensions/marketplace/tar" }
+dotdir-sevenz = { path = "../../extensions/marketplace/sevenz" }
 dotdir-git = { path = "../../extensions/marketplace/git" }
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
 

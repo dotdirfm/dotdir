@@ -1,9 +1,9 @@
-//! Bundled native provider for TAR archives and compressed tarballs.
+//! Native provider for TAR archives and compressed tarballs.
 
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_archive_api::{
-    ArchiveFormat, ArchiveReader, Choice, Creation, CreationOptions, Entry, FormatInfo, Input,
-    OptionField, OptionKind, OptionValue, PasswordAccess, VirtualFile, WriteSeek, member_name,
+    ArchiveFormat, ArchiveReader, Creation, CreationOptions, Entry, FormatInfo, Input, OptionValue,
+    PasswordAccess, VirtualFile, WriteSeek, member_name,
 };
 use std::{
     collections::BTreeMap,
@@ -47,44 +47,13 @@ impl ArchiveFormat for TarFormat {
     }
 
     fn creation(&self) -> Option<&'static Creation> {
-        Some(&Creation {
-            name: "TAR",
-            suffix: "tar",
-            fields: &[OptionField {
-                id: "compression",
-                label: "Compression",
-                default: "none",
-                kind: OptionKind::Choice(&[
-                    Choice {
-                        value: "none",
-                        label: "None",
-                        suffix: None,
-                    },
-                    Choice {
-                        value: "gzip",
-                        label: "gzip",
-                        suffix: Some("tar.gz"),
-                    },
-                    Choice {
-                        value: "bzip2",
-                        label: "bzip2",
-                        suffix: Some("tar.bz2"),
-                    },
-                    Choice {
-                        value: "xz",
-                        label: "xz",
-                        suffix: Some("tar.xz"),
-                    },
-                    Choice {
-                        value: "zstd",
-                        label: "Zstandard",
-                        suffix: Some("tar.zst"),
-                    },
-                ]),
-            }],
-        })
+        static SCHEMA: std::sync::LazyLock<&'static Creation> = std::sync::LazyLock::new(|| {
+            dotdir_archive_api::CreationSpec::from_manifest(include_str!("../extension.yaml"))
+                .expect("valid creation options")
+                .intern()
+        });
+        Some(*SCHEMA)
     }
-
     fn create(
         &self,
         entries: &[Input<'_>],

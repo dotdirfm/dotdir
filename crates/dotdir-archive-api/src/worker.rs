@@ -1,9 +1,12 @@
-//! Read-only archive protocol. The provider sees a bounded byte stream, never
+//! Streaming archive protocol. The provider sees a bounded byte stream, never
 //! the user's path. Contiguous members stay seekable even in nested images.
 use super::*;
 use anyhow::Context;
+use std::io::BufRead;
 use std::process::{Child, Command, Stdio};
 
+mod write;
+pub use write::create;
 const BLOCK: usize = 128 * 1024;
 const VERSION: u32 = 1;
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -14,6 +17,18 @@ enum Message {
         len: u64,
         protected: bool,
     },
+    Resume(String, u64, bool),
+    Rewrite,
+    Create(String, BTreeMap<String, Option<String>>),
+    Remove(PathBuf),
+    ItemInput(write::Item),
+    Input(usize),
+    Read(usize),
+    EndInput,
+    Write,
+    Seek(write::Position),
+    Unlock(PathBuf),
+    Accepted(bool),
     Range(u64, usize),
     Item(Entry, Option<u64>),
     Extract(String),
@@ -79,12 +94,6 @@ impl Read for Source {
         Ok(b.len())
     }
 }
-struct NoKeys;
-impl PasswordAccess for NoKeys {
-    fn unlock(&self, _: &Path, _: &mut dyn FnMut(&[u8]) -> Result<bool>) -> Result<Password> {
-        bail!("Encrypted members require password support")
-    }
-}
 pub fn serve(format: &dyn ArchiveFormat) -> Result<()> {
     let result = run(format);
     if let Err(e) = &result {
@@ -93,14 +102,16 @@ pub fn serve(format: &dyn ArchiveFormat) -> Result<()> {
     result
 }
 fn run(format: &dyn ArchiveFormat) -> Result<()> {
-    let Message::Open {
-        version,
-        id,
-        len,
-        protected,
-    } = recv(io::stdin())?
-    else {
-        bail!("Expected archive handshake")
+    let (version, id, len, protected, index) = match recv(io::stdin())? {
+        Message::Create(id, opts) => return write::build(format, id, opts),
+        Message::Resume(id, len, protected) => (VERSION, id, len, protected, false),
+        Message::Open {
+            version,
+            id,
+            len,
+            protected,
+        } => (version, id, len, protected, true),
+        _ => bail!("Expected archive handshake"),
     };
     ensure!(
         version == VERSION && id == format.info().id,
@@ -111,17 +122,30 @@ fn run(format: &dyn ArchiveFormat) -> Result<()> {
     if protected {
         src = src.mark_protected()
     }
-    let reader = format.open(src.clone(), &NoKeys)?;
-    reader.visit_entries(&mut |entry|{
- let offset=if entry.directory||entry.symlink{None}else if let Some(f)=reader.seekable_member(Path::new(&entry.path))?{
- ensure!(matches!((&src.backing,&f.backing),(FileBacking::Stream(a),FileBacking::Stream(b)) if Arc::ptr_eq(a,b)) && f.len()==entry.size,"Invalid archive extent");
- Some(f.start)
- }else{None};
- Ok(send(io::stdout(),&Message::Item(entry,offset))?)
- })?;
+    let reader = format.open(src.clone(), &write::Keys)?;
+    if index {
+        reader.visit_entries(&mut |entry| {
+            let offset=if entry.directory || entry.symlink {
+                None
+            } else if let Some(file)=reader.seekable_member(Path::new(&entry.path))? {
+                ensure!(matches!((&src.backing,&file.backing),(FileBacking::Stream(a),FileBacking::Stream(b)) if Arc::ptr_eq(a,b)) && file.len()==entry.size,"Invalid archive extent");
+                Some(file.start)
+            } else {None};
+            Ok(send(io::stdout(),&Message::Item(entry,offset))?)
+        })?;
+    }
     send(io::stdout(), &Message::Done)?;
-    while let Message::Extract(path) = recv(io::stdin())? {
-        reader.with_member(Path::new(&path), &NoKeys, &mut |r| {
+    loop {
+        // An idle worker may outlive the last cached mount at application exit.
+        if io::stdin().lock().fill_buf()?.is_empty() {
+            return Ok(());
+        }
+        let path = match recv(io::stdin())? {
+            Message::Extract(path) => path,
+            Message::Rewrite => return write::modify(reader.as_ref()),
+            _ => bail!("Expected member request"),
+        };
+        reader.with_member(Path::new(&path), &write::Keys, &mut |r| {
             let mut buf = vec![0; BLOCK];
             loop {
                 let n = r.read(&mut buf)?;
@@ -135,7 +159,6 @@ fn run(format: &dyn ArchiveFormat) -> Result<()> {
         })?;
         send(io::stdout(), &Message::Done)?;
     }
-    Ok(())
 }
 
 #[derive(Debug)]
@@ -155,6 +178,23 @@ impl Session {
         Ok(send(self.child.stdin.as_mut().unwrap(), &msg)?)
     }
     fn next(&mut self, access: &dyn PasswordAccess) -> Result<Message> {
+        loop {
+            match self.next_range(access)? {
+                Message::Unlock(path) => {
+                    access.unlock(&path, &mut |candidate| {
+                        ensure!(candidate.len() <= BLOCK, "Password too long");
+                        put(self.child.stdin.as_mut().unwrap(), candidate)?;
+                        match self.next_range(access)? {
+                            Message::Accepted(ok) => Ok(ok),
+                            _ => bail!("Invalid password response"),
+                        }
+                    })?;
+                }
+                m => return Ok(m),
+            }
+        }
+    }
+    fn next_range(&mut self, access: &dyn PasswordAccess) -> Result<Message> {
         loop {
             access.check_cancelled()?;
             match recv(self.child.stdout.as_mut().unwrap())
@@ -179,6 +219,8 @@ impl Session {
     }
 }
 struct Index {
+    program: PathBuf,
+    id: String,
     entries: Vec<Entry>,
     files: BTreeMap<PathBuf, (u64, Option<u64>)>,
     source: VirtualFile,
@@ -191,13 +233,7 @@ impl Debug for Index {
             .finish()
     }
 }
-pub fn open(
-    program: &Path,
-    id: &str,
-    source: VirtualFile,
-    access: &dyn PasswordAccess,
-) -> Result<Box<dyn ArchiveReader>> {
-    access.check_cancelled()?;
+fn start(program: &Path, source: VirtualFile) -> Result<Session> {
     ensure!(program.is_absolute(), "Expected absolute provider path");
     let temp = tempfile::tempdir()?;
     let mut cmd = Command::new(program);
@@ -215,11 +251,35 @@ pub fn open(
         .stdout(Stdio::piped())
         .spawn()
         .with_context(|| format!("Starting {}", program.display()))?;
-    let mut session = Session {
+    Ok(Session {
         child,
-        source: source.clone(),
+        source,
         _temp: temp,
-    };
+    })
+}
+impl Index {
+    fn resume(&self, access: &dyn PasswordAccess) -> Result<Session> {
+        let mut s = start(&self.program, self.source.clone())?;
+        s.request(Message::Resume(
+            self.id.clone(),
+            self.source.len(),
+            self.source.is_protected(),
+        ))?;
+        ensure!(
+            matches!(s.next(access)?, Message::Done),
+            "Invalid archive resume"
+        );
+        Ok(s)
+    }
+}
+pub fn open(
+    program: &Path,
+    id: &str,
+    source: VirtualFile,
+    access: &dyn PasswordAccess,
+) -> Result<Box<dyn ArchiveReader>> {
+    access.check_cancelled()?;
+    let mut session = start(program, source.clone())?;
     session.request(Message::Open {
         version: VERSION,
         id: id.into(),
@@ -252,6 +312,8 @@ pub fn open(
         }
     }
     Ok(Box::new(Index {
+        program: program.into(),
+        id: id.into(),
         entries,
         files,
         source,
@@ -275,25 +337,44 @@ impl Read for Member<'_> {
         if n > 0 {
             return Ok(n);
         }
-        match self.session.next(self.access).map_err(io::Error::other)? {
-            Message::Done if self.remaining == 0 => {
-                self.done = true;
-                Ok(0)
-            }
+        self.fill().map_err(io::Error::other)?;
+        self.buf.read(out)
+    }
+}
+impl Member<'_> {
+    fn fill(&mut self) -> Result<()> {
+        match self.session.next(self.access)? {
+            Message::Done if self.remaining == 0 => self.done = true,
             Message::Data => {
                 let b = get(self.session.child.stdout.as_mut().unwrap(), BLOCK)?;
-                if b.is_empty() || b.len() as u64 > self.remaining {
-                    return Err(io::Error::other("Invalid archive member length"));
-                }
+                ensure!(
+                    !b.is_empty() && b.len() as u64 <= self.remaining,
+                    "Invalid archive member length"
+                );
                 self.remaining -= b.len() as u64;
                 self.buf = io::Cursor::new(b);
-                self.buf.read(out)
             }
-            _ => Err(io::Error::other("Incomplete archive member")),
+            _ => bail!("Incomplete archive member"),
         }
+        Ok(())
     }
 }
 impl ArchiveReader for Index {
+    fn rewrite(
+        &self,
+        changes: Changes<'_>,
+        access: &dyn PasswordAccess,
+        output: &mut dyn WriteSeek,
+    ) -> Result<()> {
+        // A separate worker allows a rewrite to read entries from the same snapshot.
+        let mut s = self.resume(access)?;
+        s.request(Message::Rewrite)?;
+        for p in changes.remove {
+            s.request(Message::Remove(p.clone()))?;
+        }
+        s.request(Message::Done)?;
+        s.publish(changes.write, access, output)
+    }
     fn visit_entries(&self, visit: &mut dyn FnMut(Entry) -> Result<()>) -> Result<()> {
         self.entries.iter().cloned().try_for_each(visit)
     }
@@ -319,9 +400,29 @@ impl ArchiveReader for Index {
             .session
             .lock()
             .map_err(|_| anyhow::anyhow!("Archive worker unavailable"))?;
-        let mut session = slot
-            .take()
-            .context("Reopen this archive after the provider stopped")?;
+        let mut session = match slot.take() {
+            Some(s) => s,
+            None => {
+                // Older read-only workers only understand Open. Reindex after
+                // cancellation or a concurrent read takes the cached session.
+                let mut s = start(&self.program, self.source.clone())?;
+                s.request(Message::Open {
+                    version: VERSION,
+                    id: self.id.clone(),
+                    len: self.source.len(),
+                    protected: self.source.is_protected(),
+                })?;
+                loop {
+                    match s.next(access)? {
+                        Message::Item(..) => (),
+                        Message::Done => break,
+                        _ => bail!("Invalid reopened archive"),
+                    }
+                }
+                s
+            }
+        };
+        drop(slot);
         session.request(Message::Extract(member_name(path)?.into_owned()))?;
         let mut stream = Member {
             session: &mut session,
@@ -330,9 +431,15 @@ impl ArchiveReader for Index {
             remaining: self.files[path].0,
             done: false,
         };
+        // Resolve challenges before handing the stream to an io::Read consumer,
+        // preserving the host's typed cancellation and password errors.
+        stream.fill()?;
         read(&mut stream)?;
         io::copy(&mut stream, &mut io::sink())?;
-        *slot = Some(session);
+        *self
+            .session
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Archive worker unavailable"))? = Some(session);
         Ok(())
     }
 }

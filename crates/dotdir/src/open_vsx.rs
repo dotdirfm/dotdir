@@ -1108,7 +1108,10 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
                         .iter()
                         .any(|rule| rule["script"].is_string() || rule["native"] == true)
                 }),
-        icon: manifest["icon"].as_str().map(PathBuf::from),
+        icon: manifest["icon"].as_str().map(PathBuf::from).or_else(|| {
+            (root.join("extension.yaml").is_file() && root.join("icon.png").is_file())
+                .then(|| PathBuf::from("icon.png"))
+        }),
         local_vsix,
     };
     installed.entry.pre_release |=

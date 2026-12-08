@@ -786,7 +786,7 @@ fn free_name(path: &Path, exists: impl Fn(&Path) -> bool) -> Result<String> {
         .context("No available archive entry name")
 }
 
-#[cfg(all(test, feature = "zip-extension"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use dotdir_zip::ZIP;
@@ -1120,7 +1120,6 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "tar-extension", feature = "sevenz-extension"))]
     #[test]
     fn creates_each_tar_variant_and_streams_it_into_an_encrypted_7z() {
         use crate::archive_passwords::ArchivePasswords;

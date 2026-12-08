@@ -799,9 +799,7 @@ does not upload paths or read file contents for recommendations. The two officia
 grammar packs also have offline matching rules. Explicit Plain Text suppresses
 editor suggestions. Installed packages and disallowed versions are skipped.
 
-Archive recommendations require a matching marketplace contribution. ZIP,
-7-Zip, tar, ISO and DMG remain bundled. A recommendation alone cannot add an
-archive backend to a desktop that lacks the corresponding runtime.
+Install the archive formats you use from **F11 → .dir**. For nested archives, enable a provider for each format.
 
 Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
 languages. Individual grammar extensions take precedence. You can also select an installed
@@ -852,8 +850,8 @@ without mounting the image. **F3** opens the raw bytes in Dump view.
   temporary copy of the image, so allow space for it. Encrypted images,
   symbolic links and alternate streams are unsupported.
 
-The bundled **ZIP**, **7-Zip**, and **TAR** providers use DotDir's shared archive
-API and appear under **F11 → Extension Tools**. TAR browsing includes plain TAR and
+Install **ZIP Archives**, **7-Zip Archives** or **TAR Archives** from **F11 → .dir**.
+ZIP and 7-Zip support editing. TAR supports browsing and creating plain TAR and
 gzip, bzip2, xz, and Zstandard tarballs.
 
 Press **Enter** to browse an archive like a folder, or **Right** in Columns view.

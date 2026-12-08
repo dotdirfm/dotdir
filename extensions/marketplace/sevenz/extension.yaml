@@ -1,0 +1,43 @@
+format: 1
+api_version: 1
+id: dotdirfm.sevenz
+name: 7-Zip Archives
+description: Browse, create and edit 7-Zip archives as folders.
+version: 1.0.0
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - archive
+contributes:
+  archiveFormat:
+    sessionId: dotdir.7z
+    suffixes:
+    - 7z
+    writable: true
+    workerVersion: 2
+    creation:
+      name: 7z
+      suffix: 7z
+      fields:
+      - id: compression
+        label: Compression
+        default: normal
+        kind:
+          choice:
+          - value: store
+            label: Store
+            suffix: null
+          - value: fast
+            label: LZMA2 Fast
+            suffix: null
+          - value: normal
+            label: LZMA2 Normal
+            suffix: null
+          - value: maximum
+            label: LZMA2 Maximum
+            suffix: null
+      - id: password
+        label: Password (AES-256, optional)
+        default: ''
+        kind: secret

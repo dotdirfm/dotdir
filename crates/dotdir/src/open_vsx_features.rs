@@ -156,6 +156,8 @@ pub(crate) fn bundled(m: &crate::bundled::Linked) -> Features {
             "archiveFormat" => add(
                 if value["writable"] == true {
                     "Read and write"
+                } else if value["creation"].is_object() {
+                    "Read and create"
                 } else {
                     "Read only"
                 }
@@ -299,7 +301,14 @@ pub(crate) fn features(manifest: &Value) -> Features {
                     label = "Git source control".into();
                 }
                 if key == "archiveFormat" {
-                    label = "Read-only archive".into();
+                    label = if item["writable"] == true {
+                        "Read and write"
+                    } else if item["creation"].is_object() {
+                        "Read and create"
+                    } else {
+                        "Read-only archive"
+                    }
+                    .into();
                     detail = items(&item["suffixes"])
                         .iter()
                         .filter_map(Value::as_str)

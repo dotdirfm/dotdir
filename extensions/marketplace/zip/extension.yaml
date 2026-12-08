@@ -1,0 +1,43 @@
+format: 1
+api_version: 1
+id: dotdirfm.zip
+name: ZIP Archives
+description: Browse and create ZIP archives.
+version: 1.0.0
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - archive
+contributes:
+  archiveFormat:
+    sessionId: dotdir.zip
+    suffixes:
+    - zip
+    writable: true
+    workerVersion: 2
+    creation:
+      name: ZIP
+      suffix: zip
+      fields:
+      - id: compression
+        label: Compression
+        default: normal
+        kind:
+          choice:
+          - value: store
+            label: Store
+            suffix: null
+          - value: fast
+            label: Fast
+            suffix: null
+          - value: normal
+            label: Normal
+            suffix: null
+          - value: maximum
+            label: Maximum
+            suffix: null
+      - id: password
+        label: Password (AES-256, optional)
+        default: ''
+        kind: secret

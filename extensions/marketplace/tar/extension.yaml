@@ -1,0 +1,51 @@
+format: 1
+api_version: 1
+id: dotdirfm.tar
+name: TAR Archives
+description: Browse TAR archives, including compressed archives.
+version: 1.0.0
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - archive
+contributes:
+  archiveFormat:
+    sessionId: dotdir.tar
+    suffixes:
+    - tar
+    - tar.gz
+    - tgz
+    - tar.bz2
+    - tbz2
+    - tbz
+    - tar.xz
+    - txz
+    - tar.zst
+    - tzst
+    writable: false
+    workerVersion: 2
+    creation:
+      name: TAR
+      suffix: tar
+      fields:
+      - id: compression
+        label: Compression
+        default: none
+        kind:
+          choice:
+          - value: none
+            label: None
+            suffix: null
+          - value: gzip
+            label: gzip
+            suffix: tar.gz
+          - value: bzip2
+            label: bzip2
+            suffix: tar.bz2
+          - value: xz
+            label: xz
+            suffix: tar.xz
+          - value: zstd
+            label: Zstandard
+            suffix: tar.zst

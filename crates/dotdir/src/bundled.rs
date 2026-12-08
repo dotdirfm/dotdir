@@ -67,7 +67,7 @@ macro_rules! linked {
     ($($key:ident => $folder:literal, $available:expr;)+) => {
         $(pub(crate) static $key:LazyLock<Linked> = LazyLock::new(||Linked::new(include_str!(concat!("../../../extensions/embedded/",$folder,"/extension.yaml")), $available));)+
         pub(crate) fn all()->impl Iterator<Item=&'static Linked> {
-            [$(&*$key),+].into_iter().chain(crate::archive_extensions::PACKAGES.iter())
+            [$(&*$key),+].into_iter()
         }
     }
 }
@@ -129,7 +129,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         std::fs::write(
             root.join("package.json"),
-            r#"{"publisher":"DotDir","name":"ZIP","version":"999.0.0","main":"fake.js"}"#,
+            r#"{"publisher":"DotDir","name":"IMAGE-VIEWER","version":"999.0.0","main":"fake.js"}"#,
         )
         .unwrap();
         assert!(crate::open_vsx::discover_package(temp.path()).is_none());
@@ -148,18 +148,6 @@ mod tests {
             assert!(check_external(&m.id().to_uppercase()).is_err());
         }
         assert!(check_external("dotdir.disk-images").is_err());
-        for format in crate::archive_extensions::BUNDLED.iter() {
-            let m = all()
-                .find(|m| {
-                    m.contributions
-                        .get("archiveFormat")
-                        .is_some_and(|v| v["sessionId"] == format.id)
-                })
-                .unwrap();
-            assert!(m.available);
-            assert_eq!(m.name(), format.name);
-            assert_eq!(m.version, format.version);
-        }
         assert!(check_external("other.zip").is_ok());
     }
 }

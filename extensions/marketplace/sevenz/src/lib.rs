@@ -1,12 +1,11 @@
-//! Bundled native provider for 7z archives.
+//! Native provider for 7z archives.
 
 mod rewrite;
 
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_archive_api::{
-    ArchiveFormat, ArchiveReader, CheckedFile, Choice, Creation, CreationOptions, Entry,
-    FormatInfo, Input, OptionField, OptionKind, OptionValue, PasswordAccess, VirtualFile,
-    WriteSeek, member_name,
+    ArchiveFormat, ArchiveReader, CheckedFile, Creation, CreationOptions, Entry, FormatInfo, Input,
+    OptionValue, PasswordAccess, VirtualFile, WriteSeek, member_name,
 };
 use sevenz_rust2::{
     Archive, ArchiveEntry, ArchiveWriter, BlockDecoder, EncoderConfiguration, EncoderMethod, Error,
@@ -83,47 +82,13 @@ impl ArchiveFormat for SevenZipFormat {
     }
 
     fn creation(&self) -> Option<&'static Creation> {
-        Some(&Creation {
-            name: "7z",
-            suffix: "7z",
-            fields: &[
-                OptionField {
-                    id: "compression",
-                    label: "Compression",
-                    default: "normal",
-                    kind: OptionKind::Choice(&[
-                        Choice {
-                            value: "store",
-                            label: "Store",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "fast",
-                            label: "LZMA2 Fast",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "normal",
-                            label: "LZMA2 Normal",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "maximum",
-                            label: "LZMA2 Maximum",
-                            suffix: None,
-                        },
-                    ]),
-                },
-                OptionField {
-                    id: "password",
-                    label: "Password (AES-256, optional)",
-                    default: "",
-                    kind: OptionKind::Secret,
-                },
-            ],
-        })
+        static SCHEMA: std::sync::LazyLock<&'static Creation> = std::sync::LazyLock::new(|| {
+            dotdir_archive_api::CreationSpec::from_manifest(include_str!("../extension.yaml"))
+                .expect("valid creation options")
+                .intern()
+        });
+        Some(*SCHEMA)
     }
-
     fn create(
         &self,
         entries: &[Input<'_>],
