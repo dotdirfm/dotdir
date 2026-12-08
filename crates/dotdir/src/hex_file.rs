@@ -1,8 +1,8 @@
 use crate::{
     archive::{Location, PREVIEW_LIMIT, SourceStamp, VirtualFile},
+    document::{self, ContentHash, DiskRevision},
     filesystems::{Filesystems, RemoteDocument},
     media::image_format,
-    text_file::{self, ContentHash, DiskRevision},
 };
 use anyhow::{Context as _, Result, ensure};
 use dotdir_core::copy::CancelToken;
@@ -116,7 +116,7 @@ pub fn open_with(
     let disk_revision = if force_bytes {
         None
     } else {
-        path.host_path().map(text_file::disk_revision)
+        path.host_path().map(document::disk_revision)
     };
     let mut remote_edit = None;
     let file = if let Some(path) = path.local() {

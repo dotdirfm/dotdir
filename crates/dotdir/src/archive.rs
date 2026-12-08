@@ -468,7 +468,7 @@ impl Location {
 
     pub fn save_archive_member(
         &self,
-        expected: crate::text_file::ContentHash,
+        expected: crate::document::ContentHash,
         text: &str,
         filesystems: &Filesystems,
     ) -> Result<()> {
@@ -482,9 +482,9 @@ impl Location {
             text.len() as u64 <= PREVIEW_LIMIT,
             "Archive text entries are limited to 16 MiB"
         );
-        let current = crate::text_file::ContentHash::new(&self.read_preview(filesystems)?);
+        let current = crate::document::ContentHash::new(&self.read_preview(filesystems)?);
         if current != expected {
-            return Err(crate::text_file::ExternalChange(Some(current)).into());
+            return Err(crate::document::ExternalChange(Some(current)).into());
         }
 
         let input = input_bytes(member.clone(), text.as_bytes());
@@ -1538,7 +1538,7 @@ mod format_tests {
         assert!(!code.editable());
         assert!(
             code.save_archive_member(
-                crate::text_file::ContentHash::new(b"source"),
+                crate::document::ContentHash::new(b"source"),
                 "edit",
                 &filesystems
             )
@@ -1602,7 +1602,7 @@ mod tests {
         let file = inner.resolve_archive_member("main.ts").unwrap();
         assert_eq!(file.read_preview(&fs).unwrap(), b"const count = 1;");
         file.save_archive_member(
-            crate::text_file::ContentHash::new(b"const count = 1;"),
+            crate::document::ContentHash::new(b"const count = 1;"),
             "const count = 2;",
             &fs,
         )
@@ -1635,7 +1635,7 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         let error = file
             .save_archive_member(
-                crate::text_file::ContentHash::new(b"const count = 2;"),
+                crate::document::ContentHash::new(b"const count = 2;"),
                 "new contents",
                 &fs,
             )
@@ -1646,7 +1646,7 @@ mod tests {
         let saved = std::fs::read(&path).unwrap();
         assert!(
             file.save_archive_member(
-                crate::text_file::ContentHash::new(b"const count = 1;"),
+                crate::document::ContentHash::new(b"const count = 1;"),
                 "stale edit",
                 &fs
             )
@@ -2020,7 +2020,7 @@ mod mixed_format_tests {
                 "note",
             );
             let result = note.save_archive_member(
-                crate::text_file::ContentHash::new(b"before"),
+                crate::document::ContentHash::new(b"before"),
                 "after",
                 &fs,
             );
@@ -2183,7 +2183,7 @@ mod mixed_format_tests {
             assert_eq!(file.read_preview(&filesystems).unwrap(), b"protected");
             assert_eq!(prompts.load(Ordering::Relaxed), 2);
             file.save_archive_member(
-                crate::text_file::ContentHash::new(b"protected"),
+                crate::document::ContentHash::new(b"protected"),
                 "edited",
                 &filesystems,
             )

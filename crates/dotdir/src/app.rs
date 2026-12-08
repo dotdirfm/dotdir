@@ -7,6 +7,7 @@ use crate::{
     commands::{COMMANDS, CommandState, RunCommand},
     cursor_history::CursorPosition,
     diagnostics::{DiagnosticDecorations, DiagnosticStyles},
+    document::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     extension_logs::ExtensionLogs,
     filesystems::{Filesystems, LOG_SCHEME, ProviderPath, RemoteDocument},
     folder_sizes::{FolderSizeEvent, FolderSizes},
@@ -26,7 +27,6 @@ use crate::{
     remote_connections::ConnectionForm,
     syntax::language_for,
     terminal::Terminal,
-    text_file::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
     theme::Palette,
     viewer_presentation::{Presentation as ViewerPresentation, ViewerMenu},
     vscode,
@@ -7303,7 +7303,7 @@ Selected entries will be permanently removed from the archive."
                         for (id, path, last_revision, previous, readonly, forced_text, codec) in
                             files
                         {
-                            if let Some((revision, result)) = text_file::check_for_update(
+                            if let Some((revision, result)) = document::check_for_update(
                                 &path,
                                 last_revision,
                                 previous,
