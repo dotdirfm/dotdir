@@ -20,7 +20,7 @@ members = [
     "extensions/embedded/dmg",
     "extensions/embedded/git",
     "extensions/marketplace/processes", "crates/dotdir-provider-api",
-    "extensions/embedded/remote",
+    "extensions/marketplace/remote", "crates/dotdir-remote-api",
     "extensions/embedded/sevenz",
     "extensions/embedded/tar",
     "extensions/embedded/zip",

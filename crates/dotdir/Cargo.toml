@@ -7,16 +7,12 @@ edition.workspace = true
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
-default = ["iso-extension", "dmg-extension", "sevenz-extension", "tar-extension", "zip-extension", "ftp-extension", "webdav-extension", "smb-extension", "s3-extension"]
+default = ["iso-extension", "dmg-extension", "sevenz-extension", "tar-extension", "zip-extension"]
 iso-extension = []
 dmg-extension = []
 sevenz-extension = ["dep:dotdir-sevenz"]
 tar-extension = ["dep:dotdir-tar"]
 zip-extension = ["dep:dotdir-zip"]
-ftp-extension = ["dotdir-remote/ftp"]
-webdav-extension = ["dotdir-remote/webdav"]
-smb-extension = ["dotdir-remote/smb"]
-s3-extension = ["dotdir-remote/s3"]
 
 [dependencies]
 dotdir-extension-api = { path = "../dotdir-extension-api" }
@@ -39,7 +35,7 @@ dotdir-extension-host = { path = "../dotdir-extension-host" }
 dotdir-vcs-api = { path = "../dotdir-vcs-api" }
 dotdir-git = { path = "../../extensions/embedded/git" }
 dotdir-provider-api = { path = "../dotdir-provider-api" }
-dotdir-remote = { path = "../../extensions/embedded/remote" }
+dotdir-remote = { package="dotdir-remote-api", path = "../dotdir-remote-api" }
 dotdir-sevenz = { path = "../../extensions/embedded/sevenz", optional = true }
 dotdir-tar = { path = "../../extensions/embedded/tar", optional = true }
 dotdir-zip = { path = "../../extensions/embedded/zip", optional = true }

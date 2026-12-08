@@ -52,3 +52,8 @@ impl Drop for Worker {
         let _ = self.0.wait();
     }
 }
+impl Worker {
+    pub fn output(&mut self) -> std::process::ChildStdout {
+        self.0.stdout.take().expect("single reader")
+    }
+}

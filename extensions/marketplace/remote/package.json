@@ -1,0 +1,28 @@
+{
+  "publisher": "dotdirfm",
+  "name": "remote",
+  "version": "1.0.0",
+  "displayName": "Remote Connections",
+  "description": "Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "dotdirNative": {
+    "protocol": 1,
+    "capabilities": [
+      "filesystem"
+    ]
+  },
+  "contributes": {
+    "remoteProtocols": {
+      "ftp": "FTP / FTPS",
+      "webdav": "WebDAV",
+      "smb": "SMB",
+      "s3": "S3"
+    }
+  }
+}

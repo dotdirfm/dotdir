@@ -178,12 +178,7 @@ impl Availability {
                     && state.operation_idle
                     && (!state.provider || state.remote_download)
             }
-            Self::RemoteConnections => {
-                state.panels_visible
-                    && dotdir_remote::Protocol::ALL
-                        .into_iter()
-                        .any(dotdir_remote::Protocol::enabled)
-            }
+            Self::RemoteConnections => state.panels_visible,
             #[cfg(target_os = "macos")]
             Self::RemoveQuarantine => {
                 local

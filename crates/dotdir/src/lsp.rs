@@ -4994,7 +4994,6 @@ mod tests {
         check_archive(false)
     }
     #[test]
-    #[cfg(all(feature = "s3-extension", feature = "webdav-extension"))]
     #[ignore = "run scripts/test-native-typescript-remote.py"]
     fn bundled_typescript_remote_mounts() {
         let base = std::env::var("DOTDIR_TEST_TS_HTTP").unwrap();

@@ -72,7 +72,7 @@ linked! {
     GIT => "git", true;
     MEDIA => "image-viewer", true;
     JSON => "json-language", true;
-    REMOTE => "remote", dotdir_remote::Protocol::ALL.into_iter().any(dotdir_remote::Protocol::enabled);
+
 }
 pub(crate) fn find(id: &str) -> Option<&'static Linked> {
     all().find(|m| m.id().eq_ignore_ascii_case(id))

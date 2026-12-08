@@ -2461,7 +2461,7 @@ dependencies = [
  "dotdir-git",
  "dotdir-language-protocol",
  "dotdir-provider-api",
- "dotdir-remote",
+ "dotdir-remote-api",
  "dotdir-sevenz",
  "dotdir-tar",
  "dotdir-vcs-api",
@@ -2697,12 +2697,14 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "2.10.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "dotdir-core",
+ "dotdir-provider-api",
+ "dotdir-remote-api",
  "futures",
- "keyring",
  "opendal",
  "opendal-http-transport-reqwest",
  "reqwest 0.13.5",
@@ -2715,6 +2717,23 @@ dependencies = [
  "suppaftp",
  "tokio",
  "tokio-rustls",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "dotdir-remote-api"
+version = "2.10.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dotdir-core",
+ "dotdir-provider-api",
+ "keyring",
+ "schemars",
+ "serde",
+ "serde_json",
  "url",
  "uuid",
  "zeroize",

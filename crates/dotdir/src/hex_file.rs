@@ -444,7 +444,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "s3-extension")]
     #[test]
     #[ignore = "requires the local S3 fixture in DOTDIR_TEST_S3_ENDPOINT"]
     fn saves_s3_text_and_rejects_a_stale_editor() {

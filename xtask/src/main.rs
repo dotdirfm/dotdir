@@ -67,7 +67,7 @@ fn main() -> Result<()> {
     let mode = args.next();
     let standalone = match mode.as_deref() {
         None | Some("debug" | "release") => None,
-        Some("extension") => Some(
+        Some("extension" | "extension-debug") => Some(
             args.next()
                 .context("Provide a Marketplace extension name")?,
         ),
@@ -75,7 +75,7 @@ fn main() -> Result<()> {
     };
     ensure!(
         args.next().is_none(),
-        "Usage: cargo dist [debug|release|extension <name>]"
+        "Usage: cargo dist [debug|release|extension <name>|extension-debug <name>]"
     );
     let platform = Platform::native()?;
     let cwd = env::current_dir()?;
@@ -84,8 +84,11 @@ fn main() -> Result<()> {
     if let Some(name) = standalone {
         validate_marketplace_extension(workspace, name)?;
     }
-    let (executable, mut manifests) =
-        build(workspace, mode.as_deref() != Some("debug"), standalone)?;
+    let (executable, mut manifests) = build(
+        workspace,
+        !matches!(mode.as_deref(), Some("debug" | "extension-debug")),
+        standalone,
+    )?;
     if let Some(name) = standalone {
         let out = workspace.join("dist").join(name);
         fs::create_dir_all(&out)?;

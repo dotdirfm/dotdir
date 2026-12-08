@@ -1435,9 +1435,7 @@ and unsaved.
 S3 saves preserve content headers and custom metadata. Object attributes
 such as tags, ACLs, and storage class may reset on replacement.
 
-The default build bundles all four providers. Custom builds can select
-`ftp-extension`, `webdav-extension`, `smb-extension`, and `s3-extension`
-individually.
+Install and enable **Remote Connections** from the .dir marketplace in F11 for all four protocols. Saved profiles and credential references remain available across installs.
 
 The bundled **Image & Video Viewer** is a native port of the original 1.1.6
 extension. Press **F3** on an image or video, then use **Left/Right** to browse the
