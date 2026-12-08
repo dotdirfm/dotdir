@@ -388,12 +388,20 @@ impl Filesystems {
         Ok(data)
     }
 
+    #[cfg(test)]
     pub fn set_remote_profiles(&mut self, profiles: &[Profile], settings_path: &Path) {
+        self.configure_remote(profiles, settings_path, None)
+    }
+    pub fn configure_remote(
+        &mut self,
+        profiles: &[Profile],
+        settings_path: &Path,
+        package: Option<PathBuf>,
+    ) {
         let namespace = credential_namespace(settings_path);
         self.remote = Arc::new(
             Protocol::ALL
                 .into_iter()
-                .filter(|protocol| protocol.enabled())
                 .map(|protocol| {
                     let mounts = profiles
                         .iter()
@@ -411,6 +419,7 @@ impl Filesystems {
                     (
                         protocol.scheme().to_owned(),
                         RemoteProvider {
+                            package: package.clone(),
                             namespace: namespace.clone(),
                             mounts,
                         },
@@ -433,7 +442,7 @@ impl Filesystems {
                 .connection
                 .lock()
                 .expect("test connection lock") =
-                Some(profile.connect_with_secret(secret, &cancel)?);
+                Some(profile.connect_with_secret(&test_remote_binary(), secret, &cancel)?);
         }
         Ok(())
     }
@@ -680,6 +689,15 @@ impl Filesystems {
             RemoteDocument::Extension(target) => return target.save(self, path, bytes, cancel),
             RemoteDocument::Remote { profile, target } => (profile, target),
         };
+        #[cfg(not(test))]
+        {
+            let root = self
+                .remote
+                .get(&path.scheme)
+                .and_then(|p| p.package.as_deref())
+                .context("Remote Connections is disabled. Your edits are still open.")?;
+            crate::native_package::provider_binary(root, "dotdirfm.remote")?;
+        }
         let current = self
             .remote
             .get(&path.scheme)
@@ -767,6 +785,7 @@ struct Mount {
 }
 
 struct RemoteProvider {
+    package: Option<PathBuf>,
     namespace: String,
     mounts: std::collections::BTreeMap<String, Mount>,
 }
@@ -792,7 +811,20 @@ impl RemoteProvider {
         if let Some(connection) = &*slot {
             return Ok(connection.clone());
         }
-        let connection = mount.profile.connect(&self.namespace, cancel)?;
+        #[cfg(not(test))]
+        let binary = crate::native_package::provider_binary(
+            self.package
+                .as_deref()
+                .context("Install and enable Remote Connections in F11 → .dir")?,
+            "dotdirfm.remote",
+        )?;
+        #[cfg(test)]
+        let binary = if let Some(root) = &self.package {
+            crate::native_package::provider_binary(root, "dotdirfm.remote")?
+        } else {
+            test_remote_binary()
+        };
+        let connection = mount.profile.connect(&binary, &self.namespace, cancel)?;
         *slot = Some(connection.clone());
         Ok(connection)
     }
@@ -1176,4 +1208,15 @@ mod tests {
         let output = logs.group_output("fixture").unwrap();
         assert!(output.contains("Listing fixture") && output.contains("Fixture request failed"));
     }
+}
+
+#[cfg(test)]
+fn test_remote_binary() -> std::path::PathBuf {
+    Path::new(env!("OUT_DIR"))
+        .ancestors()
+        .find(|p| p.ends_with("build"))
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(format!("dotdir-remote{}", std::env::consts::EXE_SUFFIX))
 }

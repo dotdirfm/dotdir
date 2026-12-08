@@ -119,7 +119,14 @@ fn verify_with_id(
     let viewer = id != ID && m["contributes"]["dotdirViewer"].is_object();
     let source_control = id != ID && m["contributes"]["dotdirSourceControl"].is_object();
     let processes = id == "dotdirfm.processes";
-    let capability = if processes {
+    let remote = id == "dotdirfm.remote";
+    let capability = if remote {
+        ensure!(
+            m["contributes"]["remoteProtocols"].is_object(),
+            "Missing remote protocols"
+        );
+        "filesystem"
+    } else if processes {
         ensure!(
             m["contributes"]["processPanel"].is_object(),
             "Missing process panel"
@@ -146,7 +153,7 @@ fn verify_with_id(
     } else {
         "projection"
     };
-    if id != ID && !viewer && !source_control && !processes {
+    if id != ID && !viewer && !source_control && !processes && !remote {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;

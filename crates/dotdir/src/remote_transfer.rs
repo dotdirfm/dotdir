@@ -693,7 +693,7 @@ pub(crate) fn delete(sources: Vec<Location>, ctx: &TransferContext<'_>) -> Resul
     Ok(())
 }
 
-#[cfg(all(test, feature = "s3-extension"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -975,7 +975,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "webdav-extension"))]
+#[cfg(test)]
 mod download_tests {
     use super::*;
     use crate::{extension_logs::ExtensionLogs, filesystems::Filesystems};

@@ -152,15 +152,8 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let protocol = original
-            .as_ref()
-            .map(|profile| profile.protocol)
-            .or_else(|| {
-                Protocol::ALL
-                    .into_iter()
-                    .find(|protocol| protocol.enabled())
-            });
-        if let Some(protocol) = protocol {
+        let protocol = original.as_ref().map_or(Protocol::Ftp, |p| p.protocol);
+        {
             let form = ConnectionForm::new(original, protocol, window, cx);
             self.show_modal(
                 Modal::RemoteConnections {
@@ -325,13 +318,12 @@ impl DotDir {
         let form_layout = || div().flex().flex_col().gap(px(10.));
         let Some(form) = form else {
             let mut view = form_layout();
-            for (index, profile) in self
-                .settings
-                .remote_connections
-                .iter()
-                .filter(|profile| profile.protocol.enabled())
-                .enumerate()
+            if !self.settings.vscode.enabled("dotdirfm.remote")
+                || !self.market.installed.contains_key("dotdirfm.remote")
             {
+                view=view.child("Install and enable Remote Connections in F11 → .dir to connect. Saved profiles stay here.");
+            }
+            for (index, profile) in self.settings.remote_connections.iter().enumerate() {
                 let connect = profile.clone();
                 let edit = profile.clone();
                 view = view.child(
@@ -404,7 +396,7 @@ impl DotDir {
         let mut view = form_layout();
         if form.original.is_none() {
             let mut choices = div().flex().flex_wrap().gap(px(8.));
-            for option in Protocol::ALL.into_iter().filter(|option| option.enabled()) {
+            for option in Protocol::ALL.into_iter() {
                 choices = choices.child(
                     self.button(
                         ("remote-protocol", option as usize),

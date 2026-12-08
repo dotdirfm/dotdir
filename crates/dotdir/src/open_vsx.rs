@@ -711,6 +711,7 @@ fn install_package_with_dependencies(
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
     if manifest["contributes"]["dotdirViewer"].is_object()
+        || manifest["contributes"]["remoteProtocols"].is_object()
         || manifest["contributes"]["processPanel"].is_object()
         || manifest["contributes"]["dotdirSourceControl"].is_object()
         || manifest["contributes"]["dotdirVirtualDocuments"]
@@ -1094,6 +1095,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
             || contributes["dotdirViewer"].is_object()
+            || contributes["remoteProtocols"].is_object()
             || contributes["processPanel"].is_object()
             || contributes["dotdirSourceControl"].is_object()
             || contributes["dotdirVirtualDocuments"]

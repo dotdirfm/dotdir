@@ -1105,7 +1105,11 @@ impl DotDir {
         let mut filesystems = self
             .filesystems
             .rebuild_providers(self.extension_logs.clone());
-        filesystems.set_remote_profiles(&self.settings.remote_connections, &self.settings_path);
+        filesystems.configure_remote(
+            &self.settings.remote_connections,
+            &self.settings_path,
+            self.remote_package(),
+        );
         let directory = self.settings_path.with_file_name("extensions");
         self.load_vscode_extensions(&directory, cx);
         self.keymaps = crate::keymaps::Keymaps::bundled();
@@ -6988,9 +6992,24 @@ impl DotDir {
         self.refresh_directories(|path| matches!(path, Location::Provider(_)));
     }
 
+    fn remote_package(&self) -> Option<PathBuf> {
+        let id = "dotdirfm.remote";
+        self.settings
+            .vscode
+            .enabled(id)
+            .then(|| {
+                crate::open_vsx::installed(&self.extensions_directory())
+                    .remove(id)
+                    .map(|p| p.root)
+            })
+            .flatten()
+    }
     pub(crate) fn refresh_remote_connections(&mut self) {
-        self.filesystems
-            .set_remote_profiles(&self.settings.remote_connections, &self.settings_path);
+        self.filesystems.configure_remote(
+            &self.settings.remote_connections,
+            &self.settings_path,
+            self.remote_package(),
+        );
         self.refresh_provider_directories();
     }
 
