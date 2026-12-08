@@ -1,6 +1,7 @@
 import type * as vscode from "vscode";
 import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
-import { providerTypes, remoteCommands, routeCommand } from "./extension_commands";
+import { remoteCommands, routeCommand } from "./extension_commands";
+import { providerTypes } from "./provider_types";
 import { activatePackage, api, extensions } from "./vscode_host";
 import { CancellationTokenSource } from "./vscode_prompts";
 

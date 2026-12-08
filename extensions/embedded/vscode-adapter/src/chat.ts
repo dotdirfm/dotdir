@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import { EventEmitter, commandLog, runOwned } from "./events";
-import { MarkdownString, providerTypes } from "./extension_commands";
+import { MarkdownString, providerTypes } from "./provider_types";
 import { cancellableModel, checkModelToken, languageModels, requireModelTrust } from "./models";
 import { api, createWebviewPanel } from "./vscode_host";
 import { CancellationTokenSource } from "./vscode_prompts";
