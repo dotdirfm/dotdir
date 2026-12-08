@@ -134,3 +134,21 @@ install dependencies first, open the signed adapter package if needed and
 use Manage Node.js Runtimes to select an existing executable or offline
 distribution. Passive contributions need no Node installation. If setup
 fails before publication, separately installed prerequisites may remain.
+
+### Existing profiles and recovery
+
+Open an installed executable extension in F11 and select **VS Code
+Compatibility** to manage its adapter. **Bundled** means the desktop
+supplies the program. **Installed** means an enabled signed package supplies
+it. **Setup required** means neither is available. Declarative settings,
+themes and grammars can still be discovered without starting Node.
+
+Switching adapters leaves each extension's files, settings and enablement
+in place. With a working bundled copy, disable the downloaded update to
+roll back. Without one, install a compatible signed package from a trusted
+mirror or offline archive before removing the current version. Removing
+the adapter leaves the VSIX files installed. If startup reports an integrity
+failure, replace the damaged package or reinstall the desktop application.
+
+The [adapter packaging guide](../extensions/embedded/vscode-adapter/README.md)
+covers signing, service compatibility and the release sequence.

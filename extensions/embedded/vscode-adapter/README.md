@@ -61,3 +61,15 @@ point. Never distribute the test key.
 4. Verify the mirror lists all three targets. Test an existing and a fresh
    profile, offline installation and removal on each OS before retiring the
    fallback. Keep the last known good installer available.
+
+## Measured size during migration
+
+On macOS ARM64, building the desktop with the locked debug profile and
+`fast-ui` produced a 310,739,752-byte executable at `ae55662` (before
+extraction) and 310,220,296 bytes with signed updates and recovery UI.
+The latter also ships 353,006 bytes of JavaScript and a 416-byte manifest.
+Together those files and the executable used 166,034 fewer bytes. These
+are raw file sizes before app signing. Debug paths, other code changes,
+release optimization and installer compression can all affect the delta.
+Removing the fallback eventually saves the two resource files in the app
+bundle. Profiles running VSIX code would then need a separate installation.
