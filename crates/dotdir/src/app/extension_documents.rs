@@ -1,6 +1,8 @@
+use super::document_service::Documents;
 use super::*;
 use crate::extension_window::Peer;
 use crate::extension_window::Reply;
+use dotdir_extension_api::services::document::{self, Service as _};
 pub(crate) use dotdir_extension_api::services::{Folder, Request};
 use serde_json::Value;
 use url::Url;
@@ -52,8 +54,8 @@ impl Requests {
 }
 
 pub(super) struct Watch {
-    document: u64,
-    revision: Option<String>,
+    pub(super) document: u64,
+    pub(super) revision: Option<String>,
 }
 
 impl Document {
@@ -98,10 +100,26 @@ impl Document {
     pub(super) fn extension_revision(&self, cx: &App) -> String {
         format!("{}:{}", self.id, self.input.read(cx).document_revision())
     }
+
+    pub(super) fn apply_extension_edits(
+        &mut self,
+        revision: &str,
+        edits: Vec<vscode::Edit>,
+        window: &mut Window,
+        cx: &mut Context<DotDir>,
+    ) -> bool {
+        let id = self.id;
+        let input = self.input.clone();
+        input.update(cx, |editor, cx| {
+            format!("{id}:{}", editor.document_revision()) == revision
+                && vscode::EditBatch::prepare(editor.text(), edits)
+                    .is_some_and(|batch| batch.apply(editor, window, cx))
+        })
+    }
 }
 
 impl DotDir {
-    fn extension_document_id(&self, uri: &str) -> Option<u64> {
+    pub(super) fn extension_document_id(&self, uri: &str) -> Option<u64> {
         let local = Url::parse(uri).ok()?.to_file_path().ok();
         self.documents
             .values()
@@ -142,14 +160,7 @@ impl DotDir {
             enabled,
         } = request
         {
-            let result = if enabled {
-                self.watch_quickjs_document(extension, watch, uri.as_deref(), cx)
-            } else {
-                if let Some(entries) = self.extension_documents.watches.get_mut(extension) {
-                    entries.remove(&watch);
-                }
-                Ok(Value::Null)
-            };
+            let result = Documents::new(self, cx).watch(extension, watch, uri.as_deref(), enabled);
             return match result {
                 Ok(value) => Reply { peer, id }.send(value),
                 Err(error) => Reply { peer, id }.error(error),
@@ -162,41 +173,6 @@ impl DotDir {
             return Reply { peer, id }.error("Unsupported QuickJS document request");
         }
         self.extension_document_request(peer, id, request, window, cx)
-    }
-
-    fn watch_quickjs_document(
-        &mut self,
-        extension: &str,
-        id: u64,
-        uri: Option<&str>,
-        cx: &App,
-    ) -> Result<Value, &'static str> {
-        let document = match uri {
-            Some(uri) => self.extension_document_id(uri),
-            None => self
-                .active_document()
-                .filter(|id| self.documents.get(id).is_some_and(|doc| !doc.readonly)),
-        }
-        .ok_or("No open document")?;
-        let doc = &self.documents[&document];
-        let resolved = doc.extension_uri().ok_or("Document has no URI")?;
-        let revision = doc.extension_revision(cx);
-        let entries = self
-            .extension_documents
-            .watches
-            .entry(extension.to_owned())
-            .or_default();
-        if !entries.contains_key(&id) && entries.len() >= 256 {
-            return Err("Too many document subscriptions");
-        }
-        entries.insert(
-            id,
-            Watch {
-                document,
-                revision: Some(revision),
-            },
-        );
-        Ok(json!(resolved))
     }
 
     fn quickjs_peer(&mut self, extension: &str) -> Option<Peer> {
@@ -355,17 +331,14 @@ impl DotDir {
         if matches!(request, Request::Watch { .. }) {
             return reply.error("Document watch is not available on this host");
         }
-        if let Request::Snapshot { uri } = &request {
-            let id = match uri {
-                Some(uri) => self.extension_document_id(uri),
-                None => self
-                    .active_document()
-                    .filter(|id| self.documents.get(id).is_some_and(|doc| !doc.readonly)),
-            };
-            return match id {
-                Some(id) => reply.send(self.documents[&id].extension_snapshot(cx)),
-                None if uri.is_none() => reply.send(Value::Null),
-                None => reply.error("No open document"),
+        let dispatched = {
+            let mut service = Documents::new(self, cx);
+            document::dispatch(&mut service, &request)
+        };
+        if let Some(result) = dispatched {
+            return match result {
+                Ok(value) => reply.send(value),
+                Err(error) => reply.error(error),
             };
         }
         if let Request::WorkspaceText { files } = request {
@@ -488,6 +461,7 @@ impl DotDir {
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
             Request::Snapshot { .. } => unreachable!(),
+            Request::SetSelection { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
                 return reply.send(json!(EditorState::snippet_text(&source, &vars)));
@@ -641,7 +615,6 @@ impl DotDir {
             | Request::Open { uri, .. }
             | Request::Show { uri, .. }
             | Request::Snippet { uri, .. }
-            | Request::SetSelection { uri, .. }
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
         };
@@ -831,36 +804,14 @@ impl DotDir {
                     )
                 });
             }
-            Request::SetSelection { range, .. } => {
-                let input = self.documents[&id].input.clone();
-                let valid = input.update(cx, |editor, cx| {
-                    let text = editor.text();
-                    match (
-                        vscode::offset_at(text, range.start),
-                        vscode::offset_at(text, range.end),
-                    ) {
-                        (Some(start), Some(end)) => {
-                            editor.set_selected_range(start..end.max(start), cx);
-                            true
-                        }
-                        _ => false,
-                    }
-                });
-                if valid {
-                    reply.send(self.documents[&id].extension_snapshot(cx));
-                } else {
-                    reply.error("Invalid selection range");
-                }
-            }
+            Request::SetSelection { .. } => unreachable!(),
             Request::Edit {
                 revision, edits, ..
             } => {
-                let input = self.documents[&id].input.clone();
-                let applied = input.update(cx, |editor, cx| {
-                    format!("{id}:{}", editor.document_revision()) == revision
-                        && vscode::EditBatch::prepare(editor.text(), edits)
-                            .is_some_and(|batch| batch.apply(editor, window, cx))
-                });
+                let applied = self
+                    .documents
+                    .get_mut(&id)
+                    .is_some_and(|doc| doc.apply_extension_edits(&revision, edits, window, cx));
                 if applied {
                     // InputEvent::Change updates dirty state at the end of this effect cycle.
                     let entity = cx.entity();
