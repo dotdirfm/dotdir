@@ -8,3 +8,4 @@ anyhow.workspace = true
 zeroize = "1"
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3"
