@@ -2517,6 +2517,15 @@ struct InactiveEditor {
     diagnostics: DiagnosticDecorations,
 }
 
+impl crate::document::LiveDocument for Document {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn saving(&self) -> bool {
+        self.saving
+    }
+}
+
 pub(crate) struct Document {
     gutter: vcs_gutter::Gutter,
     gutter_provider: vcs_gutter::Discovery,
@@ -3419,8 +3428,6 @@ impl Drop for ActivationScan {
     }
 }
 
-mod document_store;
-
 pub(crate) struct DotDir {
     pub mnemonics: crate::mnemonics::DialogMnemonics,
     pub focus: FocusHandle,
@@ -3447,7 +3454,7 @@ pub(crate) struct DotDir {
     extensions_revision: u64,
     pub folder_sizes: FolderSizes,
     pub active: usize,
-    pub documents: document_store::DocumentStore<Document>,
+    pub documents: crate::document::DocumentStore<Document>,
     pub settings: Settings,
     pub settings_path: PathBuf,
     pub last_window_activity: std::rc::Rc<std::cell::Cell<Instant>>,
