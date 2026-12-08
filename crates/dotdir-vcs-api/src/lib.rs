@@ -198,3 +198,6 @@ pub fn run(command: &mut Command, input: Option<&[u8]>, timeout: Duration) -> Re
     );
     Ok(bytes)
 }
+
+pub mod contribution;
+pub mod repository;

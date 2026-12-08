@@ -1,6 +1,6 @@
 //! All windows share the application profile and its enabled native package.
 //! Trust decisions remain per workspace at the calling sites.
-#[path = "../../dotdir-provider-api/src/git_types.rs"]
+#[path = "../../dotdir-vcs-api/src/repository.rs"]
 mod types;
 use anyhow::Result;
 use std::{
@@ -143,4 +143,13 @@ pub fn extension_request(
         trusted,
         params.clone(),
     ))
+}
+
+/// Read-only discovery is available in Restricted Mode. Keep this path free of
+/// subprocesses, external filters and hooks, even when the repository defines them.
+pub fn discover(folder: &Path) -> Option<std::path::PathBuf> {
+    folder
+        .ancestors()
+        .find(|p| p.join(".git").exists())
+        .map(Path::to_owned)
 }

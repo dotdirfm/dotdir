@@ -3,15 +3,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
-/// Read-only discovery is available in Restricted Mode. Keep this path free of
-/// subprocesses, external filters and hooks, even when the repository defines them.
-pub fn discover(folder: &Path) -> Option<PathBuf> {
-    folder
-        .ancestors()
-        .find(|p| p.join(".git").exists())
-        .map(Path::to_owned)
-}
-
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Untracked,

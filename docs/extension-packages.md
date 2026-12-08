@@ -197,3 +197,26 @@ A signed native package can declare protocol 1, capability `archive`, and
 protocol for listing, reading and seeking. Write operations require a linked
 provider. The host checks approval, enablement, platform and binary integrity.
 Session IDs and suffixes must be unique. Longer compound suffixes win.
+
+### Source control
+
+Signed native workers declare the `sourceControl` capability and a repository marker.
+
+```yaml
+contributes:
+  dotdirSourceControl:
+    version: 2
+    label: Example
+    marker: .example
+    capabilities: [diff, staging, commit, branches, remotes, stash, history]
+```
+
+Version 1 uses the one-shot working-copy protocol in `dotdir-vcs-api` and
+advertises actions in the status response. Version 2 uses the repository
+messages in `dotdir-vcs-api/src/repository.rs` over the framed native worker
+protocol. Status is required. Declare only supported operations. The optional
+`gitExtension` capability implements the VS Code Git bridge. Version 2 also
+recognizes regular marker files for linked worktrees. Neither version follows
+marker symlinks. The host checks package approval and signatures before launch.
+Read-only repository discovery and status must work without running workspace
+hooks, filters or commands in Restricted Mode.

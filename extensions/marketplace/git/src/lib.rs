@@ -1,5 +1,5 @@
 //! Local Git integration. Repository handles stay on background workers.
-#[path = "../../../../crates/dotdir-provider-api/src/git_types.rs"]
+#[path = "../../../../crates/dotdir-vcs-api/src/repository.rs"]
 mod types;
 pub use types::*;
 mod rpc;
@@ -206,4 +206,13 @@ pub fn committed_text(
             .trim_start_matches('\u{feff}')
             .to_owned(),
     )
+}
+
+/// Read-only discovery is available in Restricted Mode. Keep this path free of
+/// subprocesses, external filters and hooks, even when the repository defines them.
+pub fn discover(folder: &Path) -> Option<std::path::PathBuf> {
+    folder
+        .ancestors()
+        .find(|p| p.join(".git").exists())
+        .map(Path::to_owned)
 }
