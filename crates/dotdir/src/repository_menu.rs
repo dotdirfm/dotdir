@@ -84,9 +84,9 @@ impl DotDir {
                 .spawn(async move {
                     let result = action
                         .as_ref()
-                        .map(|op| op.run(&root, branch.as_deref()))
+                        .map(|op| crate::git_client::run(&op, &root, branch.as_deref()))
                         .transpose();
-                    let menu = RepositoryMenu::read(&root);
+                    let menu = crate::git_client::menu(&root);
                     (root, action, result, menu)
                 })
                 .await;
@@ -276,109 +276,116 @@ impl DotDir {
                 "Repository actions require workspace trust because Git can run hooks and helpers.",
             );
         }
-        list = list.child(heading("Remotes"));
-        if menu.remotes.is_empty() {
-            list = list.child("No remotes configured.");
-        }
-        for (i, r) in menu.remotes.iter().enumerate() {
-            let mut controls = row()
-                .child(
-                    r.branch
-                        .as_ref()
-                        .map_or_else(|| r.name.clone(), |b| format!("{}/{b}", r.name)),
-                )
-                .child(action("fetch", i, "Fetch", Operation::Fetch(r.clone())));
-            if r.branch.is_some() {
-                controls = controls
-                    .child(action(
-                        "pull",
-                        i,
-                        "Pull (fast-forward)",
-                        Operation::Pull(r.clone()),
-                    ))
-                    .child(action(
-                        "push",
-                        i,
-                        if r.publish { "Publish…" } else { "Push…" },
-                        Operation::Push(r.clone()),
-                    ));
+        use dotdir_vcs_api::contribution::Feature;
+        if page.features.contains(&Feature::Remotes) {
+            list = list.child(heading("Remotes"));
+            if menu.remotes.is_empty() {
+                list = list.child("No remotes configured.");
             }
-            list = list.child(controls.my_1());
+            for (i, r) in menu.remotes.iter().enumerate() {
+                let mut controls = row()
+                    .child(
+                        r.branch
+                            .as_ref()
+                            .map_or_else(|| r.name.clone(), |b| format!("{}/{b}", r.name)),
+                    )
+                    .child(action("fetch", i, "Fetch", Operation::Fetch(r.clone())));
+                if r.branch.is_some() {
+                    controls = controls
+                        .child(action(
+                            "pull",
+                            i,
+                            "Pull (fast-forward)",
+                            Operation::Pull(r.clone()),
+                        ))
+                        .child(action(
+                            "push",
+                            i,
+                            if r.publish { "Publish…" } else { "Push…" },
+                            Operation::Push(r.clone()),
+                        ));
+                }
+                list = list.child(controls.my_1());
+            }
         }
-        let message = state.message.clone();
-        let mut save = row().child(field(&message));
-        for (key, title, untracked) in [
-            ("stash", "Stash", false),
-            ("stash-all", "Stash with untracked", true),
-        ] {
-            let message = message.clone();
-            save = save.child(self.button(
-                key,
-                title,
-                move |this, w, cx| {
-                    let message = message.read(cx).value().to_string();
-                    this.repository_action(
-                        id,
-                        Some(Operation::SaveStash { message, untracked }),
-                        w,
-                        cx,
-                    );
-                },
-                cx,
-            ));
-        }
-        list = list.child(heading("Stashes")).child(save.my_1());
-        for s in &menu.stashes {
-            let mut controls = row().child(format!("#{}  {}", s.index, s.message));
-            for (key, title, verb) in [
-                ("apply", "Apply", StashAction::Apply),
-                ("pop", "Pop", StashAction::Pop),
-                ("drop", "Drop…", StashAction::Drop),
+        if page.features.contains(&Feature::Stash) {
+            let message = state.message.clone();
+            let mut save = row().child(field(&message));
+            for (key, title, untracked) in [
+                ("stash", "Stash", false),
+                ("stash-all", "Stash with untracked", true),
             ] {
-                controls = controls.child(action(
+                let message = message.clone();
+                save = save.child(self.button(
                     key,
-                    s.index,
                     title,
-                    Operation::Stash(s.clone(), verb),
+                    move |this, w, cx| {
+                        let message = message.read(cx).value().to_string();
+                        this.repository_action(
+                            id,
+                            Some(Operation::SaveStash { message, untracked }),
+                            w,
+                            cx,
+                        );
+                    },
+                    cx,
                 ));
             }
-            list = list.child(controls.my_1());
+            list = list.child(heading("Stashes")).child(save.my_1());
+            for s in &menu.stashes {
+                let mut controls = row().child(format!("#{}  {}", s.index, s.message));
+                for (key, title, verb) in [
+                    ("apply", "Apply", StashAction::Apply),
+                    ("pop", "Pop", StashAction::Pop),
+                    ("drop", "Drop…", StashAction::Drop),
+                ] {
+                    controls = controls.child(action(
+                        key,
+                        s.index,
+                        title,
+                        Operation::Stash(s.clone(), verb),
+                    ));
+                }
+                list = list.child(controls.my_1());
+            }
         }
-        let branch = state.branch.clone();
-        list = list
-            .child(heading("Branches"))
-            .child(row().my_1().child(field(&branch)).child(self.button(
-                "create-branch",
-                "Create and switch",
-                move |this, w, cx| {
-                    let name = branch.read(cx).value().trim().to_owned();
-                    this.repository_action(id, Some(Operation::Create(name)), w, cx);
-                },
-                cx,
-            )));
-        for (i, name) in menu.local.iter().enumerate() {
-            let branch = row().my_1().child(name.clone());
-            list = list.child(if Some(name) == menu.current.as_ref() {
-                branch.child("✓ Current")
-            } else {
-                branch.child(action(
-                    "switch",
+        if page.features.contains(&Feature::Branches) {
+            let branch = state.branch.clone();
+            list = list
+                .child(heading("Branches"))
+                .child(row().my_1().child(field(&branch)).child(self.button(
+                    "create-branch",
+                    "Create and switch",
+                    move |this, w, cx| {
+                        let name = branch.read(cx).value().trim().to_owned();
+                        this.repository_action(id, Some(Operation::Create(name)), w, cx);
+                    },
+                    cx,
+                )));
+            for (i, name) in menu.local.iter().enumerate() {
+                let branch = row().my_1().child(name.clone());
+                list = list.child(if Some(name) == menu.current.as_ref() {
+                    branch.child("✓ Current")
+                } else {
+                    branch.child(action(
+                        "switch",
+                        i,
+                        "Switch",
+                        Operation::Switch(name.clone()),
+                    ))
+                });
+            }
+            if !menu.tracking.is_empty() {
+                list = list.child(heading("Remote branches"));
+            }
+            for (i, name) in menu.tracking.iter().enumerate() {
+                list = list.child(row().my_1().child(name.clone()).child(action(
+                    "track",
                     i,
-                    "Switch",
-                    Operation::Switch(name.clone()),
-                ))
-            });
-        }
-        if !menu.tracking.is_empty() {
-            list = list.child(heading("Remote branches"));
-        }
-        for (i, name) in menu.tracking.iter().enumerate() {
-            list = list.child(row().my_1().child(name.clone()).child(action(
-                "track",
-                i,
-                "Track and switch",
-                Operation::Track(name.clone()),
-            )));
+                    "Track and switch",
+                    Operation::Track(name.clone()),
+                )));
+            }
         }
         body.child(list).into_any_element()
     }

@@ -226,6 +226,5 @@ pub enum Request {
     Stage(PathBuf, Vec<FileChange>),
     Perform(PathBuf, FileChange, Action),
     Commit(PathBuf, String),
-    Extension(Option<PathBuf>, bool, serde_json::Value),
 }
 pub type Response = Result<serde_json::Value, String>;

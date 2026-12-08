@@ -24,8 +24,5 @@ pub fn dispatch(req: Request) -> Result<Value> {
             commit(&p, &text)?;
             Value::Null
         }
-        Request::Extension(p, trusted, params) => {
-            extension_request(p.as_deref(), trusted, &params)?
-        }
     })
 }

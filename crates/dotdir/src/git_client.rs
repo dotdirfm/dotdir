@@ -1,24 +1,27 @@
 //! All windows share the application profile and its enabled native package.
 //! Trust decisions remain per workspace at the calling sites.
-#[path = "../../dotdir-vcs-api/src/repository.rs"]
-mod types;
 use anyhow::Result;
+use dotdir_provider_api::Worker;
+use dotdir_vcs_api::contribution::{Declaration, Feature};
+pub use dotdir_vcs_api::repository::*;
+use std::sync::{Arc, Mutex};
 use std::{
     path::{Path, PathBuf},
     sync::RwLock,
 };
-pub use types::*;
-const ID: &str = "dotdirfm.git";
-use dotdir_provider_api::Worker;
-use std::sync::{Arc, Mutex};
 struct Package {
+    id: String,
+    apis: serde_json::Value,
+    declaration: Declaration,
     root: PathBuf,
     scanner: Mutex<Option<Worker>>,
 }
-static PACKAGE: RwLock<Option<Arc<Package>>> = RwLock::new(None);
+static PACKAGES: RwLock<Vec<Arc<Package>>> = RwLock::new(Vec::new());
 impl Package {
     fn start(&self) -> Result<Worker> {
-        Worker::start(&crate::native_package::provider_binary(&self.root, ID)?)
+        Worker::start(&crate::native_package::provider_binary(
+            &self.root, &self.id,
+        )?)
     }
     fn call(&self, req: &Request) -> Result<serde_json::Value> {
         use anyhow::Context;
@@ -33,10 +36,10 @@ impl Package {
             Some(worker) => {
                 let package =
                     crate::open_vsx::package_in(self.root.parent().context("Missing Git package")?)
-                        .context("Git was uninstalled")?;
+                        .context("Source control provider was uninstalled")?;
                 anyhow::ensure!(
-                    package.entry.id() == ID && package.root == self.root,
-                    "Git package changed"
+                    package.entry.id() == self.id && package.root == self.root,
+                    "Source control package changed"
                 );
                 crate::open_vsx::verify_install(&package, &crate::policy::current())?;
                 worker
@@ -51,49 +54,123 @@ impl Package {
         reply.map_err(|s| anyhow::anyhow!(s))
     }
 }
-pub(crate) fn configure(directory: &Path, enabled: bool) {
-    let root = if enabled {
-        crate::open_vsx::installed(directory)
-            .remove(ID)
-            .map(|p| p.root)
-    } else {
-        None
-    };
-    *PACKAGE.write().unwrap() = root.map(|root| {
-        Arc::new(Package {
-            root,
-            scanner: Mutex::new(None),
+pub(crate) fn configure(directory: &Path, enabled: &[String]) {
+    let packages = crate::native_package::services(directory, enabled, "sourceControl")
+        .filter_map(|(id, root, m)| {
+            let declaration =
+                crate::native_package::repository_declaration(&m["contributes"]).ok()??;
+            Some(Arc::new(Package {
+                id,
+                root,
+                apis: m["contributes"]["adapterApis"].clone(),
+                declaration,
+                scanner: Mutex::new(None),
+            }))
         })
-    });
+        .collect();
+    *PACKAGES.write().unwrap() = packages;
 }
 pub(crate) fn available() -> bool {
-    PACKAGE.read().unwrap().is_some()
+    PACKAGES
+        .read()
+        .unwrap()
+        .iter()
+        .any(|p| p.declaration.repository.is_some())
+}
+fn nearest(packages: &[Arc<Package>], folder: &Path) -> Option<(PathBuf, Arc<Package>)> {
+    packages
+        .iter()
+        .filter_map(|p| Some((p.declaration.root(folder)?.to_owned(), p.clone())))
+        .max_by_key(|(root, _)| root.components().count())
+}
+fn selected(folder: &Path) -> Option<(PathBuf, Arc<Package>)> {
+    let packages = PACKAGES.read().unwrap().clone();
+    nearest(&packages, folder)
+}
+pub(crate) fn working_copy(folder: &Path) -> Option<(PathBuf, String, String, PathBuf)> {
+    let (root, p) = selected(folder)?;
+    p.declaration.repository.is_none().then(|| {
+        (
+            root,
+            p.id.clone(),
+            p.declaration.label.clone(),
+            p.root.clone(),
+        )
+    })
+}
+pub fn discover(folder: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    if PACKAGES.read().unwrap().is_empty() {
+        return dotdir_git::discover(folder);
+    }
+    let (root, p) = selected(folder)?;
+    p.declaration.repository.is_some().then_some(root)
+}
+pub fn features(folder: &Path) -> Vec<Feature> {
+    selected(folder)
+        .and_then(|(_, p)| p.declaration.repository.clone())
+        .unwrap_or_default()
+}
+fn route(req: &Request) -> Result<Option<Arc<Package>>> {
+    use Feature::*;
+    let (folder, feature) = match req {
+        Request::Snapshot(p) | Request::Menu(p) => (p, None),
+        Request::Run(p, op, _) => (
+            p,
+            Some(match op {
+                Operation::Create(_) | Operation::Switch(_) | Operation::Track(_) => Branches,
+                Operation::Fetch(_) | Operation::Pull(_) | Operation::Push(_) => Remotes,
+                Operation::SaveStash { .. } | Operation::Stash(..) => Stash,
+            }),
+        ),
+        Request::Fetch(p, _) => (p, Some(Remotes)),
+        Request::History(p, ..) => (p, Some(History)),
+        Request::Text(p, ..) | Request::Compare(p, ..) => (p, Some(Diff)),
+        Request::Stage(p, ..) | Request::Perform(p, ..) => (p, Some(Staging)),
+        Request::Commit(p, ..) => (p, Some(Commit)),
+    };
+    let Some((root, p)) = selected(folder) else {
+        return Ok(None);
+    };
+    if matches!(
+        req,
+        Request::Run(..)
+            | Request::Fetch(..)
+            | Request::Stage(..)
+            | Request::Perform(..)
+            | Request::Commit(..)
+    ) {
+        anyhow::ensure!(
+            root == *folder,
+            "Repository root changed. Refresh before retrying"
+        );
+    }
+    anyhow::ensure!(
+        p.declaration.repository.is_some() && feature.is_none_or(|f| p.declaration.supports(f)),
+        "Operation unavailable for {}",
+        p.declaration.label
+    );
+    Ok(Some(p))
 }
 fn request<T: serde::de::DeserializeOwned>(req: Request) -> Result<T> {
-    let package = PACKAGE.read().unwrap().clone();
+    let package = route(&req)?;
     let value = match package {
         Some(package) => package.call(&req)?,
         #[cfg(test)]
         None => dotdir_git::dispatch(serde_json::from_value(serde_json::to_value(req)?)?)?,
         #[cfg(not(test))]
-        None => anyhow::bail!("Install and enable Git in F11 → .dir"),
+        None => anyhow::bail!("Enable a compatible repository provider in F11 → .dir"),
     };
     Ok(serde_json::from_value(value)?)
 }
-impl Snapshot {
-    pub fn read(p: &Path) -> Result<Self> {
-        request(Request::Snapshot(p.into()))
-    }
+pub fn snapshot(p: &Path) -> Result<Snapshot> {
+    request(Request::Snapshot(p.into()))
 }
-impl RepositoryMenu {
-    pub fn read(p: &Path) -> Result<Self> {
-        request(Request::Menu(p.into()))
-    }
+pub fn menu(p: &Path) -> Result<RepositoryMenu> {
+    request(Request::Menu(p.into()))
 }
-impl Operation {
-    pub fn run(&self, p: &Path, b: Option<&str>) -> Result<String> {
-        request(Request::Run(p.into(), self.clone(), b.map(str::to_owned)))
-    }
+pub fn run(op: &Operation, p: &Path, b: Option<&str>) -> Result<String> {
+    request(Request::Run(p.into(), op.clone(), b.map(str::to_owned)))
 }
 pub fn auto_fetch(p: &Path, all: bool) -> Result<()> {
     request(Request::Fetch(p.into(), all))
@@ -130,26 +207,54 @@ pub fn perform(p: &Path, f: &FileChange, a: Action) -> Result<Vec<Hunk>> {
 pub fn commit(p: &Path, text: &str) -> Result<()> {
     request(Request::Commit(p.into(), text.into()))
 }
-pub fn extension_request(
-    p: Option<&Path>,
-    trusted: bool,
-    params: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    if !available() && params["action"].is_null() {
-        return Ok(serde_json::json!([]));
-    }
-    request(Request::Extension(
-        p.map(Path::to_owned),
-        trusted,
-        params.clone(),
-    ))
+pub(crate) fn adapter_worker(
+    folder: Option<&Path>,
+    api: &str,
+    version: u32,
+) -> Result<Option<Worker>> {
+    let packages: Vec<_> = PACKAGES
+        .read()
+        .unwrap()
+        .iter()
+        .filter(|p| p.apis[api] == version)
+        .cloned()
+        .collect();
+    folder
+        .and_then(|f| nearest(&packages, f))
+        .map(|(_, p)| p)
+        .or_else(|| packages.first().cloned())
+        .map(|p| p.start())
+        .transpose()
 }
 
-/// Read-only discovery is available in Restricted Mode. Keep this path free of
-/// subprocesses, external filters and hooks, even when the repository defines them.
-pub fn discover(folder: &Path) -> Option<std::path::PathBuf> {
-    folder
-        .ancestors()
-        .find(|p| p.join(".git").exists())
-        .map(Path::to_owned)
+#[test]
+fn closest_marker_selects_transport_independently_of_package_name() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested)?;
+    std::fs::write(dir.path().join(".worktree"), "linked")?;
+    std::fs::create_dir(nested.join(".working"))?;
+    let package = |id: &str, marker: &str, repository| {
+        Arc::new(Package {
+            id: id.into(),
+            apis: serde_json::Value::Null,
+            root: dir.path().to_owned(),
+            scanner: Mutex::new(None),
+            declaration: Declaration {
+                label: id.into(),
+                marker: marker.into(),
+                repository,
+            },
+        })
+    };
+    let installed = [
+        package("example.rich", ".worktree", Some(vec![Feature::Diff])),
+        package("example.simple", ".working", None),
+    ];
+    assert_eq!(nearest(&installed, &nested).unwrap().1.id, "example.simple");
+    assert_eq!(
+        nearest(&installed, dir.path()).unwrap().1.id,
+        "example.rich"
+    );
+    Ok(())
 }

@@ -22,7 +22,6 @@ pub(crate) enum Category {
     Editor,
     Terminal,
     Updates,
-    Git,
     Extensions,
     Extension(String),
     Section(String, String),
@@ -32,7 +31,6 @@ impl Category {
         match &property.extension {
             None if property.category == "Application Updates" => Self::Updates,
             None if property.category == "Terminal" => Self::Terminal,
-            None if property.category == "Git" => Self::Git,
             None => Self::Editor,
             Some(name) if name == &property.category => Self::Extension(name.clone()),
             Some(name) => Self::Section(name.clone(), property.category.clone()),
@@ -43,7 +41,6 @@ impl Category {
             Self::DotDir => "DotDir",
             Self::Editor => "Text Editor",
             Self::Terminal => "Terminal",
-            Self::Git => "Git",
             Self::Updates => "Application Updates",
             Self::Extensions => "Extensions",
             Self::Extension(name) => name,
@@ -58,9 +55,7 @@ impl Category {
             Self::Extensions => property.extension.is_some(),
             Self::Extension(name) => property.extension.as_ref() == Some(name),
             Self::DotDir => false,
-            Self::Editor | Self::Terminal | Self::Git | Self::Updates => {
-                Self::of(property) == *self
-            }
+            Self::Editor | Self::Terminal | Self::Updates => Self::of(property) == *self,
             Self::Section(name, group) => {
                 property.extension.as_ref() == Some(name) && property.category == *group
             }
@@ -376,7 +371,6 @@ impl DotDir {
             branches.push((Category::Terminal, 0, false));
             branches.push((Category::Updates, 0, false));
         }
-        branches.push((Category::Git, 0, false));
         if !extensions.is_empty() {
             branches.push((Category::Extensions, 0, true));
             if page.expanded.contains(&Category::Extensions) {
@@ -810,11 +804,11 @@ mod category_tests {
         }
     }
     #[test]
-    fn built_in_git_settings_have_their_own_category() {
-        let catalog = crate::configuration::Catalog::builtin();
+    fn contributed_git_settings_have_their_own_category() {
+        let catalog = crate::configuration::Catalog::with_test_git();
         for key in ["git.autofetch", "git.autofetchPeriod", "dotdir.git.enabled"] {
             let property = &catalog.properties[key];
-            assert!(Category::Git.contains(property));
+            assert!(Category::Extension("Git".into()).contains(property));
             assert!(!Category::Editor.contains(property));
         }
     }

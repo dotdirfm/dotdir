@@ -28,11 +28,8 @@ pub(super) struct Discovery {
 }
 
 impl Discovery {
-    fn poll(&mut self, path: &Path, directory: &Path, enabled: &[String]) -> Option<Base> {
-        if !enabled.iter().any(|id| {
-            id.get(..9)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("dotdirfm."))
-        }) {
+    fn poll(&mut self, path: &Path, enabled: &[String]) -> Option<Base> {
+        if enabled.is_empty() {
             *self = Self::default();
             return None;
         }
@@ -62,13 +59,12 @@ impl Discovery {
         }
         if self.pending.is_none() && self.next.is_none_or(|n| Instant::now() >= n) {
             let path = path.to_owned();
-            let directory = directory.to_owned();
-            let enabled = enabled.to_vec();
+
             let (tx, rx) = mpsc::channel();
             self.pending = Some(rx);
             std::thread::spawn(move || {
                 let find = || {
-                    let (root, provider) = discover_provider(path.parent()?, &directory, &enabled)?;
+                    let (root, provider) = discover_provider(path.parent()?)?;
                     let file = path.canonicalize().ok()?;
                     Some((
                         root.clone(),
@@ -219,7 +215,6 @@ impl Gutter {
 
 impl DotDir {
     pub(super) fn poll_gutters(&mut self, cx: &mut App) {
-        let directory = self.extensions_directory();
         let mut seen = Vec::new();
         for pane in &self.panes {
             let Some(TabContent::Document(id)) = pane.tabs.get(pane.active).map(|t| &t.content)
@@ -258,9 +253,7 @@ impl DotDir {
                 .filter(|_| visible.gutter || visible.ruler)
                 .and_then(|p| {
                     let git = self.native_git.gutter_base(p);
-                    let external =
-                        doc.gutter_provider
-                            .poll(p, &directory, &self.settings.vscode.enabled);
+                    let external = doc.gutter_provider.poll(p, &self.settings.vscode.enabled);
                     match external {
                         Some(Base::External(ref root, ..))
                             if self.settings.trust_source(root).is_some()

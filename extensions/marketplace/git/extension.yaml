@@ -49,5 +49,10 @@ contributes:
         description: Show local Git changes on files and folders, including in Restricted
           Mode. Show the branch and change count when no extension supplies repository
           controls.
-  dotdirGit:
-    version: 1
+  dotdirSourceControl:
+    version: 2
+    label: Git
+    marker: .git
+    capabilities: [diff, staging, commit, branches, remotes, stash, history]
+  adapterApis:
+    vscode.git: 1

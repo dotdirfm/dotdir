@@ -21,7 +21,7 @@ impl Request {
                 continue;
             };
             let snapshot = repos.entry(root.clone()).or_insert_with(|| {
-                Snapshot::read(&root)
+                crate::git_client::snapshot(&root)
                     .map(Arc::new)
                     .map_err(|e| e.to_string())
             });
@@ -505,7 +505,7 @@ mod tests {
     fn trust_is_required_even_with_global_or_workspace_opt_in() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let catalog = crate::configuration::Catalog::builtin();
+        let catalog = crate::configuration::Catalog::with_test_git();
         let mut settings = super::Settings::default();
         settings
             .vscode

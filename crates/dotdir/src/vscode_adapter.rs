@@ -208,3 +208,21 @@ fn signed_offline_adapter_roundtrip() -> Result<()> {
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }
+
+pub(crate) fn git_request(
+    folder: Option<&Path>,
+    trusted: bool,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let Some(mut worker) = crate::git_client::adapter_worker(folder, "vscode.git", 1)? else {
+        ensure!(
+            params["action"].is_null(),
+            "Enable a provider for the VS Code Git API"
+        );
+        return Ok(serde_json::json!([]));
+    };
+    worker.send(&serde_json::json!({"Extension":[folder,trusted,params]}))?;
+    worker
+        .recv::<Result<serde_json::Value, String>>()?
+        .map_err(|e| anyhow::anyhow!(e))
+}
