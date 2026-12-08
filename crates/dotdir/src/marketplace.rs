@@ -613,6 +613,22 @@ impl DotDir {
             return;
         }
         let dependents = open_vsx::dependents(&self.extensions_directory(), &id);
+        if id == crate::vscode::adapter::ID {
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "Remove VS Code Compatibility update?",
+                Some("DotDir will use its bundled adapter. Your VS Code extensions will remain installed."),
+                &["Cancel", "Remove Update"],
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                if matches!(answer.await, Ok(1)) {
+                    let _ = this.update(cx, |a, cx| a.uninstall_extension(id, cx));
+                }
+            })
+            .detach();
+            return;
+        }
         if dependents.is_empty() {
             self.uninstall_extension(id, cx);
             return;
@@ -2112,6 +2128,11 @@ impl DotDir {
             }
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
+            if id == crate::vscode::adapter::ID {
+                actions = actions.child(text(
+                    "Disable or remove this update to use the bundled adapter.",
+                ));
+            }
             if current.requires_enablement {
                 let label = if self.settings.vscode.enabled(&id) {
                     "Disable"

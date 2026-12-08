@@ -1085,7 +1085,8 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
         root: root.to_path_buf(),
         color_theme: has("themes"),
         icon_theme: has("iconThemes"),
-        requires_enablement: manifest["main"].is_string()
+        requires_enablement: manifest["dotdirAdapter"].is_object()
+            || manifest["main"].is_string()
             || manifest["dotdirQuickJs"].is_string()
             || contributes["dotdirViewer"].is_object()
             || contributes["dotdirSourceControl"].is_object()
@@ -1114,6 +1115,13 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             let xml = String::from_utf8(read_bytes(File::open(path)?, MAX_VSIX_MANIFEST)?)?;
             apply_package_identity(&mut installed.entry, &xml)?;
         }
+    }
+    if verify_identity && installed.entry.id() == crate::vscode::adapter::ID {
+        crate::vscode::adapter::verify(
+            root,
+            &manifest,
+            installed.entry.target_platform.as_deref(),
+        )?;
     }
     Ok((installed, manifest))
 }

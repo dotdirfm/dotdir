@@ -25,7 +25,7 @@ use std::{
 };
 
 #[path = "vscode_adapter.rs"]
-mod adapter;
+pub(crate) mod adapter;
 #[cfg(test)]
 #[path = "../../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
 mod bundle;
@@ -475,6 +475,9 @@ fn discover_permitted(
         packages.remove(&id);
         catalog.policy_blocks.insert(id, error);
     }
+    if settings.enabled(adapter::ID) {
+        catalog.vscode_adapter = packages.get(adapter::ID).map(|(_, root, _)| root.clone());
+    }
     let mut declarations = crate::contributions::loose(directory, policy);
     for (id, (_, root, manifest)) in &packages {
         if manifest["dotdirQuickJs"].is_string()
@@ -907,11 +910,12 @@ impl Extension {
             )
             .collect::<Vec<_>>();
         let configured_node = settings.node.clone();
+        let adapter_root = self.catalog.vscode_adapter.clone();
         let ranges = self.ranges.clone();
         crate::lsp::Launch {
             protocol: crate::lsp::Protocol::ExtensionHost,
             name: self.title.clone(),
-            script: Some(adapter::program),
+            script: Some(Box::new(move || adapter::program(adapter_root.as_deref()))),
             command: Box::new(move || {
                 for root in &roots {
                     crate::open_vsx::check_host_package(root)?;
@@ -1474,12 +1478,22 @@ impl Host {
             .first()
             .map(|e| e.catalog.excluded_workspace_keys(self.trusted))
             .unwrap_or_default();
+        let adapter_root = extensions
+            .first()
+            .and_then(|e| e.catalog.vscode_adapter.as_deref());
         for (node, packages) in groups {
             self.next_process += 1;
             let id = self.next_process;
-            let process = match crate::node_runtime::retain(&node)
-                .and_then(|_| Process::start(id, &node, &self.cache, &self.logs, &self.notify))
-            {
+            let process = match crate::node_runtime::retain(&node).and_then(|_| {
+                Process::start(
+                    id,
+                    &node,
+                    &self.cache,
+                    &self.logs,
+                    &self.notify,
+                    adapter_root,
+                )
+            }) {
                 Ok(p) => p,
                 Err(e) => {
                     for p in packages {
@@ -1878,10 +1892,11 @@ impl Process {
         cache: &Path,
         logs: &ExtensionLogs,
         notify: &Arc<dyn Fn(Event) + Send + Sync>,
+        adapter_root: Option<&Path>,
     ) -> Result<Self> {
         // A file manager can be launched from any directory, including an untrusted project.
         std::fs::create_dir_all(cache).context("Preparing the extension host directory")?;
-        let script = adapter::program()?;
+        let script = adapter::program(adapter_root)?;
         let mut child = extension_node(node)
             .env_remove("DOTDIR_VSCODE_LANGUAGE")
             .env("NODE_COMPILE_CACHE", cache)

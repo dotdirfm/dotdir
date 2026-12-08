@@ -31,12 +31,12 @@ pub(crate) fn launch(extension: &vscode::Extension, settings: &vscode::Settings)
     Launch {
         protocol: crate::lsp::Protocol::ExtensionHost,
         name: "TypeScript 7 (Archive)".into(),
-        script: Some(|| {
+        script: Some(Box::new(|| {
             use std::io::Write;
             let mut script = tempfile::Builder::new().suffix(".mjs").tempfile()?;
             script.write_all(HOST.as_bytes())?;
             Ok(script.into_temp_path())
-        }),
+        })),
         command: Box::new(move || {
             let node = vscode::node_path(configured_node.as_deref())
                 .context("Node.js 22.15 or newer is required for TypeScript in archives")?;
