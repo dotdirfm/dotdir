@@ -1,4 +1,4 @@
-pub(crate) const PROVIDER: crate::lsp::Registration = crate::lsp::Registration {
+pub(crate) const PROVIDER: crate::lsp::Registration<'static> = crate::lsp::Registration {
     id: ID,
     restricted_mode: false,
 };

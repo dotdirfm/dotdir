@@ -2459,6 +2459,7 @@ dependencies = [
  "dotdir-extension-api",
  "dotdir-extension-host",
  "dotdir-git",
+ "dotdir-http",
  "dotdir-language-protocol",
  "dotdir-provider-api",
  "dotdir-remote-api",
@@ -2484,7 +2485,6 @@ dependencies = [
  "irongall",
  "irosashi",
  "jsonc-parser",
- "jsonschema",
  "keyring",
  "libc",
  "libloading",
@@ -2656,11 +2656,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-http"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest 0.13.5",
+ "rustls",
+ "tokio",
+]
+
+[[package]]
 name = "dotdir-iso"
 version = "1.0.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
+]
+
+[[package]]
+name = "dotdir-json-language"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dotdir-http",
+ "dotdir-language-protocol",
+ "globset",
+ "jsonc-parser",
+ "jsonschema",
+ "lsp-types",
+ "regex",
+ "reqwest 0.13.5",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

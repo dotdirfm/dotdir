@@ -99,6 +99,13 @@ fn publisher_key() -> Result<Vec<u8>> {
     if let Some(key) = FIXTURE_KEY.with(|k| k.borrow().clone()) {
         return Ok(key);
     }
+    #[cfg(test)]
+    if let Some(path) = std::env::var_os("DOTDIR_TEST_JSON_PUBLIC") {
+        return Ok(fs::read(path)?
+            .get(12..)
+            .context("Invalid test key")?
+            .to_vec());
+    }
     let der = STANDARD.decode(
         include_str!("../../../scripts/update-public.pem")
             .lines()
@@ -166,10 +173,14 @@ pub(crate) fn repository_declaration(
     Declaration::read(c)
 }
 
+pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) -> bool {
+    matches!(service_kind(id, m), Ok("language")) && check_inventory(root, m).is_ok()
+}
 fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
     let native = &m["dotdirNative"];
-    let projected = projected_service(&m);
+    let language = m["contributes"].get("languageService").is_some();
+    let projected = projected_service(m);
     let viewer = m["contributes"]["dotdirViewer"].is_object();
     let source_control = repository_declaration(&m["contributes"])?.is_some();
     let processes = m["contributes"].get("processPanel").is_some();
@@ -183,6 +194,7 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
             remote,
             processes,
             source_control,
+            language,
             viewer,
             m["contributes"].get("dotdirVirtualDocuments").is_some(),
             projected
@@ -215,6 +227,9 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
         "sourceControl"
     } else if viewer {
         "viewer"
+    } else if language {
+        crate::json_language::validate(&m["contributes"]["languageService"])?;
+        "language"
     } else if projected {
         ensure!(
             ["standardLibraries", "readOnlyWorkspace"]
@@ -235,7 +250,7 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     } else {
         "projection"
     };
-    if !projected && !viewer && !source_control && !processes && !remote && !grammar && !archive {
+    if capability == "projection" {
         let rules = m["contributes"]["dotdirVirtualDocuments"]
             .as_array()
             .context("Missing projection rules")?;
@@ -472,6 +487,9 @@ pub fn resolve(dir: &Path) -> Result<PathBuf> {
     cache_binary(dir, verified)
 }
 pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
+    installed_binary(root, id, false)
+}
+fn installed_binary(root: &Path, id: &str, language: bool) -> Result<PathBuf> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -482,8 +500,8 @@ pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
     let verified = verify_provider(root, &package.entry.version, id)?;
     ensure!(
-        verified.kind != "projectedDocuments",
-        "Use the projected language launcher"
+        verified.kind != "projectedDocuments" && (verified.kind == "language") == language,
+        "Wrong native service launcher"
     );
     cache_binary(&crate::profile::config().join("extensions"), verified)
 }
@@ -530,6 +548,9 @@ pub(crate) struct Service {
     pub root: PathBuf,
 }
 impl Service {
+    pub fn language_binary(&self) -> Result<PathBuf> {
+        installed_binary(&self.root, &self.id, true)
+    }
     pub fn binary(&self) -> Result<PathBuf> {
         provider_binary(&self.root, &self.id)
     }

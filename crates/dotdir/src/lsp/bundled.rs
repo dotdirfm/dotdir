@@ -1,16 +1,16 @@
-//! Bundled providers choose their language, project and launcher. The session
+//! Native providers choose their language, project and launcher. The session
 //! owns the standard LSP handshake regardless of how the executable is packaged.
 use super::*;
 
-pub(crate) struct Registration {
-    pub id: &'static str,
+pub(crate) struct Registration<'a> {
+    pub id: &'a str,
     pub restricted_mode: bool,
 }
 
 impl LanguageServers {
     pub(super) fn attach_bundled(
         &mut self,
-        provider: Registration,
+        provider: Registration<'_>,
         partition: Option<&str>,
         project: Project,
         id: u64,

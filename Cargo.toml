@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/dotdir",
+    "crates/dotdir-http",
+    "extensions/marketplace/json-language",
     "crates/dotdir-archive-api",
     "crates/dotdir-core",
     "crates/dotdir-extension-api",

@@ -581,15 +581,19 @@ impl LanguageServers {
         let profile = path == profile_path
             || (path.file_name() == profile_path.file_name()
                 && profile_path.canonicalize().is_ok_and(|p| p == path));
+        let provider = catalog.json.provider.as_ref()?;
         self.attach_bundled(
-            crate::json_language::provider(),
+            Registration {
+                id: &provider.service.id,
+                restricted_mode: provider.restricted,
+            },
             profile.then_some("dotdir.profile-json"),
             project,
             id,
             path,
             text,
             language,
-            || crate::json_language::launch(catalog, trusted, profile),
+            || crate::json_language::launch(provider, catalog, trusted, profile),
         )
     }
 
@@ -3652,7 +3656,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a packaged DotDir executable in DOTDIR_TEST_BINARY"]
+    #[ignore = "run scripts/test-json-marketplace.py in an isolated profile"]
     fn json_schema_completions_and_diagnostics_follow_unsaved_text() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().canonicalize()?;
@@ -3673,8 +3677,22 @@ mod tests {
             package.join("values.json"),
             r#"{"type":"string","enum":["first","second"]}"#,
         )?;
-        let settings = vscode::Settings::default();
-        let (_, catalog) = vscode::discover_with_catalog(&root.join("extensions"), &settings);
+        let dir = root.join("extensions");
+        let package = crate::open_vsx::install_from_vsix(
+            &crate::profile::config().join("json.dotdirext"),
+            &dir,
+        )?;
+        assert!(package.requires_enablement);
+        let mut settings = vscode::Settings::default();
+        assert!(
+            vscode::discover_with_catalog(&dir, &settings)
+                .1
+                .json
+                .provider
+                .is_none()
+        );
+        settings.enabled.push(package.entry.id());
+        let (_, catalog) = vscode::discover_with_catalog(&dir, &settings);
         assert!(
             catalog
                 .json
@@ -3827,6 +3845,21 @@ mod tests {
             check(&trusted)
                 .iter()
                 .any(|d| d["message"].to_string().contains("projectKey"))
+        );
+        let service = &catalog.json.provider.as_ref().unwrap().service;
+        assert!(service.language_binary()?.is_file());
+        assert!(
+            service.binary().is_err(),
+            "must not launch under another protocol"
+        );
+        fs::write(service.root.join("extension.sig"), b"invalid")?;
+        assert!(service.language_binary().is_err());
+        assert!(
+            vscode::discover_with_catalog(&dir, &settings)
+                .1
+                .json
+                .provider
+                .is_none()
         );
         Ok(())
     }

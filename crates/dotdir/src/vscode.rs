@@ -484,6 +484,11 @@ fn discover_permitted(
     if settings.enabled(adapter::ID) {
         catalog.vscode_adapter = packages.get(adapter::ID).map(|(_, root, _)| root.clone());
     }
+    for (id, (_, root, manifest)) in &packages {
+        if settings.enabled(id) && manifest["contributes"]["languageService"].is_object() {
+            catalog.json.offer(id, root, manifest);
+        }
+    }
     let mut declarations = crate::contributions::loose(directory, policy);
     for (id, (_, root, manifest)) in &packages {
         if manifest["dotdirQuickJs"].is_string()

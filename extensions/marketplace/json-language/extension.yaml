@@ -1,16 +1,21 @@
 format: 1
 api_version: 1
-id: dotdir.json-language
+id: dotdirfm.json-language
 name: JSON Language Service
 description: Validate JSON and JSONC against schemas and provide completions and hover information.
-version: 2.11.0
+version: 1.0.0
 runtime: native
 native:
   protocol: 1
   capabilities:
   - language
 contributes:
+  fileRecommendations:
+    - kind: language
+      extensions: [json, jsonc]
+      mimetypes: [application/json]
   languageService:
+    protocol: jsonSchemaV1
     restrictedMode: true
     extensions:
       json: json
