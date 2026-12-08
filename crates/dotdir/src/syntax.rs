@@ -105,7 +105,21 @@ mod tests {
         )
         .unwrap();
         assert!(pkg.requires_enablement);
-        register(root, &[pkg.entry.id()]).unwrap();
+        let enabled = [pkg.entry.id()];
+        let available = || {
+            gpui_kit::component::highlighter::LanguageRegistry::singleton()
+                .language("rust")
+                .is_some_and(|c| c.has_grammar())
+        };
+        register(root, &enabled).unwrap();
+        assert!(available());
+        let mut old = SyntaxHighlighter::new("rust");
+        old.update(None, &Rope::from("fn old() {}"), None);
+        register(root, &[]).unwrap();
+        assert!(!available());
+        assert!(!old.tree().unwrap().root_node().has_error());
+        register(root, &enabled).unwrap();
+        assert!(available());
         for id in [
             "json",
             "markdown",
@@ -166,5 +180,8 @@ mod tests {
                 "{file}"
             );
         }
+        std::fs::write(pkg.root.join("queries/rust/highlights.scm"), "changed").unwrap();
+        assert!(register(root, &enabled).is_err());
+        assert!(!available());
     }
 }

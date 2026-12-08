@@ -3,8 +3,7 @@ api_version: 1
 id: dotdirfm.tree-sitter
 name: Tree-sitter Languages
 version: 1.1.0
-description: Native syntax highlighting and structural parsing. Restart DotDir after
-  enabling or changing this package.
+description: Native syntax highlighting and structural parsing.
 runtime: native
 native:
   protocol: 1

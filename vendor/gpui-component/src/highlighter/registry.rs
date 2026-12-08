@@ -566,6 +566,34 @@ impl LanguageRegistry {
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Replace a set of owned registrations atomically. Keep the returned
+    /// displaced entries for the next refresh so removal restores defaults.
+    pub fn replace_group(
+        &self,
+        displaced: &mut Vec<(String, Option<GrammarConfig>)>,
+        replacements: Vec<(String, GrammarConfig)>,
+    ) {
+        if displaced.is_empty() && replacements.is_empty() {
+            return;
+        }
+        let mut languages = self.languages.lock().unwrap();
+        for (name, previous) in displaced.drain(..).rev() {
+            match previous {
+                Some(config) => {
+                    languages.insert(name.into(), config);
+                }
+                None => {
+                    languages.remove(name.as_str());
+                }
+            }
+        }
+        for (name, config) in replacements {
+            let previous = languages.insert(name.clone().into(), config);
+            displaced.push((name, previous));
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Registers a parser factory for a dynamically loaded language.
     ///
     /// The factory takes precedence over the language's statically linked grammar
