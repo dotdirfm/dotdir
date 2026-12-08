@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, HashSet},
-    io::{BufReader, BufWriter, Write},
+    io::{BufReader, BufWriter},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     rc::Rc,
@@ -308,7 +308,7 @@ pub(crate) enum Protocol {
 pub(crate) struct Launch {
     pub protocol: Protocol,
     pub name: String,
-    pub script: Option<&'static str>,
+    pub script: Option<fn() -> Result<tempfile::TempPath>>,
     pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
     pub options: Value,
 }
@@ -2214,22 +2214,10 @@ impl Connection {
         std::thread::spawn(move || {
             log.append(&format!("Starting in {}", project.root.display()));
             let result = (launch.command)().and_then(|mut command| {
-                // The bundled host can exceed the Windows command line limit.
-                let _script = if let Some(source) = launch.script {
-                    let mut script = tempfile::Builder::new()
-                        .prefix("dotdir-")
-                        .suffix(".mjs")
-                        .tempfile()
-                        .context("Creating the language host script")?;
-                    script
-                        .write_all(source.as_bytes())
-                        .context("Writing the language host script")?;
-                    let script = script.into_temp_path();
-                    command.arg(&*script);
-                    Some(script)
-                } else {
-                    None
-                };
+                let script = launch.script.map(|load| load()).transpose()?;
+                if let Some(path) = &script {
+                    command.arg(path);
+                }
                 let mut server = Server::start(
                     id,
                     launch.protocol == Protocol::ExtensionHost

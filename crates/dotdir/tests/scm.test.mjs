@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const source = ['extension_status', 'extension_window', 'extension_scm']
-  .map(name => readFileSync(new URL(`../src/${name}.mjs`, import.meta.url), 'utf8'))
+  .map(name => readFileSync(new URL(`../../../extensions/embedded/vscode-adapter/${name}.mjs`, import.meta.url), 'utf8'))
   .join('\n');
 test('repositories isolate drafts, resources, progress and disposal', async () => {
   const events = [],

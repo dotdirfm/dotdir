@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = ['extension_status', 'extension_window']
-  .map(name => readFileSync(new URL('../src/' + name + '.mjs', import.meta.url), 'utf8')).join('\n');
+  .map(name => readFileSync(new URL('../../../extensions/embedded/vscode-adapter/' + name + '.mjs', import.meta.url), 'utf8')).join('\n');
 
 test('both hosts distinguish Markdown status tooltips from literal text', async () => {
   for (const language of [false, true]) {

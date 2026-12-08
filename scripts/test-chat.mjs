@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-const read=name=>readFileSync(new URL('../crates/dotdir/src/'+name+'.mjs',import.meta.url),'utf8');
+const read=name=>readFileSync(new URL('../extensions/embedded/vscode-adapter/'+name+'.mjs',import.meta.url),'utf8');
 const section=(name,a,b)=>read(name).split(a)[1].split(b)[0];
 test('Stream, follow up, cancel and isolate conversations',async()=>{
   const panels=[];

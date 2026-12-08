@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-const source = readFileSync(new URL('../src/extension_custom.mjs', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../../extensions/embedded/vscode-adapter/extension_custom.mjs', import.meta.url), 'utf8');
 test('restore a provider backup, preserve it on failed save or cancelled close, clear it on revert', async () => {
   const stored = new Map(),
     events = [],

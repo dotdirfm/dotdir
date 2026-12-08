@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-const read=name=>readFileSync(new URL('../crates/dotdir/src/'+name+'.mjs',import.meta.url),'utf8');
+const read=name=>readFileSync(new URL('../extensions/embedded/vscode-adapter/'+name+'.mjs',import.meta.url),'utf8');
 function section(name,a,b){
   const src=read(name),i=src.indexOf(a),j=src.indexOf(b,i);
   assert(i>=0&&j>i);return src.slice(i,j);

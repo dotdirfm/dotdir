@@ -24,10 +24,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "vscode_bundle.rs"]
+#[path = "vscode_adapter.rs"]
+mod adapter;
+#[cfg(test)]
+#[path = "../../../extensions/embedded/vscode-adapter/vscode_bundle.rs"]
 mod bundle;
-pub(crate) use bundle::API_VERSION;
-use bundle::{HOST, LANGUAGE_HOST};
+pub(crate) const API_VERSION: &str =
+    include_str!("../../../extensions/embedded/vscode-adapter/vscode-version.txt").trim_ascii();
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -908,7 +911,7 @@ impl Extension {
         crate::lsp::Launch {
             protocol: crate::lsp::Protocol::ExtensionHost,
             name: self.title.clone(),
-            script: Some(LANGUAGE_HOST),
+            script: Some(adapter::program),
             command: Box::new(move || {
                 for root in &roots {
                     crate::open_vsx::check_host_package(root)?;
@@ -1878,13 +1881,7 @@ impl Process {
     ) -> Result<Self> {
         // A file manager can be launched from any directory, including an untrusted project.
         std::fs::create_dir_all(cache).context("Preparing the extension host directory")?;
-        // Like the language host, the shared command host exceeds OS argument limits.
-        let mut script = tempfile::Builder::new()
-            .prefix("dotdir-")
-            .suffix(".mjs")
-            .tempfile()?;
-        script.write_all(HOST.as_bytes())?;
-        let script = script.into_temp_path();
+        let script = adapter::program()?;
         let mut child = extension_node(node)
             .env_remove("DOTDIR_VSCODE_LANGUAGE")
             .env("NODE_COMPILE_CACHE", cache)
@@ -1985,6 +1982,10 @@ impl Process {
 pub(crate) static HOST_IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 fn extension_node(node: &Path) -> Command {
     let mut command = node_command(node);
+    command.env(
+        "DOTDIR_SERVICE_PROTOCOL",
+        dotdir_extension_api::services::VERSION.to_string(),
+    );
     if let Some(identity) = HOST_IDENTITY.get() {
         command.env("DOTDIR_HOST_IDENTITY", identity);
     }
@@ -2857,6 +2858,20 @@ mod tests {
             matches!(event, Reply::Log { extension, message } if extension == "fixture.startup" && message.trim() == "activated")
         );
         assert_eq!(fs::read_to_string(root.join("activations"))?, "1");
+        let old = host.process_id().unwrap();
+        let peer = host.window_peer().unwrap();
+        host.processes.get_mut(&old).unwrap().child.kill()?;
+        let exit = next_command_event(&recv)?;
+        assert_eq!(exit.process, old);
+        assert!(exit.reply.is_err());
+        host.disconnect(old);
+        assert!(peer.upgrade().is_none());
+        host.activate(&settings, &packages, "fixture.startup")?;
+        assert_ne!(host.process_id(), Some(old));
+        assert!(
+            matches!(next_command_event(&recv)?.reply?,Reply::Log{message,..} if message.trim()=="activated")
+        );
+        assert_eq!(fs::read_to_string(root.join("activations"))?, "11");
         Ok(())
     }
 
@@ -3330,7 +3345,7 @@ mod tests {
 #[ignore = "requires Node.js"]
 fn editor_events_in_both_hosts() {
     let dir = tempfile::tempdir().unwrap();
-    for (language, host) in [("0", HOST), ("1", LANGUAGE_HOST)] {
+    for (language, host) in [("0", bundle::HOST), ("1", bundle::HOST)] {
         let setup = bundle::setup(host);
         let script = dir.path().join("editor-events.mjs");
         std::fs::write(
@@ -3342,6 +3357,7 @@ fn editor_events_in_both_hosts() {
         )
         .unwrap();
         let output = std::process::Command::new(node_path(None).unwrap())
+            .env("DOTDIR_SERVICE_PROTOCOL", "1")
             .env("DOTDIR_VSCODE_LANGUAGE", language)
             .arg(script)
             .output()
@@ -3358,7 +3374,10 @@ fn editor_events_in_both_hosts() {
 #[ignore = "requires Node 24 or newer"]
 fn audit_extension_hosts() {
     let dir = tempfile::tempdir().unwrap();
-    for (name, language, host) in [("command", "0", HOST), ("language", "1", LANGUAGE_HOST)] {
+    for (name, language, host) in [
+        ("command", "0", bundle::HOST),
+        ("language", "1", bundle::HOST),
+    ] {
         let setup = bundle::setup(host);
         let script = dir.path().join("audit.mjs");
         std::fs::write(
@@ -3370,9 +3389,10 @@ fn audit_extension_hosts() {
         )
         .unwrap();
         let status = std::process::Command::new("node")
+            .env("DOTDIR_SERVICE_PROTOCOL", "1")
             .env("DOTDIR_VSCODE_LANGUAGE", language)
             .env("AUDIT_HOST", name)
-            .env("EXPECTED_VERSION", API_VERSION)
+            .env("EXPECTED_VERSION", bundle::API_VERSION)
             .arg(script)
             .status()
             .unwrap();

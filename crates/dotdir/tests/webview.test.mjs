@@ -1,5 +1,5 @@
-import { createWebviewService } from '../src/extension_webviews.mjs';
-import { quickIcon } from '../src/extension_icons.mjs';
+import { createWebviewService } from '../../../extensions/embedded/vscode-adapter/extension_webviews.mjs';
+import { quickIcon } from '../../../extensions/embedded/vscode-adapter/extension_icons.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
