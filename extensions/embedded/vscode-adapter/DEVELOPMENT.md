@@ -59,7 +59,7 @@ From the repository root, run the following with Node 24 available.
 ```sh
 rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o /tmp/dotdir-host-tests
 /tmp/dotdir-host-tests
-node --test crates/dotdir/tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
+node --test crates/dotdir/node-tests/*.test.mjs scripts/test-{chat,models,edit-session}.mjs
 python3 scripts/test-vscode-adapter.py
 ```
 

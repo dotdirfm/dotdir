@@ -62,7 +62,7 @@ jobs:
         run: |
           rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o host-tests${{ matrix.suffix }}
           ./host-tests${{ matrix.suffix }}
-          node --test crates/dotdir/tests/*.test.mjs
+          node --test crates/dotdir/node-tests/*.test.mjs
           rustc --edition=2024 scripts/stage-vscode-adapter.rs -o assemble${{ matrix.suffix }}
           ./assemble${{ matrix.suffix }} stage
           py=${{ runner.os == 'Windows' && 'python' || 'python3' }}
