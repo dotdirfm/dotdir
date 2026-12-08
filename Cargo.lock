@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-iso"
-version = "2.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",

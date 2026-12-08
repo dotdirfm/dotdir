@@ -81,12 +81,8 @@ The installed manifest reader rejects native declarations without hashes.
 F11 lists available built-ins separately from updatable packages and shows their
 contributions offline. Compile-time feature flags still control availability.
 
-ISO and DMG run as separate native executables. For a development checkout run
-`cargo build -p dotdir-iso -p dotdir-dmg` before opening images. `cargo dist`
-builds both automatically, stages their manifests under `providers/`, and records
-the platform executable hashes. DotDir checks these against the installed bytes.
-The application distribution supplies trust for these bundled packages. They
-are not independently installable marketplace archives yet.
+ISO and DMG run as separate native executables. ISO Images is a signed
+Marketplace package. Use `cargo dist extension iso` to build its worker.
 
 The host supplies bounded reads over the source, including nested images.
 ISO returns seekable member ranges. DMG streams extracted data through the

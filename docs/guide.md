@@ -840,11 +840,11 @@ Three optional signed .dir extensions add presentations.
 
 ## Archives
 
-The bundled **ISO Images** and **DMG Images** extensions open disk images as read-only
+The **ISO Images** and **DMG Images** extensions open disk images as read-only
 folders. Press **Enter** (or **Right** in Columns) to browse and copy files
 without mounting the image. **F3** opens the raw bytes in Dump view.
 
-- ISO works out of the box with single-extent ISO 9660 files, Joliet names
+- Install and enable **ISO Images** from the .dir Marketplace in **F11**. ISO works with single-extent ISO 9660 files, Joliet names
   and basic Rock Ridge names. UDF-only images are unsupported.
 - Compressed and uncompressed UDIF DMGs require a recent **7-Zip** executable
   (`7zz` or `7z`). On macOS, install it with `brew install sevenzip`.

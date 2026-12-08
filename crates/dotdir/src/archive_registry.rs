@@ -249,3 +249,53 @@ fn signed_discovery_enable_disable_and_tamper() -> Result<()> {
     native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }
+
+#[test]
+#[ignore = "run scripts/test-archive-marketplace.py in a disposable profile"]
+fn installed_image_roundtrip() -> Result<()> {
+    use crate::{
+        archive::{Archive, Location, SavedLocation},
+        filesystems::Filesystems,
+    };
+    let root = crate::profile::config();
+    let dir = root.join("extensions");
+    let der = std::fs::read(root.join("public.der"))?;
+    native_package::FIXTURE_KEY.with(|key| *key.borrow_mut() = Some(der[12..].to_vec()));
+    let name = std::env::var("DOTDIR_TEST_IMAGE")?;
+    let package = crate::open_vsx::install_from_vsix(&root.join("image.dotdirext"), &dir)?;
+    assert!(package.requires_enablement);
+    let path = root.join(format!("fixture.{name}"));
+    refresh(&dir, &[])?;
+    assert!(BUNDLED.for_path(&path).is_none());
+    refresh(&dir, &[package.entry.id()])?;
+    let format = BUNDLED.for_path(&path).context("Not discovered")?;
+    let mounted = Archive::mount_location(path.into(), format)?;
+    let saved = SavedLocation::from(&mounted);
+    let Location::Archive { archive, .. } = saved.restore(&BUNDLED).context("Restore image")?
+    else {
+        unreachable!()
+    };
+    let fs = Filesystems::new(Default::default());
+    let mut dirs = vec![PathBuf::new()];
+    let mut found = false;
+    while let Some(dir) = dirs.pop() {
+        for (location, metadata) in archive.list(&dir, &fs)? {
+            if metadata.directory {
+                if let Location::Archive { member, .. } = location {
+                    dirs.push(member);
+                }
+            } else if location
+                .name_path()
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("note.txt"))
+            {
+                assert_eq!(location.read_preview(&fs)?, b"archive contents");
+                found = true;
+            }
+        }
+    }
+    assert!(found);
+    refresh(&dir, &[])?;
+    assert!(archive.list(Path::new(""), &fs).is_err());
+    Ok(())
+}

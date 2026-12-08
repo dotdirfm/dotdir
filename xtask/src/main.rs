@@ -111,7 +111,7 @@ fn main() -> Result<()> {
     } else {
         package.clone()
     };
-    for id in ["iso", "dmg"] {
+    for id in ["dmg"] {
         let (worker, dependencies) = build(workspace, mode.as_deref() != Some("debug"), Some(id))?;
         manifests.extend(dependencies);
         stage_provider(workspace, &root, id, &worker)?;
