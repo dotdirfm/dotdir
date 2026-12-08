@@ -1015,7 +1015,7 @@ mod tests {
         fs::write(&source, "source")?;
         fs::write(root.join("remove"), "remove me")?;
         let text = Rope::from("source");
-        let snapshot = || vscode::Snapshot::new(&source, 1, &text, 0..0, false);
+        let snapshot = || vscode::editor_snapshot(&source, 1, &text, 0..0, false);
         let extension = &extensions[0];
         host.run(
             &settings,

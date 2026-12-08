@@ -6295,7 +6295,7 @@ mod tests {
                 };
                 assert_eq!(uri, buffer.uri());
                 let path = uri_to_path(&uri.parse().unwrap()).unwrap();
-                let mut value = json!(vscode::Snapshot::new(
+                let mut value = json!(vscode::editor_snapshot(
                     &path,
                     buffer.revision() as u64,
                     &buffer.text.borrow(),
@@ -6462,7 +6462,7 @@ mod tests {
         );
         host.set_workspace(Some(root.clone()), true, &settings)?;
         let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
-        let snapshot = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
+        let snapshot = vscode::editor_snapshot(&path, 1, &text, 0..0, false);
         host.run(
             &settings,
             &packages,

@@ -11,10 +11,11 @@
   },
   "scripts": {
     "typecheck": "node types.mjs && tsc && tsc -p tsconfig.strict.json",
-    "build": "pnpm typecheck && node build.mjs",
-    "check": "pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
+    "build": "pnpm generate && pnpm typecheck && node build.mjs",
+    "check": "pnpm generate --check && pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
     "lint": "oxlint --deny-warnings src tests build.mjs types.mjs",
     "test": "node --test tests/*.test.mjs",
-    "debug": "node build.mjs --debug"
+    "debug": "node build.mjs --debug",
+    "generate": "cargo run --locked --quiet -p dotdir-vscode-protocol --features bindings --"
   }
 }

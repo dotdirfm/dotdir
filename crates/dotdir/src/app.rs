@@ -1905,7 +1905,7 @@ impl DotDir {
         }
         let snapshot = document.map(|doc| {
             let editor = doc.input.read(cx);
-            vscode::Snapshot::new(
+            vscode::editor_snapshot(
                 doc.path.local().expect("local editor"),
                 doc.version,
                 editor.text(),
@@ -2496,7 +2496,7 @@ impl DotDir {
                         pending.version += 1;
                         pending.text = editor.text().clone();
                     }
-                    Ok(vscode::Snapshot::new(
+                    Ok(vscode::editor_snapshot(
                         doc.path.local().unwrap(),
                         pending.version,
                         editor.text(),
@@ -2799,7 +2799,7 @@ impl DotDir {
                 pending.version += 1;
                 pending.text = editor.text().clone();
             }
-            Some(vscode::Snapshot::new(
+            Some(vscode::editor_snapshot(
                 path,
                 pending.version,
                 editor.text(),

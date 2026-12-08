@@ -318,7 +318,7 @@ mod tests {
                 Some(buffer)
             } else {
                 host.set_workspace(Some(root.clone()), true, &settings)?;
-                let editor = vscode::Snapshot::new(&path, 1, &text, 0..0, false);
+                let editor = vscode::editor_snapshot(&path, 1, &text, 0..0, false);
                 host.run(
                     &settings,
                     &extensions,

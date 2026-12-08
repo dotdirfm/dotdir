@@ -6,6 +6,8 @@ use crate::{
     vscode_nls::{ExtensionLocalization, Locale},
 };
 use anyhow::{Context as _, Result, bail, ensure};
+use dotdir_vscode_protocol::{CommandPackage, Request};
+pub(crate) use dotdir_vscode_protocol::{Invocation, Snapshot};
 use gpui_kit::{
     Context, EntityInputHandler, Window,
     component::input::{EditorState, Rope, RopeExt},
@@ -986,38 +988,32 @@ pub(crate) fn language_id(path: &Path) -> &'static str {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Snapshot {
-    file_name: PathBuf,
-    language_id: &'static str,
-    version: u64,
-    text: String,
-    anchor: Position,
-    active: Position,
+fn wire_position(position: Position) -> dotdir_vscode_protocol::Position {
+    dotdir_vscode_protocol::Position {
+        line: position.line,
+        character: position.character,
+    }
 }
 
-impl Snapshot {
-    pub fn new(
-        path: &Path,
-        version: u64,
-        text: &Rope,
-        selection: Range<usize>,
-        reversed: bool,
-    ) -> Self {
-        let (anchor, active) = if reversed {
-            (selection.end, selection.start)
-        } else {
-            (selection.start, selection.end)
-        };
-        Self {
-            file_name: path.into(),
-            language_id: language_id(path),
-            version,
-            text: text.to_string(),
-            anchor: position_at(text, anchor),
-            active: position_at(text, active),
-        }
+pub(crate) fn editor_snapshot(
+    path: &Path,
+    version: u64,
+    text: &Rope,
+    selection: Range<usize>,
+    reversed: bool,
+) -> Snapshot {
+    let (anchor, active) = if reversed {
+        (selection.end, selection.start)
+    } else {
+        (selection.start, selection.end)
+    };
+    Snapshot {
+        file_name: path.into(),
+        language_id: language_id(path),
+        version,
+        text: text.to_string(),
+        anchor: wire_position(position_at(text, anchor)),
+        active: wire_position(position_at(text, active)),
     }
 }
 
@@ -1205,86 +1201,6 @@ pub(crate) fn optional_packages(
         packages.push(ext.package());
     }
     Ok(serde_json::to_value(packages)?)
-}
-
-#[derive(Serialize)]
-struct CommandPackage {
-    extension: String,
-    root: PathBuf,
-    main: PathBuf,
-    localization: ExtensionLocalization,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Invocation {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub args: Option<Value>,
-    id: u64,
-    extension: String,
-    command: String,
-    editor: Option<Snapshot>,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Request {
-    Window {
-        event: Value,
-    },
-    WillSave {
-        id: u64,
-        editor: Snapshot,
-        dirty: bool,
-    },
-    PromptEvent {
-        event: Value,
-    },
-    CancelProgress {
-        id: u64,
-    },
-    MessageChoice {
-        id: u64,
-        choice: Option<usize>,
-    },
-    Filesystem {
-        message: Value,
-    },
-    Initialize {
-        #[serde(rename = "stateDatabase")]
-        state_database: PathBuf,
-        packages: Vec<CommandPackage>,
-        #[serde(rename = "isTrusted")]
-        trusted: bool,
-        #[serde(rename = "restrictedConfigurations")]
-        restricted: Vec<String>,
-        configuration: Map<String, Value>,
-        overrides: Map<String, Value>,
-    },
-    UserConfiguration {
-        overrides: Map<String, Value>,
-    },
-    ConfigurationResult {
-        id: u64,
-        result: Value,
-    },
-    Workspace {
-        directory: Option<PathBuf>,
-        values: Map<String, Value>,
-    },
-    RestorePanel(Value),
-    UriCallback {
-        extension: String,
-        uri: String,
-    },
-    Activate {
-        extension: String,
-    },
-    Run(Invocation),
-    Ack {
-        id: u64,
-        serial: u64,
-        editor: Option<Snapshot>,
-    },
 }
 
 #[derive(Deserialize)]
@@ -2081,7 +1997,7 @@ pub(crate) fn node_path(configured: Option<&Path>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Edit, EditBatch, Host, Reply, Settings, Snapshot, discover, offset_at, position_at,
+        Edit, EditBatch, Host, Reply, Settings, discover, editor_snapshot, offset_at, position_at,
     };
     use crate::extension_logs::ExtensionLogs;
     use gpui_kit::component::input::Rope;
@@ -2968,7 +2884,7 @@ mod tests {
         }
         assert!(!host.listeners.is_empty());
         let mut text = Rope::from("β");
-        let snapshot = Snapshot::new(&root.join("file.txt"), 7, &text, 0..0, false);
+        let snapshot = editor_snapshot(&root.join("file.txt"), 7, &text, 0..0, false);
         let result = host.will_save(snapshot, true)?;
         loop {
             if let Reply::SaveEdits { id, batches } = receive()?.reply? {
@@ -3231,7 +3147,7 @@ mod tests {
         host.set_workspace(Some(root.path().to_owned()), true, &settings)
             .unwrap();
         let text = Rope::from("abc");
-        let editor = Snapshot::new(&root.path().join("test.txt"), 1, &text, 0..0, false);
+        let editor = editor_snapshot(&root.path().join("test.txt"), 1, &text, 0..0, false);
         host.run(
             &settings,
             &packages,
@@ -3289,7 +3205,7 @@ mod tests {
         );
         host.set_workspace(Some(repo.clone()), true, &settings)?;
         let text = Rope::from("hello");
-        let editor = Snapshot::new(&repo.join("sample"), 1, &text, 0..0, false);
+        let editor = editor_snapshot(&repo.join("sample"), 1, &text, 0..0, false);
         host.run(
             &settings,
             &packages,
@@ -3339,7 +3255,7 @@ mod tests {
         let path = root.join("fixture.txt");
         let text = Rope::from("header\r\nzebra\r\nbanana\r\napple\r\nfooter");
         let selection = 8..28;
-        let snapshot = Snapshot::new(&path, 1, &text, selection, false);
+        let snapshot = editor_snapshot(&path, 1, &text, selection, false);
         host.run(
             &settings,
             &extensions,
@@ -3368,7 +3284,7 @@ mod tests {
         host.acknowledge(
             id,
             serial,
-            Some(Snapshot::new(&path, 2, &after, 8..28, false)),
+            Some(editor_snapshot(&path, 2, &after, 8..28, false)),
         )
         .unwrap();
         let event = next_command_event(&receive).unwrap();

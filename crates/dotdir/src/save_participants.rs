@@ -83,7 +83,7 @@ impl DotDir {
                         && self.vscode_host.trusted == (trusted && self.settings.trusts(local))
                     {
                         let editor = input.read(cx);
-                        let snapshot = vscode::Snapshot::new(
+                        let snapshot = vscode::editor_snapshot(
                             local,
                             doc.version,
                             &text,

@@ -13,6 +13,9 @@ const { outputFiles } = await build({
   target: 'node22',
   format: 'esm',
   bundle: true,
+  // The host audit probes live bindings by name. Keep identifiers stable.
+  minifySyntax: !debug,
+  minifyWhitespace: !debug,
   sourcemap: debug ? 'linked' : 'external',
   sourcesContent: false,
   write: false,

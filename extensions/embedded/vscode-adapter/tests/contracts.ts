@@ -22,3 +22,31 @@ event.fire('one');
 position.translate({ lineDelta: '1' });
 void single;
 void multiple;
+
+// Match the serde fixtures in dotdir-vscode-protocol. Omitted arguments and a
+// null editor are distinct on the wire, and JSON encodes u64 IDs as numbers.
+const run = {
+  type: 'run',
+  id: 17,
+  extension: 'example.tools',
+  command: 'example.run',
+  editor: null,
+} satisfies Request;
+const save = {
+  type: 'will_save',
+  id: 1,
+  dirty: true,
+  editor: {
+    fileName: 'sample.ts',
+    languageId: 'typescript',
+    version: 3,
+    text: 'abc',
+    anchor: { line: 0, character: 2 },
+    active: { line: 0, character: 0 },
+  },
+} satisfies Request;
+void run;
+void save;
+// @ts-expect-error Rust serializes command IDs as JSON numbers.
+const invalidId: Request = { ...run, id: '17' };
+void invalidId;

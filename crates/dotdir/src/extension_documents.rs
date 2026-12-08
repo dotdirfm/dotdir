@@ -69,7 +69,7 @@ impl Document {
     }
     pub(super) fn extension_snapshot(&self, cx: &App) -> Value {
         let editor = self.input.read(cx);
-        let mut value = json!(vscode::Snapshot::new(
+        let mut value = json!(vscode::editor_snapshot(
             self.path.name_path(),
             self.version,
             editor.text(),

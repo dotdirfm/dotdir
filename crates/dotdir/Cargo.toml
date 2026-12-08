@@ -8,6 +8,7 @@ edition.workspace = true
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
 [dependencies]
+dotdir-vscode-protocol = { path = "../dotdir-vscode-protocol" }
 dotdir-extension-api = { path = "../dotdir-extension-api" }
 similar = "2.7"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }

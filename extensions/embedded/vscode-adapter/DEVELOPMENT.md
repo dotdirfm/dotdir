@@ -6,7 +6,7 @@ no JavaScript build step. Running VS Code extensions still requires Node.
 
 ## Editing the adapter
 
-Use Node 24 and pnpm 10.26.2 in this directory.
+Use the workspace Rust toolchain, Node 24 and pnpm 10.26.2 in this directory.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -14,7 +14,7 @@ pnpm build
 pnpm check
 ```
 
-Commit the source changes and the generated `dist/adapter.mjs` together.
+Commit the sources, `src/generated.d.ts` and `dist/adapter.mjs` together.
 Rebuild DotDir to test the embedded copy. An enabled signed marketplace override
 takes precedence over the embedded copy.
 
@@ -29,17 +29,21 @@ pnpm store beforehand. The editor reads the generated `.types/vscode.d.ts`.
   `checkJs`. A second compiler pass enforces strict types on every TypeScript
   module. Convert the remaining JavaScript modules incrementally when
   changing a service. Avoid widening the public API to silence a diagnostic.
-- Keep command message shapes in `src/protocol.ts` aligned with Rust's
-  `Request`. These types describe trusted desktop messages. Runtime checks
-  still validate protocol versions and extension permissions.
+- Edit desktop command requests in `crates/dotdir-vscode-protocol`. Run
+  `pnpm generate` to refresh the declarations, or `pnpm build` to refresh
+  both artifacts. Only generation enables the optional ts-rs dependency.
+  `src/protocol.ts` refines opaque JSON payloads and language activation.
+  Replies and other service protocols still have separate definitions.
+  Runtime checks remain responsible for protocol versions and permissions.
 - Keep startup in `src/index.ts`. Both host modes share the same program.
   Some services refer back to the host. Read those bindings inside callbacks
   after initialization. The Rust fixtures replace the final transport call
   to exercise the initialized API without reading stdin.
 
-`pnpm check` checks types, lints, compares a fresh in-memory bundle with the
-committed bytes and runs tests. Both PR checks and marketplace packaging run it.
-For local stack traces, `pnpm debug` emits a separate `dist/debug.mjs` with a
+`pnpm check` checks types, lints, checks generated declarations, compares a fresh
+in-memory bundle with the committed bytes and runs tests. Both PR checks and marketplace packaging run it.
+The release bundle simplifies syntax and removes whitespace while retaining
+identifiers for host probes and stack traces. For local debugging, `pnpm debug` emits a separate `dist/debug.mjs` with a
 linked source map. Run that file under Node with `--enable-source-maps` in a
 host harness. The signed artifact does not ship maps or TypeScript sources.
 
