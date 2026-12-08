@@ -1596,57 +1596,14 @@ impl DotDir {
                                         p.accent,
                                     )),
                             )
-                            .when_some(
-                                (!retained && active)
-                                    .then(|| self.suggested_grammar(id))
-                                    .flatten(),
-                                |bar, package| {
-                                    bar.child(
-                                        div()
-                                            .id(("suggest-grammar", viewer_tab))
-                                            .role(Role::Button)
-                                            .cursor_pointer()
-                                            .px_1()
-                                            .text_color(p.accent)
-                                            .hover(|s| s.underline())
-                                            .child("Add highlighting")
-                                            .tooltip(move |w, cx| {
-                                                gpui_kit::component::tooltip::Tooltip::new(format!(
-                                                    "View {package} in Extensions"
-                                                ))
-                                                .build(w, cx)
-                                            })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_market_query(package, None, window, cx)
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(("dismiss-grammar", viewer_tab))
-                                            .role(Role::Button)
-                                            .aria_label(
-                                                "Dismiss highlighting suggestion for this session",
-                                            )
-                                            .cursor_pointer()
-                                            .px_1()
-                                            .text_color(p.muted)
-                                            .hover(|s| s.text_color(p.accent))
-                                            .child("×")
-                                            .tooltip(|w, cx| {
-                                                gpui_kit::component::tooltip::Tooltip::new(
-                                                    "Dismiss this suggestion for this window",
-                                                )
-                                                .build(w, cx)
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.market
-                                                    .dismissed_grammars
-                                                    .insert(package.into());
-                                                cx.notify();
-                                            })),
-                                    )
-                                },
-                            )
+                            .when(active && !retained, |bar| {
+                                bar.children(file_suggestion(
+                                    cx.weak_entity(),
+                                    viewer_tab,
+                                    self.file_suggestions(&doc.path, Some(id)),
+                                    p,
+                                ))
+                            })
                             .when(!retained, |bar| {
                                 bar.child(
                                     div()
@@ -5411,4 +5368,81 @@ mod dialog_tests {
             .dismiss_on_outside_click()
         );
     }
+}
+
+pub(crate) fn file_suggestion(
+    owner: WeakEntity<DotDir>,
+    key: u64,
+    choices: Vec<String>,
+    p: Palette,
+) -> Option<AnyElement> {
+    let id = choices.first()?.clone();
+    let name = id.strip_prefix("dotdirfm.").unwrap_or(&id);
+    let label = match name {
+        "textmate" | "tree-sitter" => "Add highlighting".to_owned(),
+        "pdf" => "Add PDF support".into(),
+        "sqlite" => "Add SQLite support".into(),
+        _ => format!(
+            "Add {}{} support",
+            name.chars().next().unwrap_or_default().to_uppercase(),
+            name.chars().skip(1).collect::<String>()
+        ),
+    };
+    let tip = format!("Review {id} in Extensions. Right-click for alternatives and dismissal.");
+    let link = owner.clone();
+    let selected = id.clone();
+    Some(
+        div()
+            .id(("file-suggestion", key))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .cursor_pointer()
+            .px_1()
+            .text_color(p.accent)
+            .hover(|s| s.underline())
+            .child(label)
+            .tooltip(move |w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+            })
+            .on_click(move |_, w, cx| {
+                let _ = link.update(cx, |this, cx| {
+                    this.open_market_query(&selected, None, w, cx)
+                });
+            })
+            .context_menu(move |mut menu, _, _| {
+                for package in &choices {
+                    let view = owner.clone();
+                    let package = package.clone();
+                    menu = menu.item(PopupMenuItem::new(format!("View {package}")).on_click(
+                        move |_, w, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.open_market_query(&package, None, w, cx)
+                            });
+                        },
+                    ));
+                }
+                let view = owner.clone();
+                let hide = id.clone();
+                let permanent = owner.clone();
+                let skip = id.clone();
+                menu.item(
+                    PopupMenuItem::new("Hide for this window").on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.market.dismissed_suggestions.insert(hide.clone());
+                            cx.notify();
+                        });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(format!("Don’t suggest {id} again")).on_click(
+                        move |_, _, cx| {
+                            let _ = permanent.update(cx, |this, cx| {
+                                this.dismiss_recommendation(skip.clone(), cx)
+                            });
+                        },
+                    ),
+                )
+            })
+            .into_any_element(),
+    )
 }

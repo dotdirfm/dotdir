@@ -9886,19 +9886,59 @@ Selected entries will be permanently removed from the archive."
         .detach();
     }
 
-    pub(crate) fn suggested_grammar(&self, id: u64) -> Option<&'static str> {
-        let doc = &self.documents[&id];
+    pub(crate) fn file_suggestions(&self, path: &Location, document: Option<u64>) -> Vec<String> {
         let policy = crate::policy::current();
-        if policy.error.is_some()
-            || policy.restricts_packages()
-            || policy.policy.distribution.extensions().is_err()
-        {
-            return None;
+        if policy.error.is_some() || policy.policy.distribution.extensions().is_err() {
+            return vec![];
         }
-        let package = self
-            .grammars
-            .recommendation(doc.path.name_path(), doc.requested_language())?;
-        (!self.market.dismissed_grammars.contains(package)).then_some(package)
+        let doc = document.and_then(|id| self.documents.get(&id));
+        let requested = doc.and_then(Document::requested_language);
+        if matches!(requested, Some("text" | "plaintext")) {
+            return vec![];
+        }
+        let name = path.name_path();
+        let file = crate::recommendations::File {
+            path: name,
+            language: requested
+                .or_else(|| self.config_catalog.languages.language(name))
+                .or_else(|| Some(vscode::language_id(name))),
+            mime: self.viewer_hints.get(path).map(|h| h.mime),
+            archive: self.viewer_archive(path).is_some(),
+            viewer: self.provider(path).is_some(),
+            highlight: doc.is_some() && self.grammars.highlighted(name, requested),
+            language_service: doc.is_some_and(|d| !d.services.buffers.is_empty()),
+            formatter: doc.is_some_and(|d| self.formatter(d, false).is_some()),
+            binary_only: doc.is_none(),
+        };
+        let shared = self.workspace.updates();
+        let state = shared.borrow();
+        let mut packages = state.cache.recommendations.matches(&file, &policy);
+        if doc.is_some()
+            && !policy.restricts_packages()
+            && !open_vsx::managed_sources()
+            && let Some(id) = self.grammars.recommendation(name, requested)
+            && !packages.iter().any(|p| p == id)
+        {
+            packages.push(id.into());
+        }
+        packages.retain(|id| {
+            !self.grammars.installed.contains(id)
+                && !state.cache.dismissed.contains(id)
+                && !self.market.dismissed_suggestions.contains(id)
+        });
+        packages.dedup();
+        packages
+    }
+    pub(crate) fn dismiss_recommendation(&mut self, id: String, cx: &mut Context<Self>) {
+        let shared = self.workspace.updates();
+        let mut state = shared.borrow_mut();
+        state.cache.dismissed.insert(id);
+        state.revision += 1;
+        if let Err(e) = self.workspace.save_updates(&state.cache) {
+            drop(state);
+            self.error(e, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn language_label(&self, id: u64) -> String {

@@ -17,7 +17,7 @@ impl gpui_kit::Global for ActiveTheme {}
 #[derive(Default)]
 pub(crate) struct Grammars {
     pub semantics: Arc<crate::semantic_theme::Contributions>,
-    installed: std::collections::HashSet<String>,
+    pub(crate) installed: std::collections::HashSet<String>,
     registry: Option<Arc<Registry>>,
     languages: HashMap<String, String>,
     filenames: HashMap<String, String>,

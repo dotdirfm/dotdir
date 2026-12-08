@@ -58,6 +58,10 @@ impl Preferences {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Cache {
+    #[serde(default)]
+    pub recommendations: crate::recommendations::Index,
+    #[serde(default)]
+    pub dismissed: std::collections::BTreeSet<String>,
     pub checked: u64,
     #[serde(default)]
     pub needs_node: BTreeMap<String, String>,
@@ -144,6 +148,7 @@ impl State {
     }
 }
 pub enum Event {
+    Recommendations(crate::recommendations::Index),
     Checked(Vec<(String, Result<Option<Entry>>)>),
     Versions(String, Result<Vec<Entry>>),
     Prepared(Result<Box<Prepared>>),

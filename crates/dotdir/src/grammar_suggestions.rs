@@ -94,20 +94,23 @@ impl Grammars {
     ) -> Option<&'static str> {
         static INDEX: LazyLock<Option<Recommendations>> =
             LazyLock::new(|| Recommendations::build().ok());
+        if self.highlighted(path, requested) {
+            return None;
+        }
+        let package = INDEX.as_ref()?.matching(path, requested)?;
+        (!self.installed.contains(package)).then_some(package)
+    }
+    pub(crate) fn highlighted(&self, path: &Path, requested: Option<&str>) -> bool {
         let id = self.parser_name(path, requested);
         let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
         if registry.language(id).is_some_and(|c| c.has_grammar()) {
-            return None;
+            return true;
         }
         let language = match requested {
             Some(id) => Some(id),
             None => self.lookup(path).map(|p| p.0),
         };
-        if language.is_some_and(|id| self.has_language(id)) {
-            return None;
-        }
-        let package = INDEX.as_ref()?.matching(path, requested)?;
-        (!self.installed.contains(package)).then_some(package)
+        language.is_some_and(|id| self.has_language(id))
     }
 }
 

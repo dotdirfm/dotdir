@@ -887,6 +887,7 @@ impl DotDir {
             .child(
                 crate::ui::panel_status(p)
                     .child(text(summary).flex_1().min_w_0().truncate())
+                    .children(focused.filter(|e|active&&!e.directory&&!e.parent).and_then(|e|crate::ui::file_suggestion(cx.weak_entity(),pane as u64,self.file_suggestions(&e.path,None),p)))
                     .when(d.is_restricted(&self.settings), |bar| {
                         bar.child(
                             div()
