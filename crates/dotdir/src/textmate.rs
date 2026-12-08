@@ -26,27 +26,25 @@ impl Grammars {
         let policy = crate::policy::current();
         let (packages, _) = crate::extension_inventory::approved_packages(directory, None, &policy);
         let mut result = Self::default();
-        // Extension grammars can include other languages by scope or repository
-        // rule (e.g. source.ts#type). Installed contributions override these defaults.
-        let mut registry = RegistryBuilder::embedded()
-            .build()
-            .expect("bundled TextMate grammar index")
-            .with_grammar(
-                "source.ignore",
-                include_bytes!("../../../extensions/marketplace/git/syntaxes/ignore.json").to_vec(),
-            )
-            .expect("bundled Git ignore grammar")
-            .with_grammar(
-                "source.ini",
-                include_bytes!("../../../extensions/embedded/config-languages/ini.tmLanguage.json")
-                    .to_vec(),
-            )
-            .expect("embedded INI grammar");
         let mut sources = crate::contributions::loose(directory, &policy);
         for (id, (_, root, manifest)) in &packages {
             let source = crate::contributions::Source::package(id, root, manifest);
             sources.insert(id.clone(), source);
         }
+        // Load catalog defaults first, so individual scope overrides always win.
+        let mut registry = sources
+            .values()
+            .find_map(|source| {
+                let dir = source.groups["textMateCatalog"].as_str()?;
+                catalog(&source.root, dir)
+                    .map_err(|error| report(format!("{}: {error:#}", source.root.display())))
+                    .ok()
+            })
+            .unwrap_or_else(|| {
+                RegistryBuilder::without_bundled_assets()
+                    .build()
+                    .expect("empty registry")
+            });
         for source in sources.into_values() {
             let root = source.root;
             let contributes = &source.groups;
@@ -104,8 +102,6 @@ impl Grammars {
         }
         let registry = self.registry.as_ref()?;
         let name = match id {
-            "ignore" => return Some("source.ignore"),
-            "ini" => return Some("source.ini"),
             "javascriptreact" => "jsx",
             "typescriptreact" => "tsx",
             "makefile" => "make",
@@ -131,7 +127,6 @@ impl Grammars {
                 _ => id,
             })
             .chain(self.languages.keys().map(String::as_str))
-            .chain(["ignore"])
     }
 
     pub(crate) fn has_language(&self, id: &str) -> bool {
@@ -201,9 +196,10 @@ impl Grammars {
             .map(|(language, scope)| (registry, language, scope))
         });
         let theme = cx.try_global::<ActiveTheme>().and_then(|t| t.0.clone());
-        if builtin == "text"
-            && let Some((registry, language, scope)) = grammar
-        {
+        let has_parser = gpui_kit::component::highlighter::LanguageRegistry::singleton()
+            .language(builtin)
+            .is_some_and(|config| config.has_grammar());
+        if !has_parser && let Some((registry, language, scope)) = grammar {
             editor.set_color_highlighter(None, cx);
             let scope = scope.to_owned();
             let registry = registry.clone();
@@ -242,6 +238,30 @@ impl Grammars {
             });
         editor.set_color_highlighter(colors, cx);
     }
+}
+
+// Keep catalog bytes in memory, like single grammar contributions. Lazy parsing
+// then never follows paths from an untrusted index after validation or uninstall.
+fn catalog(root: &Path, dir: &str) -> Result<Registry> {
+    let dir = root.join(dir).canonicalize()?;
+    ensure!(dir.starts_with(root), "Catalog outside extension");
+    let read = |name: &str| -> Result<Vec<u8>> {
+        ensure!(!name.contains(['/', '\\', ':']), "Invalid grammar name");
+        let file = dir.join(format!("{name}.json")).canonicalize()?;
+        ensure!(file.starts_with(&dir), "Grammar outside catalog");
+        Ok(fs::read(file)?)
+    };
+    let index: Value = serde_json::from_slice(&read("index")?)?;
+    ensure!(index["version"] == 1, "Unsupported grammar catalog");
+    let mut builder = RegistryBuilder::without_bundled_assets();
+    for name in index["grammars"]
+        .as_object()
+        .context("Missing grammar index")?
+        .keys()
+    {
+        builder = builder.grammar(name, read(name)?)?;
+    }
+    Ok(builder.build()?)
 }
 
 fn grammar_bytes(root: &Path, relative: &Path, contribution: &Value) -> Result<Vec<u8>> {
@@ -510,9 +530,82 @@ mod tests {
         );
     }
 
-    #[test]
-    fn embedded_xml_and_filename_fallbacks_need_no_extensions() {
+    fn with_catalog() -> tempfile::TempDir {
+        // Stage the actual package once, then give each test an isolated installation.
+        static FILES: std::sync::OnceLock<Vec<(std::path::PathBuf, Vec<u8>)>> =
+            std::sync::OnceLock::new();
+        let files = FILES.get_or_init(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let pack = tmp.path().join("pack");
+            assert!(
+                std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+                    .arg(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../../scripts/package-textmate.py"
+                    ))
+                    .arg("--stage")
+                    .arg(&pack)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let mut files = vec![];
+            for sub in ["", "grammars"] {
+                for file in fs::read_dir(pack.join(sub)).unwrap().flatten() {
+                    if file.path().is_file() {
+                        files.push((
+                            Path::new(sub).join(file.file_name()),
+                            fs::read(file.path()).unwrap(),
+                        ));
+                    }
+                }
+            }
+            files
+        });
         let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("pack");
+        fs::create_dir_all(pack.join("grammars")).unwrap();
+        for (path, bytes) in files {
+            fs::write(pack.join(path), bytes).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    #[ignore = "requires a packaged TextMate extension and a fresh output directory"]
+    fn install_textmate_catalog() -> Result<()> {
+        let dir = std::path::PathBuf::from(std::env::var("DOTDIR_TEST_FRESH_OUTPUT")?);
+        fs::create_dir(&dir)?;
+        let pkg = crate::open_vsx::install_from_vsix(
+            Path::new(&std::env::var("DOTDIR_TEST_TEXTMATE")?),
+            &dir,
+        )?;
+        assert_eq!(pkg.entry.id(), "dotdirfm.textmate");
+        let grammars = Grammars::discover(&dir, |e| panic!("{e}"));
+        let registry = grammars.registry.unwrap();
+        assert!(registry.languages().count() >= 257);
+        for id in registry.languages() {
+            registry.grammar(id)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn empty_profile_and_invalid_catalog_are_safe() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = Grammars::discover(root.path(), |e| panic!("{e}"));
+        assert!(!empty.has_language("xml"));
+        fs::write(
+            root.path().join("index.json"),
+            r#"{"version":1,"grammars":{"../outside":{}}}"#,
+        )
+        .unwrap();
+        assert!(catalog(root.path(), ".").is_err());
+    }
+
+    #[test]
+    fn catalog_xml_and_filename_fallbacks() {
+        let root = with_catalog();
         let g = Grammars::discover(root.path(), |e| panic!("{e}"));
         assert_eq!(g.scope("xml"), Some("text.xml"));
         for path in ["file.XML", "icon.svg", "sheet.xsl"] {
@@ -555,8 +648,8 @@ mod tests {
     }
 
     #[test]
-    fn installed_language_scope_overrides_embedded_even_without_filename_rules() {
-        let root = tempfile::tempdir().unwrap();
+    fn installed_language_scope_overrides_catalog_even_without_filename_rules() {
+        let root = with_catalog();
         let ext = root.path().join("example");
         fs::create_dir(&ext).unwrap();
         fs::write(ext.join("package.json"),json!({"name":"fixture","publisher":"test","version":"1","contributes":{"grammars":[{"language":"xml","scopeName":"text.custom","path":"custom.json"}]}}).to_string()).unwrap();
@@ -574,8 +667,8 @@ mod tests {
     }
 
     #[test]
-    fn embedded_ini_colors_ini_and_conf_files() {
-        let root = tempfile::tempdir().unwrap();
+    fn catalog_ini_colors_ini_and_conf_files() {
+        let root = with_catalog();
         let grammars = Grammars::discover(root.path(), |error| panic!("{error}"));
         let source = "[section]\n# explanation\ncolor = \"blue\"\n";
         for file in ["app.ini", "app.CONF"] {
@@ -598,7 +691,7 @@ mod tests {
 
     #[test]
     fn csharp_highlights_without_a_contributed_grammar() {
-        let root = tempfile::tempdir().unwrap();
+        let root = with_catalog();
         let grams = Grammars::discover(root.path(), |err| panic!("{err}"));
         for filename in ["Program.cs", "Program.CS", "script.csx", "build.cake"] {
             let path = Path::new(filename);
@@ -615,8 +708,8 @@ mod tests {
     }
 
     #[test]
-    fn git_files_have_bundled_grammars() {
-        let root = tempfile::tempdir().unwrap();
+    fn git_files_have_catalog_grammars() {
+        let root = with_catalog();
         let grams = Grammars::discover(root.path(), |error| panic!("{error}"));
         for (path, id) in [
             (".git/COMMIT_EDITMSG", "git-commit"),
@@ -634,7 +727,7 @@ mod tests {
 
     #[test]
     fn jsx_and_tsx_use_component_tag_scopes_in_opening_and_closing_tags() {
-        let root = tempfile::tempdir().unwrap();
+        let root = with_catalog();
         let grams = Grammars::discover(root.path(), |error| panic!("{error}"));
         let theme = Arc::new(
             irosashi::Theme::parse(
@@ -680,8 +773,8 @@ mod tests {
     }
 
     #[test]
-    fn embedded_grammar_includes_resolve_and_installed_scopes_take_precedence() {
-        let root = tempfile::tempdir().unwrap();
+    fn catalog_grammar_includes_resolve_and_installed_scopes_take_precedence() {
+        let root = with_catalog();
         let ext = root.path().join("example");
         fs::create_dir(&ext).unwrap();
         let mut manifest = json!({"name":"fixture","publisher":"test","version":"1","contributes":{

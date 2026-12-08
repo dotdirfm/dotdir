@@ -779,8 +779,8 @@ search available languages. This choice overrides file associations for that
 path and survives restarts. Choose **Automatic** to forget it, or **Plain Text**
 to turn off syntax highlighting. Presentation remains a separate choice.
 
-DotDir includes [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
-languages. Installed grammars take precedence. You can also select a bundled
+Install **TextMate Languages** from F11 for [TextMate grammars](embedded-grammars.md) for XML, HTML, SQL, Ruby and many other
+languages. Individual grammar extensions take precedence. You can also select an installed
 grammar by language ID in `files.associations`.
 
 Both VS Code and .dir packages can declare `firstLine` and `mimetypes` in
@@ -1462,16 +1462,16 @@ JSONC, or TextMate theme file, or an unpacked VS Code extension directory.
 Choose a variant when the extension includes several. DotDir restores the
 selected theme on startup and maps its syntax styles to Tree-sitter captures.
 
-For file types without a built-in highlighter, **F3 View** and **F4 Edit**
+**F3 View** and **F4 Edit** can
 use TextMate grammars from installed VS Code extensions. For example, installing
 the VS Code HTML language pack enables highlighting for `.html` and `.htm`.
-DotDir includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
+TextMate Languages includes a C# TextMate grammar for `.cs`, `.csx`, and `.cake` files.
 JSX and TSX use TextMate component-tag scopes for syntax colors, including
 when a language server supplies no semantic token for a tag.
 Use **F11 → Extension Tools → Reload Extensions** after unpacking a grammar manually. Grammar-only
 extensions work without Node.js. VS Code themes style the grammar’s scope
 names directly, including rules for nested scopes. Installed grammars can reference
-bundled grammars by scope, so Svelte script blocks and template expressions
+other installed grammars by scope, so Svelte script blocks and template expressions
 can use JavaScript and TypeScript highlighting.
 
 With the Svelte extension enabled, open a `.svelte` file and choose **Svelte:

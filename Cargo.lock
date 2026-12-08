@@ -5897,7 +5897,6 @@ checksum = "529e9f17ea70aabcbe8c18abb908a665c7423dd50b7e655cd18dfecd1fbc37ff"
 dependencies = [
  "bitflags 2.13.2",
  "ferroni",
- "miniz_oxide 0.9.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
