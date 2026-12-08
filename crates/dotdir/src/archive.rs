@@ -767,7 +767,6 @@ impl Archive {
         let access = filesystems.password_access(&key, cancel);
         let encrypted_source = source.is_protected();
         let format = self.format;
-        #[cfg(all(feature = "iso-extension", feature = "dmg-extension"))]
         let (format, source) = {
             let mut source = source;
             (

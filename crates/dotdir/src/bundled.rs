@@ -195,10 +195,35 @@ fn every_embedded_directory_has_a_valid_source_manifest() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, feature = "iso-extension", feature = "dmg-extension"))]
 #[test]
 fn split_image_extensions_restore_old_nested_sessions() -> Result<()> {
-    use crate::{archive::SavedLocation, archive_extensions::BUNDLED};
+    use crate::archive::{ArchiveFormats, SavedLocation};
+    use dotdir_archive_api::*;
+    #[derive(Debug)]
+    struct Stub(&'static str);
+    impl ArchiveFormat for Stub {
+        fn info(&self) -> &'static FormatInfo {
+            static ISO: FormatInfo = FormatInfo {
+                id: "iso",
+                name: "ISO",
+                version: "1",
+                suffixes: std::borrow::Cow::Borrowed(&["iso"]),
+                writable: false,
+            };
+            static DMG: FormatInfo = FormatInfo {
+                id: "dmg",
+                name: "DMG",
+                version: "1",
+                suffixes: std::borrow::Cow::Borrowed(&["dmg"]),
+                writable: false,
+            };
+            if self.0 == "iso" { &ISO } else { &DMG }
+        }
+        fn open(&self, _: VirtualFile, _: &dyn PasswordAccess) -> Result<Box<dyn ArchiveReader>> {
+            unreachable!()
+        }
+    }
+    static FORMATS: ArchiveFormats = ArchiveFormats::new(&[&Stub("iso"), &Stub("dmg")]);
     let tmp = tempfile::tempdir()?;
     let path = tmp.path().join("outer.iso");
     std::fs::write(&path, [])?;
@@ -211,7 +236,7 @@ fn split_image_extensions_restore_old_nested_sessions() -> Result<()> {
         }),
         member: "folder".into(),
     };
-    let restored = old.restore(&BUNDLED).unwrap();
+    let restored = old.restore(&FORMATS).unwrap();
     let saved = serde_json::to_value(SavedLocation::from(&restored))?;
     assert_eq!(saved["format"], "dmg");
     assert_eq!(saved["source"]["format"], "iso");

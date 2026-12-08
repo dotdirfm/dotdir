@@ -17,7 +17,7 @@ members = [
     "extensions/marketplace/vue",
     "extensions/marketplace/astro",
     "extensions/marketplace/svn",
-    "extensions/embedded/iso",
+    "extensions/marketplace/iso",
     "extensions/embedded/dmg",
     "extensions/marketplace/git",
     "extensions/marketplace/processes", "crates/dotdir-provider-api",

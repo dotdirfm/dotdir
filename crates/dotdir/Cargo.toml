@@ -7,8 +7,7 @@ edition.workspace = true
 # Native Linux needs the separate window on Wayland. Other platforms only use it in integration tests.
 standalone-webview = ["dep:tao"]
 fast-ui = ["gpui-kit/gpui-fast", "dep:gdkx11"]
-default = ["iso-extension", "dmg-extension", "sevenz-extension", "tar-extension", "zip-extension"]
-iso-extension = []
+default = ["dmg-extension", "sevenz-extension", "tar-extension", "zip-extension"]
 dmg-extension = []
 sevenz-extension = ["dep:dotdir-sevenz"]
 tar-extension = ["dep:dotdir-tar"]

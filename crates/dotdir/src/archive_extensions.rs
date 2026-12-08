@@ -14,7 +14,6 @@ macro_rules! bind_archives {
 }
 
 bind_archives! {
-    "iso", "iso-extension" => &ISO,
     "dmg", "dmg-extension" => &DMG,
     "zip", "zip-extension" => &dotdir_zip::ZIP,
     "sevenz", "sevenz-extension" => &dotdir_sevenz::SEVEN_ZIP,
@@ -23,7 +22,6 @@ bind_archives! {
 
 // Preserve signature routing for renamed and nested images, including old
 // sessions whose single disk image provider used the ISO key for both formats.
-#[cfg(all(feature = "iso-extension", feature = "dmg-extension"))]
 pub(crate) fn image_reader(
     format: &'static dyn dotdir_archive_api::ArchiveFormat,
     source: &mut dotdir_archive_api::VirtualFile,
@@ -38,20 +36,15 @@ pub(crate) fn image_reader(
         source.read_exact(&mut magic)?;
         source.rewind()?;
     }
-    if &magic == b"koly" {
-        Ok(&DMG)
-    } else {
-        Ok(&ISO)
-    }
+    let id = if &magic == b"koly" { "dmg" } else { "iso" };
+    BUNDLED.by_id(id).with_context(|| {
+        format!(
+            "Install and enable the {} Images extension in F11",
+            id.to_uppercase()
+        )
+    })
 }
 
-#[cfg(feature = "iso-extension")]
-static ISO_INFO: std::sync::OnceLock<FormatInfo> = std::sync::OnceLock::new();
-#[cfg(feature = "iso-extension")]
-static ISO: Native = Native::new(
-    include_str!("../../../extensions/embedded/iso/extension.yaml"),
-    &ISO_INFO,
-);
 #[cfg(feature = "dmg-extension")]
 static DMG_INFO: std::sync::OnceLock<FormatInfo> = std::sync::OnceLock::new();
 #[cfg(feature = "dmg-extension")]
