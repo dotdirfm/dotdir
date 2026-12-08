@@ -28,7 +28,7 @@ def main():
     if needs_yaml:
         # Older desktops cannot verify a YAML sidecar. Keep the existing
         # marketplace version available until the compatible desktop ships.
-        stable = gh("release", "view", "--json", "tagName", "--jq", ".tagName").decode().strip()
+        stable = gh("release", "view", "--json", "tagName", "--jq", ".tagName").strip()
         gh("api", f"repos/{{owner}}/{{repo}}/contents/docs/yaml-packages.md?ref={stable}", "--silent")
     # Keep the deployed mirror's signed filename contract during the transition.
     legacy = []

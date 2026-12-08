@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
     publisher = runpy.run_path(str(root / "scripts/publish-extensions.py"))["main"]
     from contextlib import chdir
     with chdir(folder), patch.dict(os.environ, DOTDIR_UPDATE_KEY=private.read_text(),
-                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: b"v2.10.0"):
+                                    SOURCE_SHA="fixture"), patch.dict(publisher.__globals__, gh=lambda *args: "v2.11.0\n"):
         publisher()
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
                     "-inkey", public, "-in", signed / "extensions.json",
