@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-const read = (name) => readFileSync(new URL('../src/' + name + '.mjs', import.meta.url), 'utf8');
+const read = (name) => readFileSync(new URL('../../../extensions/embedded/vscode-adapter/' + name + '.mjs', import.meta.url), 'utf8');
 const terminal = read('extension_window')
   .split('const terminalOpened=')[1]
   .split('function terminalEnvironment')[0];

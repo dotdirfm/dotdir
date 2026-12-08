@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "api_version": 1,
+  "id": "dotdirfm.vscode-adapter",
+  "name": "VS Code Compatibility",
+  "description": "Runs VS Code extensions in supervised Node.js sessions.",
+  "version": "1.0.0",
+  "runtime": "declarative",
+  "contributes": {
+    "extensionAdapters": [
+      {
+        "format": "vsix",
+        "runtime": "node",
+        "main": "adapter.mjs",
+        "protocols": [1]
+      }
+    ]
+  }
+}

@@ -16,6 +16,7 @@ OutputBaseFilename=DotDir-Windows-x64-Setup
 SolidCompression=yes
 
 [Files]
+Source: "..\..\dist\windows\vscode-adapter\*"; DestDir: "{app}\vscode-adapter"; Flags: ignoreversion
 Source: "..\..\dist\windows\dotdir.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\windows\RUST-STD-NOTICES.html"; DestDir: "{app}"; Flags: ignoreversion

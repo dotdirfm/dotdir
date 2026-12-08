@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const source = readFileSync(new URL('../src/hierarchy.mjs',import.meta.url),'utf8');
+const source = readFileSync(new URL('../../../extensions/embedded/vscode-adapter/hierarchy.mjs',import.meta.url),'utf8');
 const [browse,Item] = Function('documentMatches',source+';return [browseHierarchy,HierarchyItem]')(()=>true);
 const item = name => new Item(1,name,'',{fsPath:name},{},{start:{line:3}});
 test('multiple type roots preserve provider identity across levels',async()=>{

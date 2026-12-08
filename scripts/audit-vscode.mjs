@@ -14,7 +14,7 @@ const ts = createRequire(path.join(dir, 'audit.cjs'))(process.env.TYPESCRIPT_PAT
 // Advance only after the review in docs/vscode-api-audit.md.
 const reviewed = '1.149.0';
 assert.equal(
-  fs.readFileSync(path.join(root, 'crates/dotdir/src/vscode-version.txt'), 'utf8').trim(),
+  fs.readFileSync(path.join(root, 'extensions/embedded/vscode-adapter/vscode-version.txt'), 'utf8').trim(),
   reviewed,
   'Review host compatibility before changing the advertised version',
 );
