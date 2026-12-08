@@ -196,7 +196,9 @@ focusing or showing the document. `save(uri, saveAs)` writes through the host
 save flow and resolves to the saved snapshot or null. `onDidChange(uri,
 callback)` subscribes to
 revision changes and returns a disposable; the event carries the URI, opaque
-revision, dirty state and selection but no text. Calls return Promises and use
+revision, dirty state and selection but no text. `dotdir.context.keys()` reads
+the current `when`-clause context snapshot and `dotdir.context.evaluate(when)`
+evaluates a clause against it. Calls return Promises and use
 the same versioned host-service frames and desktop checks as the VS Code
 adapter. Only open documents are readable, read-only documents reject edits,
 and the host binds the guest identity. Document events are queued behind a
