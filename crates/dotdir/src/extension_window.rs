@@ -44,8 +44,58 @@ impl Channel {
 pub(crate) struct Endpoint(
     pub Box<dyn Fn(Value) + Send + Sync>,
     std::sync::atomic::AtomicUsize,
+    std::sync::OnceLock<Authority>,
 );
+// Only the desktop grants identities. A catalog describes availability inside
+// that grant and cannot promote a restricted host or claim another host's IDs.
+struct Authority {
+    language: bool,
+    trusted: bool,
+    owners: std::sync::RwLock<std::collections::BTreeSet<String>>,
+}
 impl Endpoint {
+    pub fn authorize(
+        &self,
+        language: bool,
+        trusted: bool,
+        owners: impl IntoIterator<Item = String>,
+    ) {
+        assert!(
+            self.2
+                .set(Authority {
+                    language,
+                    trusted,
+                    owners: std::sync::RwLock::new(owners.into_iter().collect())
+                })
+                .is_ok()
+        );
+    }
+    pub fn is_adapter(&self) -> bool {
+        self.2.get().is_some()
+    }
+    pub fn allow_dependency(&self, id: &str) {
+        if let Some(grant) = self.2.get().filter(|g| g.language) {
+            grant.owners.write().unwrap().insert(id.into());
+        }
+    }
+    pub fn owns(&self, id: &str) -> bool {
+        self.2
+            .get()
+            .is_some_and(|g| g.owners.read().unwrap().contains(id))
+    }
+    pub fn allows_catalog(
+        &self,
+        language: bool,
+        trusted: bool,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        self.2.get().is_some_and(|g| {
+            g.language == language
+                && (!trusted || g.trusted)
+                && ids.is_subset(&g.owners.read().unwrap())
+        })
+    }
+
     pub fn waiting_for_path(&self) -> bool {
         self.1.load(std::sync::atomic::Ordering::Relaxed) > 0
     }
@@ -543,5 +593,28 @@ mod tests {
     }
 }
 pub(crate) fn endpoint(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Endpoint> {
-    Arc::new(Endpoint(Box::new(send), Default::default()))
+    Arc::new(Endpoint(
+        Box::new(send),
+        Default::default(),
+        Default::default(),
+    ))
+}
+
+#[test]
+fn catalog_cannot_grant_trust_change_role_or_borrow_another_hosts_identity() {
+    let a = endpoint(|_| {});
+    let b = endpoint(|_| {});
+    let ids = std::collections::BTreeSet::from(["example.a".to_string()]);
+    assert!(!a.allows_catalog(true, false, &ids));
+    a.authorize(true, false, ids.clone());
+    b.authorize(false, true, ["example.b".into()]);
+    assert!(a.allows_catalog(true, false, &ids));
+    assert!(!a.allows_catalog(true, true, &ids));
+    assert!(!a.allows_catalog(false, false, &ids));
+    assert!(!b.allows_catalog(false, true, &ids));
+    b.allow_dependency("example.a");
+    assert!(!b.owns("example.a"));
+    a.allow_dependency("example.optional");
+    assert!(a.owns("example.optional"));
+    assert!(!b.owns("example.optional"));
 }

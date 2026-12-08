@@ -17,6 +17,10 @@ pub(crate) struct Catalog {
     trusted: bool,
 }
 impl Catalog {
+    pub fn authorized_by(&self, endpoint: &super::extension_window::Endpoint) -> bool {
+        endpoint.allows_catalog(self.language, self.trusted, &self.extensions)
+    }
+
     pub fn history_matches(&self, path: &std::path::Path, trusted: bool) -> bool {
         self.trusted == trusted
             && self

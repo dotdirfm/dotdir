@@ -190,6 +190,11 @@ impl DotDir {
             let Some(extension) = data["extension"].as_str() else {
                 return;
             };
+            if !peer.upgrade().is_some_and(|e| e.owns(extension))
+                || !self.settings.vscode.enabled(extension)
+            {
+                return;
+            }
             self.terminal_bridge
                 .environments
                 .retain(|(p, e, _)| !p.ptr_eq(&peer) || e != extension);

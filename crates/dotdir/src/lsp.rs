@@ -2316,6 +2316,8 @@ impl Connection {
                 };
                 let mut server = Server::start(
                     id,
+                    launch.protocol == Protocol::ExtensionHost
+                        && launch.options["extension"].is_string(),
                     command,
                     &project.root,
                     events,
@@ -2457,6 +2459,34 @@ enum Pending {
 
 #[path = "typescript_alias.rs"]
 mod typescript_alias;
+// Standard language servers do not acquire extension privileges by speaking
+// private RPC. Archive bridges only need file reads and lifecycle notifications.
+fn allows_host_method(adapter: bool, virtual_workspace: bool, method: &str) -> bool {
+    adapter
+        || !method.starts_with("dotdir/")
+        || (virtual_workspace
+            && matches!(
+                method,
+                "dotdir/archiveFile" | "dotdir/documentReady" | "dotdir/activationFailed"
+            ))
+}
+
+#[test]
+fn standard_servers_cannot_call_adapter_services() {
+    for method in [
+        "dotdir/window",
+        "dotdir/filesystem",
+        "dotdir/updateConfiguration",
+        "dotdir/editorEdit",
+    ] {
+        assert!(!allows_host_method(false, false, method));
+        assert!(!allows_host_method(false, true, method));
+        assert!(allows_host_method(true, false, method));
+    }
+    assert!(allows_host_method(false, true, "dotdir/archiveFile"));
+    assert!(allows_host_method(false, false, "workspace/configuration"));
+}
+
 struct Server {
     dependencies: HashMap<String, projection::Dependency>,
     projection_epoch: u64,
@@ -2498,6 +2528,7 @@ impl Drop for Server {
 impl Server {
     fn start(
         id: u64,
+        extension_host: bool,
         mut command: Command,
         root: &Path,
         events: mpsc::Sender<Event>,
@@ -2526,10 +2557,6 @@ impl Server {
                 fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":params}));
         });
         let git_scope = filesystem.git_scope.clone();
-        let extension_host = virtual_workspace.is_none()
-            && command
-                .get_envs()
-                .any(|(k, v)| k == "DOTDIR_VSCODE_LANGUAGE" && v.is_some_and(|v| v == "1"));
         let git_folder = root.to_owned();
         let aliases = (virtual_workspace.is_none()
             && command
@@ -2565,7 +2592,8 @@ impl Server {
                         if let Some(map) = &aliases {
                             map.read().unwrap().incoming(&mut message)
                         }
-                        if message["method"] == "dotdir/filesystem"
+                        if extension_host
+                            && message["method"] == "dotdir/filesystem"
                             && fs_replies
                                 .upgrade()
                                 .is_some_and(|fs| fs.receive_result(&mut message["params"]))
@@ -2647,6 +2675,18 @@ impl Server {
             json!([])
         };
         let root_uri = project.detached.is_none().then_some(root_uri);
+        if !standard_lsp && let Some(id) = options["extension"].as_str() {
+            let dependencies = options["dependencies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["extension"].as_str());
+            self.window.authorize(
+                true,
+                options["isTrusted"] == true,
+                std::iter::once(id).chain(dependencies).map(str::to_owned),
+            );
+        }
         let init = self.request(
             "initialize",
             json!({
@@ -3202,6 +3242,16 @@ impl Server {
 
     fn handle_message(&mut self, message: Value, notify: &Notify) -> Result<()> {
         if let Some(method) = message["method"].as_str() {
+            if !allows_host_method(
+                self.window.is_adapter(),
+                self.virtual_workspace.is_some(),
+                method,
+            ) {
+                if !message["id"].is_null() {
+                    self.write(json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Host service unavailable"}}))?;
+                }
+                return Ok(());
+            }
             match method {
                 "dotdir/updateUserConfiguration" if self.standard_providers.is_none() => {
                     match serde_json::from_value(message["params"].clone()) {
