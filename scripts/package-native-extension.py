@@ -41,6 +41,8 @@ def build(inputs, destination, key, public, name="typescript"):
         raise ValueError(f"Update both package versions for {name}")
     platforms = {}
     files = {"README.md": SOURCE / "README.md"}
+    if (SOURCE / "icon.png").is_file():
+        files["icon.png"] = SOURCE / "icon.png"
     assets = list(manifest["dotdirNative"].get("assets", []))
     assets.extend(grammar["path"] for grammar in manifest.get("contributes", {}).get("grammars", []))
     rules = manifest.get("contributes", {}).get("treeSitterGrammars", [])

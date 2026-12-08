@@ -22,7 +22,7 @@ def check(name):
         (src / "note.txt").write_bytes(b"archive contents")
         if name == "iso":
             run("hdiutil", "makehybrid", "-iso", "-joliet", "-o", root / "fixture.iso", src)
-        else:
+        elif name == "dmg":
             run("hdiutil", "create", "-format", "UDZO", "-fs", "HFS+", "-volname",
                 "Fixture", "-srcfolder", src, root / "fixture.dmg")
         run("cargo", "dist", "extension-debug", name)
@@ -43,5 +43,5 @@ def check(name):
 
 
 if __name__ == "__main__":
-    check("iso")
-    check("dmg")
+    for name in sys.argv[1:] or ["zip", "tar", "sevenz", "iso", "dmg"]:
+        check(name)

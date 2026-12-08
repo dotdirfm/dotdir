@@ -90,12 +90,14 @@ pub trait ArchiveFormat: Debug + Send + Sync {
     }
 }
 
+#[derive(Debug)]
 pub struct Creation {
     pub name: &'static str,
     pub suffix: &'static str,
     pub fields: &'static [OptionField],
 }
 
+#[derive(Debug)]
 pub struct OptionField {
     pub id: &'static str,
     pub label: &'static str,
@@ -103,12 +105,14 @@ pub struct OptionField {
     pub kind: OptionKind,
 }
 
+#[derive(Debug)]
 pub enum OptionKind {
     Choice(&'static [Choice]),
     Text,
     Secret,
 }
 
+#[derive(Debug)]
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
@@ -446,3 +450,6 @@ impl Seek for VirtualFile {
         Ok(self.position)
     }
 }
+
+mod creation;
+pub use creation::CreationSpec;

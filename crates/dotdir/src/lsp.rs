@@ -4990,7 +4990,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "zip-extension")]
     #[ignore = "requires the installed TypeScript 7 Native Preview SDK"]
     fn typescript_archive_resolves_virtual_files_and_unsaved_edits() {
         check_archive(false)
@@ -5093,12 +5092,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "zip-extension")]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_nested_archive() {
         check_archive(true)
     }
-    #[cfg(feature = "zip-extension")]
     fn check_archive(native: bool) {
         use crate::archive::Archive;
         use std::io::Write;

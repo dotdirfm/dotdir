@@ -19,6 +19,8 @@ struct Declaration {
     name: String,
     version: String,
     suffixes: Vec<String>,
+    writable: bool,
+    creation: Option<dotdir_archive_api::CreationSpec>,
 }
 
 impl Declaration {
@@ -35,10 +37,19 @@ impl Declaration {
                     .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)),
             "Invalid archive session ID"
         );
+        let writable = f["writable"]
+            .as_bool()
+            .context("Missing archive access mode")?;
+        let creation: Option<dotdir_archive_api::CreationSpec> =
+            serde_json::from_value(f["creation"].clone())?;
+        let version = f.get("workerVersion").cloned().unwrap_or(1.into());
         ensure!(
-            f["writable"] == false,
-            "Archive worker protocol 1 only supports reading"
+            version == 2 || (version == 1 && !writable && creation.is_none()),
+            "Unsupported archive worker version or capabilities"
         );
+        if let Some(spec) = &creation {
+            spec.validate()?;
+        }
         let suffixes: Vec<String> = serde_json::from_value(f["suffixes"].clone())?;
         ensure!(
             !suffixes.is_empty()
@@ -58,6 +69,8 @@ impl Declaration {
             name: name.into(),
             version: m["version"].as_str().context("Missing version")?.into(),
             suffixes,
+            writable,
+            creation,
         })
     }
 
@@ -80,10 +93,11 @@ impl Declaration {
             name: self.name.leak(),
             version: self.version.leak(),
             suffixes: Cow::Owned(self.suffixes.into_iter().map(|s| &*s.leak()).collect()),
-            writable: false,
+            writable: self.writable,
         };
         let provider = &*Box::leak(Box::new(Installed {
             package,
+            creation: self.creation.map(|c| c.intern()),
             info: Box::leak(Box::new(info)),
         }));
         pool.insert(key, provider);
@@ -99,6 +113,7 @@ pub(crate) fn validate(id: &str, m: &Value) -> Result<()> {
 struct Installed {
     package: String,
     info: &'static FormatInfo,
+    creation: Option<&'static dotdir_archive_api::Creation>,
 }
 #[derive(Default)]
 struct Registry {
@@ -120,7 +135,33 @@ pub(crate) fn formats() -> Vec<&'static dyn ArchiveFormat> {
         .collect()
 }
 
+impl Installed {
+    fn binary(&self) -> Result<PathBuf> {
+        let root = REGISTRY
+            .read()
+            .unwrap()
+            .active
+            .get(self.info.id)
+            .filter(|(p, _)| std::ptr::eq(*p, self))
+            .map(|(_, root)| root.clone())
+            .context("Archive extension is no longer enabled")?;
+        native_package::provider_binary(&root, &self.package)
+    }
+}
 impl ArchiveFormat for Installed {
+    fn creation(&self) -> Option<&'static dotdir_archive_api::Creation> {
+        self.creation
+    }
+    fn create(
+        &self,
+        entries: &[dotdir_archive_api::Input<'_>],
+        options: &dotdir_archive_api::CreationOptions,
+        output: &mut dyn dotdir_archive_api::WriteSeek,
+    ) -> Result<()> {
+        ensure!(self.creation.is_some(), "Archive creation unavailable");
+        worker::create(&self.binary()?, self.info.id, entries, options, output)
+    }
+
     fn info(&self) -> &'static FormatInfo {
         // The trait requires a static descriptor even from a short borrow.
         self.info
@@ -130,15 +171,7 @@ impl ArchiveFormat for Installed {
         source: VirtualFile,
         access: &dyn PasswordAccess,
     ) -> Result<Box<dyn ArchiveReader>> {
-        let root = REGISTRY
-            .read()
-            .unwrap()
-            .active
-            .get(self.info.id)
-            .filter(|(p, _)| p.package == self.package)
-            .map(|(_, root)| root.clone())
-            .context("Archive extension is no longer enabled")?;
-        let binary = native_package::provider_binary(&root, &self.package)?;
+        let binary = self.binary()?;
         worker::open(&binary, self.info.id, source, access)
     }
 }
@@ -193,7 +226,7 @@ pub(crate) fn refresh(directory: &Path, enabled: &[String]) -> Result<()> {
 }
 
 #[test]
-fn declarations_are_read_only_and_reuse_descriptors() {
+fn legacy_declarations_are_read_only_and_reuse_descriptors() {
     let mut m = serde_json::json!({"version":"1.0.0","contributes":{"archiveFormat":{"sessionId":"example","suffixes":["tar.demo"],"writable":false}}});
     let parse = |m: &Value| Declaration::parse("dotdirfm.example", m);
     let p = parse(&m).unwrap().descriptor().unwrap();
@@ -264,11 +297,30 @@ fn installed_image_roundtrip() -> Result<()> {
     let name = std::env::var("DOTDIR_TEST_IMAGE")?;
     let package = crate::open_vsx::install_from_vsix(&root.join("image.dotdirext"), &dir)?;
     assert!(package.requires_enablement);
-    let path = root.join(format!("fixture.{name}"));
+    if matches!(name.as_str(), "zip" | "tar" | "sevenz") {
+        assert_eq!(package.icon.as_deref(), Some(Path::new("icon.png")));
+    }
+    let suffix = if name == "sevenz" { "7z" } else { &name };
+    let path = root.join(format!("fixture.{suffix}"));
     refresh(&dir, &[])?;
     assert!(BUNDLED.for_path(&path).is_none());
     refresh(&dir, &[package.entry.id()])?;
     let format = BUNDLED.for_path(&path).context("Not discovered")?;
+    if matches!(name.as_str(), "zip" | "tar" | "sevenz") {
+        assert!(BUNDLED.creators().any(|f| f.info().id == format.info().id));
+        let input = dotdir_archive_api::Input {
+            path: "note.txt".into(),
+            size: 16,
+            modified: None,
+            unix_mode: None,
+            contents: Some(Box::new(|read| read(&mut &b"archive contents"[..]))),
+        };
+        format.create(
+            &[input],
+            &Default::default(),
+            &mut std::fs::File::create(&path)?,
+        )?;
+    }
     let mounted = Archive::mount_location(path.into(), format)?;
     let saved = SavedLocation::from(&mounted);
     let Location::Archive { archive, .. } = saved.restore(&BUNDLED).context("Restore image")?

@@ -2745,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sevenz"
-version = "2.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -2789,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tar"
-version = "2.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-zip"
-version = "2.11.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "chrono",

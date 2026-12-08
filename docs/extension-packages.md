@@ -88,7 +88,7 @@ with temporary signing keys and an isolated profile.
 
 The host supplies bounded reads over the source, including nested images.
 ISO returns seekable member ranges. DMG streams extracted data through the
-worker and still requires 7-Zip. ZIP, TAR and 7-Zip remain linked.
+worker and still requires an external 7-Zip executable. ZIP, TAR and 7-Zip are independent marketplace workers.
 
 Restoring an older session maps
 DMG members saved with the historical `iso` key to `dmg`. Install both providers before restoring nested images that use both formats.
@@ -194,8 +194,12 @@ The mirror requires three platform entries even for identical grammar data.
 A signed native package can declare protocol 1, capability `archive`, and
 `contributes.archiveFormat` with a stable `sessionId`, filename `suffixes`
 (without leading dots), and `writable: false`. Use the shared archive worker
-protocol for listing, reading and seeking. Write operations require a linked
-provider. The host checks approval, enablement, platform and binary integrity.
+protocol for listing, reading and seeking. Set `workerVersion: 2` inside
+`archiveFormat` for password challenges and streamed writes. Declare `creation`
+for the creation dialog and set `writable: true` only for workers that can
+rewrite existing archives. TAR demonstrates creation without rewriting.
+The host owns source streams, prompts, cancellation and staged publication.
+Passwords travel over private pipes and never appear in command arguments. The host checks approval, enablement, platform and binary integrity.
 Session IDs and suffixes must be unique. Longer compound suffixes win.
 
 ### Source control

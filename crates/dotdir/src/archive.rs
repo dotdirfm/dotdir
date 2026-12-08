@@ -35,6 +35,11 @@ impl ArchiveFormats {
         Self(formats, true)
     }
     pub fn linked(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
+        // The isolated installation smoke test must see only marketplace workers.
+        #[cfg(test)]
+        if std::env::var_os("DOTDIR_TEST_IMAGE").is_some() {
+            return [].iter().copied();
+        }
         self.0.iter().copied()
     }
     fn available(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
@@ -46,9 +51,7 @@ impl ArchiveFormats {
     }
 
     pub fn creators(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
-        self.0
-            .iter()
-            .copied()
+        self.available()
             .filter(|format| format.creation().is_some())
     }
 
@@ -1544,7 +1547,7 @@ mod format_tests {
     }
 }
 
-#[cfg(all(test, feature = "zip-extension"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::archive_extensions::BUNDLED;
@@ -1958,12 +1961,7 @@ mod tests {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "sevenz-extension",
-    feature = "tar-extension",
-    feature = "zip-extension"
-))]
+#[cfg(test)]
 mod mixed_format_tests {
     use super::*;
     use crate::{archive_extensions::BUNDLED, archive_passwords::ArchivePasswords};

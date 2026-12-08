@@ -1,24 +1,15 @@
-use crate::{archive::ArchiveFormats, bundled::Linked};
+use crate::archive::ArchiveFormats;
 use anyhow::Context;
-use std::sync::LazyLock;
 
-// Reserve identities even when a build omits the corresponding implementation.
-macro_rules! bind_archives {
-    ($($folder:literal, $feature:literal => $provider:expr),+ $(,)?) => {
-        pub(crate) static PACKAGES: LazyLock<Vec<Linked>> = LazyLock::new(||vec![$(
-            Linked::new(include_str!(concat!("../../../extensions/embedded/", $folder, "/extension.yaml")),cfg!(feature=$feature))
-        ),+]);
-        pub(crate) static BUNDLED:ArchiveFormats=ArchiveFormats::with_installed(&[
-            $(#[cfg(feature=$feature)] $provider),+
-        ]);
-    };
-}
-
-bind_archives! {
-    "zip", "zip-extension" => &dotdir_zip::ZIP,
-    "sevenz", "sevenz-extension" => &dotdir_sevenz::SEVEN_ZIP,
-    "tar", "tar-extension" => &dotdir_tar::TAR,
-}
+// Unit fixtures exercise archive operations without requiring installed packages.
+pub(crate) static BUNDLED: ArchiveFormats = ArchiveFormats::with_installed(&[
+    #[cfg(test)]
+    &dotdir_zip::ZIP,
+    #[cfg(test)]
+    &dotdir_sevenz::SEVEN_ZIP,
+    #[cfg(test)]
+    &dotdir_tar::TAR,
+]);
 
 // Preserve signature routing for renamed and nested images, including old
 // sessions whose single disk image provider used the ISO key for both formats.

@@ -1,11 +1,10 @@
-//! Bundled native format provider for ZIP archives.
+//! Native format provider for ZIP archives.
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, Timelike};
 use dotdir_archive_api::{
-    ArchiveFormat, ArchiveReader, Changes, Choice, Creation, CreationOptions, Entry, FormatInfo,
-    Input, OptionField, OptionKind, OptionValue, Password, PasswordAccess, VirtualFile, WriteSeek,
-    member_name,
+    ArchiveFormat, ArchiveReader, Changes, Creation, CreationOptions, Entry, FormatInfo, Input,
+    OptionValue, Password, PasswordAccess, VirtualFile, WriteSeek, member_name,
 };
 use std::{
     collections::BTreeMap,
@@ -42,47 +41,13 @@ impl ArchiveFormat for ZipFormat {
     }
 
     fn creation(&self) -> Option<&'static Creation> {
-        Some(&Creation {
-            name: "ZIP",
-            suffix: "zip",
-            fields: &[
-                OptionField {
-                    id: "compression",
-                    label: "Compression",
-                    default: "normal",
-                    kind: OptionKind::Choice(&[
-                        Choice {
-                            value: "store",
-                            label: "Store",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "fast",
-                            label: "Fast",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "normal",
-                            label: "Normal",
-                            suffix: None,
-                        },
-                        Choice {
-                            value: "maximum",
-                            label: "Maximum",
-                            suffix: None,
-                        },
-                    ]),
-                },
-                OptionField {
-                    id: "password",
-                    label: "Password (AES-256, optional)",
-                    default: "",
-                    kind: OptionKind::Secret,
-                },
-            ],
-        })
+        static SCHEMA: std::sync::LazyLock<&'static Creation> = std::sync::LazyLock::new(|| {
+            dotdir_archive_api::CreationSpec::from_manifest(include_str!("../extension.yaml"))
+                .expect("valid creation options")
+                .intern()
+        });
+        Some(*SCHEMA)
     }
-
     fn create(
         &self,
         entries: &[Input<'_>],

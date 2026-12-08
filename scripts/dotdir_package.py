@@ -45,6 +45,8 @@ def write_archive(destination, target, portable, files, sig=None):
         ET.SubElement(
             types, "Default", Extension=ext, ContentType="application/octet-stream"
         )
+    if "icon.png" in files:
+        ET.SubElement(types, "Default", Extension="png", ContentType="image/png")
     destination.mkdir(parents=True, exist_ok=True)
     out = destination / f"{publisher}.{name}-{version}-{target}.dotdirext"
     with ZipFile(out, "w", ZIP_DEFLATED) as z:

@@ -1766,7 +1766,6 @@ mod tests {
         assert_eq!((narrow.rows, narrow.columns), (1, 1));
     }
     #[test]
-    #[cfg(feature = "zip-extension")]
     fn signature_archive_keeps_parent_column() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("game.jsdos");

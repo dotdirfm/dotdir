@@ -378,7 +378,6 @@ mod tests {
     use std::io::SeekFrom;
 
     #[test]
-    #[cfg(feature = "zip-extension")]
     fn automatic_archive_view_keeps_bytes_and_explicit_archive_still_mounts() {
         let temp = tempfile::tempdir().unwrap();
         let fs = Filesystems::new(Default::default());
