@@ -193,7 +193,72 @@ fn retarget_document(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Import explicitly. A glob from the parent module brings GPUI's `test`
+    // macro into scope, which shadows Rust's built-in #[test] during macro
+    // expansion and recurses inside `#[gpui_kit::test]`.
+    use super::retarget_document;
+    use crate::app::Document;
+    use crate::app::vcs_gutter::Gutter;
+    use crate::archive::Location;
+    use crate::diagnostics::DiagnosticDecorations;
+    use crate::document::{ContentHash, SaveState};
+    use crate::filesystems::ProviderPath;
+    use gpui_kit::component::input::EditorState;
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Render, Subscription, TestAppContext, Window, div,
+    };
+
+    struct Harness {
+        document: Document,
+    }
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn document(
+        window: &mut Window,
+        cx: &mut Context<Harness>,
+        path: Location,
+        untitled: Option<(String, String)>,
+        text: &str,
+    ) -> Document {
+        let input = cx.new(|cx| EditorState::new(window, cx).default_value(text.to_string()));
+        Document {
+            gutter: Gutter::default(),
+            gutter_provider: Default::default(),
+            draft_cache: Default::default(),
+            id: 1,
+            path,
+            input,
+            inactive_view: None,
+            diagnostics: DiagnosticDecorations::default(),
+            vim: Default::default(),
+            codec: Default::default(),
+            save: SaveState::new(ContentHash::new(text.as_bytes()), 1),
+            settings_draft_root: None,
+            language_override: None,
+            detected_language: None,
+            untitled,
+            remote_edit: None,
+            version: 1,
+            readonly: false,
+            forced_text: false,
+            line_wrap: None,
+            editor_options: Default::default(),
+            line_numbers: false,
+            edited: false,
+            last_disk_revision: None,
+            reload_error: None,
+            services: Default::default(),
+            editing: Default::default(),
+            typescript: None,
+            lsp_status: None,
+            restricted_folder: None,
+            _subscription: Subscription::new(|| {}),
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn save_completion_retargets_to_a_new_path() {
@@ -205,5 +270,88 @@ mod tests {
         assert!(untitled.is_none());
         assert!(!retarget_document(&mut path, &mut untitled, target));
         assert!(untitled.is_none());
+    }
+
+    #[gpui_kit::test]
+    fn save_as_retargets_and_clears_the_untitled_marker(cx: &mut TestAppContext) {
+        let target = Location::Local(std::path::PathBuf::from("/tmp/dotdir-save-as.txt"));
+        let handle = cx.add_window(move |window, cx| {
+            let path = ProviderPath::root("untitled")
+                .checked_child("1")
+                .and_then(|path| path.checked_child("Untitled-1"))
+                .unwrap();
+            Harness {
+                document: document(
+                    window,
+                    cx,
+                    Location::Provider(path),
+                    Some(("untitled:Untitled-1".into(), "plaintext".into())),
+                    "draft",
+                ),
+            }
+        });
+        handle
+            .update(cx, |harness, _window, cx| {
+                let doc = &mut harness.document;
+                assert!(doc.claim_save());
+                doc.complete_save(target.clone(), 1, ContentHash::new(b"draft"), None, cx);
+                assert_eq!(doc.path, target);
+                assert!(doc.untitled.is_none());
+                assert!(!doc.saving());
+                assert!(!doc.dirty());
+                assert_eq!(doc.saved(), ContentHash::new(b"draft"));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn completed_save_leaves_edits_made_during_the_write_dirty(cx: &mut TestAppContext) {
+        let path = Location::Local(std::path::PathBuf::from("/tmp/dotdir-dirty.txt"));
+        let handle = cx.add_window(move |window, cx| Harness {
+            document: document(window, cx, path, None, "saved"),
+        });
+        handle
+            .update(cx, |harness, window, cx| {
+                let doc = &mut harness.document;
+                assert!(doc.claim_save());
+                doc.input.update(cx, |editor, cx| {
+                    editor.set_value("saved plus edit", window, cx)
+                });
+                doc.version += 1;
+                doc.complete_save(
+                    Location::Local(std::path::PathBuf::from("/tmp/dotdir-dirty.txt")),
+                    1,
+                    ContentHash::new(b"saved"),
+                    None,
+                    cx,
+                );
+                assert!(doc.dirty());
+                assert!(!doc.saving());
+                assert_eq!(doc.saved(), ContentHash::new(b"saved"));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn failed_save_preserves_the_target_and_baseline(cx: &mut TestAppContext) {
+        let path = Location::Local(std::path::PathBuf::from("/tmp/dotdir-failed.txt"));
+        let handle = cx.add_window(move |window, cx| Harness {
+            document: document(window, cx, path.clone(), None, "text"),
+        });
+        handle
+            .update(cx, |harness, _window, _cx| {
+                let doc = &mut harness.document;
+                assert!(doc.claim_save());
+                doc.fail_save();
+                assert!(!doc.saving());
+                assert_eq!(
+                    doc.path,
+                    Location::Local(std::path::PathBuf::from("/tmp/dotdir-failed.txt"))
+                );
+                assert!(doc.untitled.is_none());
+                assert_eq!(doc.saved(), ContentHash::new(b"text"));
+                assert!(!doc.dirty());
+            })
+            .unwrap();
     }
 }
