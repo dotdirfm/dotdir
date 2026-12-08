@@ -1321,6 +1321,10 @@ impl Buffer {
     }
 
     pub fn change(&self, text: Rope) {
+        self.change_with_history(text, None);
+    }
+
+    pub fn change_with_history(&self, text: Rope, history: Option<&'static str>) {
         let mut previous = self.text.borrow_mut();
         // Editor snapshots share rope chunks. Comparing their identity avoids
         // rescanning the document when a query and the change event see the same edit.
@@ -1340,6 +1344,7 @@ impl Buffer {
             self.invalidate_code_actions();
             *previous = text.clone();
             let _ = self.connection.send(Event::Change {
+                history,
                 id: self.id,
                 revision,
                 text,
@@ -2323,6 +2328,7 @@ enum Event {
         text: Rope,
     },
     Change {
+        history: Option<&'static str>,
         id: u64,
         revision: i32,
         text: Rope,
@@ -2818,7 +2824,17 @@ impl Server {
                     });
                 }
             }
-            Event::Change { id, revision, text } => {
+            Event::Change {
+                id,
+                revision,
+                text,
+                history,
+            } => {
+                // Keep history operations separate from adjacent debounced typing.
+                let history = history.filter(|_| self.standard_providers.is_none());
+                if history.is_some() {
+                    self.flush_document(id)?;
+                }
                 if let Some(document) = self.documents.get_mut(&id) {
                     if document.view.is_some() {
                         self.projection_epoch += 1;
@@ -2829,6 +2845,9 @@ impl Server {
                         self.requests.remove(&request);
                         self.notify("$/cancelRequest", json!({"id": request}))?;
                     }
+                }
+                if history.is_some() {
+                    self.flush_history(id, history)?;
                 }
             }
             Event::Flush(id) => self.flush_document(id)?,
@@ -3027,6 +3046,10 @@ impl Server {
     }
 
     fn flush_document(&mut self, id: u64) -> Result<()> {
+        self.flush_history(id, None)
+    }
+
+    fn flush_history(&mut self, id: u64, history: Option<&str>) -> Result<()> {
         let Some(document) = self.documents.get_mut(&id) else {
             return Ok(());
         };
@@ -3040,9 +3063,13 @@ impl Server {
             document.revision = revision;
             if let Some(change) = change {
                 let uri = document.uri.clone();
-                self.notify("textDocument/didChange", json!({
+                let mut params = json!({
                     "textDocument": {"uri": uri, "version": revision}, "contentChanges": [change],
-                }))?;
+                });
+                if let Some(action) = history {
+                    params["dotdirHistory"] = json!(action);
+                }
+                self.notify("textDocument/didChange", params)?;
             }
         }
         Ok(())

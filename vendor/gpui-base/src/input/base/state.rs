@@ -452,6 +452,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) undo_manager: UndoManager,
     pub(super) inline_tokens: Option<Box<super::inline_tokens::InlineTokenStore>>,
     pub(super) pending_token: Option<super::InlineToken>,
+    history_revision: Option<(u64,u64,bool)>,
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) inlay_color: Option<Hsla>,
@@ -1041,6 +1042,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             undo_manager,
             inline_tokens: None,
             pending_token: None,
+            history_revision: None,
             replaying_history: false,
             validated_token_edit: false,
             inlay_color: None,
@@ -3686,6 +3688,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         recorded
     }
 
+    /// Previous revision and action for the current text, only if produced by history replay.
+    pub fn history_change(&self) -> Option<(u64, &'static str)> {
+        let (before, after, undo) = self.history_revision?;
+        (after == self.document_revision).then_some((before, if undo { "undo" } else { "redo" }))
+    }
+
     pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         self.replay_history(true, window, cx);
     }
@@ -3716,6 +3724,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             self.emit_events = false;
             self.last_input_edits.clear();
         }
+        let before = self.document_revision;
         self.replaying_history = token_aware;
         self.undo_manager.set_ignoring(true);
         for change in &replay.changes {
@@ -3727,6 +3736,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             let range_utf16 = self.range_to_utf16(&range);
             self.replace_text_in_range_silent(Some(range_utf16), text, window, cx);
             self.replay_tokens(&range, text.len(), change.token_delta.as_deref(), undo);
+        }
+        if before != self.document_revision {
+            self.history_revision = Some((before, self.document_revision, undo));
         }
         self.restore_selections(replay.selections);
         self.mode

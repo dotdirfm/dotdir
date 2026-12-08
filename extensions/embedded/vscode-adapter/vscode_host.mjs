@@ -1102,7 +1102,7 @@ const api = {
   ShellQuoting:{Escape:1,Strong:2,Weak:3},
   ...transferTypes,
   TextEditorChangeKind:{Addition:1,Deletion:2,Modification:3},
-  ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
+  ...runtimeEnums, ...providerTypes, TabInputText, TabInputTextDiff, TabInputCustom, TabInputNotebook, TabInputWebview, TextEditorSelectionChangeKind:{Keyboard:1,Mouse:2,Command:3},
   StatusBarAlignment:{Left:1,Right:2}, LanguageStatusSeverity:{Information:0,Warning:1,Error:2},
   languages:{getLanguages,setTextDocumentLanguage,setLanguageConfiguration(language,configuration){
     const handle=++nextCommentRule;
@@ -1138,7 +1138,7 @@ const api = {
     isNewAppInstall:identity.isNewAppInstall===true,
     get shell(){return hostShell},onDidChangeShell:shellChanged.event,
     get logLevel(){return hostLevel},onDidChangeLogLevel:logChanged.event,
-    appName:'DotDir', appHost:'desktop', uriScheme:'dotdir', uiKind:1,
+    appName:'DotDir', appHost:'desktop', uriScheme:'dotdir', uiKind:runtimeEnums.UIKind.Desktop,
     isTelemetryEnabled:false, onDidChangeTelemetryEnabled:inactiveEvent,
     createTelemetryLogger: () => ({
       isUsageEnabled:false, isErrorsEnabled:false, onDidChangeEnableStates:inactiveEvent,
@@ -1485,7 +1485,7 @@ function extensionStorageContext(database, base, extension, workspace) {
   const logPath = resolve(globalStoragePath, 'logs');
   mkdirSync(logPath, { recursive:true });
   return {
-    extensionMode: 1,
+    extensionMode: runtimeEnums.ExtensionMode.Production,
     globalStoragePath, globalStorageUri: Uri.file(globalStoragePath),
     logPath, logUri: Uri.file(logPath),
     get storagePath() {

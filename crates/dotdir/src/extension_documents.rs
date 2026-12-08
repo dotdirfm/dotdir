@@ -76,6 +76,9 @@ impl Document {
             editor.selected_range(),
             editor.is_selection_reversed()
         ));
+        if let Some((before, action)) = editor.history_change() {
+            value["history"] = json!({"from":format!("{}:{before}",self.id),"action":action});
+        }
         value["encoding"] = json!(self.codec.name());
         value["options"] = self.option_snapshot();
         value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));

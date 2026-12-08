@@ -78,6 +78,61 @@
   picker.dispose();
   const verified = new Set(['version', 'l10n.t', 'window.createQuickPick', 'QuickInputButtonLocation']);
   {
+    for (const [name, members, first] of [
+      ['UIKind',['Desktop','Web'],1],
+      ['ExtensionMode',['Production','Development','Test'],1],
+      ['IndentAction',['None','Indent','IndentOutdent','Outdent'],0],
+      ['TextDocumentChangeReason',['Undo','Redo'],1],
+    ]) {
+      members.forEach((member,i)=>{
+        assert.equal(v[name][member],first+i);
+        assert.equal(v[name][first+i],member);
+      });
+      verified.add(name);
+    }
+    const dir=fs.mkdtempSync(join((await import('node:os')).tmpdir(),'dotdir-activation-'));
+    const uri=v.Uri.file(join(dir,'probe.txt')).toString();
+    let loaded;
+    try {
+      fs.writeFileSync(join(dir,'entry.cjs'),`
+        const vscode=require('vscode');
+        exports.activate=context=>{
+          const reasons=[];
+          context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(e=>reasons.push(e.reason)));
+          return {mode:context.extensionMode,ui:vscode.env.uiKind,reasons};
+        };
+      `);
+      const context=extensionStorageContext(join(dir,'state.sqlite'),dir,'audit.fixture',()=>undefined);
+      loaded=await commandLog.run('audit.fixture',()=>loadExtension({
+        request:{root:dir,main:'entry.cjs',extension:'audit.fixture'},
+        metadata:{extensionUri:v.Uri.file(dir)},context
+      }));
+      assert.equal(loaded.exports.mode,v.ExtensionMode.Production);
+      assert.equal(loaded.exports.ui,v.UIKind.Desktop);
+      const snapshot={uri,fileName:'probe.txt',languageId:'plaintext',version:1,revision:'1',text:'a'};
+      const document=documentFromSnapshot(snapshot);
+      languageSession?.documents.set(uri,document);
+      for(const [version,text,action] of [[2,'ab'],[3,'a','undo'],[4,'ab','redo'],[5,'abc','unknown']]){
+        if(languageSession) await languageSession.handle('textDocument/didChange',{
+          textDocument:{uri,version},contentChanges:[{text}],dotdirHistory:action
+        });
+        else documentFromSnapshot({...snapshot,version,text,revision:String(version),
+          history:{from:String(version-1),action}},document);
+      }
+      assert.deepEqual(loaded.exports.reasons,[undefined,1,2,undefined]);
+      if(!languageSession){
+        documentFromSnapshot({...snapshot,version:7,revision:'7',text:'combined',
+          history:{from:'6',action:'undo'}},document);
+        assert.equal(loaded.exports.reasons.at(-1),undefined);
+      }
+      process.stderr.write((languageSession?'Language':'Command')+' host activation passed. Desktop, Production, edit, Undo, Redo, unknown reason verified.\n');
+    } finally {
+      languageSession?.documents.delete(uri);
+      await loaded?.deactivate();
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
+  }
+  {
     const data = v.LanguageModelDataPart;
     const bytes = Uint8Array.of(0, 255);
     const parts = [data.image(bytes, 'image/png'), data.text('hé'), data.json({ok:true})];

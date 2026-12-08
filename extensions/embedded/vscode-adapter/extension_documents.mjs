@@ -27,6 +27,10 @@ function documentFromSnapshot(snapshot, existing, switching = false) {
   const key = uri.toString();
   const document = existing ?? managedDocuments.get(key)?.deref() ?? new TextDocument({ ...snapshot, uri });
   document.encoding=snapshot.encoding??document.encoding;
+  // A coalesced snapshot can include unrelated edits. Only attribute an exact replay.
+  const history = snapshot.history;
+  const reason = history && history.from === documentRevisions.get(document)
+    ? changeReason(history.action) : undefined;
   documentRevisions.set(document, snapshot.revision);
   // LanguageSession applies incremental changes against its own synchronized version.
   if (!switching && languageSession?.documents.get(key) === document) return document;
@@ -38,7 +42,7 @@ function documentFromSnapshot(snapshot, existing, switching = false) {
     document.update(snapshot.text, snapshot.version);
   Object.assign(document, { uri, fileName: snapshot.fileName, languageId: snapshot.languageId,
     isUntitled: uri.scheme === 'untitled', isDirty: snapshot.isDirty });
-  if(range)customChanges.fire({document,contentChanges:[{range,rangeOffset:0,rangeLength:old.length,text:snapshot.text}]});
+  if(range)customChanges.fire({document,reason,contentChanges:[{range,rangeOffset:0,rangeLength:old.length,text:snapshot.text}]});
   if(saved)customSaves.fire(document);
   if (managedDocuments.get(key)?.deref() !== document) {
     const ref = new WeakRef(document);

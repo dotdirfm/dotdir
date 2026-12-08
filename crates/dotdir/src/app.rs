@@ -10146,8 +10146,9 @@ Selected entries will be permanently removed from the archive."
                         this.language_servers
                             .virtual_text(&doc.path, Some(text.clone()));
                     }
+                    let history = input.read(cx).history_change().map(|(_, action)| action);
                     for buffer in &doc.services.buffers {
-                        buffer.change(text.clone());
+                        buffer.change_with_history(text.clone(), history);
                     }
                     if this.hover.is_for_document(id) && this.hover.clear() {
                         cx.notify();

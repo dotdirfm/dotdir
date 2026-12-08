@@ -538,13 +538,9 @@ class LanguageSession {
       CancellationError: class CancellationError extends Error {},
       FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
       FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
-      ExtensionMode: { Production: 1, Development: 2, Test: 3 },
-      UIKind: { Desktop: 1, Web: 2 },
       LogLevel: { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 },
       StatusBarAlignment: { Left: 1, Right: 2 },
       LanguageStatusSeverity: enumValues(['Information', 'Warning', 'Error']),
-      IndentAction: enumValues(['None', 'Indent', 'IndentOutdent', 'Outdent']),
-      TextDocumentChangeReason: enumValues(['Undo', 'Redo'], 1),
       QuickPickItemKind: { Separator: -1, Default: 0 }
     });
     // These value types are subclassed when language clients load. Providers
@@ -1300,7 +1296,7 @@ class LanguageSession {
         return change;
       });
       document.isDirty = true;
-      this.change.fire({ document, contentChanges });
+      this.change.fire({ document, contentChanges, reason: changeReason(params.dotdirHistory) });
       refreshInteractions();
       return;
     }

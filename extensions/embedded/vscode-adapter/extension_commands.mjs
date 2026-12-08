@@ -42,6 +42,16 @@ class MarkdownString {
 function enumValues(names, first = 0) {
   return Object.fromEntries(names.flatMap((name, i) => [[name, first + i], [first + i, name]]));
 }
+const runtimeEnums = {
+  UIKind: enumValues(['Desktop','Web'],1),
+  ExtensionMode: enumValues(['Production','Development','Test'],1),
+  IndentAction: enumValues(['None','Indent','IndentOutdent','Outdent']),
+  TextDocumentChangeReason: enumValues(['Undo','Redo'],1),
+};
+function changeReason(action) {
+  if (action === 'undo') return runtimeEnums.TextDocumentChangeReason.Undo;
+  if (action === 'redo') return runtimeEnums.TextDocumentChangeReason.Redo;
+}
 const providerTypes = {
   InlineCompletionTriggerKind:enumValues(['Invoke','Automatic']),
   SemanticTokensEdit:class SemanticTokensEdit { constructor(start,deleteCount,data){Object.assign(this,{start,deleteCount,data})} },
