@@ -46,3 +46,18 @@ produces a portable offline package. The signature covers the exact package
 manifest bytes prefixed with the ASCII domain `dotdir.vscode.adapter.v1` and
 a zero byte. The signed manifest binds both the portable declaration and entry
 point. Never distribute the test key.
+
+## Release order
+
+1. Deploy the registry and mirror that accept hyphenated release names. Check
+   `/api/-/capabilities` and run the disposable registry test above.
+2. Release a desktop containing the signed loader. Keep the bundled fallback.
+3. After reviewing the adapter version, manually dispatch **Package Marketplace
+   extension** on main with provider `vscode-adapter`. Success publishes an
+   immutable extension release. The workflow checks both host modes on macOS,
+   Linux and Windows, compares their staged files and checks the latest stable
+   desktop and registry before signing. Increment the manifest version for
+   every subsequent published change.
+4. Verify the mirror lists all three targets. Test an existing and a fresh
+   profile, offline installation and removal on each OS before retiring the
+   fallback. Keep the last known good installer available.

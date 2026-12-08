@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: Native extension directory in extensions/marketplace
+        description: Native extension directory or vscode-adapter (publishes on success)
         type: string
         required: true
         default: typescript
@@ -30,7 +30,22 @@ jobs:
         run: |
           git config --global core.longpaths true
           'CARGO_HOME=D:\c' >> $env:GITHUB_ENV
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: inputs.provider == 'vscode-adapter'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check both adapter modes on the target OS
+        if: inputs.provider == 'vscode-adapter'
+        shell: bash
+        run: |
+          rustc --edition=2024 --test scripts/test-vscode-hosts.rs -o host-tests${{ matrix.suffix }}
+          ./host-tests${{ matrix.suffix }}
+          node --test crates/dotdir/tests/*.test.mjs
+          rustc --edition=2024 scripts/stage-vscode-adapter.rs -o assemble${{ matrix.suffix }}
+          ./assemble${{ matrix.suffix }} stage
       - name: Build extension with distribution notices
+        if: inputs.provider != 'vscode-adapter'
         shell: bash
         run: |
           cargo dist extension "$PROVIDER"
@@ -64,6 +79,30 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: platforms
+      - name: Require a compatible public desktop and registry before signing
+        if: inputs.provider == 'vscode-adapter'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stable=$(gh release view --json tagName --jq .tagName)
+          [[ "$stable" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --unshallow origin "refs/tags/$stable:refs/tags/$stable"
+          # First desktop revision that verifies and loads signed updates.
+          git merge-base --is-ancestor 802ccac228c16361d318576a72eafc1e0a21b06a "$stable"
+          git show "$stable:extensions/embedded/vscode-adapter/extension.json" > released.json
+          jq -e --slurpfile old released.json '
+            .contributes.extensionAdapters[0] as $new |
+            $old[0].contributes.extensionAdapters[0] as $old |
+            $new.format == $old.format and $new.runtime == $old.runtime and
+            any($new.protocols[]; . as $v | $old.protocols | index($v) != null)
+          ' extensions/embedded/vscode-adapter/extension.json
+          curl -fsS https://extensions.dotdir.dev/api/-/capabilities |
+            jq -e '.version == 1 and (.adapters | type == "array") and (.packages | index("dotdirext") != null)'
+          rustc --edition=2024 scripts/stage-vscode-adapter.rs -o assemble
+          ./assemble expected
+          for target in darwin-arm64 linux-x64 win32-x64; do
+            diff -r expected "platforms/$target"
+          done
       - name: Sign registry and offline packages
         env:
           SIGNING_KEY: ${{ secrets.DOTDIR_UPDATE_KEY }}
@@ -73,6 +112,12 @@ jobs:
           trap 'unlink "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
           unset SIGNING_KEY
+          if [[ "$PROVIDER" == vscode-adapter ]]; then
+            openssl pkey -in "$key" -pubout | diff - scripts/update-public.pem
+            python3 scripts/package-vscode-adapter.py --key "$key" --out dist \
+              --target darwin-arm64 --target linux-x64 --target win32-x64
+            exit 0
+          fi
           python3 scripts/package-native-extension.py --provider "$PROVIDER" --key "$key" platforms/*
           for platform in platforms/*; do
             python3 scripts/package-native-extension.py --provider "$PROVIDER" --key "$key" "$platform"
