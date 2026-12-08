@@ -52,7 +52,7 @@
   };
   const picker = v.window.createQuickPick();
   picker.prompt = 'Choose a file';
-  picker.items = [{ resourceUri: v.Uri.parse('file:///demo/example.ts') }];
+  picker.items = [{ resourceUri: v.Uri.file(join(root,'demo','example.ts')) }];
   const locations = ['Title', 'Inline', 'Input'].map((k) => v.QuickInputButtonLocation[k]);
   assert.deepEqual(locations, [1, 2, 3]);
   picker.buttons = locations.map((location) => ({
@@ -63,7 +63,7 @@
   picker.show();
   assert.equal(state.prompt, picker.prompt);
   assert.equal(state.rows[0].label, 'example.ts');
-  assert.equal(state.rows[0].description, '/demo');
+  assert.equal(state.rows[0].description, join(root,'demo'));
   assert.deepEqual(
     state.buttons.map((b) => b.location),
     locations,

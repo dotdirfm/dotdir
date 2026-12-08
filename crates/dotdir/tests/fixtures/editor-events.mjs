@@ -7,7 +7,7 @@ const subscriptions = ['Selection','VisibleRanges','ViewColumn'].map(name =>
     counts[name] = (counts[name] ?? 0)+1;
   }));
 // vscode-languageclient checks these constructors even for directory tabs.
-updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:'file:///drawing',viewType:'fixture.draw'}],[]]});
+updateEditors({active:0,panes:[[{id:9,label:'folder'},{id:10,uri:api.Uri.file('/drawing').toString(),viewType:'fixture.draw'}],[]]});
 const [folder,drawing]=w.tabGroups.all[0].tabs;
 check(!(folder.input instanceof api.TabInputTextDiff));
 check(!(folder.input instanceof api.TabInputCustom));
@@ -19,13 +19,13 @@ check(drawing.input instanceof api.TabInputCustom);
 check.equal(drawing.input.viewType,'fixture.draw');
 const diff=new api.TabInputTextDiff(drawing.input.uri,api.Uri.file('/modified'));
 check.equal(diff.original,drawing.input.uri);
-check.equal(diff.modified.path,'/modified');
+check.equal(diff.modified.fsPath,resolve('/modified'));
 updateEditors({active:0,panes:[[],[]]});
 const closed = [];
 w.tabGroups.onDidChangeTabs(e => closed.push(...e.closed));
 const point = character => ({line:0,character});
 function item(id) {
-  const uri = 'file:///test'+id+'.ts';
+  const uri = api.Uri.file('/test'+id+'.ts').toString();
   const selection = {anchor:point(0),active:point(2)};
   return {id,active:true,label:'test'+id,uri,selections:[selection],ranges:[{start:point(0),end:point(3)}],
     snapshot:{uri,fileName:'test'+id,version:1,revision:'1',text:'😀x',...selection}};
@@ -120,7 +120,7 @@ if (languageSession) {
 }
 
 {
-  const uri=api.Uri.parse('file:///closed.ts');
+  const uri=api.Uri.file('/closed.ts');
   const a=api.languages.createDiagnosticCollection('one'), b=api.languages.createDiagnosticCollection('two');
   const changes=[];
   const subscription=api.languages.onDidChangeDiagnostics(({uris})=>changes.push(uris.map(u=>u.path)));
@@ -140,7 +140,7 @@ if (languageSession) {
   b.set(uri,[warning]);
   b.dispose();
   check.deepEqual(api.languages.getDiagnostics(),[]);
-  check.deepEqual(changes,Array(7).fill(['/closed.ts']));
+  check.deepEqual(changes,Array(7).fill([uri.path]));
   receiveWindow({kind:'diagnostics',uri:uri.toString(),items:[warning]});
   check(api.languages.getDiagnostics(uri)[0].range instanceof api.Range);
   subscription.dispose();
