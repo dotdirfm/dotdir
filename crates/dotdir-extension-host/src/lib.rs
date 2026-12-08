@@ -317,16 +317,18 @@ let __timers = [];
 let __serviceRequests = new Map();
 let __serviceId = 0;
 let __sendService = null;
-globalThis.__serviceCall = request => new Promise((resolve, reject) => {
-  if (typeof __sendService !== 'function') throw new Error('Host services are unavailable');
-  const id = __serviceSeed + (++__serviceId);
-  __serviceRequests.set(id, {resolve, reject});
-  const error = __sendService(id, JSON.stringify(request));
-  if (error) {
-    __serviceRequests.delete(id);
-    reject(new Error(error));
-  }
-});
+globalThis.__serviceCall = request => {
+  if (typeof __sendService !== 'function') return Promise.reject(new Error('Host services are unavailable'));
+  return new Promise((resolve, reject) => {
+    const id = __serviceSeed + (++__serviceId);
+    __serviceRequests.set(id, {resolve, reject});
+    const error = __sendService(id, JSON.stringify(request));
+    if (error) {
+      __serviceRequests.delete(id);
+      reject(new Error(error));
+    }
+  });
+};
 globalThis.__serviceReply = (id, payload) => {
   const pending = __serviceRequests.get(id);
   if (!pending) return;
@@ -334,6 +336,35 @@ globalThis.__serviceReply = (id, payload) => {
   const response = JSON.parse(payload);
   if (response.error) pending.reject(new Error(String(response.error)));
   else pending.resolve(response.value);
+};
+let __watchers = new Map();
+let __pendingWatches = new Set();
+let __watchId = 0;
+function __subscribeWatcher(watcher) {
+  __serviceCall({protocol: __serviceProtocol, event: {action: 'watch', id: watcher.id, uri: watcher.requested, enabled: true}})
+    .then(
+      resolved => { watcher.uri = resolved; watcher.ready = true; },
+      () => { watcher.disposed = true; __watchers.delete(watcher.id); }
+    );
+}
+globalThis.__flushWatchSubscriptions = () => {
+  for (const watcher of [...__pendingWatches]) {
+    __pendingWatches.delete(watcher);
+    if (!watcher.disposed) __subscribeWatcher(watcher);
+  }
+};
+globalThis.__documentEvent = async payload => {
+  const event = JSON.parse(payload);
+  for (const watcher of [...__watchers.values()]) {
+    if (watcher.disposed || !watcher.ready) continue;
+    if (watcher.uri !== null && watcher.uri !== event.uri) continue;
+    try {
+      await watcher.callback(event);
+    } catch (error) {
+      // Event callbacks are fire-and-forget; one failure must not stop others.
+    }
+  }
+  return '';
 };
 globalThis.__wake = () => {
   const now = Date.now();
@@ -404,6 +435,34 @@ globalThis.dotdir = Object.freeze({
       if (typeof uri !== 'string' || !uri || !range || !range.start || !range.end)
         throw new Error('Invalid document selection');
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'setSelection', uri, range}});
+    },
+    onDidChange(uri, callback) {
+      if (typeof callback !== 'function') throw new Error('Expected a change callback');
+      if (uri !== null && (typeof uri !== 'string' || !uri)) throw new Error('Invalid document URI');
+      if (__watchers.size >= 128) throw new Error('Too many document subscriptions');
+      const id = __serviceSeed + (++__watchId);
+      const watcher = {
+        id,
+        requested: typeof uri === 'string' ? uri : null,
+        uri: typeof uri === 'string' ? uri : null,
+        ready: typeof uri === 'string',
+        callback,
+        disposed: false
+      };
+      __watchers.set(id, watcher);
+      if (typeof __sendService === 'function') __subscribeWatcher(watcher);
+      else __pendingWatches.add(watcher);
+      return {
+        dispose() {
+          if (watcher.disposed) return;
+          watcher.disposed = true;
+          __watchers.delete(id);
+          __pendingWatches.delete(watcher);
+          if (typeof __sendService === 'function')
+            __serviceCall({protocol: __serviceProtocol, event: {action: 'watch', id, uri: watcher.requested, enabled: false}})
+              .catch(() => {});
+        }
+      };
     }
   })
 });
@@ -414,6 +473,7 @@ globalThis.__invoke = async (id, context, event, service, post) => {
   __refresh.clear();
   __timers = [];
   __sendService = (requestId, request) => post(requestId, request);
+  globalThis.__flushWatchSubscriptions();
   const input = JSON.parse(context);
   const call = request => {
     const response = JSON.parse(service(JSON.stringify(request)));
@@ -611,61 +671,87 @@ impl Guest {
         ))
     }
 
-    // Drive only runnable promise jobs. A sleeping guest yields the worker
-    // to other extensions and keeps its remaining execution budget.
-    fn advance(&self, call: &mut Call) -> Result<Option<ExtensionReply>> {
+    // Drive only runnable promise jobs. A sleeping or waiting guest yields the
+    // worker to other extensions and keeps its remaining execution budget.
+    fn advance(&self, call: &mut Call) -> Result<Advance> {
         let now = Instant::now();
         let end = *call.end.get_or_insert(now + Duration::from_secs(10));
         let deadline = (now + call.remaining).min(end);
         *self.deadline.lock().unwrap() = deadline;
-        let raw = self.context.with(|ctx| -> Result<Option<String>> {
+        let step = self.context.with(|ctx| -> Result<Step> {
             use rquickjs::{CatchResultExt, Promise};
-            if let Some((id, context, event)) = call.input.take() {
+            let starting = match &call.kind {
+                CallKind::Command { input, .. } => input.is_some(),
+                CallKind::Notification { event } => event.is_some(),
+            };
+            if starting {
                 // A timed-out callback can leave ids that will never be answered.
                 self.pending.lock().unwrap().clear();
-                let invoke: Function = ctx.globals().get("__invoke")?;
-                let mut context = context;
-                let workspace = context
-                    .as_object_mut()
-                    .and_then(|o| o.remove("__workspace"))
-                    .and_then(|v| v.as_str().map(str::to_owned));
-                let storage = self.storage.clone();
-                let service = Function::new(ctx.clone(), move |input: String| {
-                    let result = (|| -> Result<Value> {
-                        let (owner, service) = storage.as_ref().context("Storage unavailable")?;
-                        service(owner, workspace.as_deref(), serde_json::from_str(&input)?)
-                    })();
-                    match result {
-                        Ok(value) => serde_json::json!({"value":value}),
-                        Err(error) => serde_json::json!({"error":error.to_string()}),
+            }
+            match &mut call.kind {
+                CallKind::Command { input, .. } => {
+                    if let Some((id, context, event)) = input.take() {
+                        let invoke: Function = ctx.globals().get("__invoke")?;
+                        let mut context = context;
+                        let workspace = context
+                            .as_object_mut()
+                            .and_then(|o| o.remove("__workspace"))
+                            .and_then(|v| v.as_str().map(str::to_owned));
+                        let storage = self.storage.clone();
+                        let service = Function::new(ctx.clone(), move |input: String| {
+                            let result = (|| -> Result<Value> {
+                                let (owner, service) =
+                                    storage.as_ref().context("Storage unavailable")?;
+                                service(owner, workspace.as_deref(), serde_json::from_str(&input)?)
+                            })();
+                            match result {
+                                Ok(value) => serde_json::json!({"value":value}),
+                                Err(error) => serde_json::json!({"error":error.to_string()}),
+                            }
+                            .to_string()
+                        })?;
+                        let services = self.services.clone();
+                        let extension = self.id.clone();
+                        let pending = self.pending.clone();
+                        let post =
+                            Function::new(ctx.clone(), move |id: u64, input: String| -> String {
+                                let Some(handler) = &services else {
+                                    return "Host services are unavailable".into();
+                                };
+                                let request = match serde_json::from_str::<Value>(&input) {
+                                    Ok(request) => request,
+                                    Err(error) => {
+                                        return format!("Invalid host service request: {error}");
+                                    }
+                                };
+                                if id == 0 {
+                                    return "Invalid host service request id".into();
+                                }
+                                pending.lock().unwrap().insert(id);
+                                handler(ServiceCall {
+                                    extension: extension.clone(),
+                                    id,
+                                    request,
+                                });
+                                String::new()
+                            })?;
+                        let promise: Promise = invoke.call((
+                            id,
+                            context.to_string(),
+                            event.to_string(),
+                            service,
+                            post,
+                        ))?;
+                        ctx.globals().set("__pending", promise)?;
                     }
-                    .to_string()
-                })?;
-                let services = self.services.clone();
-                let extension = self.id.clone();
-                let pending = self.pending.clone();
-                let post = Function::new(ctx.clone(), move |id: u64, input: String| -> String {
-                    let Some(handler) = &services else {
-                        return "Host services are unavailable".into();
-                    };
-                    let request = match serde_json::from_str::<Value>(&input) {
-                        Ok(request) => request,
-                        Err(error) => return format!("Invalid host service request: {error}"),
-                    };
-                    if id == 0 {
-                        return "Invalid host service request id".into();
+                }
+                CallKind::Notification { event } => {
+                    if let Some(event) = event.take() {
+                        let notify: Function = ctx.globals().get("__documentEvent")?;
+                        let promise: Promise = notify.call((event.to_string(),))?;
+                        ctx.globals().set("__pending", promise)?;
                     }
-                    pending.lock().unwrap().insert(id);
-                    handler(ServiceCall {
-                        extension: extension.clone(),
-                        id,
-                        request,
-                    });
-                    String::new()
-                })?;
-                let promise: Promise =
-                    invoke.call((id, context.to_string(), event.to_string(), service, post))?;
-                ctx.globals().set("__pending", promise)?;
+                }
             }
             let promise: Promise = ctx.globals().get("__pending")?;
             loop {
@@ -693,10 +779,11 @@ impl Guest {
                     bail!("Extension callback timed out")
                 }
                 if let Some(result) = promise.result::<String>() {
-                    return result
-                        .catch(&ctx)
-                        .map(Some)
-                        .map_err(|e| anyhow::anyhow!("{e}"));
+                    let result = result.catch(&ctx).map_err(|e| anyhow::anyhow!("{e}"))?;
+                    return Ok(match &call.kind {
+                        CallKind::Command { .. } => Step::CommandDone(result),
+                        CallKind::Notification { .. } => Step::NotificationDone,
+                    });
                 }
                 if ctx.execute_pending_job() {
                     continue;
@@ -707,7 +794,7 @@ impl Guest {
                     if !self.pending.lock().unwrap().is_empty() {
                         call.remaining = deadline.saturating_duration_since(Instant::now());
                         call.wake = end;
-                        return Ok(None);
+                        return Ok(Step::Yield);
                     }
                     bail!("Extension promise has no remaining work")
                 }
@@ -715,31 +802,53 @@ impl Guest {
                     call.remaining = deadline.saturating_duration_since(Instant::now());
                     call.wake =
                         (Instant::now() + Duration::from_millis(ms.min(10000) as u64)).min(end);
-                    return Ok(None);
+                    return Ok(Step::Yield);
                 }
             }
         })?;
-        let Some(raw) = raw else { return Ok(None) };
-        if raw.len() > 2 * 1024 * 1024 {
-            bail!("Extension result is too large");
-        }
-        let reply: ExtensionReply = serde_json::from_str(&raw)?;
-        if let Some(panel) = &reply.panel {
-            panel.validate()?;
-        }
-        if let Some(list) = &reply.listing {
-            if reply.panel.is_some() {
-                bail!("Return either a panel or a listing")
+        match step {
+            Step::Yield => Ok(Advance::Yield),
+            Step::NotificationDone => Ok(Advance::Done(None)),
+            Step::CommandDone(raw) => {
+                if raw.len() > 2 * 1024 * 1024 {
+                    bail!("Extension result is too large");
+                }
+                let reply: ExtensionReply = serde_json::from_str(&raw)?;
+                if let Some(panel) = &reply.panel {
+                    panel.validate()?;
+                }
+                if let Some(list) = &reply.listing {
+                    if reply.panel.is_some() {
+                        bail!("Return either a panel or a listing")
+                    }
+                    list.validate()?;
+                }
+                Ok(Advance::Done(Some(Box::new(reply))))
             }
-            list.validate()?;
         }
-        Ok(Some(reply))
     }
 }
 
+enum Step {
+    Yield,
+    NotificationDone,
+    CommandDone(String),
+}
+enum Advance {
+    Yield,
+    Done(Option<Box<ExtensionReply>>),
+}
+enum CallKind {
+    Command {
+        input: Option<(String, Value, Value)>,
+        reply: mpsc::Sender<Result<ExtensionReply>>,
+    },
+    Notification {
+        event: Option<Value>,
+    },
+}
 struct Call {
-    input: Option<(String, Value, Value)>,
-    reply: mpsc::Sender<Result<ExtensionReply>>,
+    kind: CallKind,
     remaining: Duration,
     end: Option<Instant>,
     wake: Instant,
@@ -752,15 +861,37 @@ impl WorkerGuest {
     fn advance(&mut self) -> Option<Instant> {
         let call = self.calls.front_mut()?;
         if call.wake <= Instant::now() {
-            let result = match self.guest.advance(call) {
-                Ok(None) => return Some(call.wake),
-                Ok(Some(reply)) => Ok(reply),
-                Err(e) => Err(e),
-            };
-            let _ = call.reply.send(result);
+            match self.guest.advance(call) {
+                Ok(Advance::Yield) => return Some(call.wake),
+                Ok(Advance::Done(reply)) => {
+                    if let CallKind::Command { reply: tx, .. } = &call.kind {
+                        let _ = tx.send(Ok(reply.map(|reply| *reply).unwrap_or_default()));
+                    }
+                }
+                Err(error) => {
+                    if let CallKind::Command { reply: tx, .. } = &call.kind {
+                        let _ = tx.send(Err(error));
+                    }
+                }
+            }
             self.calls.pop_front();
         }
         self.calls.front().map(|c| c.wake)
+    }
+
+    fn notify(&mut self, event: Value) {
+        // Changes are debounced, but a slow callback must not build an
+        // unbounded backlog of stale snapshots.
+        const MAX_QUEUED: usize = 64;
+        if self.calls.len() >= MAX_QUEUED {
+            return;
+        }
+        self.calls.push_back(Call {
+            kind: CallKind::Notification { event: Some(event) },
+            remaining: Duration::from_millis(250),
+            end: None,
+            wake: Instant::now(),
+        });
     }
 
     fn receive_service(&mut self, frame: Value) {
@@ -787,6 +918,10 @@ enum Request {
     ServiceResponse {
         extension: String,
         frame: Value,
+    },
+    Notify {
+        extension: String,
+        event: Value,
     },
 }
 
@@ -848,8 +983,10 @@ impl ExtensionHost {
                         Request::Invoke(extension, command, context, event, reply) => {
                             if let Some(guest) = guests.get_mut(&extension) {
                                 guest.calls.push_back(Call {
-                                    input: Some((command, context, event)),
-                                    reply,
+                                    kind: CallKind::Command {
+                                        input: Some((command, context, event)),
+                                        reply,
+                                    },
                                     remaining: Duration::from_millis(250),
                                     end: None,
                                     wake: Instant::now(),
@@ -863,6 +1000,11 @@ impl ExtensionHost {
                                 guest.receive_service(frame);
                             }
                         }
+                        Request::Notify { extension, event } => {
+                            if let Some(guest) = guests.get_mut(&extension) {
+                                guest.notify(event);
+                            }
+                        }
                     }
                 }
             })
@@ -873,6 +1015,11 @@ impl ExtensionHost {
     /// same document response shape used by the extension window transport.
     pub fn respond(&self, extension: String, frame: Value) {
         let _ = self.tx.send(Request::ServiceResponse { extension, frame });
+    }
+    /// Deliver a document change event to a guest. Events queue behind any
+    /// running command and are dropped if the guest falls too far behind.
+    pub fn notify(&self, extension: String, event: Value) {
+        let _ = self.tx.send(Request::Notify { extension, event });
     }
     pub fn load(&self, path: PathBuf) -> mpsc::Receiver<Result<LoadedExtension>> {
         self.load_for(path, None)
@@ -1070,6 +1217,142 @@ mod tests {
         );
         let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(reply.message.as_deref(), Some("after"));
+    }
+    #[test]
+    fn document_change_notifications_run_guest_callbacks() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('watch','Watch',()=>{
+            dotdir.documents.onDidChange('file:///test',async event=>{
+              const doc=await dotdir.documents.read(event.uri);
+              globalThis.seen=doc.text;
+            });
+            return {message:'watching'};
+          });
+          dotdir.registerCommand('seen','Seen',()=>({message:String(globalThis.seen)}));"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "test".into(),
+            "watch".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "watch");
+        assert_eq!(call.request["event"]["enabled"], true);
+        assert_eq!(call.request["event"]["uri"], "file:///test");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":"file:///test"
+            }),
+        );
+        let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("watching"));
+
+        host.notify(
+            "test".into(),
+            serde_json::json!({
+                "kind":"documentChanged",
+                "uri":"file:///test",
+                "revision":"1:1",
+                "isDirty":true,
+                "selection":{"anchor":{"line":0,"character":0},"active":{"line":0,"character":0}}
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "snapshot");
+        assert_eq!(call.request["event"]["uri"], "file:///test");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"uri":"file:///test","revision":"1:1","text":"after","isDirty":true}
+            }),
+        );
+        let reply = host
+            .invoke(
+                "test".into(),
+                "seen".into(),
+                serde_json::json!({}),
+                Value::Null,
+            )
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.message.as_deref(), Some("after"));
+    }
+    #[test]
+    fn top_level_document_subscriptions_activate_with_the_first_command() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.documents.onDidChange('file:///test',()=>{
+            globalThis.events=(globalThis.events??0)+1;
+          });
+          dotdir.registerCommand('count','Count',()=>({message:String(globalThis.events??0)}));"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        assert!(received.try_recv().is_err());
+        let reply = host
+            .invoke(
+                "test".into(),
+                "count".into(),
+                serde_json::json!({}),
+                Value::Null,
+            )
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.message.as_deref(), Some("0"));
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "watch");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":"file:///test"
+            }),
+        );
+        host.notify(
+            "test".into(),
+            serde_json::json!({
+                "kind":"documentChanged",
+                "uri":"file:///test",
+                "revision":"1:1",
+                "isDirty":false,
+                "selection":{"anchor":{"line":0,"character":0},"active":{"line":0,"character":0}}
+            }),
+        );
+        let reply = host
+            .invoke(
+                "test".into(),
+                "count".into(),
+                serde_json::json!({}),
+                Value::Null,
+            )
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.message.as_deref(), Some("1"));
     }
     #[test]
     fn cached_module_executes_and_source_changes_invalidate() {

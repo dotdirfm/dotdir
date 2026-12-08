@@ -140,14 +140,24 @@ dotdir.registerCommand('example.upper', 'Insert banner', async () => {
   edits as one undo transaction. A stale revision resolves to null.
 - `setSelection(uri, range)` moves the selection without focusing or showing
   the document. The updated snapshot is returned.
+- `onDidChange(uri, callback)` subscribes to revision changes of one open
+  document and returns a disposable. `uri: null` resolves to the active
+  document when the subscription reaches the host. Subscriptions created at
+  module scope activate with the extension's first command.
+  The callback receives `{ uri, revision, isDirty, selection }` with UTF-16
+  `anchor` and `active` positions; it receives no text, so call `read(uri)`
+  when the buffer is needed. Calling `dispose()` stops the subscription.
+  The host drops subscriptions when the document closes or the extension
+  reloads, and queues events while a command is running.
 - Calls return Promises. They use the same versioned host-service frame and
   desktop revision checks as the VS Code adapter, but the QuickJS guest runs on
   a worker thread, so editor work is scheduled on the UI thread.
 - The host binds the guest identity. Only loaded extensions can call these
   services, reads are limited to open documents, and read-only documents
   reject edits. The API grants no filesystem access.
-- Document change subscription is not exposed yet; each edit returns the
-  current snapshot.
+- Document change events are debounced, may be dropped if a callback falls
+  more than 64 events behind, and callback failures are isolated from other
+  subscribers.
 
 ### Native provider request streams
 

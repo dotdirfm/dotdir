@@ -42,11 +42,18 @@ pub(super) struct Requests {
     // An opened document can exist before the extension gives it a tab.
     hidden: HashMap<u64, Vec<(Peer, u64)>>,
     saves: HashMap<u64, (Reply, crate::extension_window::PathPrompt)>,
+    // QuickJS subscription id per extension, keyed by the target document.
+    pub(super) watches: HashMap<String, HashMap<u64, Watch>>,
 }
 impl Requests {
     pub(super) fn retains(&self, id: u64) -> bool {
         self.hidden.contains_key(&id)
     }
+}
+
+pub(super) struct Watch {
+    document: u64,
+    revision: Option<String>,
 }
 
 impl Document {
@@ -81,11 +88,15 @@ impl Document {
         }
         value["encoding"] = json!(self.codec.name());
         value["options"] = self.option_snapshot();
-        value["revision"] = json!(format!("{}:{}", self.id, editor.document_revision()));
+        value["revision"] = json!(self.extension_revision(cx));
         value["uri"] = json!(self.extension_uri());
         value["isDirty"] = json!(self.dirty());
         value["languageId"] = json!(self.editor_language());
         value
+    }
+
+    pub(super) fn extension_revision(&self, cx: &App) -> String {
+        format!("{}:{}", self.id, self.input.read(cx).document_revision())
     }
 }
 
@@ -125,6 +136,25 @@ impl DotDir {
             Ok(request) => request,
             Err(error) => return Reply { peer, id }.error(error),
         };
+        if let Request::Watch {
+            id: watch,
+            uri,
+            enabled,
+        } = request
+        {
+            let result = if enabled {
+                self.watch_quickjs_document(extension, watch, uri.as_deref(), cx)
+            } else {
+                if let Some(entries) = self.extension_documents.watches.get_mut(extension) {
+                    entries.remove(&watch);
+                }
+                Ok(Value::Null)
+            };
+            return match result {
+                Ok(value) => Reply { peer, id }.send(value),
+                Err(error) => Reply { peer, id }.error(error),
+            };
+        }
         if !matches!(
             request,
             Request::Snapshot { .. } | Request::Edit { .. } | Request::SetSelection { .. }
@@ -132,6 +162,41 @@ impl DotDir {
             return Reply { peer, id }.error("Unsupported QuickJS document request");
         }
         self.extension_document_request(peer, id, request, window, cx)
+    }
+
+    fn watch_quickjs_document(
+        &mut self,
+        extension: &str,
+        id: u64,
+        uri: Option<&str>,
+        cx: &App,
+    ) -> Result<Value, &'static str> {
+        let document = match uri {
+            Some(uri) => self.extension_document_id(uri),
+            None => self
+                .active_document()
+                .filter(|id| self.documents.get(id).is_some_and(|doc| !doc.readonly)),
+        }
+        .ok_or("No open document")?;
+        let doc = &self.documents[&document];
+        let resolved = doc.extension_uri().ok_or("Document has no URI")?;
+        let revision = doc.extension_revision(cx);
+        let entries = self
+            .extension_documents
+            .watches
+            .entry(extension.to_owned())
+            .or_default();
+        if !entries.contains_key(&id) && entries.len() >= 256 {
+            return Err("Too many document subscriptions");
+        }
+        entries.insert(
+            id,
+            Watch {
+                document,
+                revision: Some(revision),
+            },
+        );
+        Ok(json!(resolved))
     }
 
     fn quickjs_peer(&mut self, extension: &str) -> Option<Peer> {
@@ -287,6 +352,9 @@ impl DotDir {
         if reply.peer.strong_count() == 0 {
             return;
         }
+        if matches!(request, Request::Watch { .. }) {
+            return reply.error("Document watch is not available on this host");
+        }
         if let Request::Snapshot { uri } = &request {
             let id = match uri {
                 Some(uri) => self.extension_document_id(uri),
@@ -420,6 +488,7 @@ impl DotDir {
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
             Request::Snapshot { .. } => unreachable!(),
+            Request::Watch { .. } => unreachable!(),
             Request::ExpandSnippet { source, vars } => {
                 return reply.send(json!(EditorState::snippet_text(&source, &vars)));
             }
@@ -650,6 +719,7 @@ impl DotDir {
             }
             Request::Transcode { .. } => unreachable!(),
             Request::Snapshot { .. } => unreachable!(),
+            Request::Watch { .. } => unreachable!(),
             Request::Open {
                 uri,
                 encoding: Some(name),
@@ -1365,12 +1435,79 @@ impl DotDir {
             }
             (endpoint.0)(event);
         }
+        self.publish_quickjs_document_changes(cx);
         self.sync_command_providers(cx);
         if let Some(pair) = &mut self.extension_documents.comparison
             && pair.info["isStale"] == false
             && let Some(reply) = pair.waiting.take()
         {
             reply.send(Value::Null)
+        }
+    }
+
+    /// QuickJS subscriptions see revision changes even for documents in
+    /// background tabs. The event carries no text; a callback reads the
+    /// snapshot when it needs the buffer.
+    fn publish_quickjs_document_changes(&mut self, cx: &App) {
+        let Some(host) = self.extension_host.clone() else {
+            return;
+        };
+        let documents = &self.documents;
+        let extensions = &self.extensions;
+        let watches = &mut self.extension_documents.watches;
+        watches.retain(|extension, entries| {
+            if !extensions.iter().any(|e| e.manifest.id == *extension) {
+                return false;
+            }
+            entries.retain(|_, watch| documents.contains_key(&watch.document));
+            !entries.is_empty()
+        });
+        let mut events = Vec::new();
+        for (extension, entries) in watches.iter_mut() {
+            let mut changed = HashMap::<u64, Value>::new();
+            for watch in entries.values_mut() {
+                let Some(doc) = documents.get(&watch.document) else {
+                    continue;
+                };
+                let state = doc.input.read(cx);
+                let revision = format!("{}:{}", doc.id, state.document_revision());
+                if watch.revision.as_deref() == Some(revision.as_str()) {
+                    continue;
+                }
+                watch.revision = Some(revision.clone());
+                if changed.contains_key(&doc.id) {
+                    continue;
+                }
+                let Some(uri) = doc.extension_uri() else {
+                    continue;
+                };
+                let text = state.text();
+                let selection = state.selected_range();
+                let (anchor, active) = if state.is_selection_reversed() {
+                    (selection.end, selection.start)
+                } else {
+                    (selection.start, selection.end)
+                };
+                changed.insert(
+                    doc.id,
+                    json!({
+                        "kind": "documentChanged",
+                        "uri": uri,
+                        "revision": revision,
+                        "isDirty": doc.dirty(),
+                        "selection": {
+                            "anchor": lsp::wire_position(text, anchor),
+                            "active": lsp::wire_position(text, active),
+                        }
+                    }),
+                );
+            }
+            for event in changed.into_values() {
+                events.push((extension.clone(), event));
+            }
+        }
+        for (extension, event) in events {
+            host.notify(extension, event);
         }
     }
 }

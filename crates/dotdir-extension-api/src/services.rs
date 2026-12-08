@@ -157,6 +157,13 @@ pub enum Request {
         uri: String,
         range: lsp_types::Range,
     },
+    /// Subscribe or unsubscribe an extension-scoped id to changes of one open
+    /// document. `uri: None` resolves to the active document at subscription.
+    Watch {
+        id: u64,
+        uri: Option<String>,
+        enabled: bool,
+    },
     Edit {
         uri: String,
         revision: String,
@@ -218,6 +225,21 @@ fn document_actions_decode_through_the_shared_versioned_frame() {
     })))
     .unwrap();
     assert!(matches!(decoded, Request::SetSelection { .. }));
+    let decoded = decode_value(frame(json!({
+        "action":"watch",
+        "id":7,
+        "uri":null,
+        "enabled":true
+    })))
+    .unwrap();
+    assert!(matches!(
+        decoded,
+        Request::Watch {
+            id: 7,
+            uri: None,
+            enabled: true
+        }
+    ));
     assert!(decode_value(json!({"protocol":VERSION+1,"event":{"action":"snapshot"}})).is_err());
 }
 
