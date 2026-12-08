@@ -5,14 +5,14 @@
   "scripts": {
     "typecheck": "node types.mjs && tsc",
     "build": "pnpm generate && pnpm typecheck && node build.mjs",
-    "check": "pnpm generate --check && pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
+    "check": "pnpm generate && git diff --exit-code -- src/generated.d.ts && pnpm typecheck && pnpm lint && node build.mjs --check && pnpm test",
     "lint": "oxlint --deny-warnings src tests build.mjs types.mjs",
     "lint:fix": "pnpm lint --fix",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "test": "node --test tests/*.test.mjs",
     "debug": "node build.mjs --debug",
-    "generate": "cargo run --locked --quiet -p dotdir-vscode-protocol --features bindings --"
+    "generate": "cargo run --locked --quiet -p dotdir-vscode-protocol --features bindings -- && pnpm lint:fix && pnpm fmt"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

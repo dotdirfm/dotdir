@@ -22,18 +22,5 @@ fn main() -> std::io::Result<()> {
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../extensions/embedded/vscode-adapter/src/generated.d.ts");
-    let check = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => false,
-        [flag] if flag == "--check" => true,
-        _ => return Err(std::io::Error::other("Usage: vscode-bindings [--check]")),
-    };
-    if fs::read_to_string(&path).is_ok_and(|current| current == output) {
-        return Ok(());
-    }
-    if check {
-        return Err(std::io::Error::other(
-            "Missing or stale generated.d.ts. Run pnpm generate in the adapter directory.",
-        ));
-    }
     fs::write(path, output)
 }
