@@ -149,3 +149,18 @@ jobs:
         with:
           name: signed-${{ inputs.provider }}
           path: dist/*.dotdirext
+
+  publish:
+    needs: [textmate, sign]
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((inputs.provider == 'textmate' && needs.textmate.result == 'success') ||
+       (inputs.provider != 'textmate' && needs.sign.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      # Explicit dispatch also works for builds started by the version watcher.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-extensions.yml --repo "$GITHUB_REPOSITORY" --ref main -f run="$GITHUB_RUN_ID"
