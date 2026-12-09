@@ -479,3 +479,84 @@ fn fake_peer_exits_when_the_session_is_stopped() {
     }
     assert!(marker.exists(), "peer should exit after shutdown");
 }
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_ignores_unknown_response_ids() {
+    let (_temp, _servers, buffer) = start("stray");
+    // The peer sends an unsolicited response before each real reply. The
+    // unknown ID must not disturb the request that is actually pending.
+    for line in [0, 1] {
+        let reply = receive(hover(&buffer, line).unwrap()).expect("hover reply");
+        assert_eq!(reply["contents"]["value"], format!("line-{line}"));
+    }
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_late_reply_after_close_is_ignored() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let first = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "delay",
+        1,
+        &path,
+        "text",
+    );
+    let other = root.join("other.fixture");
+    fs::write(&other, "other").unwrap();
+    let second = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "delay",
+        2,
+        &other,
+        "other",
+    );
+    let pending = hover(&first, 0).unwrap();
+    first.close();
+    // Closing cancels the pending reply immediately.
+    assert!(receive(pending).is_err());
+    // Let the delayed response arrive for the now-unknown request ID.
+    std::thread::sleep(Duration::from_millis(350));
+    let reply = receive(hover(&second, 1).unwrap()).expect("session still works");
+    assert_eq!(reply["contents"]["value"], "line-1");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn orderly_shutdown_rejects_pending_requests() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let buffer = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "cancel",
+        1,
+        &path,
+        "text",
+    );
+    receive(report(&buffer).unwrap()).expect("initialized");
+    let pending = hover(&buffer, 0).unwrap();
+    let connection = buffer.connection.clone();
+    connection.stop();
+    assert!(receive(pending).is_err(), "shutdown drops pending replies");
+    let marker = root.join("peer-exit");
+    let deadline = Instant::now() + TIMEOUT;
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "peer exits after shutdown");
+}

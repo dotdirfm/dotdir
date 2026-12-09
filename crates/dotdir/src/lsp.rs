@@ -7,6 +7,8 @@
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
+//!   `dotdir-lsp-client` provides the framing, JSON-RPC envelopes and generic
+//!   pending-request table; this module supplies deadlines and pending state.
 //! - `documents` constructs open/change/save/close notifications from the
 //!   server's negotiated `textDocumentSync` options: full, incremental or no
 //!   changes; open/close; and save with or without text. Buffer identity,
@@ -2460,9 +2462,8 @@ struct Server {
     child: Child,
     outgoing: mpsc::Sender<Value>,
     receiver: mpsc::Receiver<Event>,
-    next_request: u64,
     documents: HashMap<u64, TrackedDocument>,
-    requests: HashMap<u64, (Instant, Pending)>,
+    requests: client::Requests<Pending>,
     standard_providers: Option<EditorProviders>,
     configuration: Value,
     prepare_rename: bool,
@@ -2597,9 +2598,8 @@ impl Server {
             },
             outgoing,
             receiver,
-            next_request: 1,
             documents: HashMap::new(),
-            requests: HashMap::new(),
+            requests: client::Requests::new(),
             dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
@@ -2893,7 +2893,7 @@ impl Server {
                     document.pending = Some((revision, text));
                     document.due = Some(Instant::now() + DEBOUNCE);
                     if let Some(request) = document.diagnostic.take() {
-                        self.requests.remove(&request);
+                        self.requests.take(request);
                         self.notify("$/cancelRequest", json!({"id": request}))?;
                     }
                 }
@@ -2923,7 +2923,7 @@ impl Server {
                 };
                 let id = self.request(method, json!({"files":[uri]}))?;
                 self.requests
-                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, Pending::FileRename));
+                    .insert(id, Instant::now() + REQUEST_TIMEOUT, Pending::FileRename);
             }
             Event::PrepareRename {
                 method,
@@ -2943,10 +2943,8 @@ impl Server {
                 let id = self.request(method, json!({"files":files}))?;
                 self.requests.insert(
                     id,
-                    (
-                        Instant::now() + REQUEST_TIMEOUT,
-                        Pending::PrepareRename(reply, baseline),
-                    ),
+                    Instant::now() + REQUEST_TIMEOUT,
+                    Pending::PrepareRename(reply, baseline),
                 );
             }
             Event::FilesRenamed { old_uri, new_uri } => {
@@ -2963,7 +2961,7 @@ impl Server {
                     json!({"files":[{"oldUri":old_uri,"newUri":new_uri}]}),
                 )?;
                 self.requests
-                    .insert(id, (Instant::now() + REQUEST_TIMEOUT, Pending::FileRename));
+                    .insert(id, Instant::now() + REQUEST_TIMEOUT, Pending::FileRename);
             }
             Event::Query {
                 id,
@@ -3042,20 +3040,18 @@ impl Server {
                     let request = self.request(method, params)?;
                     self.requests.insert(
                         request,
-                        (
-                            Instant::now() + REQUEST_TIMEOUT,
-                            Pending::Query {
-                                document: id,
-                                projection,
-                                reply,
-                                native,
-                                command_document: matches!(
-                                    method,
-                                    "dotdir/executeCommand" | "dotdir/performCodeAction"
-                                )
-                                .then_some(id),
-                            },
-                        ),
+                        Instant::now() + REQUEST_TIMEOUT,
+                        Pending::Query {
+                            document: id,
+                            projection,
+                            reply,
+                            native,
+                            command_document: matches!(
+                                method,
+                                "dotdir/executeCommand" | "dotdir/performCodeAction"
+                            )
+                            .then_some(id),
+                        },
                     );
                 }
             }
@@ -3091,7 +3087,7 @@ impl Server {
         let pending = self
             .requests
             .iter()
-            .filter_map(|(&request, (_, pending))| match pending {
+            .filter_map(|(request, entry)| match &entry.pending {
                 Pending::Diagnostic { document, .. } | Pending::Query { document, .. }
                     if *document == id =>
                 {
@@ -3101,7 +3097,7 @@ impl Server {
             })
             .collect::<Vec<_>>();
         for request in pending {
-            self.requests.remove(&request);
+            self.requests.take(request);
             self.notify("$/cancelRequest", json!({"id": request}))?;
         }
         if let Some(params) = self.sync.close(&document.uri) {
@@ -3165,13 +3161,11 @@ impl Server {
                 self.documents.get_mut(&id).unwrap().diagnostic = Some(request);
                 self.requests.insert(
                     request,
-                    (
-                        now + REQUEST_TIMEOUT,
-                        Pending::Diagnostic {
-                            document: id,
-                            revision,
-                        },
-                    ),
+                    now + REQUEST_TIMEOUT,
+                    Pending::Diagnostic {
+                        document: id,
+                        revision,
+                    },
                 );
             }
         }
@@ -3180,52 +3174,47 @@ impl Server {
 
     fn expire_requests(&mut self) {
         let now = Instant::now();
-        let expired = self
-            .requests
-            .iter()
-            .filter_map(|(&id, (deadline, pending))| {
-                ((*deadline <= now)
-                    || matches!(pending, Pending::Query {reply,..} if reply.is_closed()) || matches!(pending,Pending::Query{projection:Some((_,_,epoch)),..} if *epoch!=self.projection_epoch))
-                .then_some(id)
-            })
-            .collect::<Vec<_>>();
-        for id in expired {
-            if let Some((_, pending)) = self.requests.remove(&id) {
-                match pending {
-                    Pending::PrepareRename(..) => {
-                        self.log.error("Timed out synchronizing before file move")
-                    }
-                    Pending::FileRename => self.log.error("Import update timed out"),
-                    Pending::Query {
-                        reply, projection, ..
-                    } => {
-                        if projection.is_some_and(|(_, _, epoch)| epoch != self.projection_epoch) {
-                            let _ = reply.try_send(Ok(Value::Null));
-                        } else {
-                            let _ =
-                                reply.try_send(Err(anyhow!("Language server request timed out")));
-                        }
-                    }
-                    Pending::Diagnostic { document, .. } => {
-                        if let Some(document) = self.documents.get_mut(&document) {
-                            document.diagnostic = None;
-                        }
+        let epoch = self.projection_epoch;
+        let expired = self.requests.expire_by(|_, entry| {
+            entry.deadline <= now
+                || matches!(&entry.pending, Pending::Query { reply, .. } if reply.is_closed())
+                || matches!(
+                    &entry.pending,
+                    Pending::Query { projection: Some((_, _, at)), .. } if *at != epoch
+                )
+        });
+        for (id, entry) in expired {
+            match entry.pending {
+                Pending::PrepareRename(..) => {
+                    self.log.error("Timed out synchronizing before file move")
+                }
+                Pending::FileRename => self.log.error("Import update timed out"),
+                Pending::Query {
+                    reply, projection, ..
+                } => {
+                    if projection.is_some_and(|(_, _, epoch)| epoch != self.projection_epoch) {
+                        let _ = reply.try_send(Ok(Value::Null));
+                    } else {
+                        let _ = reply.try_send(Err(anyhow!("Language server request timed out")));
                     }
                 }
-                let _ = self.notify("$/cancelRequest", json!({"id": id}));
+                Pending::Diagnostic { document, .. } => {
+                    if let Some(document) = self.documents.get_mut(&document) {
+                        document.diagnostic = None;
+                    }
+                }
             }
+            let _ = self.notify("$/cancelRequest", json!({"id": id}));
         }
     }
 
     fn command_edit_origin(&self, params: &Value) -> Option<(u64, i32)> {
         let request = params["command"].as_u64()?;
-        let (
-            _,
-            Pending::Query {
-                command_document: Some(id),
-                ..
-            },
-        ) = self.requests.get(&request)?
+        let entry = self.requests.get(request)?;
+        let Pending::Query {
+            command_document: Some(id),
+            ..
+        } = &entry.pending
         else {
             return None;
         };
@@ -3258,9 +3247,7 @@ impl Server {
                 self.virtual_workspace.is_some(),
                 method,
             ) {
-                if !message["id"].is_null() {
-                    self.write(json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Host service unavailable"}}))?;
-                }
+                self.respond_error(&message["id"], -32601, "Host service unavailable")?;
                 return Ok(());
             }
             match method {
@@ -3273,89 +3260,163 @@ impl Server {
                                 session: self.id,
                                 update,
                                 respond: Box::new(move |result| {
-                                    let _ = outgoing.send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
+                                    let _ = outgoing
+                                        .send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
                                 }),
                             });
                         }
-                        Err(error) => self.respond(&message,json!({"error":error.to_string()}))?,
+                        Err(error) => self.respond(&message, json!({"error":error.to_string()}))?,
                     }
                 }
                 "dotdir/updateConfiguration" => {
-                    let result = match serde_json::from_value::<crate::project_settings::Update>(message["params"].clone()) {
-                        Ok(update) => update.reply(self.settings_root.as_deref(), self.settings_fallback.as_ref(), &self.excluded_settings),
+                    let result = match serde_json::from_value::<crate::project_settings::Update>(
+                        message["params"].clone(),
+                    ) {
+                        Ok(update) => update.reply(
+                            self.settings_root.as_deref(),
+                            self.settings_fallback.as_ref(),
+                            &self.excluded_settings,
+                        ),
                         Err(error) => json!({"error":error.to_string()}),
                     };
-                    self.respond(&message,result)?;
+                    self.respond(&message, result)?;
                 }
                 "dotdir/archiveFile" if !message["id"].is_null() => {
-                    if let Some(remote)=self.virtual_workspace.as_ref().and_then(|w|w.remote.as_ref()){
-                        return remote.request(message,self.outgoing.clone())
+                    if let Some(remote) = self
+                        .virtual_workspace
+                        .as_ref()
+                        .and_then(|w| w.remote.as_ref())
+                    {
+                        return remote.request(message, self.outgoing.clone());
                     }
-                    let result = self.virtual_workspace.as_ref().context("No virtual workspace")
+                    let result = self
+                        .virtual_workspace
+                        .as_ref()
+                        .context("No virtual workspace")
                         .and_then(|workspace| workspace.serve(&message["params"]));
                     match result {
                         Ok(value) => self.respond(&message, value)?,
-                        Err(error) => self.write(json!({"jsonrpc":"2.0", "id":message["id"],
-                            "error":{"code":-32000, "message":format!("{error:#}")}}))?,
+                        Err(error) => {
+                            self.respond_error(&message["id"], -32000, format!("{error:#}"))?
+                        }
                     }
                 }
-                "dotdir/filesystem" => notify(Notice::Filesystem {endpoint: self.filesystem.clone(), message: message["params"].clone()}),
+                "dotdir/filesystem" => notify(Notice::Filesystem {
+                    endpoint: self.filesystem.clone(),
+                    message: message["params"].clone(),
+                }),
                 "dotdir/workspaceEdit" => {
                     let params = &message["params"];
-                    let origin = if params["rename"].as_u64().is_some_and(|id| matches!(self.requests.get(&id), Some((_, Pending::FileRename)))) {
+                    let origin = if params["rename"].as_u64().is_some_and(|id| {
+                        self.requests
+                            .get(id)
+                            .is_some_and(|entry| matches!(entry.pending, Pending::FileRename))
+                    }) {
                         Some(WorkspaceEditOrigin::FileRename)
                     } else {
-                        self.command_edit_origin(params).map(|(document, revision)| WorkspaceEditOrigin::Command { document, revision })
+                        self.command_edit_origin(params)
+                            .map(|(document, revision)| WorkspaceEditOrigin::Command {
+                                document,
+                                revision,
+                            })
                     };
                     if let Some(origin) = origin
                         && let Ok(files) = serde_json::from_value(params["files"].clone())
                     {
                         let outgoing = self.outgoing.clone();
                         let id = message["id"].clone();
-                        notify(Notice::WorkspaceEdit { origin, session: self.id, files,
+                        notify(Notice::WorkspaceEdit {
+                            origin,
+                            session: self.id,
+                            files,
                             respond: Box::new(move |result| {
-                                let _ = outgoing.send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
-                            })
+                                let _ = outgoing
+                                    .send(json!({"jsonrpc":"2.0", "id":id, "result":result}));
+                            }),
                         });
                     } else {
-                        self.respond(&message, json!({"error":"The command or source document changed"}))?;
+                        self.respond(
+                            &message,
+                            json!({"error":"The command or source document changed"}),
+                        )?;
                     }
                 }
                 "dotdir/editorEdit" => {
-                    let params=&message["params"];
+                    let params = &message["params"];
                     if let Some((document, revision)) = self.command_edit_origin(params)
-                        && let Ok(edits)=serde_json::from_value(params["edits"].clone()) {
-                        let outgoing=self.outgoing.clone();
-                        let id=message["id"].clone();
-                        notify(Notice::EditorEdit { document,session:self.id, revision,edits,
-                            respond:Box::new(move |accepted| {let _=outgoing.send(json!({"jsonrpc":"2.0","id":id,"result":accepted}));})
-                        });
-                    } else {self.respond(&message,json!(false))?;}
-                }
-                "dotdir/showVirtualDocument" => {
-                    if let Ok(document) = serde_json::from_value::<VirtualDocument>(message["params"].clone())
-                        && let Some((&source, _)) = self.documents.iter().find(|(_, doc)| doc.uri == document.source)
+                        && let Ok(edits) = serde_json::from_value(params["edits"].clone())
                     {
                         let outgoing = self.outgoing.clone();
                         let id = message["id"].clone();
-                        let subscription = VirtualSubscription {session: self.id, view: document.view, outgoing: outgoing.clone()};
-                        notify(Notice::ShowVirtualDocument { source, document, subscription, respond: Box::new(move |column| {
-                            let _ = outgoing.send(json!({"jsonrpc":"2.0","id":id,"result":column}));
-                        })});
-                    } else { self.respond(&message, Value::Null)?; }
+                        notify(Notice::EditorEdit {
+                            document,
+                            session: self.id,
+                            revision,
+                            edits,
+                            respond: Box::new(move |accepted| {
+                                let _ = outgoing
+                                    .send(json!({"jsonrpc":"2.0","id":id,"result":accepted}));
+                            }),
+                        });
+                    } else {
+                        self.respond(&message, json!(false))?;
+                    }
+                }
+                "dotdir/showVirtualDocument" => {
+                    if let Ok(document) =
+                        serde_json::from_value::<VirtualDocument>(message["params"].clone())
+                        && let Some((&source, _)) = self
+                            .documents
+                            .iter()
+                            .find(|(_, doc)| doc.uri == document.source)
+                    {
+                        let outgoing = self.outgoing.clone();
+                        let id = message["id"].clone();
+                        let subscription = VirtualSubscription {
+                            session: self.id,
+                            view: document.view,
+                            outgoing: outgoing.clone(),
+                        };
+                        notify(Notice::ShowVirtualDocument {
+                            source,
+                            document,
+                            subscription,
+                            respond: Box::new(move |column| {
+                                let _ =
+                                    outgoing.send(json!({"jsonrpc":"2.0","id":id,"result":column}));
+                            }),
+                        });
+                    } else {
+                        self.respond(&message, Value::Null)?;
+                    }
                 }
                 "dotdir/virtualDocumentChanged" => {
                     let params = &message["params"];
-                    if let (Some(view), Some(text)) = (params["view"].as_u64(), params["text"].as_str()) {
-                        notify(Notice::VirtualDocumentChanged { session: self.id, view, text: text.into() });
+                    if let (Some(view), Some(text)) =
+                        (params["view"].as_u64(), params["text"].as_str())
+                    {
+                        notify(Notice::VirtualDocumentChanged {
+                            session: self.id,
+                            view,
+                            text: text.into(),
+                        });
                     }
                 }
                 "dotdir/window" => {
-                    let mut event = dotdir_extension_api::services::decode(message["params"].clone())?;
-                    if let crate::extension_window::Event::Status {value:Some(item),..} = &mut event {
+                    let mut event =
+                        dotdir_extension_api::services::decode(message["params"].clone())?;
+                    if let crate::extension_window::Event::Status {
+                        value: Some(item), ..
+                    } = &mut event
+                    {
                         item.session = Some(self.id);
                     }
-                    if let crate::extension_window::Event::Storage { id, extension, data } = &event {
+                    if let crate::extension_window::Event::Storage {
+                        id,
+                        extension,
+                        data,
+                    } = &event
+                    {
                         crate::extension_storage::serve(&self.window, *id, extension, data);
                     } else {
                         notify(Notice::Window(Arc::downgrade(&self.window), event));
@@ -3370,38 +3431,53 @@ impl Server {
                     }
                 }
                 "dotdir/showMessage" => {
-                    let request: MessageRequest = serde_json::from_value(message["params"].clone())?;
+                    let request: MessageRequest =
+                        serde_json::from_value(message["params"].clone())?;
                     request.log_to(&self.log);
                     notify(Notice::Notification(self.messages.open(request)));
                 }
                 "dotdir/prompt" => {
-                    if let Some(update)=self.prompts.receive(serde_json::from_value(message["params"].clone())?) {
+                    if let Some(update) = self
+                        .prompts
+                        .receive(serde_json::from_value(message["params"].clone())?)
+                    {
                         notify(Notice::Prompt(update));
                     }
                 }
                 "dotdir/editorProviders" => {
                     let params = &message["params"];
-                    if let Some((&document, _)) = self.documents.iter().find(|(_, doc)| Some(doc.uri.as_str()) == params["uri"].as_str()) {
+                    if let Some((&document, _)) = self
+                        .documents
+                        .iter()
+                        .find(|(_, doc)| Some(doc.uri.as_str()) == params["uri"].as_str())
+                    {
                         if let Ok(providers) = serde_json::from_value(params.clone()) {
-                            notify(Notice::EditorProviders { session: self.id, document, providers });
+                            notify(Notice::EditorProviders {
+                                session: self.id,
+                                document,
+                                providers,
+                            });
                         }
                     }
                 }
                 "dotdir/setContext" => {
-                    if let Some(key)=message["params"]["key"].as_str() {
-                        let mut state=self.commands.write().unwrap();
-                        if let Some(value)=message["params"].get("value").filter(|v|!v.is_null()) {
-                            state.context.insert(key.into(),value.clone());
-                        } else { state.context.remove(key); }
+                    if let Some(key) = message["params"]["key"].as_str() {
+                        let mut state = self.commands.write().unwrap();
+                        if let Some(value) = message["params"].get("value").filter(|v| !v.is_null())
+                        {
+                            state.context.insert(key.into(), value.clone());
+                        } else {
+                            state.context.remove(key);
+                        }
                         drop(state);
                         notify(Notice::CommandsChanged);
                     }
                 }
                 "dotdir/renameListener" => {
-                    let mut state=self.commands.write().unwrap();
-                    state.listens_for_rename=message["params"]["active"]==true;
-                    state.creates=message["params"]["create"]==true;
-                    state.deletes=message["params"]["delete"]==true;
+                    let mut state = self.commands.write().unwrap();
+                    state.listens_for_rename = message["params"]["active"] == true;
+                    state.creates = message["params"]["create"] == true;
+                    state.deletes = message["params"]["delete"] == true;
                 }
                 "dotdir/commandsChanged" => {
                     if let Ok(commands) =
@@ -3412,17 +3488,25 @@ impl Server {
                     }
                 }
                 "dotdir/documentReady" => {
-                    if let Some((&document, tracked)) = self.documents.iter_mut().find(|(_, tracked)| {
-                        tracked.ready_deadline.is_some() && Some(tracked.uri.as_str()) == message["params"]["uri"].as_str()
-                    }) {
+                    if let Some((&document, tracked)) =
+                        self.documents.iter_mut().find(|(_, tracked)| {
+                            tracked.ready_deadline.is_some()
+                                && Some(tracked.uri.as_str()) == message["params"]["uri"].as_str()
+                        })
+                    {
                         tracked.ready_deadline = None;
                         self.log.append("Language client ready");
-                        notify(Notice::Ready { session: self.id, document });
+                        notify(Notice::Ready {
+                            session: self.id,
+                            document,
+                        });
                     }
                 }
                 "dotdir/activationFailed" => {
                     return Err(vscode::host_error(
-                        message["params"]["message"].as_str().unwrap_or("Extension activation failed"),
+                        message["params"]["message"]
+                            .as_str()
+                            .unwrap_or("Extension activation failed"),
                         message["params"]["stack"].as_str(),
                     ));
                 }
@@ -3437,24 +3521,58 @@ impl Server {
                     }
                 }
                 "workspace/configuration" => {
-                    let values=message["params"]["items"].as_array().into_iter().flatten().map(|item|{
-                        item["section"].as_str().filter(|s|!s.is_empty()).map_or(&self.configuration,|section|section.split('.').fold(&self.configuration,|v,key|&v[key])).clone()
-                    }).collect();
-                    self.respond(&message,Value::Array(values))?;
+                    let values = message["params"]["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| {
+                            item["section"]
+                                .as_str()
+                                .filter(|s| !s.is_empty())
+                                .map_or(&self.configuration, |section| {
+                                    section
+                                        .split('.')
+                                        .fold(&self.configuration, |v, key| &v[key])
+                                })
+                                .clone()
+                        })
+                        .collect();
+                    self.respond(&message, Value::Array(values))?;
                 }
                 // StandardConfiguration already sends changes for every section.
-                "client/registerCapability" if message["params"]["registrations"].as_array().is_some_and(|rs|!rs.is_empty() && rs.iter().all(|r|r["method"]=="workspace/didChangeConfiguration"))=>self.respond(&message,Value::Null)?,
-                "workspace/workspaceFolders" => self.respond(&message, self.workspace_folders.clone())?,
-                "workspace/inlayHint/refresh"=>{self.refresh_inlays(notify);self.respond(&message,Value::Null)?;}
+                "client/registerCapability"
+                    if message["params"]["registrations"]
+                        .as_array()
+                        .is_some_and(|rs| {
+                            !rs.is_empty()
+                                && rs
+                                    .iter()
+                                    .all(|r| r["method"] == "workspace/didChangeConfiguration")
+                        }) =>
+                {
+                    self.respond(&message, Value::Null)?
+                }
+                "workspace/workspaceFolders" => {
+                    self.respond(&message, self.workspace_folders.clone())?
+                }
+                "workspace/inlayHint/refresh" => {
+                    self.refresh_inlays(notify);
+                    self.respond(&message, Value::Null)?;
+                }
                 "workspace/semanticTokens/refresh" => {
-                    if let Some(providers)=self.standard_providers.as_mut()
-                        && providers.semantic_tokens.is_some() {
-                        providers.semantic_generation+=1;
+                    if let Some(providers) = self.standard_providers.as_mut()
+                        && providers.semantic_tokens.is_some()
+                    {
+                        providers.semantic_generation += 1;
                         for &document in self.documents.keys() {
-                            notify(Notice::EditorProviders {session:self.id,document,providers:providers.clone()});
+                            notify(Notice::EditorProviders {
+                                session: self.id,
+                                document,
+                                providers: providers.clone(),
+                            });
                         }
                     }
-                    self.respond(&message,Value::Null)?;
+                    self.respond(&message, Value::Null)?;
                 }
                 "workspace/diagnostic/refresh" => {
                     for document in self.documents.values_mut() {
@@ -3464,28 +3582,40 @@ impl Server {
                 }
                 "textDocument/publishDiagnostics" => {
                     if !self.pull_diagnostics {
-                        let params = serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(message["params"].clone())?;
+                        let params = serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(
+                            message["params"].clone(),
+                        )?;
                         let key = document_key(params.uri.as_str());
-                        if let Some((&id, document)) = self.documents.iter().find(|(_, doc)| doc.uri == key)
-                            && document.pending.is_none() && params.version.is_none_or(|v| v == document.revision)
+                        if let Some((&id, document)) =
+                            self.documents.iter().find(|(_, doc)| doc.uri == key)
+                            && document.pending.is_none()
+                            && params.version.is_none_or(|v| v == document.revision)
                         {
-                            send_diagnostics(notify, self.id, id, document, document.revision, params.diagnostics);
+                            send_diagnostics(
+                                notify,
+                                self.id,
+                                id,
+                                document,
+                                document.revision,
+                                params.diagnostics,
+                            );
                         }
                     }
                 }
-                _ if !message["id"].is_null() => self.write(json!({
-                    "jsonrpc":"2.0", "id": message["id"],
-                    "error": {"code": -32601, "message": format!("DotDir does not support {method}")},
-                }))?,
+                _ if !message["id"].is_null() => self.respond_error(
+                    &message["id"],
+                    -32601,
+                    format!("DotDir does not support {method}"),
+                )?,
                 _ => {}
             }
             return Ok(());
         }
         if let Some(request) = message["id"].as_u64()
-            && let Some((_, pending)) = self.requests.remove(&request)
+            && let Some(entry) = self.requests.take(request)
         {
             let result = response_result(message);
-            match pending {
+            match entry.pending {
                 Pending::PrepareRename(reply, baseline) => {
                     match result.and_then(|value| {
                         let value = match baseline {
@@ -3565,13 +3695,13 @@ impl Server {
         let mut blocked = self.messages.waiting_on_activation()
             || self.prompts.activating()
             || self.progress.activating();
-        for (&id, (deadline, _)) in &mut self.requests {
+        for (id, entry) in self.requests.iter_mut() {
             if self.messages.waiting_on_command(id)
                 || self.prompts.waiting(id)
                 || self.window.waiting_for_path()
                 || self.progress.waiting(id)
             {
-                *deadline = now + REQUEST_TIMEOUT;
+                entry.deadline = now + REQUEST_TIMEOUT;
                 blocked = true;
             }
         }
@@ -3597,19 +3727,25 @@ impl Server {
         {
             providers.normalize_completion(&mut params);
         }
-        let id = self.next_request;
-        self.next_request += 1;
-        self.write(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        let id = self.requests.next_id();
+        self.write(client::request(id, method, params))?;
         Ok(id)
     }
 
     fn notify(&self, method: &str, params: Value) -> Result<()> {
-        self.write(json!({"jsonrpc": "2.0", "method": method, "params": params}))
+        self.write(client::notification(method, params))
     }
 
     fn respond(&self, message: &Value, result: Value) -> Result<()> {
-        if !message["id"].is_null() {
-            self.write(json!({"jsonrpc": "2.0", "id": message["id"], "result": result}))?;
+        if let Some(response) = client::response(&message["id"], result) {
+            self.write(response)?;
+        }
+        Ok(())
+    }
+
+    fn respond_error(&self, id: &Value, code: i64, message: impl Into<String>) -> Result<()> {
+        if let Some(response) = client::error_response(id, code, message) {
+            self.write(response)?;
         }
         Ok(())
     }
@@ -3622,10 +3758,9 @@ impl Server {
 
     fn shutdown(&mut self) -> Result<()> {
         // Parameterless LSP methods omit params. tsrs rejects explicit null.
-        let id = self.next_request;
-        self.next_request += 1;
+        let id = self.requests.next_id();
         if self
-            .write(json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}))
+            .write(client::request_without_params(id, "shutdown"))
             .is_ok()
         {
             let deadline = Instant::now() + Duration::from_millis(700);
@@ -3635,7 +3770,7 @@ impl Server {
             {
                 if matches!(event, Event::Message(ref msg) if msg["id"].as_u64() == Some(id) && msg.get("method").is_none())
                 {
-                    let _ = self.write(json!({"jsonrpc":"2.0","method":"exit"}));
+                    let _ = self.write(client::notification_without_params("exit"));
                     for _ in 0..20 {
                         if self.child.try_wait()?.is_some() {
                             break;
@@ -3687,7 +3822,8 @@ fn response_result(mut message: Value) -> Result<Value> {
     Ok(message["result"].take())
 }
 
-use dotdir_language_protocol::{read_message, write_message};
+use dotdir_lsp_client as client;
+use dotdir_lsp_client::{read_message, write_message};
 
 #[cfg(test)]
 mod tests;
