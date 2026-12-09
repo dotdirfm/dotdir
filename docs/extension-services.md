@@ -187,14 +187,21 @@ contract.
 ```js
 const text = await dotdir.files.readText('file:///project/notes.txt', 64 * 1024);
 await dotdir.files.writeText('file:///project/notes.txt', text + '\n');
+await dotdir.files.createDirectory('file:///project/archive');
+await dotdir.files.copy('file:///project/notes.txt', 'file:///project/archive/notes.txt');
+await dotdir.files.rename('file:///project/archive/notes.txt', 'file:///project/archive/old.txt', {overwrite: true});
+await dotdir.files.delete('file:///project/archive/old.txt', {recursive: true});
 const info = await dotdir.files.stat('file:///project/notes.txt');
 const entries = await dotdir.files.readDirectory('file:///project');
 ```
 
 - `file:` paths must resolve inside the canonical command workspace. Symlinks
   that escape it are rejected.
-- Writes require a trusted workspace. Local writes create missing parent
-  directories.
+- Writes and mutations require a trusted workspace. Local writes create missing
+  parent directories. Transfers between local and provider files are rejected.
+- Copying a directory copies its tree; symbolic links inside the tree are
+  rejected. Deleting a non-empty directory requires `{recursive: true}`.
+  Trash is unavailable through this API.
 - Mounted provider URIs use the same filesystem service as the VS Code
   adapter; provider availability and writable checks still apply. Password
   prompts are never shown from a guest call.

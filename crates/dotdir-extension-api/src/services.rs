@@ -188,6 +188,30 @@ pub enum Request {
     ReadDirectory {
         uri: String,
     },
+    /// Create a directory and any missing parents.
+    CreateDirectory {
+        uri: String,
+    },
+    /// Delete a file or directory. Directories require `recursive` unless empty.
+    Delete {
+        uri: String,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// Move a file or directory.
+    Rename {
+        source: String,
+        target: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Copy a file or directory.
+    Copy {
+        source: String,
+        target: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
     Edit {
         uri: String,
         revision: String,
@@ -299,6 +323,40 @@ fn document_actions_decode_through_the_shared_versioned_frame() {
     assert!(matches!(
         decode_value(frame(json!({"action":"readDirectory","uri":"file:///"}))).unwrap(),
         Request::ReadDirectory { .. }
+    ));
+    assert!(matches!(
+        decode_value(frame(json!({"action":"createDirectory","uri":"file:///a"}))).unwrap(),
+        Request::CreateDirectory { .. }
+    ));
+    assert!(matches!(
+        decode_value(frame(
+            json!({"action":"delete","uri":"file:///a","recursive":true})
+        ))
+        .unwrap(),
+        Request::Delete {
+            recursive: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        decode_value(frame(json!({
+            "action":"rename","source":"file:///a","target":"file:///b","overwrite":false
+        })))
+        .unwrap(),
+        Request::Rename {
+            overwrite: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        decode_value(frame(json!({
+            "action":"copy","source":"file:///a","target":"file:///b","overwrite":true
+        })))
+        .unwrap(),
+        Request::Copy {
+            overwrite: true,
+            ..
+        }
     ));
     assert!(decode_value(json!({"protocol":VERSION+1,"event":{"action":"snapshot"}})).is_err());
 }

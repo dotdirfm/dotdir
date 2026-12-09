@@ -199,6 +199,10 @@ impl DotDir {
                 | Request::WriteText { .. }
                 | Request::Stat { .. }
                 | Request::ReadDirectory { .. }
+                | Request::CreateDirectory { .. }
+                | Request::Delete { .. }
+                | Request::Rename { .. }
+                | Request::Copy { .. }
         ) {
             self.quickjs_filesystem_request(peer, id, request, cx);
             return;
@@ -670,7 +674,11 @@ impl DotDir {
             Request::ReadText { .. }
             | Request::WriteText { .. }
             | Request::Stat { .. }
-            | Request::ReadDirectory { .. } => {
+            | Request::ReadDirectory { .. }
+            | Request::CreateDirectory { .. }
+            | Request::Delete { .. }
+            | Request::Rename { .. }
+            | Request::Copy { .. } => {
                 unreachable!("filesystem requests are routed separately")
             }
         };
@@ -896,7 +904,11 @@ impl DotDir {
             | Request::ReadText { .. }
             | Request::WriteText { .. }
             | Request::Stat { .. }
-            | Request::ReadDirectory { .. } => {
+            | Request::ReadDirectory { .. }
+            | Request::CreateDirectory { .. }
+            | Request::Delete { .. }
+            | Request::Rename { .. }
+            | Request::Copy { .. } => {
                 unreachable!()
             }
         }
