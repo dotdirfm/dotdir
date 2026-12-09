@@ -36,8 +36,10 @@ pub(crate) struct Service {
     pub root: PathBuf,
     pub languages: Vec<Language>,
     pub provider_setting: Option<String>,
+    pub executable_setting: Option<String>,
     pub settings_prefixes: Vec<String>,
     pub editor_settings: Vec<String>,
+    pub excluded_settings: Vec<String>,
     pub uri_aliases: BTreeMap<String, String>,
     pub libraries: Option<Libraries>,
     pub projected: bool,
@@ -45,6 +47,7 @@ pub(crate) struct Service {
     pub serve: String,
     pub project_info: Option<String>,
     pub binary_override: Option<PathBuf>,
+    pub external_executable: Option<PathBuf>,
 }
 
 impl Service {
@@ -91,8 +94,13 @@ impl Service {
                 .as_str()
                 .filter(|setting| !setting.is_empty())
                 .map(str::to_owned),
+            executable_setting: contribution["executableSetting"]
+                .as_str()
+                .filter(|setting| !setting.is_empty())
+                .map(str::to_owned),
             settings_prefixes: strings(&contribution["settings"]["prefixes"]),
             editor_settings: strings(&contribution["settings"]["editor"]),
+            excluded_settings: strings(&contribution["settings"]["exclude"]),
             uri_aliases: contribution["uriAliases"]
                 .as_object()
                 .into_iter()
@@ -120,6 +128,7 @@ impl Service {
                 .filter(|command| !command.is_empty())
                 .map(str::to_owned),
             binary_override: None,
+            external_executable: None,
         })
     }
 
@@ -189,6 +198,9 @@ impl Service {
                 if let Some(root) = &root {
                     command.arg(root);
                 }
+                if let Some(executable) = &service.external_executable {
+                    command.env(dotdir_language_protocol::EXECUTABLE_ENV, executable);
+                }
                 Ok(command)
             }),
             options: json!({}),
@@ -211,11 +223,15 @@ impl Service {
             .collect::<BTreeSet<_>>();
         let mut result = json!({});
         for key in keys {
-            if !self
-                .settings_prefixes
+            if self
+                .excluded_settings
                 .iter()
-                .any(|prefix| key.starts_with(prefix))
-                && !editor.contains(key)
+                .any(|excluded| key == excluded)
+                || (!self
+                    .settings_prefixes
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
+                    && !editor.contains(key))
             {
                 continue;
             }
@@ -312,13 +328,15 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
         }),
         "Invalid native language list"
     );
-    if let Some(setting) = value.get("providerSetting") {
-        ensure!(
-            setting.as_str().is_some_and(|setting| !setting.is_empty()),
-            "Invalid provider setting"
-        );
+    for key in ["providerSetting", "executableSetting"] {
+        if let Some(setting) = value.get(key) {
+            ensure!(
+                setting.as_str().is_some_and(|setting| !setting.is_empty()),
+                "Invalid native language setting"
+            );
+        }
     }
-    for key in ["prefixes", "editor"] {
+    for key in ["prefixes", "editor", "exclude"] {
         if let Some(values) = value["settings"].get(key) {
             ensure!(
                 values.as_array().is_some_and(|values| {
@@ -573,6 +591,7 @@ impl Service {
             })
             .collect(),
             provider_setting: Some("editor.typescriptProvider".into()),
+            executable_setting: None,
             settings_prefixes: ["js/ts.", "typescript.", "javascript."]
                 .into_iter()
                 .map(str::to_owned)
@@ -581,6 +600,7 @@ impl Service {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            excluded_settings: Vec::new(),
             uri_aliases: [
                 ("javascript", "js"),
                 ("javascriptreact", "jsx"),
@@ -601,6 +621,7 @@ impl Service {
             serve: "serve".into(),
             project_info: Some("custom/projectInfo".into()),
             binary_override: Some(binary),
+            external_executable: None,
         }
     }
 
@@ -631,7 +652,8 @@ mod tests {
                     "protocol": "lspV1",
                     "languages": ["fixture"],
                     "providerSetting": "fixture.provider",
-                    "settings": {"prefixes": ["fixture."], "editor": ["tabSize"]},
+                    "executableSetting": "fixture.executable",
+                    "settings": {"prefixes": ["fixture."], "editor": ["tabSize"], "exclude": ["fixture.clientOnly"]},
                     "uriAliases": {"fixture": "fx"},
                     "standardLibraries": {"scheme": "fixture-libs", "list": "list-libraries", "read": "read-library"},
                     "serve": "serve"
@@ -647,8 +669,13 @@ mod tests {
         assert_eq!(service.language(Path::new("file.fx")), Some("fixture"));
         assert!(service.projected);
         assert_eq!(service.uri_aliases["fixture"], "fx");
+        assert_eq!(
+            service.executable_setting.as_deref(),
+            Some("fixture.executable")
+        );
         assert_eq!(service.settings_prefixes, ["fixture."]);
         assert_eq!(service.editor_settings, ["tabSize"]);
+        assert_eq!(service.excluded_settings, ["fixture.clientOnly"]);
         assert!(service.libraries.is_some());
         validate(&manifest()["contributes"]["languageService"]).unwrap();
     }
@@ -691,6 +718,39 @@ mod tests {
                 .by_id("fixture")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn preferences_exclude_client_only_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::builtin();
+        let mut settings = Settings::default();
+        settings
+            .configuration
+            .insert("fixture.server.path".into(), json!("/tmp/fixture"));
+        settings
+            .configuration
+            .insert("fixture.cargo.allTargets".into(), json!(true));
+        let mut service = Service::test(PathBuf::new());
+        service.settings_prefixes = vec!["fixture.".into()];
+        service.excluded_settings = vec!["fixture.server.path".into()];
+        let preferences = service.preferences(&catalog, &settings, temp.path());
+        assert!(preferences["fixture"]["server"].is_null());
+        assert_eq!(preferences["fixture"]["cargo"]["allTargets"], true);
+    }
+
+    #[test]
+    fn launch_forwards_a_configured_executable() {
+        let temp = tempfile::tempdir().unwrap();
+        let wrapper = temp.path().join("wrapper");
+        std::fs::write(&wrapper, b"fixture").unwrap();
+        let mut service = Service::test(wrapper);
+        service.external_executable = Some(PathBuf::from("/opt/fixture"));
+        let command = (service.launch(None).command)().unwrap();
+        assert!(command.get_envs().any(|(key, value)| {
+            key == dotdir_language_protocol::EXECUTABLE_ENV
+                && value == Some(std::ffi::OsStr::new("/opt/fixture"))
+        }));
     }
 
     #[test]

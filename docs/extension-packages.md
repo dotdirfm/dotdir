@@ -247,6 +247,9 @@ aliases for servers that infer project membership from suffixes, and
 `standardLibraries` commands for read-only declaration files. A
 `providerSetting` value such as `editor.typescriptProvider` uses the same
 `auto`/`native`/`external`/`disabled` modes for every native language service.
+An optional `executableSetting` names a setting whose value is passed to the
+native package as `DOTDIR_NATIVE_EXECUTABLE`; wrappers can use it to locate an
+external server such as rust-analyzer.
 The extension's `contributes.languages` and `contributes.configuration` entries
 provide file associations and the setting schema.
 
