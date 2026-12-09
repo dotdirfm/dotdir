@@ -48,5 +48,6 @@ jobs:
           DOTDIR_TEST_SECOND_VOLUME: /dev/shm
         run: |
           cargo test --locked -p dotdir-core -p dotdir-vscode-protocol -p dotdir-extension-api -p dotdir-extension-host \
-            -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client
+            -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
+            -p dotdir-vscode-theme
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored

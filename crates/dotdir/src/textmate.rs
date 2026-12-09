@@ -448,7 +448,7 @@ pub(crate) fn capture(scope: &str) -> Option<&'static str> {
                 .strip_prefix(prefix)
                 .is_some_and(|s| s.starts_with('.'))
     }
-    crate::vscode_theme::CAPTURE_SCOPES
+    dotdir_vscode_theme::CAPTURE_SCOPES
         .iter()
         .flat_map(|&(capture, prefixes)| {
             prefixes

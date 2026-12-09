@@ -1,5 +1,6 @@
 use crate::{theme::Palette, vscode_nls::Locale};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use dotdir_vscode_theme::{CAPTURE_SCOPES, Theme as ParsedTheme};
 use gpui_kit::{
     App, Hsla,
     component::{Theme, ThemeMode, highlighter::HighlightTheme},
@@ -8,7 +9,6 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -100,26 +100,20 @@ pub(crate) struct ImportedTheme {
     colors: ThemeColors,
 }
 
-type ThemeColors = BTreeMap<String, Option<String>>;
+type ThemeColors = dotdir_vscode_theme::Colors;
 
 impl ImportedTheme {
     pub fn load(mut source: ThemeSource) -> Result<Self> {
         source.root = source.root.canonicalize()?;
         source.path = theme_path(&source.root, &source.path)?;
         crate::open_vsx::check_theme(&source.path, &crate::policy::current())?;
-        let mut theme = ThemeData::default();
-        theme.read(&source.root, &source.path, &mut Vec::new())?;
+        let theme = ParsedTheme::read(&source.root, &source.path)?;
         Self::build(Some(source), theme)
     }
 
     pub fn builtin(builtin: crate::theme::Builtin) -> Self {
         // The embedded file is self-contained and never resolved against the filesystem.
-        let file: ColorThemeFile = serde_json::from_str(builtin.json).expect("bundled color theme");
-        assert!(file.include.is_none() && !matches!(file.token_colors, Some(TokenColors::File(_))));
-        let mut theme = ThemeData::default();
-        theme
-            .merge(file, Path::new(""), Path::new(""), &mut Vec::new())
-            .expect("embedded colors");
+        let theme = ParsedTheme::parse(builtin.json).expect("bundled color theme");
         let mut theme = Self::build(None, theme).expect("valid bundled theme");
         theme.builtin_id = Some(builtin.id);
         theme
@@ -129,7 +123,7 @@ impl ImportedTheme {
         self.source.as_ref().map(|_| self.name.clone())
     }
 
-    fn build(source: Option<ThemeSource>, mut theme: ThemeData) -> Result<Self> {
+    fn build(source: Option<ThemeSource>, mut theme: ParsedTheme) -> Result<Self> {
         let name = source
             .as_ref()
             .and_then(|s| s.label.clone())
@@ -333,16 +327,21 @@ impl ImportedTheme {
             color(&theme.colors, &["editorLineNumber.activeForeground"]);
         editor.style.editor_gutter_background = color(&theme.colors, &["editorGutter.background"]);
         editor.style.editor_invisible = color(&theme.colors, &["editorWhitespace.foreground"]);
-        theme.apply_token_colors(&mut editor)?;
+        apply_token_colors(&theme, &mut editor)?;
         // Irosashi keeps the first equally specific rule. VS Code theme includes
         // load base rules first and allow later rules to override them.
         theme.tokens.reverse();
+        let mut semantic = crate::semantic_theme::ThemeRules::default();
+        semantic.extend_colors(
+            theme.semantic_enabled.take(),
+            theme.semantic_colors.drain(..),
+        );
         Ok(Self {
             builtin_id: None,
             source,
             name,
             palette,
-            semantic: theme.semantic,
+            semantic,
             editor: Arc::new(editor),
             textmate: Arc::new(irosashi::Theme::parse(&serde_json::to_vec(&json!({
                 "tokenColors": theme.tokens
@@ -380,6 +379,35 @@ impl ImportedTheme {
     }
 }
 
+fn apply_token_colors(theme: &ParsedTheme, editor: &mut HighlightTheme) -> Result<()> {
+    let mut syntax = serde_json::to_value(&editor.style.syntax)?;
+    for &(capture, scopes) in CAPTURE_SCOPES {
+        let foreground = theme
+            .token_property(scopes, |rule| rule.foreground.as_deref())
+            .and_then(parse_color);
+        let font = theme.token_property(scopes, |rule| rule.font_style.as_deref());
+        let style = &mut syntax[capture];
+        if let Some(foreground) = foreground {
+            style["color"] = json!(foreground);
+        }
+        if let Some(font) = font {
+            let mut styles = font.split_whitespace();
+            style["font_style"] = json!(if styles.any(|style| style == "italic") {
+                "italic"
+            } else {
+                "normal"
+            });
+            style["font_weight"] = json!(if font.split_whitespace().any(|style| style == "bold") {
+                700
+            } else {
+                400
+            });
+        }
+    }
+    editor.style.syntax = serde_json::from_value(syntax)?;
+    Ok(())
+}
+
 fn theme_path(root: &Path, path: &Path) -> Result<PathBuf> {
     let path = path
         .canonicalize()
@@ -410,309 +438,11 @@ pub(crate) fn parse_color(text: &str) -> Option<Hsla> {
 }
 
 pub(crate) fn parse_rgba(text: &str) -> Option<u32> {
-    let hex = text.strip_prefix('#')?;
-    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let value = u32::from_str_radix(hex, 16).ok()?;
-    let value = match hex.len() {
-        3 | 4 => {
-            let expanded = (0..hex.len()).rev().fold(0, |result, i| {
-                (result << 8) | ((value >> (i * 4)) & 15) * 17
-            });
-            if hex.len() == 3 {
-                (expanded << 8) | 255
-            } else {
-                expanded
-            }
-        }
-        6 => (value << 8) | 255,
-        8 => value,
-        _ => return None,
-    };
-    Some(value)
-}
-
-#[derive(Default)]
-struct ThemeData {
-    semantic: crate::semantic_theme::ThemeRules,
-    name: Option<String>,
-    mode: Option<String>,
-    colors: ThemeColors,
-    tokens: Vec<TokenRule>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ColorThemeFile {
-    semantic_highlighting: Option<bool>,
-    #[serde(default)]
-    semantic_token_colors: serde_json::Value,
-    name: Option<String>,
-    #[serde(rename = "type")]
-    mode: Option<String>,
-    include: Option<PathBuf>,
-    #[serde(default)]
-    colors: ThemeColors,
-    token_colors: Option<TokenColors>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum TokenColors {
-    Rules(Vec<TokenRule>),
-    File(PathBuf),
-}
-
-#[derive(Deserialize)]
-struct TextMateTheme {
-    name: Option<String>,
-    settings: Vec<TokenRule>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct TokenRule {
-    #[serde(default, deserialize_with = "read_scopes")]
-    scope: Vec<String>,
-    settings: TokenStyle,
-}
-
-fn read_scopes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Scopes {
-        Single(String),
-        Multiple(Vec<String>),
-    }
-    Ok(match Option::<Scopes>::deserialize(deserializer)? {
-        Some(Scopes::Single(scope)) => scope.split(',').map(|s| s.trim().to_owned()).collect(),
-        Some(Scopes::Multiple(scopes)) => scopes,
-        None => vec![],
-    })
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TokenStyle {
-    foreground: Option<String>,
-    background: Option<String>,
-    font_style: Option<String>,
-}
-
-impl ThemeData {
-    fn read(&mut self, root: &Path, path: &Path, includes: &mut Vec<PathBuf>) -> Result<()> {
-        let path = theme_path(root, path)?;
-        ensure!(
-            includes.len() < 32 && !includes.contains(&path),
-            "Circular or too many theme includes at {}",
-            path.display()
-        );
-        includes.push(path.clone());
-        let result = self.read_file(root, &path, includes);
-        includes.pop();
-        result
-    }
-
-    fn read_file(&mut self, root: &Path, path: &Path, includes: &mut Vec<PathBuf>) -> Result<()> {
-        let directory = path.parent().context("Theme file has no parent folder")?;
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default();
-        if extension.eq_ignore_ascii_case("tmTheme") {
-            let theme: TextMateTheme = plist::from_file(path)
-                .with_context(|| format!("Invalid TextMate theme {}", path.display()))?;
-            self.name = theme.name.or(self.name.take());
-            self.tokens.extend(theme.settings);
-            return Ok(());
-        }
-        if !extension.eq_ignore_ascii_case("json") && !extension.eq_ignore_ascii_case("jsonc") {
-            bail!("Expected a JSON, JSONC, or TextMate theme file");
-        }
-        let file: ColorThemeFile = read_json(path)?;
-        self.merge(file, root, directory, includes)
-    }
-    fn merge(
-        &mut self,
-        file: ColorThemeFile,
-        root: &Path,
-        directory: &Path,
-        includes: &mut Vec<PathBuf>,
-    ) -> Result<()> {
-        if let Some(include) = file.include {
-            self.read(root, &directory.join(include), includes)?;
-        }
-        self.semantic
-            .extend(file.semantic_highlighting, &file.semantic_token_colors);
-        self.name = file.name.or(self.name.take());
-        self.mode = file.mode.or(self.mode.take());
-        self.colors.extend(file.colors);
-        match file.token_colors {
-            Some(TokenColors::Rules(rules)) => self.tokens.extend(rules),
-            Some(TokenColors::File(file)) => {
-                let path = theme_path(root, &directory.join(file))?;
-                let theme: TextMateTheme = plist::from_file(&path)
-                    .with_context(|| format!("Invalid TextMate theme {}", path.display()))?;
-                self.tokens.extend(theme.settings);
-            }
-            None => {}
-        }
-        Ok(())
-    }
-
-    fn default_settings(&self) -> Option<&TokenStyle> {
-        self.tokens
-            .iter()
-            .rev()
-            .find(|rule| rule.scope.is_empty())
-            .map(|rule| &rule.settings)
-    }
-
-    fn token_property<'a>(
-        &'a self,
-        targets: &[&str],
-        property: impl Fn(&'a TokenStyle) -> Option<&'a str>,
-    ) -> Option<&'a str> {
-        targets.iter().find_map(|target| {
-            self.tokens
-                .iter()
-                .filter_map(|rule| {
-                    let value = property(&rule.settings)?;
-                    let specificity = rule
-                        .scope
-                        .iter()
-                        .flat_map(|scope| scope.split(','))
-                        .map(str::trim)
-                        .filter(|scope| {
-                            *scope == *target
-                                || target
-                                    .strip_prefix(scope)
-                                    .is_some_and(|rest| rest.starts_with('.'))
-                        })
-                        .map(str::len)
-                        .max()?;
-                    Some((specificity, value))
-                })
-                .max_by_key(|&(specificity, _)| specificity)
-                .map(|(_, value)| value)
-        })
-    }
-
-    fn apply_token_colors(&self, editor: &mut HighlightTheme) -> Result<()> {
-        let mut syntax = serde_json::to_value(&editor.style.syntax)?;
-        for &(capture, scopes) in CAPTURE_SCOPES {
-            let foreground = self
-                .token_property(scopes, |rule| rule.foreground.as_deref())
-                .and_then(parse_color);
-            let font = self.token_property(scopes, |rule| rule.font_style.as_deref());
-            let style = &mut syntax[capture];
-            if let Some(foreground) = foreground {
-                style["color"] = json!(foreground);
-            }
-            if let Some(font) = font {
-                let mut styles = font.split_whitespace();
-                style["font_style"] = json!(if styles.any(|style| style == "italic") {
-                    "italic"
-                } else {
-                    "normal"
-                });
-                style["font_weight"] =
-                    json!(if font.split_whitespace().any(|style| style == "bold") {
-                        700
-                    } else {
-                        400
-                    });
-            }
-        }
-        editor.style.syntax = serde_json::from_value(syntax)?;
-        Ok(())
-    }
+    dotdir_vscode_theme::parse_rgba(text)
 }
 
 // Tree-sitter captures are broader than TextMate scopes. Use representative
 // scopes for each capture and prefer a more specific matching rule.
-pub(crate) const CAPTURE_SCOPES: &[(&str, &[&str])] = &[
-    (
-        "attribute",
-        &["entity.other.attribute-name", "meta.annotation"],
-    ),
-    (
-        "boolean",
-        &["constant.language.boolean", "constant.language"],
-    ),
-    ("comment", &["comment.line.double-slash", "comment.block"]),
-    (
-        "comment_doc",
-        &["comment.block.documentation", "comment.line.documentation"],
-    ),
-    ("constant", &["constant.other", "constant.language"]),
-    (
-        "constructor",
-        &["entity.name.function.constructor", "support.class"],
-    ),
-    ("embedded", &["meta.embedded"]),
-    ("emphasis", &["markup.italic"]),
-    ("emphasis.strong", &["markup.bold"]),
-    ("enum", &["entity.name.type.enum", "support.type"]),
-    ("function", &["entity.name.function", "support.function"]),
-    ("label", &["entity.name.label"]),
-    (
-        "link_text",
-        &["string.other.link.title", "markup.underline.link"],
-    ),
-    ("link_uri", &["markup.underline.link"]),
-    ("number", &["constant.numeric"]),
-    (
-        "keyword",
-        &["keyword.control", "storage.type", "storage.modifier"],
-    ),
-    ("operator", &["keyword.operator"]),
-    ("preproc", &["meta.preprocessor", "keyword.control.import"]),
-    (
-        "property",
-        &["variable.other.property", "support.type.property-name"],
-    ),
-    ("punctuation", &["punctuation"]),
-    (
-        "punctuation.bracket",
-        &["punctuation.section.brackets", "punctuation.section"],
-    ),
-    (
-        "punctuation.delimiter",
-        &["punctuation.separator", "punctuation.terminator"],
-    ),
-    ("punctuation.list_marker", &["punctuation.definition.list"]),
-    (
-        "punctuation.special",
-        &["punctuation.definition.template-expression"],
-    ),
-    ("string", &["string.quoted.double", "string.quoted.single"]),
-    ("string.escape", &["constant.character.escape"]),
-    ("string.regex", &["string.regexp"]),
-    (
-        "string.special",
-        &["string.interpolated", "string.template"],
-    ),
-    ("string.special.symbol", &["constant.other.symbol"]),
-    ("tag", &["entity.name.tag"]),
-    ("tag.doctype", &["meta.tag.sgml.doctype"]),
-    ("text.code.span", &["markup.inline.raw"]),
-    ("text.literal", &["markup.raw"]),
-    ("title", &["markup.heading"]),
-    (
-        "type",
-        &["entity.name.type", "support.type", "support.class"],
-    ),
-    (
-        "variable",
-        &["variable.other.readwrite", "variable.parameter"],
-    ),
-    ("variable.special", &["variable.language"]),
-    (
-        "variant",
-        &["variable.other.enummember", "constant.other.enum"],
-    ),
-];
 
 #[cfg(test)]
 mod tests {

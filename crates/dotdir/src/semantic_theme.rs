@@ -105,6 +105,19 @@ impl ThemeRules {
                 .map(|(key, v)| (Selector::new(key), v.clone())),
         );
     }
+
+    pub fn extend_colors(
+        &mut self,
+        enabled: Option<bool>,
+        colors: impl IntoIterator<Item = (String, Value)>,
+    ) {
+        self.enabled = enabled.or(self.enabled);
+        self.colors.extend(
+            colors
+                .into_iter()
+                .map(|(key, value)| (Selector::new(&key), value)),
+        );
+    }
 }
 
 impl gpui_kit::Global for ThemeRules {}

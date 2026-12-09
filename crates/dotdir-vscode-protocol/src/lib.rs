@@ -3,6 +3,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::PathBuf};
 
+pub mod localization;
+
 #[cfg_attr(feature = "bindings", derive(ts_rs::TS))]
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

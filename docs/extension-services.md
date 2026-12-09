@@ -180,6 +180,13 @@ false, matching the desktop's command availability rules. Both calls return
 Promises and use the neutral `dotdir_extension_api::services::context`
 contract.
 
+### Localization
+
+`dotdir-vscode-protocol::localization` resolves `package.nls*.json` manifest
+messages and extension `l10n/bundle.l10n*.json` bundles. Candidate locales fall
+back from region to language, bundle paths stay inside the package root, and
+the same reader feeds the desktop and the adapter declaration tooling.
+
 #### QuickJS filesystem
 
 `dotdir.files` exposes bounded UTF-8 workspace access:
@@ -205,8 +212,10 @@ const entries = await dotdir.files.readDirectory('file:///project');
 - Mounted provider URIs use the same filesystem service as the VS Code
   adapter; provider availability and writable checks still apply. Password
   prompts are never shown from a guest call.
-- Reads default to 1 MiB and are capped at 4 MiB. Text is UTF-8; binary files
-  are not available through this text API.
+- Reads default to 1 MiB and are capped at 4 MiB.
+- `readText`/`writeText` are UTF-8 only. `readFile(uri, limit?)` resolves to a
+  `Uint8Array` and `writeFile(uri, data)` accepts one; both use the same size
+  limits and encode bytes as base64 on the host-service wire.
 - `stat` metadata uses the VS Code file types (`1` file, `2` directory, `64`
   symbolic link) with size and millisecond timestamps. Calls are asynchronous
   and use the neutral `dotdir_extension_api::services::filesystem` contract.

@@ -196,7 +196,9 @@ impl DotDir {
         if matches!(
             request,
             Request::ReadText { .. }
+                | Request::ReadFile { .. }
                 | Request::WriteText { .. }
+                | Request::WriteFile { .. }
                 | Request::Stat { .. }
                 | Request::ReadDirectory { .. }
                 | Request::CreateDirectory { .. }
@@ -672,7 +674,9 @@ impl DotDir {
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
             Request::ReadText { .. }
+            | Request::ReadFile { .. }
             | Request::WriteText { .. }
+            | Request::WriteFile { .. }
             | Request::Stat { .. }
             | Request::ReadDirectory { .. }
             | Request::CreateDirectory { .. }
@@ -902,7 +906,9 @@ impl DotDir {
             | Request::Release { .. }
             | Request::Dirty { .. }
             | Request::ReadText { .. }
+            | Request::ReadFile { .. }
             | Request::WriteText { .. }
+            | Request::WriteFile { .. }
             | Request::Stat { .. }
             | Request::ReadDirectory { .. }
             | Request::CreateDirectory { .. }
