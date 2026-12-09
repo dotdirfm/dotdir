@@ -106,7 +106,6 @@ python3 scripts/test-native-typescript-remote.py /path/to/dotdir
 ```
 
 The native provider works without Node and can read virtual projects.
-The Microsoft extension remains useful for extension-specific commands
-and SDK selection. Cross-file workspace edits require local files.
+Cross-file workspace edits require local files.
 Remote discovery follows imports and open branches, so references in
 unopened branches can be missing. Use Refresh after external remote edits.

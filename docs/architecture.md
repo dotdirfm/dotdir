@@ -87,15 +87,15 @@ lifetime rules independently of the UI.
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
 - The TypeScript extension starts the installed [native server](../extensions/marketplace/typescript/README.md).
-  Only the server links tsrs and embeds the standard declarations. Local projects can
-  instead use the Microsoft extension. Multiple providers can serve an editor.
+  Only the server links tsrs and embeds the standard declarations.
+  Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
   positions to Unicode-scalar positions and associates results with revisions.
 - Each archive or remote mount gets an isolated synthetic path namespace.
   The helper multiplexes read-only filesystem requests over its LSP pipes.
   DotDir maps results back to structured locations and supplies open buffers
   ahead of stored files. Remote reads run on a cancellable worker per mount.
-  No project is extracted. The Microsoft archive adapter remains available.
+  No project is extracted.
   See [package size and server measurements](release-size.md#bundled-typescript).
 - Each tab has its own stable identity, preview flag and optional source-tab ID,
   separate from its replaceable viewer content. Opposite-pane previews follow
@@ -261,7 +261,7 @@ extensions' contributed languages and activation events. The extension's
 JavaScript starts its own language server or implements providers directly.
 The host exposes workspace and document lifecycle events and forwards
 registered diagnostics, hover, completion, and definition through DotDir's
-existing LSP client. Red Hat YAML, TypeScript 7, and rust-analyzer exercise
+existing LSP client. Red Hat YAML and rust-analyzer exercise
 this path with their published JavaScript clients. Enabled Node extensions declaring `*` or
 `onStartupFinished` activate after the window opens, subject to Workspace Trust. The same host used for
 commands or language features handles eager activation, even with no open editor.
@@ -413,8 +413,8 @@ server is replaced on the next attach rather than reused; stopping a session
 performs the `shutdown`/`exit` handshake.
 
 TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
-Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
-`Protocol::ExtensionHost` for their extra messages and per-document capabilities.
+Both use `Protocol::Standard`. The VS Code host uses
+`Protocol::ExtensionHost` for its extra messages and per-document capabilities.
 
 ### Virtual language documents
 

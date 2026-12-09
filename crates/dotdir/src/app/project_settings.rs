@@ -108,27 +108,19 @@ impl DotDir {
             self.enable_language_server(id, cx);
         }
     }
-    pub(super) fn virtual_typescript<'a>(
+    pub(super) fn virtual_typescript(
         path: &Location,
-        extensions: &'a [extension_adapter::Extension],
         catalog: &crate::configuration::Catalog,
         settings: &extension_adapter::Settings,
-    ) -> Option<(Option<&'a extension_adapter::Extension>, &'a str)> {
-        let external = archive_typescript::extension(path, extensions, settings);
+    ) -> Option<&'static str> {
         let mode = catalog.runtime_value(crate::typescript::SETTING, settings, None, None, false);
-        let extension = match mode.as_ref().and_then(|v| v.as_str()) {
-            Some("disabled") => return None,
-            Some("external") if external.is_none() => return None,
-            Some("bundled") => None,
-            _ => external,
-        };
-        let Some(language) = extension
-            .map(|(_, lang)| lang)
-            .or_else(|| crate::typescript::language(path.name_path()))
-        else {
+        if matches!(
+            mode.as_ref().and_then(|value| value.as_str()),
+            Some("disabled" | "external")
+        ) {
             return None;
-        };
-        Some((extension.map(|(ext, _)| ext), language))
+        }
+        crate::typescript::language(path.name_path())
     }
 
     pub(super) fn refresh_typescript_modes(&mut self, cx: &mut Context<Self>) {
@@ -139,11 +131,9 @@ impl DotDir {
                 if self.language_document(doc) && self.virtual_workspace(&doc.path) {
                     let wanted = Self::virtual_typescript(
                         &doc.path,
-                        &self.vscode_extensions,
                         &self.config_catalog,
                         &self.settings.vscode,
-                    )
-                    .map(|(ext, _)| ext.map_or(crate::typescript::ID, |e| e.id.as_str()));
+                    );
                     return (wanted != doc.services.primary().map(|b| b.extension_id()))
                         .then_some(doc.id);
                 }

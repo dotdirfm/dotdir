@@ -36,19 +36,10 @@ fn query(buffer: &Buffer, method: &'static str, line: u32, character: u32) -> Va
     result.recv_blocking().unwrap().unwrap()
 }
 
-fn installed_typescript_sdk(extension: &extension_adapter::Extension, executable: &str) -> PathBuf {
-    fs::read_dir(extension.directory().join("node_modules/@typescript"))
-        .unwrap()
-        .filter_map(|entry| Some(entry.ok()?.path().join("lib")))
-        .find(|dir| dir.join(executable).is_file())
-        .expect("TypeScript SDK in the installed package")
-}
-
-fn exercise_navigation(id: &str) {
+fn exercise_navigation() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let rust = id == "rust-lang.rust-analyzer";
-    let (path, model, source, implementations) = if rust {
+    let (path, model, source, implementations) = {
         fs::write(
             root.join("Cargo.toml"),
             "[package]\nname='navigation_test'\nversion='0.1.0'\nedition='2024'\n",
@@ -73,50 +64,18 @@ fn exercise_navigation(id: &str) {
             "mod model; mod first; mod second;\nuse model::*;\npub fn run(worker: &dyn Worker, packet: Packet) { /* 🦀 */ worker.work(packet); }\npub fn combine(left:u32,right:u32)->u32{left+right}\npub fn demo(){combine(1, 2);}\n",
             implementations,
         )
-    } else {
-        fs::write(
-            root.join("tsconfig.json"),
-            r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
-        )
-        .unwrap();
-        let model = root.join("model.ts");
-        fs::write(&model, "// model\nexport interface Packet { value: number }\nexport interface Worker { work(packet: Packet): void }\n").unwrap();
-        let implementations = ["First", "Second"].map(|name| {
-                let path = root.join(format!("{name}.ts"));
-                fs::write(&path, format!("import {{ Packet, Worker }} from './model';\nexport class {name} implements Worker {{\n    work(packet: Packet) {{}}\n}}\n")).unwrap();
-                path
-            });
-        (
-            root.join("entry.ts"),
-            model,
-            "import { Packet, Worker } from './model';\nexport function run(worker: Worker, packet: Packet) { /* 🦀 */ worker.work(packet); }\nexport function combine(left:number,right:number){return left+right}\ncombine(1, 2);\n",
-            implementations,
-        )
     };
     fs::write(&path, "// disk version\n").unwrap();
     let extensions = extension_adapter::discover(
         &installed_extensions_root(),
         &extension_adapter::Settings::default(),
     );
-    let mut settings = extension_adapter::Settings {
-        enabled: vec![id.into()],
+    let settings = extension_adapter::Settings {
+        enabled: vec!["rust-lang.rust-analyzer".into()],
         ..Default::default()
     };
     let (extension, language) =
         extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
-    if !rust {
-        let sdk =
-            installed_typescript_sdk(extension, if cfg!(windows) { "tsc.exe" } else { "tsc" });
-        settings
-            .configuration
-            .insert("js/ts.experimental.useTsgo".into(), json!(true));
-        settings
-            .configuration
-            .insert("js/ts.tsdk.path".into(), json!(sdk));
-        settings
-            .configuration
-            .insert("js/ts.inlayHints.variableTypes.enabled".into(), json!(true));
-    }
     let (tx, rx) = mpsc::channel();
     let mut servers =
         LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
@@ -238,7 +197,7 @@ fn exercise_navigation(id: &str) {
         }
         assert!(
             Instant::now() < deadline,
-            "{id} failed to highlight calls: {highlights:?}"
+            "rust-analyzer failed to highlight calls: {highlights:?}"
         );
         std::thread::sleep(Duration::from_millis(150));
     }
@@ -295,10 +254,9 @@ fn exercise_navigation(id: &str) {
     // Exercise the same viewport requests as the editor, including an unsaved edit
     // that moves every hint past a non-BMP character on the same line.
     for prefix in ["", "/* 🦀 */ "] {
-        let binding = if rust { "let" } else { "const" };
         let draft = source.replace(
             "combine(1, 2);",
-            &format!("{prefix}{binding} inferred = combine(1, 2);"),
+            &format!("{prefix}let inferred = combine(1, 2);"),
         );
         let text = Rope::from(draft.as_str());
         buffer.change(text.clone());
@@ -316,7 +274,7 @@ fn exercise_navigation(id: &str) {
             let expected = [
                 (first, 2, "left"),
                 (second, 2, "right"),
-                (variable, 1, if rust { "u32" } else { "number" }),
+                (variable, 1, "u32"),
             ];
             if expected.iter().all(|(pos, kind, name)| {
                 hints.as_array().unwrap().iter().any(|h| {
@@ -329,16 +287,15 @@ fn exercise_navigation(id: &str) {
             }) {
                 break;
             }
-            assert!(Instant::now() < deadline, "{id} inlay hints: {hints}");
+            assert!(
+                Instant::now() < deadline,
+                "rust-analyzer inlay hints: {hints}"
+            );
             std::thread::sleep(Duration::from_millis(150));
         }
     }
     let mut values = serde_json::Map::new();
-    let name = if rust {
-        "rust-analyzer.joinLines"
-    } else {
-        "typescript.native-preview.restart"
-    };
+    let name = "rust-analyzer.joinLines";
     let command = extension
         .commands
         .iter()
@@ -348,54 +305,51 @@ fn exercise_navigation(id: &str) {
     buffer.extend_context(&mut values);
     assert!(buffer.command_available(name));
     assert!(command.in_palette(&values), "{name} with {values:?}");
-    if rust {
-        let shortcut = &command.shortcuts[0];
-        assert_eq!(shortcut.key, "ctrl-shift-j");
-        values.insert("editorLangId".into(), json!("rust"));
-        assert!(!shortcut.when.test(&values));
-        values.insert("editorTextFocus".into(), json!(true));
-        assert!(shortcut.when.test(&values));
-        values.insert("editorLangId".into(), json!("typescript"));
-        assert!(!shortcut.when.test(&values));
+    let shortcut = &command.shortcuts[0];
+    assert_eq!(shortcut.key, "ctrl-shift-j");
+    values.insert("editorLangId".into(), json!("rust"));
+    assert!(!shortcut.when.test(&values));
+    values.insert("editorTextFocus".into(), json!(true));
+    assert!(shortcut.when.test(&values));
+    values.insert("editorLangId".into(), json!("typescript"));
+    assert!(!shortcut.when.test(&values));
 
-        let draft = "pub fn demo() {\n    let n = 1 +\n        2;\n    let _ = n;\n}\n";
-        let text = Rope::from(draft);
-        let cursor = draft.find("+").unwrap() + 1;
-        let result = buffer.execute_command(name, &text, cursor, cursor).unwrap();
-        loop {
-            if let Ok(result) = result.try_recv() {
-                panic!("Join Lines returned without an edit: {result:?}");
-            }
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Notice::EditorEdit {
-                    document,
-                    revision,
-                    edits,
-                    respond,
-                    ..
-                }) => {
-                    assert_eq!(document, 1);
-                    assert_eq!(revision, buffer.revision());
-                    let batch = extension_adapter::EditBatch::prepare(&text, edits).unwrap();
-                    let mut edited = draft.to_string();
-                    edited.replace_range(batch.range, &batch.text);
-                    assert!(edited.contains("1 + 2;"), "{edited}");
-                    respond(true);
-                    break;
-                }
-                Ok(Notice::Failed { error, .. }) => panic!("{error}"),
-                _ => assert!(Instant::now() < deadline, "Join Lines edit"),
-            }
+    let draft = "pub fn demo() {\n    let n = 1 +\n        2;\n    let _ = n;\n}\n";
+    let text = Rope::from(draft);
+    let cursor = draft.find("+").unwrap() + 1;
+    let result = buffer.execute_command(name, &text, cursor, cursor).unwrap();
+    loop {
+        if let Ok(result) = result.try_recv() {
+            panic!("Join Lines returned without an edit: {result:?}");
         }
-        result.recv_blocking().unwrap().unwrap();
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Notice::EditorEdit {
+                document,
+                revision,
+                edits,
+                respond,
+                ..
+            }) => {
+                assert_eq!(document, 1);
+                assert_eq!(revision, buffer.revision());
+                let batch = extension_adapter::EditBatch::prepare(&text, edits).unwrap();
+                let mut edited = draft.to_string();
+                edited.replace_range(batch.range, &batch.text);
+                assert!(edited.contains("1 + 2;"), "{edited}");
+                respond(true);
+                break;
+            }
+            Ok(Notice::Failed { error, .. }) => panic!("{error}"),
+            _ => assert!(Instant::now() < deadline, "Join Lines edit"),
+        }
     }
+    result.recv_blocking().unwrap().unwrap();
 }
 
-fn exercise_formatter(id: &str) {
+fn exercise_formatter() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let rust = id == "rust-lang.rust-analyzer";
-    let (path, first, second) = if rust {
+    let (path, first, second) = {
         fs::write(
             root.join("Cargo.toml"),
             "[package]\nname='format_test'\nversion='0.1.0'\nedition='2024'\n",
@@ -412,13 +366,6 @@ fn exercise_formatter(id: &str) {
             "fn one()->i32{1+2}",
             "fn two()->i32{3+4}",
         )
-    } else {
-        fs::write(root.join("tsconfig.json"), "{}").unwrap();
-        (
-            root.join("source.ts"),
-            "function one(){return 1+2;}",
-            "function two(){return 3+4;}",
-        )
     };
     fs::write(&path, "// on disk\n").unwrap();
     let extensions = extension_adapter::discover(
@@ -426,30 +373,19 @@ fn exercise_formatter(id: &str) {
         &extension_adapter::Settings::default(),
     );
     let mut settings = extension_adapter::Settings {
-        enabled: vec![id.into()],
+        enabled: vec!["rust-lang.rust-analyzer".into()],
         ..Default::default()
     };
     let (extension, language) =
         extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
-    if rust {
-        settings.configuration.insert(
-            "rust-analyzer.server.extraEnv".into(),
-            json!({"RUSTUP_TOOLCHAIN":"nightly"}),
-        );
-        settings.configuration.insert(
-            "rust-analyzer.rustfmt.rangeFormatting.enable".into(),
-            json!(true),
-        );
-    } else {
-        let sdk =
-            installed_typescript_sdk(extension, if cfg!(windows) { "tsc.exe" } else { "tsc" });
-        settings
-            .configuration
-            .insert("js/ts.experimental.useTsgo".into(), json!(true));
-        settings
-            .configuration
-            .insert("js/ts.tsdk.path".into(), json!(sdk));
-    }
+    settings.configuration.insert(
+        "rust-analyzer.server.extraEnv".into(),
+        json!({"RUSTUP_TOOLCHAIN":"nightly"}),
+    );
+    settings.configuration.insert(
+        "rust-analyzer.rustfmt.rangeFormatting.enable".into(),
+        json!(true),
+    );
     let logs = ExtensionLogs::default();
     let (tx, rx) = mpsc::channel();
     let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |notice| {
@@ -510,7 +446,7 @@ fn exercise_formatter(id: &str) {
     assert_eq!(fs::read_to_string(path).unwrap(), "// on disk\n");
 }
 
-fn check_archive(native: bool) {
+fn check_archive() {
     use crate::archive::Archive;
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
@@ -536,58 +472,29 @@ fn check_archive(native: bool) {
         zip.write_all(text.as_bytes()).unwrap();
     }
     zip.finish().unwrap();
-    if native {
-        let content = fs::read(&path).unwrap();
-        let mut outer = ZipWriter::new(fs::File::create(&path).unwrap());
-        outer
-            .start_file("inner.zip", SimpleFileOptions::default())
-            .unwrap();
-        outer.write_all(&content).unwrap();
-        outer.finish().unwrap();
-    }
+    let content = fs::read(&path).unwrap();
+    let mut outer = ZipWriter::new(fs::File::create(&path).unwrap());
+    outer
+        .start_file("inner.zip", SimpleFileOptions::default())
+        .unwrap();
+    outer.write_all(&content).unwrap();
+    outer.finish().unwrap();
     let pristine = fs::read(&path).unwrap();
     let archive = Archive::mount_location(path.clone().into(), &dotdir_zip::ZIP).unwrap();
-    let archive = if native {
-        Archive::mount_location(
-            archive.resolve_archive_member("inner.zip").unwrap(),
-            &dotdir_zip::ZIP,
-        )
-        .unwrap()
-    } else {
-        archive
-    };
+    let archive = Archive::mount_location(
+        archive.resolve_archive_member("inner.zip").unwrap(),
+        &dotdir_zip::ZIP,
+    )
+    .unwrap();
     let source = archive.resolve_archive_member("project/main.ts").unwrap();
     let dependency = archive.resolve_archive_member("project/lib.ts").unwrap();
-    let settings = extension_adapter::Settings {
-        enabled: vec!["typescriptteam.native-preview".into()],
-        ..Default::default()
-    };
-    let extensions = if native {
-        vec![]
-    } else {
-        extension_adapter::discover(&installed_extensions_root(), &settings)
-    };
-    let extension = (!native).then(|| {
-        archive_typescript::extension(&source, &extensions, &settings)
-            .unwrap()
-            .0
-    });
     let language = "typescript";
     let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap_or_default());
     let logs = ExtensionLogs::default();
     let mut servers = LanguageServers::new(temp.path().into(), logs, |_| {});
     let fs = Filesystems::new(Default::default());
     let buffer = servers
-        .attach_virtual(
-            1,
-            &source,
-            Rope::from(main),
-            extension,
-            &exe,
-            language,
-            &settings,
-            fs.clone(),
-        )
+        .attach_virtual(1, &source, Rope::from(main), &exe, language, fs.clone())
         .unwrap();
     let diagnostics = query(&buffer, "textDocument/diagnostic", 0, 0);
     let items = diagnostics["items"].as_array().unwrap();
@@ -632,16 +539,7 @@ fn check_archive(native: bool) {
     let loose = archive.resolve_archive_member("loose/main.ts").unwrap();
     let loose_lib = archive.resolve_archive_member("loose/lib.ts").unwrap();
     let loose_buffer = servers
-        .attach_virtual(
-            2,
-            &loose,
-            Rope::from(main),
-            extension,
-            &exe,
-            language,
-            &settings,
-            fs,
-        )
+        .attach_virtual(2, &loose, Rope::from(main), &exe, language, fs)
         .unwrap();
     assert!(
         query(&loose_buffer, "textDocument/diagnostic", 0, 0)["items"]

@@ -40,11 +40,11 @@ mod native_edits;
 mod projection;
 use crate::{
     archive::Location,
-    archive_typescript::{self, OpenFiles, Workspace},
     extension_adapter,
     extension_logs::{ExtensionLogs, LogSource},
     filesystems::{Filesystems, extension_fs::Endpoint},
     notifications::{MessageRequest, MessageRequests, Toast},
+    virtual_workspace::{self, OpenFiles, Workspace},
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 pub(crate) use bundled::Registration;
@@ -478,7 +478,7 @@ impl LanguageServers {
     }
 
     pub fn virtual_text(&mut self, path: &Location, text: Option<Rope>) {
-        let Some(root) = archive_typescript::root(path) else {
+        let Some(root) = virtual_workspace::root(path) else {
             return;
         };
         let mut files = self.virtual_files.write().unwrap();
@@ -515,25 +515,17 @@ impl LanguageServers {
         id: u64,
         path: &Location,
         text: Rope,
-        extension: Option<&extension_adapter::Extension>,
         executable: &Path,
         language: &str,
-        settings: &extension_adapter::Settings,
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
-        let root = archive_typescript::root(path).context("Expected a virtual workspace")?;
+        let root = virtual_workspace::root(path).context("Expected a virtual workspace")?;
         self.expire_idle(Instant::now());
         self.virtual_files
             .write()
             .unwrap()
             .insert(path.clone(), text.clone());
-        let wanted = extension.map_or(crate::typescript::ID, |e| e.id.as_str());
-        let connection = if let Some(active) = self
-            .virtual_sessions
-            .get(&root)
-            .filter(|c| c.extension == wanted)
-            .cloned()
-        {
+        let connection = if let Some(active) = self.virtual_sessions.get(&root).cloned() {
             active
         } else {
             self.next_session += 1;
@@ -549,19 +541,11 @@ impl LanguageServers {
                 root: workspace.root.clone(),
                 detached: None,
             };
-            let (provider, launch) = match extension {
-                Some(ext) => (ext.id.clone(), archive_typescript::launch(ext, settings)),
-                None => (
-                    crate::typescript::ID.into(),
-                    crate::typescript::launch_at(
-                        executable.to_owned(),
-                        Some(workspace.root.clone()),
-                    ),
-                ),
-            };
+            let launch =
+                crate::typescript::launch_at(executable.to_owned(), Some(workspace.root.clone()));
             let connection = Connection::start(
                 self.next_session,
-                provider,
+                crate::typescript::ID.into(),
                 launch,
                 project,
                 Some(workspace),

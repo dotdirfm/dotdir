@@ -620,10 +620,6 @@ fn read_extension(
 }
 
 impl Extension {
-    pub fn directory(&self) -> &Path {
-        &self.root
-    }
-
     pub fn filesystem_schemes(&self) -> impl Iterator<Item = &str> {
         self.activation_events
             .iter()
@@ -644,6 +640,7 @@ impl Extension {
                 .any(|event| event == "onLanguage" || event.starts_with("onLanguage:"))
     }
 
+    #[cfg(test)]
     pub fn language_for<'a>(&'a self, path: &Path) -> Option<&'a str> {
         self.language_match(path).map(|(_, language)| language)
     }
