@@ -203,11 +203,11 @@ impl Page {
 
 // Keep the match visible even on long generated lines. LSP columns count UTF-16 units.
 fn snippet(text: &Rope, range: lsp_types::Range) -> Option<(String, Range<usize>)> {
-    let start = vscode::offset_at(text, range.start)?;
+    let start = extension_adapter::offset_at(text, range.start)?;
     let row = range.start.line as usize;
     let end_line = text.line_end_offset(row);
     let end = if range.end.line == range.start.line {
-        vscode::offset_at(text, range.end)?
+        extension_adapter::offset_at(text, range.end)?
     } else {
         end_line
     };

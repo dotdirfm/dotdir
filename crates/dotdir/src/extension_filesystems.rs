@@ -76,7 +76,7 @@ impl Endpoint {
                             return;
                         }
                         let (folder, trusted) = host.git_scope.lock().unwrap().clone();
-                        let result = crate::vscode::adapter::git_request(
+                        let result = crate::extension_adapter::adapter::git_request(
                             folder.as_deref(),
                             trusted,
                             &request["params"],

@@ -100,8 +100,8 @@ impl DotDir {
             .filter_map(|entry| {
                 let range: lsp_types::Range =
                     serde_json::from_value(entry["range"].clone()).ok()?;
-                let a = vscode::offset_at(text, range.start)?;
-                let b = vscode::offset_at(text, range.end)?;
+                let a = extension_adapter::offset_at(text, range.start)?;
+                let b = extension_adapter::offset_at(text, range.end)?;
                 if a >= b {
                     return None;
                 }

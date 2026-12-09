@@ -92,7 +92,7 @@ impl Document {
         self.requested_language()
             .or_else(|| self.untitled.as_ref().map(|(_, id)| id.as_str()))
             .or_else(|| self.services.primary().map(|b| b.language.as_str()))
-            .unwrap_or_else(|| vscode::language_id(self.path.name_path()))
+            .unwrap_or_else(|| extension_adapter::language_id(self.path.name_path()))
     }
 
     fn option_snapshot(&self) -> Value {
@@ -100,7 +100,7 @@ impl Document {
     }
     pub(super) fn extension_snapshot(&self, cx: &App) -> Value {
         let editor = self.input.read(cx);
-        let mut value = json!(vscode::editor_snapshot(
+        let mut value = json!(extension_adapter::editor_snapshot(
             self.path.name_path(),
             self.version,
             editor.text(),
@@ -126,7 +126,7 @@ impl Document {
     pub(super) fn apply_extension_edits(
         &mut self,
         revision: &str,
-        edits: Vec<vscode::Edit>,
+        edits: Vec<extension_adapter::Edit>,
         window: &mut Window,
         cx: &mut Context<DotDir>,
     ) -> bool {
@@ -134,7 +134,7 @@ impl Document {
         let input = self.input.clone();
         input.update(cx, |editor, cx| {
             format!("{id}:{}", editor.document_revision()) == revision
-                && vscode::EditBatch::prepare(editor.text(), edits)
+                && extension_adapter::EditBatch::prepare(editor.text(), edits)
                     .is_some_and(|batch| batch.apply(editor, window, cx))
         })
     }
@@ -269,7 +269,7 @@ impl DotDir {
             key,
             settings,
             root,
-            Some(vscode::language_id(path)),
+            Some(extension_adapter::language_id(path)),
             self.settings.trusts(path),
         )
     }
@@ -416,7 +416,7 @@ impl DotDir {
                         .apply_workspace_edits(
                             files
                                 .into_iter()
-                                .map(vscode::WorkspaceChange::Text)
+                                .map(extension_adapter::WorkspaceChange::Text)
                                 .collect(),
                             window,
                             cx
@@ -849,8 +849,8 @@ impl DotDir {
                         .into_iter()
                         .map(|e| {
                             Some((
-                                vscode::offset_at(editor.text(), e.range.start)?
-                                    ..vscode::offset_at(editor.text(), e.range.end)?,
+                                extension_adapter::offset_at(editor.text(), e.range.start)?
+                                    ..extension_adapter::offset_at(editor.text(), e.range.end)?,
                                 source.clone(),
                                 e.vars,
                             ))
@@ -1602,8 +1602,8 @@ impl DotDir {
             if let Some((range, alignment)) = doc.editor_options.reveal {
                 let done = doc.input.update(cx, |s, cx| {
                     let (Some(a), Some(b)) = (
-                        vscode::offset_at(s.text(), range.start),
-                        vscode::offset_at(s.text(), range.end),
+                        extension_adapter::offset_at(s.text(), range.start),
+                        extension_adapter::offset_at(s.text(), range.end),
                     ) else {
                         return true;
                     };

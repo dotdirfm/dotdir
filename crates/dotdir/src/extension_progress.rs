@@ -227,9 +227,9 @@ impl WindowProgress {
 mod tests {
     use super::{Host, Request, Task};
     use crate::{
+        extension_adapter,
         extension_logs::ExtensionLogs,
         lsp::{LanguageServers, Notice},
-        vscode,
     };
     use anyhow::{Context as _, Result, bail, ensure};
     use gpui_kit::component::input::Rope;
@@ -278,11 +278,11 @@ mod tests {
         for file in ["package.json", "out/extension.js"] {
             fs::copy(sample.join(file), install.join(file))?;
         }
-        let settings = vscode::Settings {
+        let settings = extension_adapter::Settings {
             enabled: vec!["vscode-samples.progress-ts".into()],
             ..Default::default()
         };
-        let extensions = vscode::discover(&root.join("extensions"), &settings);
+        let extensions = extension_adapter::discover(&root.join("extensions"), &settings);
         let extension = extensions.first().context("Sample not discovered")?;
         let command = &extension.commands[0];
         let path = root.join("source.ts");
@@ -291,7 +291,7 @@ mod tests {
         for language in [false, true] {
             let logs = ExtensionLogs::default();
             let (events, rx) = mpsc::channel();
-            let mut host = vscode::Host::new(
+            let mut host = extension_adapter::Host::new(
                 root.join("cache"),
                 root.join("state.sqlite3"),
                 logs.clone(),
@@ -318,7 +318,7 @@ mod tests {
                 Some(buffer)
             } else {
                 host.set_workspace(Some(root.clone()), true, &settings)?;
-                let editor = vscode::editor_snapshot(&path, 1, &text, 0..0, false);
+                let editor = extension_adapter::editor_snapshot(&path, 1, &text, 0..0, false);
                 host.run(
                     &settings,
                     &extensions,
@@ -353,12 +353,14 @@ mod tests {
                         .map(|event| event.reply)
                         .transpose()?
                     {
-                        Some(vscode::Reply::Progress { request }) => host.progress(request),
-                        Some(vscode::Reply::Log { extension, message }) => {
+                        Some(extension_adapter::Reply::Progress { request }) => {
+                            host.progress(request)
+                        }
+                        Some(extension_adapter::Reply::Log { extension, message }) => {
                             logs.append(&extension, &message);
                             None
                         }
-                        Some(vscode::Reply::Done {
+                        Some(extension_adapter::Reply::Done {
                             error: Some(error), ..
                         }) => return Err(error.into()),
                         _ => None,

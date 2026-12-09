@@ -421,11 +421,11 @@ mod tests {
  "languages":[{"id":"demo","firstLine":"^#!demo$","mimetypes":["text/xml"]},{"id":"invalid","firstLine":"["}],
  "dotdirViewer":{"label":"Example","firstLine":"^DEMO","mimetypes":["application/pdf"]}}});
         std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
-        let settings = crate::vscode::Settings {
+        let settings = crate::extension_adapter::Settings {
             enabled: vec!["test.example".into()],
             ..Default::default()
         };
-        let (ext, c) = crate::vscode::discover_with_catalog(dir.path(), &settings);
+        let (ext, c) = crate::extension_adapter::discover_with_catalog(dir.path(), &settings);
         let path = Path::new("unknown");
         for text in ["\u{feff}#!demo\r\nbody", "<doc/>"] {
             let id = c.associations.language(path, text).unwrap();

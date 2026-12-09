@@ -51,11 +51,14 @@ impl DotDir {
         else {
             return;
         };
-        let extension =
-            vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, &file);
+        let extension = extension_adapter::language_extension(
+            &self.vscode_extensions,
+            &self.settings.vscode,
+            &file,
+        );
         let (ext, language) = extension
             .map(|(e, l)| (Some(e), l))
-            .unwrap_or_else(|| (None, vscode::language_id(&file)));
+            .unwrap_or_else(|| (None, extension_adapter::language_id(&file)));
         let Some(root) = self
             .language_servers
             .marked_root(&file, ext, language)
@@ -348,7 +351,7 @@ impl DotDir {
             );
         let mut count = 0;
         for extension in extensions {
-            use vscode::RestrictedSupport;
+            use extension_adapter::RestrictedSupport;
             let status = match extension.restricted_support() {
                 RestrictedSupport::Full if extension.restricted_settings().is_empty() => continue,
                 RestrictedSupport::Full | RestrictedSupport::Limited => "Limited",

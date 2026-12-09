@@ -402,7 +402,7 @@ impl Entry {
 fn prefer_release(candidate: &Entry, previous: Option<&Entry>) -> bool {
     let rank = |e: &Entry| {
         (
-            crate::vscode::version_key(&e.version),
+            crate::extension_adapter::version_key(&e.version),
             e.target_platform
                 .as_deref()
                 .is_some_and(|p| p != "universal"),
@@ -1130,8 +1130,8 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             apply_package_identity(&mut installed.entry, &xml)?;
         }
     }
-    if verify_identity && installed.entry.id() == crate::vscode::adapter::ID {
-        crate::vscode::adapter::verify(
+    if verify_identity && installed.entry.id() == crate::extension_adapter::adapter::ID {
+        crate::extension_adapter::adapter::verify(
             root,
             &manifest,
             installed.entry.target_platform.as_deref(),
@@ -1258,9 +1258,12 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
                 return allowed;
             }
             (
-                crate::vscode::version_key(&package.entry.version),
+                crate::extension_adapter::version_key(&package.entry.version),
                 &package.root,
-            ) > (crate::vscode::version_key(&old.entry.version), &old.root)
+            ) > (
+                crate::extension_adapter::version_key(&old.entry.version),
+                &old.root,
+            )
         }) {
             packages.insert(id, package);
         }
@@ -1665,21 +1668,23 @@ mod tests {
         };
         let first = install_from_vsix(&pack("1.0.0")?, &extensions)?;
         assert!(first.requires_enablement);
-        let (_, disabled) = crate::vscode::discover_with_catalog(&extensions, &Default::default());
+        let (_, disabled) =
+            crate::extension_adapter::discover_with_catalog(&extensions, &Default::default());
         assert!(disabled.portable_scripts.is_empty());
         assert!(disabled.script_actions.is_empty());
-        let settings = crate::vscode::Settings {
+        let settings = crate::extension_adapter::Settings {
             enabled: vec![id.into()],
             ..Default::default()
         };
         let lookup = || {
-            crate::vscode::discover_with_catalog(&extensions, &settings)
+            crate::extension_adapter::discover_with_catalog(&extensions, &settings)
                 .1
                 .portable_scripts[id]
                 .clone()
         };
         assert_eq!(lookup(), first.root.canonicalize()?);
-        let (node, catalog) = crate::vscode::discover_with_catalog(&extensions, &settings);
+        let (node, catalog) =
+            crate::extension_adapter::discover_with_catalog(&extensions, &settings);
         assert!(node.is_empty());
         let command = &catalog.script_actions[id].commands[0];
         assert_eq!(command.id, "quickjs:example.tools:hello");
@@ -1721,7 +1726,7 @@ mod tests {
             extensions.join("example.package-1.0.0/extension")
         );
         assert!(installed(&extensions)["example.package"].local_vsix);
-        let extensions_found = crate::vscode::discover(&extensions, &Default::default());
+        let extensions_found = crate::extension_adapter::discover(&extensions, &Default::default());
         assert_eq!(extensions_found[0].id, "example.package");
         assert_eq!(
             install_from_vsix(&path, &extensions).unwrap().root,
@@ -1805,7 +1810,7 @@ mod discovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let raw = serde_json::from_str(&manifest("actual")).unwrap();
         assert!(
-            crate::vscode::validate_dependency_update(
+            crate::extension_adapter::validate_dependency_update(
                 dir.path(),
                 "example.claimed",
                 dir.path(),

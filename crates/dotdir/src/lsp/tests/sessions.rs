@@ -54,7 +54,8 @@ fn workspace_markers_choose_nearest_matching_directory_for_the_language() {
         r#"{"publisher":"test","name":"fixture","version":"1.0.0","main":"main.js"}"#,
     )
     .unwrap();
-    let extensions = vscode::discover(&temp.path().join("extensions"), &Default::default());
+    let extensions =
+        extension_adapter::discover(&temp.path().join("extensions"), &Default::default());
     let mut markers = WorkspaceMarkers::bundled();
     markers
         .register(json!({"api_version": 1, "workspaceRootMarkers": [
@@ -106,9 +107,9 @@ fn uses_manifest_workspace_markers_and_isolates_detached_files() {
             "activationEvents": ["workspaceContains:project.toml", "workspaceContains:*/project.toml"],
             "contributes": {"languages": [{"id": "fixture", "extensions": [".src"]}]}
         }).to_string()).unwrap();
-    let extensions = vscode::discover(
+    let extensions = extension_adapter::discover(
         &temp.path().join("extensions"),
-        &vscode::Settings::default(),
+        &extension_adapter::Settings::default(),
     );
     let extension = &extensions[0];
     let root = temp.path().join("project");

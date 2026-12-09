@@ -924,7 +924,7 @@ pub struct Settings {
     pub path_aliases: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_connections: Vec<dotdir_remote::Profile>,
-    pub vscode: crate::vscode::Settings,
+    pub vscode: crate::extension_adapter::Settings,
 }
 impl Default for Settings {
     fn default() -> Self {

@@ -1,5 +1,5 @@
 //! Schema associations are declarative contributions, including from packages with no entry point.
-use crate::{configuration::Catalog, lsp::Launch, vscode};
+use crate::{configuration::Catalog, extension_adapter, lsp::Launch};
 use globset::{GlobBuilder, GlobMatcher};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -227,7 +227,11 @@ pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bo
         protocol: crate::lsp::Protocol::Standard,
         name: provider.name.clone(),
         script: None,
-        command: Box::new(move || Ok(vscode::background_command(&service.language_binary()?))),
+        command: Box::new(move || {
+            Ok(extension_adapter::background_command(
+                &service.language_binary()?,
+            ))
+        }),
         options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
     }
 }

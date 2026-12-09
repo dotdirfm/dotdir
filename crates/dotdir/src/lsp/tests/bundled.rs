@@ -27,16 +27,16 @@ fn json_schema_completions_and_diagnostics_follow_unsaved_text() -> Result<()> {
     let package =
         crate::open_vsx::install_from_vsix(&crate::profile::config().join("json.dotdirext"), &dir)?;
     assert!(package.requires_enablement);
-    let mut settings = vscode::Settings::default();
+    let mut settings = extension_adapter::Settings::default();
     assert!(
-        vscode::discover_with_catalog(&dir, &settings)
+        extension_adapter::discover_with_catalog(&dir, &settings)
             .1
             .json
             .provider
             .is_none()
     );
     settings.enabled.push(package.entry.id());
-    let (_, catalog) = vscode::discover_with_catalog(&dir, &settings);
+    let (_, catalog) = extension_adapter::discover_with_catalog(&dir, &settings);
     assert!(
         catalog
             .json
@@ -202,7 +202,7 @@ fn json_schema_completions_and_diagnostics_follow_unsaved_text() -> Result<()> {
     fs::write(service.root.join("extension.sig"), b"invalid")?;
     assert!(service.language_binary().is_err());
     assert!(
-        vscode::discover_with_catalog(&dir, &settings)
+        extension_adapter::discover_with_catalog(&dir, &settings)
             .1
             .json
             .provider
@@ -226,12 +226,12 @@ fn bundled_typescript_with_svelte_companion() {
             path
         });
     let text = Rope::from(fs::read_to_string(&path).unwrap().as_str());
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    assert!(vscode::language_extension(&extensions, &settings, &path).is_none());
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    assert!(extension_adapter::language_extension(&extensions, &settings, &path).is_none());
     let (tx, rx) = mpsc::channel();
     let mut servers = LanguageServers::new(root, ExtensionLogs::default(), move |n| {
         let _ = tx.send(n);
@@ -828,7 +828,7 @@ fn bundled_typescript_settings_and_moves() {
         )
         .unwrap();
     let catalog = crate::configuration::Catalog::builtin();
-    let mut settings = vscode::Settings::default();
+    let mut settings = extension_adapter::Settings::default();
     servers.configure_typescript(&catalog, &settings);
     loop {
         match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
@@ -995,10 +995,10 @@ fn bundled_typescript_import_actions_and_quick_fixes() {
             })
             .unwrap_or_else(|| panic!("missing {kind}"));
         assert!(action.edit.is_none());
-        let mut changes: Vec<vscode::WorkspaceChange> =
+        let mut changes: Vec<extension_adapter::WorkspaceChange> =
             serde_json::from_value(action.data.unwrap()).unwrap();
         assert_eq!(changes.len(), 1);
-        let vscode::WorkspaceChange::Text(file) = changes.pop().unwrap() else {
+        let extension_adapter::WorkspaceChange::Text(file) = changes.pop().unwrap() else {
             panic!()
         };
         assert_eq!(file.uri.as_str(), b.uri());

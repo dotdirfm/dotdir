@@ -56,8 +56,8 @@ impl Service for Documents<'_, '_> {
         let valid = input.update(&mut *self.cx, |editor, cx| {
             let text = editor.text();
             match (
-                vscode::offset_at(text, range.start),
-                vscode::offset_at(text, range.end),
+                extension_adapter::offset_at(text, range.start),
+                extension_adapter::offset_at(text, range.end),
             ) {
                 (Some(start), Some(end)) => {
                     editor.set_selected_range(start..end.max(start), cx);

@@ -226,7 +226,7 @@ impl DotDir {
                     PreferenceChoice::DefaultIcons => self.icon_theme.is_none(),
                     _ => false,
                 };
-                vscode::QuickPickItem {
+                extension_adapter::QuickPickItem {
                     label: choice.label(),
                     description: active.then(|| "Current".into()),
                     detail: None,
@@ -240,7 +240,7 @@ impl DotDir {
             .unwrap_or(0);
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(title.into()),
                     place_holder: None,
                     items,

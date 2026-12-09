@@ -165,7 +165,7 @@ pub(crate) enum Event {
     TransferResult {
         id: String,
         #[serde(default)]
-        files: Vec<crate::vscode::WorkspaceTextEdit>,
+        files: Vec<crate::extension_adapter::WorkspaceTextEdit>,
         error: Option<String>,
     },
     Review {

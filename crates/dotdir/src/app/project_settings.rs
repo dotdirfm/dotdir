@@ -110,10 +110,10 @@ impl DotDir {
     }
     pub(super) fn virtual_typescript<'a>(
         path: &Location,
-        extensions: &'a [vscode::Extension],
+        extensions: &'a [extension_adapter::Extension],
         catalog: &crate::configuration::Catalog,
-        settings: &vscode::Settings,
-    ) -> Option<(Option<&'a vscode::Extension>, &'a str)> {
+        settings: &extension_adapter::Settings,
+    ) -> Option<(Option<&'a extension_adapter::Extension>, &'a str)> {
         let external = archive_typescript::extension(path, extensions, settings);
         let mode = catalog.runtime_value(crate::typescript::SETTING, settings, None, None, false);
         let extension = match mode.as_ref().and_then(|v| v.as_str()) {

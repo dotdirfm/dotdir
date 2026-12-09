@@ -51,7 +51,7 @@ fn run(
     input.rewind()?;
     let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
-    let mut child = crate::vscode::background_command(&exe)
+    let mut child = crate::extension_adapter::background_command(&exe)
         .arg("--dotdir-view-v1")
         .arg(source)
         .stdin(input)

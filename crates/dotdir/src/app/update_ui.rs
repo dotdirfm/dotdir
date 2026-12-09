@@ -293,7 +293,8 @@ impl DotDir {
         if s.ready.is_empty() {
             s.apply_now = false;
         }
-        let pin = crate::vscode::version_key(&version) < crate::vscode::version_key(&p.from);
+        let pin = crate::extension_adapter::version_key(&version)
+            < crate::extension_adapter::version_key(&p.from);
         let old = p.old.canonicalize().unwrap_or(p.old.clone());
         drop(s);
         let result = u::publish(&dir, p, |root| {

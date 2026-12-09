@@ -799,7 +799,7 @@ fn advance(p: &mut lsp_types::Position, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vscode::PrepareWorkspaceEdit;
+    use crate::extension_adapter::PrepareWorkspaceEdit;
     use std::{
         fs,
         io::{Cursor, Write},
@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(first.after, "😀 two one $!");
         assert_eq!(first.edit.range.start, lsp_types::Position::new(0, 3));
         assert_eq!(hits[1].position, lsp_types::Position::new(2, 3));
-        let edits = crate::vscode::WorkspaceTextEdit {
+        let edits = crate::extension_adapter::WorkspaceTextEdit {
             uri: url::Url::from_file_path(&path)
                 .unwrap()
                 .as_str()

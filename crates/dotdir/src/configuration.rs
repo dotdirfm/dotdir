@@ -1,6 +1,6 @@
 //! VS Code configuration declarations and contributed defaults, including packages
 //! that have no executable entry point. User values live in the existing profile.
-use crate::vscode::Settings;
+use crate::extension_adapter::Settings;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

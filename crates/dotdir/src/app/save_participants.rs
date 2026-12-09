@@ -11,14 +11,16 @@ enum Participant {
 
 fn prepare_batches(
     source: &Rope,
-    groups: vscode::SaveEdits,
-) -> anyhow::Result<Vec<vscode::EditBatch>> {
+    groups: extension_adapter::SaveEdits,
+) -> anyhow::Result<Vec<extension_adapter::EditBatch>> {
     let mut source = source.clone();
     let mut batches = Vec::new();
     for group in groups.into_iter().filter(|group| !group.is_empty()) {
-        let batch =
-            vscode::EditBatch::prepare(&source, group.into_iter().map(Into::into).collect())
-                .context("Invalid edits from onWillSaveTextDocument")?;
+        let batch = extension_adapter::EditBatch::prepare(
+            &source,
+            group.into_iter().map(Into::into).collect(),
+        )
+        .context("Invalid edits from onWillSaveTextDocument")?;
         source.remove(batch.range.clone());
         source.insert(batch.range.start, &batch.text);
         batches.push(batch);
@@ -85,7 +87,7 @@ impl DotDir {
                         && self.vscode_host.trusted == (trusted && self.settings.trusts(local))
                     {
                         let editor = input.read(cx);
-                        let snapshot = vscode::editor_snapshot(
+                        let snapshot = extension_adapter::editor_snapshot(
                             local,
                             doc.version,
                             &text,

@@ -82,7 +82,7 @@ fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()
             "#,
         )?;
     }
-    let mut settings = vscode::Settings {
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["fixture.command".into(), "fixture.language".into()],
         ..Default::default()
     };
@@ -105,12 +105,12 @@ fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()
             "[typescript]":{"editor.inlayHints.enabled":"off","fixture.binary":"project",},
         }"#,
     )?;
-    let packages = vscode::discover(&root, &settings);
+    let packages = extension_adapter::discover(&root, &settings);
     let path = root.join("file.ts");
     fs::write(&path, "")?;
     let text = Rope::from("");
     let (tx, events) = mpsc::channel();
-    let mut host = vscode::Host::new(
+    let mut host = extension_adapter::Host::new(
         root.join("cache"),
         root.join("state.sqlite3"),
         ExtensionLogs::default(),
@@ -120,7 +120,7 @@ fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()
     );
     host.set_workspace(Some(root.clone()), true, &settings)?;
     let ext = packages.iter().find(|e| e.id == "fixture.command").unwrap();
-    let snapshot = vscode::editor_snapshot(&path, 1, &text, 0..0, false);
+    let snapshot = extension_adapter::editor_snapshot(&path, 1, &text, 0..0, false);
     host.run(
         &settings,
         &packages,
@@ -130,12 +130,12 @@ fn both_node_hosts_read_contributed_defaults_and_scoped_overrides() -> Result<()
     )?;
     loop {
         match events.recv_timeout(Duration::from_secs(10))?.reply? {
-            vscode::Reply::UpdateConfiguration {
+            extension_adapter::Reply::UpdateConfiguration {
                 id,
                 directory,
                 update,
             } => host.update_configuration(id, &directory, update, &settings)?,
-            vscode::Reply::Done { error, .. } => {
+            extension_adapter::Reply::Done { error, .. } => {
                 if let Some(e) = error {
                     return Err(e.into());
                 }
@@ -222,11 +222,11 @@ fn workspace_create_delete_participants() -> Result<()> {
         ext.join("main.cjs"),
         include_str!("../../../tests/fixtures/file-events.cjs"),
     )?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["fixture.events".into()],
         ..Default::default()
     };
-    let ext = vscode::discover(&root, &settings);
+    let ext = extension_adapter::discover(&root, &settings);
     let path = root.join("open.ts");
     fs::write(&path, "disk")?;
     fs::write(root.join("closed.ts"), "closed")?;
@@ -378,11 +378,11 @@ exports.activate = () => {
 };
 "#,
     )?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["fixture.editing".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&root, &settings);
+    let extensions = extension_adapter::discover(&root, &settings);
     let path = root.join("source.ts");
     let text = Rope::from("<tag></tag>;");
     fs::write(&path, text.to_string())?;
@@ -467,11 +467,11 @@ fn native_git_dependency_in_language_host() -> Result<()> {
         ext.join("main.cjs"),
         include_str!("../../../tests/fixtures/native-git.cjs"),
     )?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["fixture.client".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&root, &settings);
+    let extensions = extension_adapter::discover(&root, &settings);
     let (send, notices) = mpsc::channel();
     let mut servers =
         LanguageServers::new(root.join("profile"), ExtensionLogs::default(), move |n| {
@@ -525,11 +525,11 @@ fn language_host_serves_files_while_a_command_awaits_workspace_fs() -> Result<()
             include_str!("../../../tests/fixtures/workspace-fs.cjs")
         ),
     )?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["fixture.fs".into(), "fixture.helper".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&root, &settings);
+    let extensions = extension_adapter::discover(&root, &settings);
     let path = root.join("source.ts");
     fs::write(&path, "")?;
     let logs = ExtensionLogs::default();

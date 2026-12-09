@@ -117,7 +117,11 @@ impl QuickPickAction {
         }
     }
 
-    pub(crate) fn matches(&self, request: &vscode::QuickPick, query: &str) -> Vec<usize> {
+    pub(crate) fn matches(
+        &self,
+        request: &extension_adapter::QuickPick,
+        query: &str,
+    ) -> Vec<usize> {
         if matches!(self, Self::Symbols(search) if search.workspace) {
             (0..request.items.len()).collect()
         } else {
@@ -310,7 +314,7 @@ impl DotDir {
         };
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(
                         if workspace {
                             "Go to Symbol in Workspace"
@@ -392,7 +396,7 @@ impl DotDir {
                     Ok(rows) => {
                         request.items = rows
                             .iter()
-                            .map(|row| vscode::QuickPickItem {
+                            .map(|row| extension_adapter::QuickPickItem {
                                 label: row.name.clone(),
                                 description: row.container.clone().filter(|s| !s.is_empty()),
                                 detail: workspace

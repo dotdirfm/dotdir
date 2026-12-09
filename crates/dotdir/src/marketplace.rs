@@ -636,7 +636,7 @@ impl DotDir {
         if self.market.installing.is_some() {
             return;
         }
-        if id == crate::vscode::adapter::ID {
+        if id == crate::extension_adapter::adapter::ID {
             let message = "Your VS Code extensions will stay installed, but their code cannot run until you reinstall VS Code Compatibility.";
             let answer = window.prompt(
                 PromptLevel::Warning,
@@ -1970,7 +1970,7 @@ impl DotDir {
         }
         let approvals = crate::policy::current();
         if self.vscode_extensions.iter().any(|e| e.id == id) {
-            let adapter = crate::vscode::adapter::ID;
+            let adapter = crate::extension_adapter::adapter::ID;
             let label = if self.config_catalog.vscode_adapter.is_some() {
                 "VS Code Compatibility · Installed"
             } else {
@@ -2082,8 +2082,8 @@ impl DotDir {
             if let Some(e) = state.cache.available.get(&id).or_else(|| {
                 (release.installable()
                     && release.pre_release == current.entry.pre_release
-                    && crate::vscode::version_key(&release.version)
-                        > crate::vscode::version_key(&current.entry.version))
+                    && crate::extension_adapter::version_key(&release.version)
+                        > crate::extension_adapter::version_key(&current.entry.version))
                 .then_some(release)
             }) {
                 let e = e.clone();
@@ -2192,7 +2192,7 @@ impl DotDir {
                         cx,
                     ))
                     .child(text(self.runtime_install_hint()).text_color(p.muted));
-            } else if id == crate::vscode::adapter::ID {
+            } else if id == crate::extension_adapter::adapter::ID {
                 actions = actions.child(
                     text("This signed update runs VS Code extensions with your user permissions.")
                         .text_color(p.muted),
@@ -2237,7 +2237,7 @@ impl DotDir {
             }
             actions = actions
                 .child(text(format!("Installed {}", current.entry.version)).text_color(p.accent));
-            if id == crate::vscode::adapter::ID {
+            if id == crate::extension_adapter::adapter::ID {
                 actions =
                     actions.child(text("Keep this adapter enabled to run VS Code extensions."));
             }

@@ -101,7 +101,7 @@ Add `cargo audit` (or `cargo deny check advisories`) to the `test-packages` work
 
 - macOS bundles are ad-hoc signed (`xtask/src/main.rs:65-66`, `--sign -`) and not notarised. The Windows installer is not Authenticode-signed. Users can't verify releases, and are trained to click through warnings.
 - Open VSX installs check the SHA-256 published by the same server (`open_vsx.rs:379-390`). That catches corruption, not a compromised registry or account. Consider checking Open VSX signatures (`.sigzip`) when one is available.
-- Installed VS Code extensions run as normal Node processes with the user's full rights (`vscode.rs:1207-1225`, `filesystems.rs:851-866`). That matches VS Code, but the install dialog should say so clearly.
+- Installed VS Code extensions run as normal Node processes with the user's full rights (`extension_adapter/host.rs`, `filesystems.rs`). That matches VS Code, but the install dialog should say so clearly.
 - GitHub Actions are pinned to commit SHAs and run with `contents: read` except the release job. That part is good.
 
 ## 9. Checked and looks sound

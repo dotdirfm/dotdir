@@ -7,7 +7,7 @@ use gpui_kit::component::{
 };
 pub(super) fn load(
     c: &crate::configuration::Catalog,
-    s: &crate::vscode::Settings,
+    s: &crate::extension_adapter::Settings,
     root: Option<&Path>,
 ) -> Sorting {
     let get = |k| c.runtime_value(k, s, root, None, false);
@@ -225,7 +225,7 @@ mod tests {
         }
         let mut entries = crate::model::read_directory(root.path(), true, SortOrder::Name).unwrap();
         let parent = entries.remove(0);
-        let mut prefs = crate::vscode::Settings::default();
+        let mut prefs = crate::extension_adapter::Settings::default();
         let catalog = crate::configuration::Catalog::builtin();
         prefs.configuration.insert(KEYS[0].into(), false.into());
         prefs.project_layers.insert(root.path().into(),serde_json::from_value(serde_json::json!({

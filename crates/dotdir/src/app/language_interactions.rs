@@ -144,8 +144,8 @@ impl DotDir {
                 };
                 for range in ranges {
                     let (Some(a), Some(b)) = (
-                        vscode::offset_at(&text, range.start),
-                        vscode::offset_at(&text, range.end),
+                        extension_adapter::offset_at(&text, range.start),
+                        extension_adapter::offset_at(&text, range.end),
                     ) else {
                         continue;
                     };

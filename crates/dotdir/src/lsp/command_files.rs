@@ -37,7 +37,8 @@ impl PendingFiles {
         if Instant::now() >= end {
             return;
         }
-        if let Ok(files) = serde_json::from_value::<Vec<crate::vscode::WorkspaceTextEdit>>(files)
+        if let Ok(files) =
+            serde_json::from_value::<Vec<crate::extension_adapter::WorkspaceTextEdit>>(files)
             && !files.is_empty()
         {
             let _ = reply.ready.send(MovePreparation::Edits(PreparedRename {

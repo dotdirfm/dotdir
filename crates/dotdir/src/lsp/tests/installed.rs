@@ -18,11 +18,11 @@ fn rust_inlay_hints_signature_help_and_symbol_navigation() {
 fn two_rust_projects_reload_independent_inlay_settings() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["rust-lang.rust-analyzer".into()],
         ..Default::default()
     };
-    let packages = vscode::discover(&installed_extensions_root(), &settings);
+    let packages = extension_adapter::discover(&installed_extensions_root(), &settings);
     let extension = packages
         .iter()
         .find(|e| e.id == "rust-lang.rust-analyzer")
@@ -139,12 +139,13 @@ fn typescript_import_completions_match_the_typed_module() {
         json!({"dependencies":deps}).to_string(),
     )
     .unwrap();
-    let mut settings = vscode::Settings {
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["typescriptteam.native-preview".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (ext, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (ext, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     settings
         .configuration
         .insert("js/ts.experimental.useTsgo".into(), json!(true));
@@ -277,12 +278,13 @@ fn installed_typescript_diagnoses_new_tabs_in_an_active_project() {
     let root = std::env::var_os("DOTDIR_TEST_TYPESCRIPT_EXTENSIONS")
         .map(PathBuf::from)
         .unwrap_or_else(installed_extensions_root);
-    let extensions = vscode::discover(&root, &vscode::Settings::default());
-    let mut settings = vscode::Settings {
+    let extensions = extension_adapter::discover(&root, &extension_adapter::Settings::default());
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["typescriptteam.native-preview".into()],
         ..Default::default()
     };
-    let (extension, _) = vscode::language_extension(&extensions, &settings, &paths[0]).unwrap();
+    let (extension, _) =
+        extension_adapter::language_extension(&extensions, &settings, &paths[0]).unwrap();
     let executable = if cfg!(windows) { "tsc.exe" } else { "tsc" };
     let sdk = installed_typescript_sdk(extension, executable);
     settings.configuration.extend([
@@ -300,7 +302,7 @@ fn installed_typescript_diagnoses_new_tabs_in_an_active_project() {
     );
     let open = |servers: &mut LanguageServers, id, path: &Path| {
         let (extension, language) =
-            vscode::language_extension(&extensions, &settings, path).unwrap();
+            extension_adapter::language_extension(&extensions, &settings, path).unwrap();
         servers
             .attach_extension(
                 id,
@@ -396,7 +398,10 @@ fn installed_rust_analyzer_serves_a_cargo_project() {
     fs::write(&broken, saved_error).unwrap();
 
     let (events, notices) = mpsc::channel();
-    let extensions = vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
+    let extensions = extension_adapter::discover(
+        &installed_extensions_root(),
+        &extension_adapter::Settings::default(),
+    );
     let cargo = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::home_dir().unwrap().join(".cargo"));
@@ -405,7 +410,7 @@ fn installed_rust_analyzer_serves_a_cargo_project() {
         std::iter::once(cargo.join("bin")).chain(std::env::split_paths(&path)),
     )
     .unwrap();
-    let mut settings = vscode::Settings {
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["rust-lang.rust-analyzer".into()],
         ..Default::default()
     };
@@ -413,7 +418,8 @@ fn installed_rust_analyzer_serves_a_cargo_project() {
         "rust-analyzer.server.extraEnv".into(),
         json!({"PATH": path.to_str().unwrap()}),
     );
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &file).unwrap();
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &file).unwrap();
     let mut servers = LanguageServers::new(
         temp.path().into(),
         ExtensionLogs::default(),
@@ -653,17 +659,17 @@ fn switch_typescript_providers_with_unsaved_text() {
     fs::write(&path, "").unwrap();
     fs::write(root.join("tsconfig.json"), "{}").unwrap();
     fs::create_dir(root.join(".vscode")).unwrap();
-    let extensions = vscode::discover(
+    let extensions = extension_adapter::discover(
         &std::env::var_os("DOTDIR_TEST_TYPESCRIPT_EXTENSIONS")
             .map(PathBuf::from)
             .unwrap_or_else(installed_extensions_root),
-        &vscode::Settings::default(),
+        &extension_adapter::Settings::default(),
     );
-    let mut settings = vscode::Settings {
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["typescriptteam.native-preview".into()],
         ..Default::default()
     };
-    let (ext, _) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let (ext, _) = extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let sdk = installed_typescript_sdk(ext, if cfg!(windows) { "tsc.exe" } else { "tsc" });
     settings
         .configuration
@@ -691,7 +697,7 @@ fn switch_typescript_providers_with_unsaved_text() {
         });
         buffer = match selection
             .mode
-            .external(|| vscode::language_extension(&extensions, &settings, &path))
+            .external(|| extension_adapter::language_extension(&extensions, &settings, &path))
         {
             Ok(Some((ext, lang))) => {
                 servers.attach_extension(1, &path, text.clone(), lang, ext, &settings)
@@ -772,12 +778,13 @@ fn installed_typescript_serves_a_live_unsaved_buffer() {
     )
     .unwrap();
     let (events, notices) = mpsc::channel();
-    let extensions = vscode::discover(&root, &vscode::Settings::default());
-    let mut settings = vscode::Settings {
+    let extensions = extension_adapter::discover(&root, &extension_adapter::Settings::default());
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["typescriptteam.native-preview".into()],
         ..Default::default()
     };
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let executable = if cfg!(windows) { "tsc.exe" } else { "tsc" };
     let sdk = installed_typescript_sdk(extension, executable);
     settings
@@ -909,10 +916,12 @@ fn installed_typescript_serves_a_live_unsaved_buffer() {
             .recv_blocking()
             .unwrap()
             .unwrap();
-        serde_json::from_value::<vscode::LanguageCommandResult>(value).unwrap()
+        serde_json::from_value::<extension_adapter::LanguageCommandResult>(value).unwrap()
     };
     let reference = unsaved.to_string().rfind("greet").unwrap() + 1;
-    let vscode::LanguageCommandResult::GoToLocation { location } = go_to_source(reference) else {
+    let extension_adapter::LanguageCommandResult::GoToLocation { location } =
+        go_to_source(reference)
+    else {
         panic!("Expected a source definition");
     };
     assert_eq!(uri_to_path(&location.uri).unwrap(), implementation);
@@ -920,7 +929,7 @@ fn installed_typescript_serves_a_live_unsaved_buffer() {
     let whitespace = unsaved.to_string().find("\n\n").unwrap() + 1;
     assert!(matches!(
         go_to_source(whitespace),
-        vscode::LanguageCommandResult::Status { message } if message == "No source definitions found."
+        extension_adapter::LanguageCommandResult::Status { message } if message == "No source definitions found."
     ));
 
     for accept in [false, true] {
@@ -1094,13 +1103,14 @@ fn installed_go_serves_a_module_and_tracks_unsaved_edits() {
     .unwrap();
     fs::write(&path, source).unwrap();
     fs::write(&helper, "package sample\nfunc Answer() int { return 42 }\n").unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["golang.go".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path)
-        .expect("the installed golang.go extension should handle .go files");
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path)
+            .expect("the installed golang.go extension should handle .go files");
     let (events, notices) = mpsc::channel();
     let logs = ExtensionLogs::default();
     let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |notice| {
@@ -1164,11 +1174,11 @@ fn installed_oxc_lints_with_directory_tabs() {
     let temp = tempfile::tempdir().unwrap();
     let path = PathBuf::from(std::env::var_os("DOTDIR_TEST_OXC_FILE").unwrap());
     let original = fs::read(&path).unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["oxc.oxc-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
     let extension = extensions
         .iter()
         .find(|e| e.id == "oxc.oxc-vscode")
@@ -1253,12 +1263,13 @@ fn installed_svelte_with_directory_tabs() {
         .unwrap();
     let offset = source.match_indices(name).nth(1).unwrap().0;
     let prefix = &source[..offset];
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let (tx, rx) = mpsc::channel();
     let mut servers = LanguageServers::new(
         root.join("profile"),
@@ -1329,12 +1340,13 @@ fn installed_svelte_navigates_to_an_imported_component() {
     let source =
         "<script lang=\"ts\">\nimport Child from '../src/Child.svelte';\n</script>\n<Child />";
     fs::write(&path, source).unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let (events, notices) = mpsc::channel();
     let mut servers = LanguageServers::new(
         root.join("profile"),
@@ -1400,12 +1412,13 @@ fn installed_svelte_updates_unsaved_and_closed_importers_after_moves() {
     fs::write(&path, source).unwrap();
     fs::write(&component, "<button>Click</button>").unwrap();
     fs::write(&closed, other).unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let (events, notices) = mpsc::channel();
     let mut servers = LanguageServers::new(
         root.join("profile"),
@@ -1458,7 +1471,7 @@ fn installed_svelte_updates_unsaved_and_closed_importers_after_moves() {
                     assert_eq!(files.len(), targets, "Unexpected importers for {expected}");
                     let mut snapshots = Vec::new();
                     for change in files {
-                        let vscode::WorkspaceChange::Text(file) = change else {
+                        let extension_adapter::WorkspaceChange::Text(file) = change else {
                             panic!("expected text edits")
                         };
                         let target = uri_to_path(&file.uri).unwrap();
@@ -1624,12 +1637,13 @@ fn installed_rust_analyzer_prepares_module_rename_before_move() -> Result<()> {
     fs::write(&open, saved)?;
     fs::write(&closed, unopened)?;
     fs::write(&old, "pub struct Widget;\n")?;
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["rust-lang.rust-analyzer".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &open).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &open).unwrap();
     let logs = ExtensionLogs::default();
     let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), |_| {});
     let buffer = servers
@@ -1782,7 +1796,7 @@ fn installed_svelte_runs_in_restricted_mode() {
     let text = "<button>Click</button>";
     fs::write(&path, text).unwrap();
     fs::write(root.join("package.json"), "{}").unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         workspaces: [(
             root.clone(),
@@ -1797,11 +1811,12 @@ fn installed_svelte_runs_in_restricted_mode() {
         .into(),
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     assert_eq!(
         extension.restricted_support(),
-        vscode::RestrictedSupport::Limited
+        extension_adapter::RestrictedSupport::Limited
     );
     let (events, notices) = mpsc::channel();
     let mut servers = LanguageServers::new(
@@ -1848,12 +1863,13 @@ fn installed_svelte_compiled_previews_follow_unsaved_source() {
     let initial = "<h1>firstMarker</h1><style>h1 { color: coral; }</style>";
     fs::write(&path, initial).unwrap();
     fs::write(root.join("package.json"), "{}").unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["svelte.svelte-vscode".into()],
         ..Default::default()
     };
-    let extensions = vscode::discover(&installed_extensions_root(), &settings);
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let extensions = extension_adapter::discover(&installed_extensions_root(), &settings);
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let (events, notices) = mpsc::channel();
     let logs = ExtensionLogs::default();
     let mut servers = LanguageServers::new(root.join("profile"), logs.clone(), move |event| {
@@ -1972,15 +1988,19 @@ fn installed_yaml_validates_and_completes_against_a_local_schema() {
     )
     .unwrap();
     let (events, notices) = mpsc::channel();
-    let extensions = vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
-    let mut settings = vscode::Settings {
+    let extensions = extension_adapter::discover(
+        &installed_extensions_root(),
+        &extension_adapter::Settings::default(),
+    );
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["redhat.vscode-yaml".into()],
         ..Default::default()
     };
     settings
         .configuration
         .insert("yaml.schemaStore.enable".into(), Value::Bool(false));
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     let mut servers = LanguageServers::new(
         temp.path().into(),
         ExtensionLogs::default(),

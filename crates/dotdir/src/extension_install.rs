@@ -18,7 +18,7 @@ fn install_requested(
 pub(crate) fn install_with_runtime(
     directory: &Path,
     request: InstallRequest,
-    runtime: Option<&crate::vscode::Settings>,
+    runtime: Option<&crate::extension_adapter::Settings>,
 ) -> (Result<Installed>, Vec<String>) {
     let mut installer = DependencyInstaller {
         directory,
@@ -64,16 +64,16 @@ impl DependencyInstaller<'_> {
     fn prepare_runtime(
         &mut self,
         package: &Installed,
-        settings: &crate::vscode::Settings,
+        settings: &crate::extension_adapter::Settings,
     ) -> Result<()> {
-        use crate::{node_runtime as node, vscode::adapter};
+        use crate::{extension_adapter::adapter, node_runtime as node};
         let manifest: serde_json::Value =
             dotdir_extension_host::discovery::inventory(&package.root)?;
         if !manifest["main"].is_string() {
             return Ok(());
         }
         let ranges = crate::updates::runtime_ranges(self.directory, package, manifest, settings)?;
-        let catalog = crate::vscode::discover_with_catalog(self.directory, settings).1;
+        let catalog = crate::extension_adapter::discover_with_catalog(self.directory, settings).1;
         if let Some(root) = catalog.vscode_adapter.as_deref() {
             adapter::program(Some(root))?;
         } else if adapter::program(None).is_err() {
@@ -292,7 +292,7 @@ mod tests {
         let archive = tmp.path().join("client.vsix");
         let mut manifest =
             json!({"publisher":"example","name":"client","version":"1.0.0","main":"missing.js"});
-        let mut settings = crate::vscode::Settings::default();
+        let mut settings = crate::extension_adapter::Settings::default();
         settings.node_mirror = Some("invalid".into());
         let install =
             || install_with_runtime(&dir, InstallRequest::Vsix(archive.clone()), Some(&settings));
@@ -323,14 +323,15 @@ mod tests {
             &json!({"publisher":"example","name":"client","version":"1.0.0",
             "main":"./main.js","engines":{"node":">=22","vscode":"^1.90.0"}}),
         )?;
-        let mut settings = crate::vscode::Settings::default();
+        let mut settings = crate::extension_adapter::Settings::default();
         settings.node_mirror = Some("invalid".into());
         let (package, enabled) =
             install_with_runtime(&dir, InstallRequest::Vsix(archive), Some(&settings));
         assert_eq!(package?.entry.id(), "example.client");
         assert_eq!(enabled, ["example.client"]);
         settings.enabled = enabled;
-        let (extensions, catalog) = crate::vscode::discover_with_catalog(&dir, &settings);
+        let (extensions, catalog) =
+            crate::extension_adapter::discover_with_catalog(&dir, &settings);
         assert_eq!(extensions[0].id, "example.client");
         assert!(catalog.vscode_adapter.is_none());
         Ok(())
