@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.typescript
 name: TypeScript and JavaScript for .dir
-version: 1.0.2
+version: 1.1.0
 description: Native language intelligence for TypeScript, JavaScript, JSX and projected documents. No
   Node.js required.
 runtime: native
@@ -12,3 +12,73 @@ native:
   - projectedDocuments
   - readOnlyWorkspace
   - standardLibraries
+contributes:
+  languages:
+  - id: javascript
+    extensions:
+    - .js
+    - .mjs
+    - .cjs
+  - id: javascriptreact
+    extensions:
+    - .jsx
+  - id: typescript
+    extensions:
+    - .ts
+    - .mts
+    - .cts
+  - id: typescriptreact
+    extensions:
+    - .tsx
+  languageService:
+    protocol: lspV1
+    languages:
+    - javascript
+    - javascriptreact
+    - typescript
+    - typescriptreact
+    providerSetting: editor.typescriptProvider
+    settings:
+      prefixes:
+      - js/ts.
+      - typescript.
+      - javascript.
+      editor:
+      - tabSize
+      - insertSpaces
+    uriAliases:
+      javascript: js
+      javascriptreact: jsx
+      typescript: ts
+      typescriptreact: tsx
+    standardLibraries:
+      scheme: bundled
+      directory: libs
+      list: list-libraries
+      read: read-library
+    serve: serve
+    projectInfo: custom/projectInfo
+  configuration:
+    properties:
+      editor.typescriptProvider:
+        title: TypeScript Provider
+        type: string
+        scope: language-overridable
+        restricted: true
+        disallowConfigurationDefault: true
+        default: auto
+        enum:
+        - auto
+        - native
+        - external
+        - disabled
+        - bundled
+        enumDescriptions:
+        - Prefer an enabled matching extension, otherwise use the installed native TypeScript provider.
+        - Use the native TypeScript extension from the DotDir Marketplace in trusted folders.
+        - Require an enabled matching VS Code extension.
+        - Turn off language services for local JavaScript and TypeScript editors.
+        - Compatibility alias for Native.
+        description: Choose the language server for local JavaScript and TypeScript
+          files, including JSX and TSX. Changes apply to open editors. Workspace overrides
+          require trust.

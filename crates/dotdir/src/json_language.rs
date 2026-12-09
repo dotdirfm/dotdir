@@ -233,5 +233,6 @@ pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bo
             ))
         }),
         options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
+        uri_aliases: Default::default(),
     }
 }

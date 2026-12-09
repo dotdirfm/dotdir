@@ -92,11 +92,17 @@ pub fn generate(root: &Path, manifests: &BTreeSet<PathBuf>) -> Result<String> {
     let mut notices = Notices::default();
     let extra = root.join("packaging/notices");
     let index = fs::read_to_string(extra.join("index.txt"))?;
-    for asset in ["codicons", "tsrs"] {
+    for (asset, directory) in [
+        ("codicons", root.join("crates/dotdir/assets")),
+        (
+            "tsrs",
+            root.join("extensions/marketplace/typescript/assets"),
+        ),
+    ] {
         for file in ["LICENSE", "NOTICE"] {
             notices.add(
                 format!("{asset} / {file}"),
-                &root.join("crates/dotdir/assets").join(asset).join(file),
+                &directory.join(asset).join(file),
             )?;
         }
     }

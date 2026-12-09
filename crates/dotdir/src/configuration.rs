@@ -90,6 +90,7 @@ pub(crate) struct Catalog {
     pub policy_blocks: BTreeMap<String, String>,
     pub registry: Vec<(bool, Value)>,
     pub languages: crate::app::comments::Registry,
+    pub native_languages: crate::native_language::Registry,
     pub json: crate::json_language::Associations,
     pub restricted: std::collections::BTreeSet<String>,
     pub properties: BTreeMap<String, Property>,
@@ -163,14 +164,7 @@ impl Catalog {
         catalog.declare("editor", "Text Editor", &json!({"properties":{
             SEMANTIC:{"type":"object","default":{},"description":"Customize semantic highlighting colors and styles."},
             "editor.semanticHighlighting.enabled":{"enum":[true,false,"configuredByTheme"],"default":"configuredByTheme","description":"Enable semantic highlighting or follow the current theme."},
-            (crate::typescript::SETTING):{
-                "title":"TypeScript Provider","type":"string","scope":"language-overridable","restricted":true,
-                "disallowConfigurationDefault":true,"default":"auto",
-                "enum":["auto","native","external","disabled","bundled"],
-                "enumDescriptions":["Prefer an enabled matching extension, otherwise use the installed native TypeScript provider.","Use the native TypeScript extension from the DotDir Marketplace in trusted folders.","Require an enabled matching VS Code extension.","Turn off language services for local JavaScript and TypeScript editors.","Compatibility alias for Native."],
-                "description":"Choose the language server for local JavaScript and TypeScript files, including JSX and TSX. Changes apply to open editors. Workspace overrides require trust."
-            },
-            "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or dotdir.typescript for native TypeScript. Leave unset to use the first available formatter."},
+            "editor.defaultFormatter":{"type":["string","null"],"default":null,"scope":"language-overridable","description":"Extension ID to use for formatting, or a native language provider ID. Leave unset to use the first available formatter."},
             "workbench.editorAssociations":{"type":"object","default":{},"additionalProperties":{"type":"string"},"description":"Map file patterns to custom editor view types. Use default for the built-in editor."},
             "editor.tabSize":{"type":"integer","minimum":1,"maximum":32,"scope":"language-overridable","default":2,"description":"Number of spaces displayed for a tab."},
             "editor.insertSpaces":{"type":"boolean","scope":"language-overridable","default":true,"description":"Insert spaces when indenting."},

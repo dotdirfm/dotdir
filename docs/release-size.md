@@ -100,8 +100,8 @@ It reports medians, taking the median of ten edits and completions within
 each process first. Run from the repository root on macOS or Linux.
 
 ```sh
-python3 scripts/benchmark-native-typescript.py /path/to/dotdir /path/to/tsc
-python3 scripts/test-native-typescript.py /path/to/dotdir
+python3 scripts/benchmark-native-typescript.py /path/to/dotdir-typescript /path/to/tsc
+python3 scripts/test-native-typescript.py /path/to/dotdir-typescript
 python3 scripts/test-native-typescript-remote.py /path/to/dotdir
 ```
 

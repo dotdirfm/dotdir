@@ -235,15 +235,26 @@ supported schemes to labels. Different workers can serve different schemes.
 For duplicate registrations the first enabled, eligible package in ID order
 wins. The host checks policy and verifies the executable before starting it.
 
-### Projected TypeScript services
+### Native language services
 
-A signed native protocol 1 package advertises `projectedDocuments`,
-`standardLibraries` and `readOnlyWorkspace`. Its `describe` response must match
-the installed package ID, version and protocol. Keep component converters and
-other contributions in separate packages.
+A signed native protocol 1 package can contribute an LSP server without adding
+language-specific code to the desktop. DotDir reads
+`contributes.languageService` and launches the package executable with
+`--dotdir-v1 serve`. The contribution declares the language IDs and file
+associations the server owns, the setting that selects it, the configuration
+prefixes it consumes (`settings.prefixes` and `settings.editor`), optional URI
+aliases for servers that infer project membership from suffixes, and
+`standardLibraries` commands for read-only declaration files. A
+`providerSetting` value such as `editor.typescriptProvider` uses the same
+`auto`/`native`/`external`/`disabled` modes for every native language service.
+The extension's `contributes.languages` and `contributes.configuration` entries
+provide file associations and the setting schema.
 
-Enable one eligible service at a time in F11. If multiple services qualify,
-DotDir asks you to disable the others. Each package keeps its own preference.
-A converter's explicit package dependency still requires that exact package
-and a compatible version. The original TypeScript package retains its existing
-disable preference and protection against unsigned replacements.
+A projected service also advertises `projectedDocuments`, `standardLibraries`
+and `readOnlyWorkspace`. Its `describe` response must match the installed
+package ID, version and protocol. Component converters remain separate
+packages and depend on the projected service by package ID. Enable one eligible
+service at a time in F11. If multiple services qualify, DotDir asks you to
+disable the others. Each package keeps its own preference, and the TypeScript
+package retains its existing disable marker and unsigned-replacement
+protection.

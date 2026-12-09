@@ -1,7 +1,7 @@
 use super::*;
 
 impl DotDir {
-    pub(super) fn native_typescript_command(
+    pub(super) fn native_language_command(
         &mut self,
         command: &str,
         window: &mut Window,
@@ -10,12 +10,17 @@ impl DotDir {
         let Some(id) = self.active_document() else {
             return;
         };
-        let Some(buffer) = self.documents[&id]
-            .services
-            .buffers
-            .iter()
-            .find(|b| b.extension_id() == crate::typescript::ID)
-            .cloned()
+        let registry = &self.config_catalog.native_languages;
+        let Some((buffer, service)) =
+            self.documents[&id]
+                .services
+                .buffers
+                .iter()
+                .find_map(|buffer| {
+                    registry
+                        .get(buffer.extension_id())
+                        .map(|service| (buffer.clone(), service.clone()))
+                })
         else {
             return;
         };
@@ -25,7 +30,7 @@ impl DotDir {
             .iter()
             .filter_map(|(&id, d)| d.services.session(session).map(|_| id))
             .collect();
-        if command == "typescript.restart" {
+        if command == "nativeLanguage.restart" {
             self.dismiss_hover(cx);
             self.language_servers.restart_session(session);
             for id in ids {
@@ -35,13 +40,31 @@ impl DotDir {
                     .clear_language_server(None, cx);
                 self.enable_language_server(id, cx);
             }
-            self.status = "Native TypeScript restart requested".into();
+            self.status = format!("{} restart requested", service.title);
             cx.notify();
             return;
         }
+        let title = service.title.clone();
+        let workspace = buffer.workspace_root().display().to_string();
+        let project_info = service.project_info.clone();
+        let status = move |this: &mut Self, config: &str| {
+            this.status = format!(
+                "{} #{} · {} · {} open · {}",
+                title,
+                session,
+                config,
+                ids.len(),
+                workspace
+            );
+        };
+        let Some(project_info) = project_info else {
+            status(self, "Native project");
+            cx.notify();
+            return;
+        };
         let request = buffer.query(
             self.documents[&id].input.read(cx).text(),
-            "custom/projectInfo",
+            &project_info,
             json!({"textDocument":{"uri":buffer.uri()}}),
             cx,
         );
@@ -59,15 +82,9 @@ impl DotDir {
                             .as_str()
                             .filter(|s| !s.is_empty())
                             .unwrap_or("Inferred project");
-                        this.status = format!(
-                            "Native TypeScript #{} · {} · {} open · {}",
-                            session,
-                            config,
-                            ids.len(),
-                            buffer.workspace_root().display()
-                        );
+                        status(this, config);
                     }
-                    Err(error) => this.report_error("TypeScript project", &error, cx),
+                    Err(error) => this.report_error("Native language project", &error, cx),
                 }
                 cx.notify();
             });
@@ -108,36 +125,43 @@ impl DotDir {
             self.enable_language_server(id, cx);
         }
     }
-    pub(super) fn virtual_typescript(
+    pub(super) fn virtual_native<'a>(
         path: &Location,
-        catalog: &crate::configuration::Catalog,
+        catalog: &'a crate::configuration::Catalog,
         settings: &extension_adapter::Settings,
-    ) -> Option<&'static str> {
-        let mode = catalog.runtime_value(crate::typescript::SETTING, settings, None, None, false);
-        if matches!(
-            mode.as_ref().and_then(|value| value.as_str()),
-            Some("disabled" | "external")
-        ) {
+    ) -> Option<(&'a crate::native_language::Service, &'a str)> {
+        let (service, language) = catalog.native_languages.language(path.name_path())?;
+        if !service.read_only_workspace {
             return None;
         }
-        crate::typescript::language(path.name_path())
+        if let Some(setting) = &service.provider_setting {
+            let mode = catalog.runtime_value(setting, settings, None, None, false);
+            if matches!(
+                mode.as_ref().and_then(|value| value.as_str()),
+                Some("disabled" | "external")
+            ) {
+                return None;
+            }
+        }
+        Some((service, language))
     }
 
-    pub(super) fn refresh_typescript_modes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_native_modes(&mut self, cx: &mut Context<Self>) {
         let changed: Vec<_> = self
             .documents
             .values()
             .filter_map(|doc| {
                 if self.language_document(doc) && self.virtual_workspace(&doc.path) {
-                    let wanted = Self::virtual_typescript(
+                    let wanted = Self::virtual_native(
                         &doc.path,
                         &self.config_catalog,
                         &self.settings.vscode,
-                    );
+                    )
+                    .map(|(service, _)| service.id.as_str());
                     return (wanted != doc.services.primary().map(|b| b.extension_id()))
                         .then_some(doc.id);
                 }
-                let selection = doc.typescript.as_ref()?;
+                let selection = doc.native_language.as_ref()?;
                 (selection.configured(&self.config_catalog, &self.settings.vscode)
                     != selection.mode)
                     .then_some(doc.id)
@@ -202,9 +226,12 @@ impl DotDir {
         }
         self.language_servers.configuration_changed(root, &values);
         self.invalidate_semantic_highlights(cx);
-        self.language_servers
-            .configure_typescript(&self.config_catalog, &self.settings.vscode);
-        self.refresh_typescript_modes(cx);
+        self.language_servers.configure_native_languages(
+            &self.config_catalog,
+            &self.settings.vscode,
+            &self.config_catalog.native_languages,
+        );
+        self.refresh_native_modes(cx);
         if self.vscode_host.workspace() == Some(root) {
             let _ = self.vscode_host.refresh_configuration(values.clone());
         }
@@ -225,7 +252,7 @@ impl DotDir {
         roots.extend(
             self.documents
                 .values()
-                .filter_map(|doc| doc.typescript.as_ref().map(|s| s.root.clone())),
+                .filter_map(|doc| doc.native_language.as_ref().map(|s| s.root.clone())),
         );
         roots.extend(self.vscode_host.workspace().map(Path::to_owned));
         if let Some(TabContent::Settings(page)) = &self.floating.page {

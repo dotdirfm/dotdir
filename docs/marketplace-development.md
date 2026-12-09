@@ -23,6 +23,12 @@ required dependencies. A dependency you previously disabled can be enabled in
 Extensions. Updates that would
 break an active dependency are paused.
 
+The package's `contributes.languageService` block declares the language IDs and
+file associations the server owns, the provider setting, configuration
+prefixes, URI aliases, standard-library commands and projected-document
+support. DotDir launches the verified binary from that manifest; adding another
+native LSP provider does not require language-specific desktop code.
+
 The first argument selects the process protocol. Version 1 accepts these calls.
 
 | Arguments after `--dotdir-v1` | Result |
@@ -39,7 +45,7 @@ The server rejects unknown protocol versions. Its self-description is
 information for compatibility checks and does not authenticate a publisher.
 
 Run `cargo test -p dotdir-typescript` for the process contract. After
-`cargo dist typescript`, run `python3 scripts/test-native-typescript.py PATH_TO_SERVER --standalone`
+`cargo dist typescript`, run `python3 scripts/test-native-typescript.py PATH_TO_SERVER`
 to exercise the packaged server.
 
 ### Distribution

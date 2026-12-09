@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 #[derive(schemars::JsonSchema, Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
@@ -17,6 +18,9 @@ pub(crate) struct Settings {
     pub workspaces: BTreeMap<PathBuf, Map<String, Value>>,
     #[serde(skip)]
     pub project_layers: BTreeMap<PathBuf, Map<String, Value>>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub native_languages: BTreeSet<String>,
 }
 
 const SHOW_INLAYS: &str = "editor.inlayHints.enabled";
@@ -65,6 +69,7 @@ impl Settings {
         let mut previous = self.clone();
         previous.updates.clone_from(&next.updates);
         previous.project_layers.clone_from(&next.project_layers);
+        previous.native_languages.clone_from(&next.native_languages);
         // Both extension hosts receive user settings live. Restarting here would
         // interrupt the extension awaiting its own configuration update.
         previous.configuration.clone_from(&next.configuration);

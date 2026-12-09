@@ -60,6 +60,7 @@ mod media_native;
 mod mnemonics;
 mod model;
 mod mounts;
+mod native_language;
 mod native_package;
 mod node_runtime;
 mod notifications;
@@ -89,7 +90,6 @@ mod taskbar;
 mod terminal;
 mod textmate;
 mod theme;
-mod typescript;
 mod ui;
 mod updates;
 mod viewer_presentation;
@@ -142,22 +142,6 @@ pub fn run() {
         if let Err(e) = webview::run() {
             eprintln!("{e}");
             std::process::exit(1)
-        }
-        return;
-    }
-    if first.as_deref() == Some(std::ffi::OsStr::new("--language-server")) {
-        match args.next().as_deref().and_then(|arg| arg.to_str()) {
-            Some("typescript") => {
-                if let Err(error) = typescript::serve(args.next().map(Into::into)) {
-                    eprintln!("{error:#}");
-                    std::process::exit(1);
-                }
-            }
-            Some("typescript-notices") => print!("{}", typescript::NOTICES),
-            _ => {
-                eprintln!("Expected typescript or typescript-notices");
-                std::process::exit(2);
-            }
         }
         return;
     }

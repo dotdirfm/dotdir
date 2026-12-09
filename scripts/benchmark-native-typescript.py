@@ -98,7 +98,7 @@ def measure(command, root):
 
 if __name__ == "__main__":
     dotdir, tsc = [str(Path(arg).resolve()) for arg in sys.argv[1:]]
-    commands = [[dotdir, "--language-server", "typescript"], [tsc, "--lsp", "--stdio"]]
+    commands = [[dotdir, "--dotdir-v1", "serve"], [tsc, "--lsp", "--stdio"]]
     for count in (100, 1000):
         print(f"{count} modules", flush=True)
         with tempfile.TemporaryDirectory() as folder:

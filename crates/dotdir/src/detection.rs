@@ -430,7 +430,7 @@ mod tests {
         for text in ["\u{feff}#!demo\r\nbody", "<doc/>"] {
             let id = c.associations.language(path, text).unwrap();
             assert_eq!(id, "demo");
-            assert!(ext[0].match_id(&id).is_some());
+            assert!(ext[0].match_id(&id, &Default::default()).is_some());
         }
         for data in [b"%PDF-1.7\n".as_slice(), b"DEMO\nbody"] {
             assert!(c.hint(path, data, true, &[]).viewer.is_none());

@@ -116,7 +116,10 @@ fn uses_manifest_workspace_markers_and_isolates_detached_files() {
     let path = root.join("src/lib.src");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(root.join("project.toml"), "").unwrap();
-    assert_eq!(extension.language_for(&path), Some("fixture"));
+    assert_eq!(
+        extension.language_for(&path, &Default::default()),
+        Some("fixture")
+    );
     assert_eq!(
         Project::for_extension(&path, extension, &[]),
         Some(Project {

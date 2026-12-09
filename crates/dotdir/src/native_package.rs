@@ -179,8 +179,8 @@ pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) ->
 fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
     let native = &m["dotdirNative"];
-    let language = m["contributes"].get("languageService").is_some();
     let projected = projected_service(m);
+    let language = m["contributes"].get("languageService").is_some() && !projected;
     let viewer = m["contributes"]["dotdirViewer"].is_object();
     let source_control = repository_declaration(&m["contributes"])?.is_some();
     let processes = m["contributes"].get("processPanel").is_some();
@@ -228,7 +228,12 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     } else if viewer {
         "viewer"
     } else if language {
-        crate::json_language::validate(&m["contributes"]["languageService"])?;
+        let service = &m["contributes"]["languageService"];
+        match service["protocol"].as_str() {
+            Some("jsonSchemaV1") => crate::json_language::validate(service)?,
+            Some("lspV1") => crate::native_language::validate(service)?,
+            _ => anyhow::bail!("Invalid native language service protocol"),
+        }
         "language"
     } else if projected {
         ensure!(
@@ -242,10 +247,21 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
                 && ["main", "browser", "dotdirQuickJs", "dotdirAdapter"]
                     .iter()
                     .all(|k| m.get(*k).is_none())
-                && m.get("contributes")
-                    .is_none_or(|v| v.as_object().is_some_and(|o| o.is_empty())),
+                && m.get("contributes").is_none_or(|v| {
+                    v.as_object().is_some_and(|o| {
+                        o.keys().all(|key| {
+                            matches!(
+                                key.as_str(),
+                                "languages" | "languageService" | "configuration"
+                            )
+                        })
+                    })
+                }),
             "Invalid projected language service"
         );
+        if m["contributes"].get("languageService").is_some() {
+            crate::native_language::validate(&m["contributes"]["languageService"])?;
+        }
         "projectedDocuments"
     } else {
         "projection"
@@ -321,6 +337,32 @@ fn verify_with_id(
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn accepts_the_typescript_language_service_manifest() {
+        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/typescript/extension.yaml"
+        ))
+        .unwrap();
+        manifest["dotdirNative"] = manifest["native"].clone();
+        assert_eq!(
+            service_kind("dotdirfm.typescript", &manifest).unwrap(),
+            "projectedDocuments"
+        );
+        let service = crate::native_language::Service::from_manifest(
+            "dotdirfm.typescript",
+            Path::new("."),
+            &manifest,
+        )
+        .expect("language service");
+        assert!(service.projected);
+        assert_eq!(service.language(Path::new("file.ts")), Some("typescript"));
+        assert_eq!(service.uri_aliases["typescriptreact"], "tsx");
+        assert_eq!(
+            service.provider_setting.as_deref(),
+            Some("editor.typescriptProvider")
+        );
+    }
+
     #[test]
     fn binds_identity_protocol_platform_and_executable() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -460,9 +502,11 @@ pub fn set_disabled(dir: &Path, id: &str, value: bool) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn installed_package(dir: &Path) -> Result<crate::open_vsx::Installed> {
     select_projected(dir, &crate::policy::current())
 }
+#[cfg(test)]
 fn select_projected(
     dir: &Path,
     policy: &crate::policy::Snapshot,
@@ -472,15 +516,16 @@ fn select_projected(
         .filter(|(id, p)| {
             p.projected && !disabled(dir, id) && crate::open_vsx::verify_install(p, policy).is_ok()
         });
-    let (_, package) = providers
-        .next()
-        .context("Install and enable a TypeScript provider from the DotDir Marketplace (F11)")?;
+    let (_, package) = providers.next().context(
+        "Install and enable a native language provider from the DotDir Marketplace (F11)",
+    )?;
     ensure!(
         providers.next().is_none(),
-        "Multiple TypeScript providers are enabled. Keep one enabled in Extensions."
+        "Multiple native language providers are enabled. Keep one enabled in Extensions."
     );
     Ok(package)
 }
+#[cfg(test)]
 pub fn resolve(dir: &Path) -> Result<PathBuf> {
     let package = installed_package(dir)?;
     let verified = verify_projected(&package.root, &package.entry.id(), &package.entry.version)?;
@@ -488,6 +533,14 @@ pub fn resolve(dir: &Path) -> Result<PathBuf> {
 }
 pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
     installed_binary(root, id, false)
+}
+pub(crate) fn language_binary(root: &Path, id: &str) -> Result<PathBuf> {
+    installed_binary(root, id, true)
+}
+pub(crate) fn projected_binary(root: &Path, id: &str, version: &str) -> Result<PathBuf> {
+    let verified = verify_projected(root, id, version)?;
+    let directory = root.parent().context("Missing extensions directory")?;
+    cache_binary(directory, verified)
 }
 fn installed_binary(root: &Path, id: &str, language: bool) -> Result<PathBuf> {
     let parent = root.parent().context("Missing package directory")?;
@@ -727,7 +780,7 @@ fn describe(exe: &Path, id: &str, version: &str) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("Cannot start the new TypeScript provider")?;
+        .context("Cannot start the native language provider")?;
     let start = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -736,13 +789,13 @@ fn describe(exe: &Path, id: &str, version: &str) -> Result<()> {
         if start.elapsed() > Duration::from_secs(10) {
             let _ = child.kill();
             let _ = child.wait();
-            anyhow::bail!("TypeScript provider startup timed out");
+            anyhow::bail!("Native language provider startup timed out");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     ensure!(
         status.success(),
-        "TypeScript startup check failed ({status})"
+        "Native language startup check failed ({status})"
     );
     let info: serde_json::Value = serde_json::from_reader(
         child
@@ -764,7 +817,7 @@ fn describe(exe: &Path, id: &str, version: &str) -> Result<()> {
             .all(|required| info["capabilities"]
                 .as_array()
                 .is_some_and(|a| a.iter().any(|v| v == *required))),
-        "TypeScript provider reported incompatible identity, version or capabilities"
+        "Native language provider reported incompatible identity, version or capabilities"
     );
     Ok(())
 }

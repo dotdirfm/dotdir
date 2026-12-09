@@ -211,37 +211,34 @@ trait Provider: Send + Sync {
     -> Result<Vec<u8>>;
 }
 
-// tsrs returns bundled:///libs/... locations for the standard library.
-// Read declarations from the same executable that runs the language server.
-struct TypeScriptLibrary;
-
-impl TypeScriptLibrary {
-    fn source(name: &str) -> Result<Vec<u8>> {
-        crate::typescript::library(&["read-library", name])
-    }
+// Native language servers may expose read-only standard-library declarations.
+// The same signed executable serves the files and the language server.
+struct NativeLibraries {
+    service: crate::native_language::Service,
+    directory: String,
 }
 
-impl Provider for TypeScriptLibrary {
+impl Provider for NativeLibraries {
     fn read_directory(&self, path: &ProviderPath, _: &CancelToken) -> Result<Vec<ProviderEntry>> {
         match path.parts.as_slice() {
             [] => Ok(vec![ProviderEntry {
-                name: "libs".into(),
+                name: self.directory.clone(),
                 directory: true,
                 size: 0,
                 modified_ms: 0,
             }]),
-            [dir] if dir == "libs" => Ok(serde_json::from_slice(&crate::typescript::library(&[
-                "list-libraries",
-            ])?)?),
-            _ => bail!("Unknown bundled directory {path}"),
+            [dir] if dir == &self.directory => {
+                Ok(serde_json::from_slice(&self.service.library_list()?)?)
+            }
+            _ => bail!("Unknown library directory {path}"),
         }
     }
     fn read_file(&self, path: &ProviderPath, limit: usize, _: &CancelToken) -> Result<Vec<u8>> {
         let [dir, name] = path.parts.as_slice() else {
-            bail!("Expected a bundled library file")
+            bail!("Expected a library file")
         };
-        ensure!(dir == "libs", "Unknown bundled directory {dir}");
-        let text = Self::source(name)?;
+        ensure!(dir == &self.directory, "Unknown library directory {dir}");
+        let text = self.service.library_read(name)?;
         ensure!(text.len() <= limit, "Library exceeds read limit");
         Ok(text)
     }
@@ -250,6 +247,7 @@ impl Provider for TypeScriptLibrary {
 #[derive(Clone)]
 pub struct Filesystems {
     providers: Arc<HashMap<String, Arc<dyn Provider>>>,
+    native_library_schemes: HashSet<String>,
     extension_providers: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
     remote: Arc<HashMap<String, RemoteProvider>>,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
@@ -261,6 +259,7 @@ impl Filesystems {
     pub fn new(logs: ExtensionLogs) -> Self {
         Self {
             providers: Self::builtin_providers(logs),
+            native_library_schemes: Default::default(),
             remote: Arc::new(HashMap::new()),
             extension_providers: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
@@ -270,13 +269,33 @@ impl Filesystems {
     }
 
     fn builtin_providers(logs: ExtensionLogs) -> Arc<HashMap<String, Arc<dyn Provider>>> {
-        Arc::new(HashMap::from([
-            (LOG_SCHEME.into(), Arc::new(logs) as Arc<dyn Provider>),
-            (
-                BUNDLED_SCHEME.into(),
-                Arc::new(TypeScriptLibrary) as Arc<dyn Provider>,
-            ),
-        ]))
+        Arc::new(HashMap::from([(
+            LOG_SCHEME.into(),
+            Arc::new(logs) as Arc<dyn Provider>,
+        )]))
+    }
+
+    pub(crate) fn configure_native_libraries(
+        &mut self,
+        registry: &crate::native_language::Registry,
+    ) {
+        let mut providers = (*self.providers).clone();
+        for scheme in &self.native_library_schemes {
+            providers.remove(scheme);
+        }
+        self.native_library_schemes.clear();
+        for service in registry.library_services() {
+            let libraries = service.libraries.as_ref().unwrap();
+            providers.insert(
+                libraries.scheme.clone(),
+                Arc::new(NativeLibraries {
+                    service: service.clone(),
+                    directory: libraries.directory.clone(),
+                }),
+            );
+            self.native_library_schemes.insert(libraries.scheme.clone());
+        }
+        self.providers = Arc::new(providers);
     }
 
     pub(crate) fn rebuild_providers(&self, logs: ExtensionLogs) -> Self {
@@ -1089,7 +1108,12 @@ mod tests {
     #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
     fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
-        let fs = Filesystems::new(ExtensionLogs::default());
+        let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let service = crate::native_language::Service::test_for_app(&app);
+        let mut fs = Filesystems::new(ExtensionLogs::default());
+        fs.configure_native_libraries(&crate::native_language::Registry::test(vec![
+            service.clone(),
+        ]));
         let folder = address("bundled:///libs");
         let files = fs.read_directory(&folder).unwrap();
         let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();
@@ -1110,7 +1134,7 @@ mod tests {
         assert!(remote_edit.is_none());
         assert_eq!(entry.size, text.len() as u64);
         assert!(text.contains("toFixed("));
-        assert!(super::TypeScriptLibrary::source("missing.d.ts").is_err());
+        assert!(service.library_read("missing.d.ts").is_err());
     }
 
     #[test]

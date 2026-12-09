@@ -1,4 +1,4 @@
-"""Exercise DotDir's bundled server over stdio without a Node installation."""
+"""Exercise the packaged native TypeScript server over stdio without Node."""
 
 from typescript_stdio import Client
 import os
@@ -59,11 +59,8 @@ with tempfile.TemporaryDirectory() as folder:
     with subprocess.Popen(
         [
             str(Path(sys.argv[1]).resolve()),
-            *(
-                ["--dotdir-v1", "serve"]
-                if "--standalone" in sys.argv
-                else ["--language-server", "typescript"]
-            ),
+            "--dotdir-v1",
+            "serve",
         ],
         cwd=folder,
         env=dict(os.environ, PATH=""),

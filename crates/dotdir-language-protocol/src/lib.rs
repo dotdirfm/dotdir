@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::io::{BufRead, Write};
 
 pub const PROTOCOL: &str = "--dotdir-v1";
-pub const SERVER: &str = "dotdir-typescript";
 /// Upper bound for one framed message, including both stdio directions.
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024;
 

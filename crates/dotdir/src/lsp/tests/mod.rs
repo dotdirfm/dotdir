@@ -29,7 +29,7 @@ fn query(buffer: &Buffer, method: &'static str, line: u32, character: u32) -> Va
     let (reply, result) = async_channel::bounded(1);
     buffer.connection.send(Event::Query {
             id: buffer.id,
-            method,
+            method: method.into(),
             params: json!({"textDocument": {"uri": buffer.uri}, "position": {"line": line, "character": character}}),
             reply,
         }).unwrap();
@@ -494,7 +494,14 @@ fn check_archive() {
     let mut servers = LanguageServers::new(temp.path().into(), logs, |_| {});
     let fs = Filesystems::new(Default::default());
     let buffer = servers
-        .attach_virtual(1, &source, Rope::from(main), &exe, language, fs.clone())
+        .attach_virtual(
+            1,
+            &source,
+            Rope::from(main),
+            &crate::native_language::Service::test_for_app(&exe),
+            language,
+            fs.clone(),
+        )
         .unwrap();
     let diagnostics = query(&buffer, "textDocument/diagnostic", 0, 0);
     let items = diagnostics["items"].as_array().unwrap();
@@ -539,7 +546,14 @@ fn check_archive() {
     let loose = archive.resolve_archive_member("loose/main.ts").unwrap();
     let loose_lib = archive.resolve_archive_member("loose/lib.ts").unwrap();
     let loose_buffer = servers
-        .attach_virtual(2, &loose, Rope::from(main), &exe, language, fs)
+        .attach_virtual(
+            2,
+            &loose,
+            Rope::from(main),
+            &crate::native_language::Service::test_for_app(&exe),
+            language,
+            fs,
+        )
         .unwrap();
     assert!(
         query(&loose_buffer, "textDocument/diagnostic", 0, 0)["items"]

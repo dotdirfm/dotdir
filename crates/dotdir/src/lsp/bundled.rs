@@ -5,6 +5,7 @@ use super::*;
 pub(crate) struct Registration<'a> {
     pub id: &'a str,
     pub restricted_mode: bool,
+    pub projected: bool,
 }
 
 impl LanguageServers {
@@ -25,7 +26,8 @@ impl LanguageServers {
         let uri = file_uri(path)?;
         self.expire_idle(Instant::now());
         // A profile schema has different initialization options from project JSON.
-        let projection = (provider.id == crate::typescript::ID)
+        let projection = provider
+            .projected
             .then(|| self.projections.get(path.extension()?.to_str()?).cloned())
             .flatten();
         if projection.is_some()
@@ -36,11 +38,11 @@ impl LanguageServers {
             return None;
         }
         let partition = if projection.is_some() {
-            Some("dotdir.projected-typescript")
+            Some(format!("{}.projected", provider.id))
         } else {
-            partition
+            partition.map(str::to_owned)
         };
-        let key = (partition.unwrap_or(provider.id).to_owned(), project);
+        let key = (partition.unwrap_or_else(|| provider.id.to_owned()), project);
         // Reuse a live server; a stopped one is replaced so new buffers do not
         // inherit a closed transport.
         let connection = match self.sessions.get(&key) {
@@ -178,7 +180,8 @@ mod tests {
                 .attach_bundled(
                     Registration {
                         id: "fixture",
-                        restricted_mode: false
+                        restricted_mode: false,
+                        projected: false,
                     },
                     None,
                     project,
