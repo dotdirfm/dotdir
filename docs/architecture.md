@@ -390,6 +390,11 @@ close notifications. The application owns buffer identity, workspace trust,
 Rope snapshots and virtual-document mapping, so the same policy can serve any
 host.
 
+The UI-independent request plumbing lives in `dotdir-lsp-client`: JSON-RPC
+envelopes, framing with the 64 MiB bound, and a pending-request table with
+per-connection IDs, deadlines and settle-once semantics. Launch policy,
+workspace identity, document state and UI scheduling stay with the desktop.
+
 Standard sessions follow the server's `textDocumentSync` capability: full,
 incremental or no change delivery; open and close notifications; and save
 notifications with text when the server requests it. Servers that omit the

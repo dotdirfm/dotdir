@@ -8,6 +8,7 @@ members = [
     "crates/dotdir-extension-api",
     "crates/dotdir-extension-host",
     "crates/dotdir-language-protocol",
+    "crates/dotdir-lsp-client",
     "crates/dotdir-vcs-api",
     "crates/dotdir-vscode-protocol",
     "extensions/marketplace/tree-sitter",

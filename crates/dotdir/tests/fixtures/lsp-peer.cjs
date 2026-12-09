@@ -112,6 +112,10 @@ function onMessage(message) {
       }
       return;
     }
+    if (mode === 'stray') {
+      // A response for a request this client never made must be ignored.
+      respond(999999, hover('stray'));
+    }
     answerHover(message);
     return;
   }

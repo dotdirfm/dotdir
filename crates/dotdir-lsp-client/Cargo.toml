@@ -1,0 +1,9 @@
+[package]
+name = "dotdir-lsp-client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dotdir-language-protocol = { path = "../dotdir-language-protocol" }
+serde_json.workspace = true
