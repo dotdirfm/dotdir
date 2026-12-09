@@ -97,8 +97,8 @@ mod virtual_panel;
 mod vscode;
 mod vscode_nls;
 mod vscode_theme;
-mod vscode_when;
 mod webview;
+mod when;
 mod workspace;
 
 use gpui_kit::{

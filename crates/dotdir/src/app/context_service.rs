@@ -26,6 +26,6 @@ impl Service for ContextKeys<'_, '_, '_> {
 
     fn evaluate(&mut self, when: &str) -> bool {
         let values = self.values();
-        crate::vscode_when::Rule::parse(Some(when)).test(&values)
+        crate::when::Rule::parse(Some(when)).test(&values)
     }
 }

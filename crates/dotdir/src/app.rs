@@ -1388,7 +1388,7 @@ impl DotDir {
                         }
                     }
                     lsp::Notice::Filesystem { endpoint, message } => {
-                        self.handle_vscode_fs(endpoint, message)
+                        self.handle_extension_fs(endpoint, message)
                     }
                     lsp::Notice::CommandsChanged => {}
                     lsp::Notice::EditorEdit {

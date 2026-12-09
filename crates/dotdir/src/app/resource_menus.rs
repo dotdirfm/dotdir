@@ -1,5 +1,5 @@
 use super::*;
-use crate::vscode_when::Rule;
+use crate::when::Rule;
 use gpui_kit::component::native_menu::NativeMenu;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

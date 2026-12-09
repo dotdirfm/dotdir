@@ -1,7 +1,7 @@
 use crate::{
     extension_actions::{ActionManifest, ExtensionCommand, ManifestCommand},
     extension_logs::ExtensionLogs,
-    filesystems::vscode_fs::Endpoint,
+    filesystems::extension_fs::Endpoint,
     notifications::{MessageRequest, MessageRequests, Toast},
     vscode_nls::{ExtensionLocalization, Locale},
 };

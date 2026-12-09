@@ -1,4 +1,4 @@
-//! Bidirectional requests between a live VS Code host and DotDir filesystem mounts.
+//! Bidirectional requests between a live extension host and DotDir filesystem mounts.
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dotdir_extension_api::services::FileRequest;
@@ -205,7 +205,7 @@ impl ExtensionDocument {
         cancel: &CancelToken,
     ) -> Result<RemoteDocument> {
         let provider = fs
-            .vscode_provider(&path.scheme)
+            .extension_provider(&path.scheme)
             .filter(|p| p.writable && p.owner.ptr_eq(&self.owner))
             .context("The filesystem provider changed. Your edits are still open.")?;
         provider.call(json!({"method":"saveDocument","uri":panel_uri(path),"digest":self.digest,"data":STANDARD.encode(&data)}), cancel)?;
@@ -247,7 +247,7 @@ pub(super) fn panel_uri(path: &ProviderPath) -> String {
 }
 
 impl Filesystems {
-    pub(crate) fn mount_vscode(
+    pub(crate) fn mount_extension(
         &self,
         scheme: &str,
         endpoint: &Arc<Endpoint>,
@@ -261,7 +261,7 @@ impl Filesystems {
                 && !self.remote.contains_key(scheme),
             "Unavailable filesystem scheme: {scheme}"
         );
-        let mut mounts = self.vscode.lock().unwrap();
+        let mut mounts = self.extension_providers.lock().unwrap();
         if let Some(owner) = mounts.get(scheme).and_then(|provider| {
             provider
                 .owner
@@ -283,8 +283,8 @@ impl Filesystems {
         Ok(())
     }
 
-    pub(super) fn vscode_provider(&self, scheme: &str) -> Option<ExtensionProvider> {
-        self.vscode
+    pub(super) fn extension_provider(&self, scheme: &str) -> Option<ExtensionProvider> {
+        self.extension_providers
             .lock()
             .unwrap()
             .get(scheme)
@@ -297,7 +297,7 @@ impl Filesystems {
             .cloned()
     }
 
-    pub(crate) fn handle_vscode_fs(
+    pub(crate) fn handle_extension_fs(
         &self,
         endpoint: Arc<Endpoint>,
         message: Value,
@@ -305,10 +305,10 @@ impl Filesystems {
         let scheme = message["scheme"].as_str().unwrap_or_default();
         match message["op"].as_str() {
             Some("register") => {
-                self.mount_vscode(scheme, &endpoint, message["readonly"] == false)?
+                self.mount_extension(scheme, &endpoint, message["readonly"] == false)?
             }
             Some("dispose") => {
-                self.vscode
+                self.extension_providers
                     .lock()
                     .unwrap()
                     .retain(|k, v| k != scheme || !v.owner.ptr_eq(&Arc::downgrade(&endpoint)));
@@ -317,7 +317,9 @@ impl Filesystems {
                 let key = message["id"].as_u64().context("Missing watch id")?;
                 let uri = message["uri"].as_str().context("Missing watch URI")?;
                 ensure!(uri.starts_with(&format!("{scheme}:")), "Wrong watch scheme");
-                let Some(owner) = self.vscode_provider(scheme).and_then(|p| p.owner.upgrade())
+                let Some(owner) = self
+                    .extension_provider(scheme)
+                    .and_then(|p| p.owner.upgrade())
                 else {
                     // Built-in mounts without change notifications still support search.
                     return Ok(None);
@@ -355,7 +357,7 @@ impl Filesystems {
             }
             Some("changed") => {
                 if self
-                    .vscode_provider(scheme)
+                    .extension_provider(scheme)
                     .is_some_and(|v| v.owner.ptr_eq(&Arc::downgrade(&endpoint)))
                 {
                     let owner = Arc::downgrade(&endpoint);
@@ -413,7 +415,7 @@ impl Filesystems {
             }
             return Ok(Value::Null);
         }
-        if let Some(extension) = self.vscode_provider(scheme) {
+        if let Some(extension) = self.extension_provider(scheme) {
             let mut params = params.clone();
             params["limit"] = json!(PREVIEW_LIMIT);
             return extension.call(params, &cancel);
@@ -573,8 +575,8 @@ fn provider_changes_reach_subscribers_until_disconnect() -> Result<()> {
     };
     let (owner, requests) = channel();
     let (client, changes) = channel();
-    files.mount_vscode("sample", &owner, true)?;
-    files.handle_vscode_fs(
+    files.mount_extension("sample", &owner, true)?;
+    files.handle_extension_fs(
         client.clone(),
         json!({"op":"watch","scheme":"sample","uri":"sample:/src","id":42}),
     )?;
@@ -582,13 +584,13 @@ fn provider_changes_reach_subscribers_until_disconnect() -> Result<()> {
     assert_eq!(watch["op"], "watch");
     let event =
         json!({"op":"changed","scheme":"sample","changes":[{"type":2,"uri":"sample:/src/a"}]});
-    files.handle_vscode_fs(owner.clone(), event.clone())?;
+    files.handle_extension_fs(owner.clone(), event.clone())?;
     assert_eq!(changes.try_recv()?, event);
     client.disconnect();
     let stop = requests.try_recv()?;
     assert_eq!(stop["op"], "unwatch");
     assert_eq!(stop["id"], watch["id"]);
-    files.handle_vscode_fs(owner, event)?;
+    files.handle_extension_fs(owner, event)?;
     assert!(changes.try_recv().is_err());
     Ok(())
 }
