@@ -94,9 +94,7 @@ impl filesystem::Service for Files {
     }
 
     fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String> {
-        if !self.trusted {
-            return Err("Workspace is not trusted".into());
-        }
+        self.writable()?;
         if text.len() > MAX_TEXT_LIMIT as usize {
             return Err(format!("Text write exceeds {MAX_TEXT_LIMIT} bytes"));
         }
@@ -168,6 +166,141 @@ impl filesystem::Service for Files {
                 serde_json::from_value(value).map_err(|error| error.to_string())
             }
         }
+    }
+
+    fn create_directory(&mut self, uri: &str) -> Result<(), String> {
+        self.writable()?;
+        match self.local_path(uri)? {
+            Some(path) => std::fs::create_dir_all(path).map_err(io_error),
+            None => {
+                self.provider_call(uri, "createDirectory", json!({}))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String> {
+        self.writable()?;
+        match self.local_path(uri)? {
+            Some(path) => remove_path(&path, recursive),
+            None => {
+                self.provider_call(uri, "delete", json!({"options":{"recursive":recursive}}))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn rename(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
+        self.writable()?;
+        match self.transfer_paths(source, target)? {
+            (Some(source), Some(target)) => {
+                if source == target {
+                    return Ok(());
+                }
+                if overwrite && target.exists() {
+                    remove_path(&target, true)?;
+                }
+                if overwrite {
+                    std::fs::rename(source, target).map_err(io_error)
+                } else {
+                    dotdir_core::rename_no_replace(&source, &target).map_err(io_error)
+                }
+            }
+            (None, None) => {
+                self.provider_call(
+                    source,
+                    "rename",
+                    json!({"target":target,"options":{"overwrite":overwrite}}),
+                )?;
+                Ok(())
+            }
+            _ => Err("Cannot transfer between local and provider files".into()),
+        }
+    }
+
+    fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
+        self.writable()?;
+        match self.transfer_paths(source, target)? {
+            (Some(source), Some(target)) => copy_entry(&source, &target, overwrite),
+            (None, None) => {
+                self.provider_call(
+                    source,
+                    "copy",
+                    json!({"target":target,"options":{"overwrite":overwrite}}),
+                )?;
+                Ok(())
+            }
+            _ => Err("Cannot transfer between local and provider files".into()),
+        }
+    }
+}
+
+impl Files {
+    fn writable(&self) -> Result<(), String> {
+        if self.trusted {
+            Ok(())
+        } else {
+            Err("Workspace is not trusted".into())
+        }
+    }
+
+    fn transfer_paths(
+        &self,
+        source: &str,
+        target: &str,
+    ) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
+        let source = self.local_path(source)?;
+        let target = self.local_path(target)?;
+        if source.is_some() == target.is_some() {
+            Ok((source, target))
+        } else {
+            Err("Cannot transfer between local and provider files".into())
+        }
+    }
+}
+
+fn remove_path(path: &Path, recursive: bool) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
+    if metadata.is_dir() {
+        if recursive {
+            std::fs::remove_dir_all(path).map_err(io_error)
+        } else {
+            std::fs::remove_dir(path).map_err(io_error)
+        }
+    } else {
+        std::fs::remove_file(path).map_err(io_error)
+    }
+}
+
+fn copy_entry(source: &Path, target: &Path, overwrite: bool) -> Result<(), String> {
+    if target.starts_with(source) {
+        return Err("Destination is inside the source".into());
+    }
+    let metadata = std::fs::symlink_metadata(source).map_err(io_error)?;
+    if metadata.file_type().is_symlink() {
+        return Err("Copying symbolic links is unsupported".into());
+    }
+    if target.exists() {
+        if !overwrite {
+            return Err("Destination already exists".into());
+        }
+        remove_path(target, true)?;
+    }
+    if metadata.is_dir() {
+        std::fs::create_dir_all(target).map_err(io_error)?;
+        for entry in std::fs::read_dir(source).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            copy_entry(&entry.path(), &target.join(entry.file_name()), overwrite)?;
+        }
+        Ok(())
+    } else if metadata.is_file() {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        std::fs::copy(source, target).map_err(io_error)?;
+        Ok(())
+    } else {
+        Err("Unsupported file type".into())
     }
 }
 
@@ -323,6 +456,73 @@ mod tests {
                 .read_text(&uri(&path), 16)
                 .unwrap_err()
                 .contains("UTF-8")
+        );
+    }
+    #[::core::prelude::v1::test]
+    fn creates_copies_moves_and_deletes_inside_the_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let source = root.join("a.txt");
+        std::fs::write(&source, "a").unwrap();
+        let nested = root.join("nested");
+        let mut files = service(&root, true);
+
+        files.create_directory(&uri(&nested)).unwrap();
+        assert!(nested.is_dir());
+        let copied = nested.join("b.txt");
+        files.copy(&uri(&source), &uri(&copied), false).unwrap();
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "a");
+        assert!(
+            files
+                .copy(&uri(&source), &uri(&copied), false)
+                .unwrap_err()
+                .contains("already exists")
+        );
+        files.copy(&uri(&source), &uri(&copied), true).unwrap();
+
+        let renamed = nested.join("c.txt");
+        files.rename(&uri(&copied), &uri(&renamed), false).unwrap();
+        assert!(!copied.exists());
+        std::fs::write(&copied, "collision").unwrap();
+        assert!(
+            files
+                .rename(&uri(&renamed), &uri(&copied), false)
+                .unwrap_err()
+                .contains("exists")
+        );
+        files.rename(&uri(&renamed), &uri(&copied), true).unwrap();
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "a");
+        assert!(!renamed.exists());
+
+        files.delete(&uri(&copied), false).unwrap();
+        assert!(!copied.exists());
+        files.delete(&uri(&nested), false).unwrap();
+        assert!(!nested.exists());
+
+        let tree = root.join("tree/child");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join("leaf.txt"), "leaf").unwrap();
+        assert!(files.delete(&uri(&root.join("tree")), false).is_err());
+        files.delete(&uri(&root.join("tree")), true).unwrap();
+        assert!(!root.join("tree").exists());
+
+        let outside = tempfile::tempdir().unwrap();
+        let outside = outside.path().canonicalize().unwrap();
+        assert!(
+            files
+                .copy(&uri(&source), &uri(&outside.join("a.txt")), true)
+                .unwrap_err()
+                .contains("outside the workspace")
+        );
+
+        let mut untrusted = service(&root, false);
+        assert!(untrusted.create_directory(&uri(&root.join("x"))).is_err());
+        assert!(untrusted.delete(&uri(&source), false).is_err());
+        assert!(
+            files
+                .rename(&uri(&source), "s3://bucket/a.txt", true)
+                .unwrap_err()
+                .contains("between local and provider")
         );
     }
 }

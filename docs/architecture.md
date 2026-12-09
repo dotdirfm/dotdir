@@ -204,8 +204,8 @@ adapter. Only open documents are readable, read-only documents reject edits,
 and the host binds the guest identity. Document events are queued behind a
 running command and dropped if a subscriber falls too far behind. The VM still
 exposes no process, network or DOM APIs. `dotdir.files` provides bounded UTF-8
-workspace reads and trusted writes, restricted to the command workspace or
-available provider mounts.
+workspace reads and trusted writes or mutations, restricted to the command
+workspace or available provider mounts.
 
 The semantic panel tree supports column, row, text, button and table nodes.
 The host validates depth and dimensions, then renders real GPUI controls. This is

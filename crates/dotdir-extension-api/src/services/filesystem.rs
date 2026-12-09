@@ -32,6 +32,10 @@ pub trait Service {
     fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String>;
     fn stat(&mut self, uri: &str) -> Result<Metadata, String>;
     fn read_directory(&mut self, uri: &str) -> Result<Vec<DirectoryEntry>, String>;
+    fn create_directory(&mut self, uri: &str) -> Result<(), String>;
+    fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String>;
+    fn rename(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String>;
+    fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String>;
 }
 
 /// Handle filesystem requests. Returns `None` for other verbs.
@@ -62,6 +66,30 @@ pub fn dispatch(service: &mut dyn Service, request: &Request) -> Option<Result<V
         Request::ReadDirectory { uri } => {
             Some(service.read_directory(uri).map(|entries| json!(entries)))
         }
+        Request::CreateDirectory { uri } => {
+            Some(service.create_directory(uri).map(|()| Value::Null))
+        }
+        Request::Delete { uri, recursive } => {
+            Some(service.delete(uri, *recursive).map(|()| Value::Null))
+        }
+        Request::Rename {
+            source,
+            target,
+            overwrite,
+        } => Some(
+            service
+                .rename(source, target, *overwrite)
+                .map(|()| Value::Null),
+        ),
+        Request::Copy {
+            source,
+            target,
+            overwrite,
+        } => Some(
+            service
+                .copy(source, target, *overwrite)
+                .map(|()| Value::Null),
+        ),
         _ => None,
     }
 }
@@ -99,6 +127,28 @@ mod tests {
         fn read_directory(&mut self, uri: &str) -> Result<Vec<DirectoryEntry>, String> {
             self.calls.push(format!("directory {uri}"));
             Ok(vec![("a.txt".into(), FILE), ("nested".into(), DIRECTORY)])
+        }
+
+        fn create_directory(&mut self, uri: &str) -> Result<(), String> {
+            self.calls.push(format!("mkdir {uri}"));
+            Ok(())
+        }
+
+        fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String> {
+            self.calls.push(format!("delete {uri} {recursive}"));
+            Ok(())
+        }
+
+        fn rename(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
+            self.calls
+                .push(format!("rename {source} {target} {overwrite}"));
+            Ok(())
+        }
+
+        fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<(), String> {
+            self.calls
+                .push(format!("copy {source} {target} {overwrite}"));
+            Ok(())
         }
     }
 
@@ -159,6 +209,43 @@ mod tests {
             Value::Null
         );
         assert!(service.calls.contains(&"write file:///a next".into()));
+
+        for request in [
+            Request::CreateDirectory {
+                uri: "file:///a".into(),
+            },
+            Request::Delete {
+                uri: "file:///a".into(),
+                recursive: true,
+            },
+            Request::Rename {
+                source: "file:///a".into(),
+                target: "file:///b".into(),
+                overwrite: false,
+            },
+            Request::Copy {
+                source: "file:///a".into(),
+                target: "file:///b".into(),
+                overwrite: true,
+            },
+        ] {
+            assert_eq!(
+                dispatch(&mut service, &request).unwrap().unwrap(),
+                Value::Null
+            );
+        }
+        assert!(service.calls.contains(&"mkdir file:///a".into()));
+        assert!(service.calls.contains(&"delete file:///a true".into()));
+        assert!(
+            service
+                .calls
+                .contains(&"rename file:///a file:///b false".into())
+        );
+        assert!(
+            service
+                .calls
+                .contains(&"copy file:///a file:///b true".into())
+        );
     }
 
     #[test]

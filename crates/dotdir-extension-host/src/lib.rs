@@ -496,6 +496,25 @@ globalThis.dotdir = Object.freeze({
     readDirectory(uri) {
       if (typeof uri !== 'string' || !uri) throw new Error('Invalid directory URI');
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'readDirectory', uri}});
+    },
+    createDirectory(uri) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid directory URI');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'createDirectory', uri}});
+    },
+    delete(uri, options) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
+      if (options !== undefined && (options === null || typeof options !== 'object')) throw new Error('Invalid file options');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'delete', uri, recursive: !!(options && options.recursive === true)}});
+    },
+    rename(source, target, options) {
+      if (typeof source !== 'string' || !source || typeof target !== 'string' || !target) throw new Error('Invalid file rename');
+      if (options !== undefined && (options === null || typeof options !== 'object')) throw new Error('Invalid file options');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'rename', source, target, overwrite: !!(options && options.overwrite === true)}});
+    },
+    copy(source, target, options) {
+      if (typeof source !== 'string' || !source || typeof target !== 'string' || !target) throw new Error('Invalid file copy');
+      if (options !== undefined && (options === null || typeof options !== 'object')) throw new Error('Invalid file options');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'copy', source, target, overwrite: !!(options && options.overwrite === true)}});
     }
   })
 });
@@ -1382,6 +1401,10 @@ mod tests {
             await dotdir.files.writeText('file:///workspace/b.txt', 'next');
             const stat=await dotdir.files.stat('file:///workspace/a.txt');
             const entries=await dotdir.files.readDirectory('file:///workspace');
+            await dotdir.files.createDirectory('file:///workspace/nested');
+            await dotdir.files.rename('file:///workspace/a.txt','file:///workspace/b.txt',{overwrite:true});
+            await dotdir.files.copy('file:///workspace/b.txt','file:///workspace/c.txt');
+            await dotdir.files.delete('file:///workspace/c.txt',{recursive:true});
             return {message:[text,stat.type,entries[0][0]].join(':')};
           });"#,
         );
@@ -1442,6 +1465,35 @@ mod tests {
                 "id":call.id,
                 "value":[["a.txt",1]]
             }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "createDirectory");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "rename");
+        assert_eq!(call.request["event"]["source"], "file:///workspace/a.txt");
+        assert_eq!(call.request["event"]["target"], "file:///workspace/b.txt");
+        assert_eq!(call.request["event"]["overwrite"], true);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "copy");
+        assert_eq!(call.request["event"]["overwrite"], false);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "delete");
+        assert_eq!(call.request["event"]["recursive"], true);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
         );
         let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(reply.message.as_deref(), Some("hello:1:a.txt"));
