@@ -750,7 +750,7 @@ mod tests {
         let grams = Grammars::discover(root.path(), |err| panic!("{err}"));
         for filename in ["Program.cs", "Program.CS", "script.csx", "build.cake"] {
             let path = Path::new(filename);
-            assert_eq!(crate::vscode::language_id(path), "csharp");
+            assert_eq!(crate::extension_adapter::language_id(path), "csharp");
             assert_eq!(grams.lookup(path), Some(("csharp", "source.cs")));
         }
         let mut grammar =

@@ -721,7 +721,7 @@ fn describe(exe: &Path, id: &str, version: &str) -> Result<()> {
         process::Stdio,
         time::{Duration, Instant},
     };
-    let mut child = crate::vscode::background_command(exe)
+    let mut child = crate::extension_adapter::background_command(exe)
         .args([dotdir_language_protocol::PROTOCOL, "describe"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -889,7 +889,8 @@ fn repository_provider_upgrade() -> Result<()> {
     ensure!(client::available());
     assert_eq!(client::snapshot(&repo)?.count, 0);
     ensure!(
-        crate::vscode::adapter::git_request(Some(&repo), false, &serde_json::json!({}))?.is_array()
+        crate::extension_adapter::adapter::git_request(Some(&repo), false, &serde_json::json!({}))?
+            .is_array()
     );
     client::configure(&dir, &[]);
     let target = crate::open_vsx::target_platform().unwrap();

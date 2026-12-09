@@ -262,7 +262,7 @@ impl Snapshot {
 static STATE: LazyLock<RwLock<Arc<Snapshot>>> =
     LazyLock::new(|| RwLock::new(Arc::new(Snapshot::load(read()))));
 static USER: LazyLock<RwLock<Arc<Snapshot>>> = LazyLock::new(|| RwLock::new(Arc::default()));
-pub fn set_user(settings: &crate::vscode::Settings) {
+pub fn set_user(settings: &crate::extension_adapter::Settings) {
     let user = Snapshot::load(match settings.configuration.get("extensions.allowed") {
         None => Ok(Policy::default()),
         Some(v) => from_string(&v.to_string()),

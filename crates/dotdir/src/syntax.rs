@@ -83,7 +83,7 @@ mod tests {
             ("a.ini", "ini"),
             ("a.CONF", "ini"),
         ] {
-            assert_eq!(crate::vscode::language_id(Path::new(file)), id);
+            assert_eq!(crate::extension_adapter::language_id(Path::new(file)), id);
         }
     }
 

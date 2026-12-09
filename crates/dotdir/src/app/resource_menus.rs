@@ -418,7 +418,7 @@ impl DotDir {
         r.context(&mut values);
         values
     }
-    fn menu_document(&self, r: &Resource, extension: &vscode::Extension) -> Option<u64> {
+    fn menu_document(&self, r: &Resource, extension: &extension_adapter::Extension) -> Option<u64> {
         if r.editor.is_some() || !extension.provides_language() {
             return r.editor;
         }

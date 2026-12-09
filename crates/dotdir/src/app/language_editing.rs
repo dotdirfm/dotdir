@@ -110,7 +110,12 @@ impl Links {
         let mut ranges = serde_json::from_value::<Vec<lsp_types::Range>>(value["ranges"].clone())
             .ok()?
             .into_iter()
-            .map(|r| Some(vscode::offset_at(text, r.start)?..vscode::offset_at(text, r.end)?))
+            .map(|r| {
+                Some(
+                    extension_adapter::offset_at(text, r.start)?
+                        ..extension_adapter::offset_at(text, r.end)?,
+                )
+            })
             .collect::<Option<Vec<_>>>()?;
         ranges.sort_by_key(|r| r.start);
         if ranges.len() < 2
@@ -146,7 +151,7 @@ impl Links {
         revision: u64,
         old: Range<usize>,
         end: usize,
-    ) -> Option<vscode::EditBatch> {
+    ) -> Option<extension_adapter::EditBatch> {
         if self.revision.checked_add(1) != Some(revision) {
             return None;
         }
@@ -175,7 +180,7 @@ impl Links {
             r.start = r.start.checked_add_signed(delta.checked_mul(i as isize)?)?;
             r.end = r.start + word.len();
         }
-        vscode::EditBatch::prepare(text, edits)
+        extension_adapter::EditBatch::prepare(text, edits)
     }
 }
 impl Document {
@@ -306,9 +311,10 @@ impl DotDir {
             let Ok(edits) = serde_json::from_value::<Vec<lsp_types::TextEdit>>(value) else {
                 return;
             };
-            let Some(batch) =
-                vscode::EditBatch::prepare(&text, edits.into_iter().map(Into::into).collect())
-            else {
+            let Some(batch) = extension_adapter::EditBatch::prepare(
+                &text,
+                edits.into_iter().map(Into::into).collect(),
+            ) else {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {

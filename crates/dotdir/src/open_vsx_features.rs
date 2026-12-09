@@ -391,7 +391,7 @@ pub(crate) fn features(manifest: &Value) -> Features {
         }
     }
     if let Some(required) = manifest["engines"]["vscode"].as_str() {
-        let target = crate::vscode::API_VERSION;
+        let target = crate::extension_adapter::API_VERSION;
         let version = node_semver::Version::parse(target).expect("valid bundled API version");
         let (support, detail) = match node_semver::Range::parse(required) {
             Ok(range) if version.satisfies(&range) => (

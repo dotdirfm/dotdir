@@ -1,5 +1,5 @@
 pub(crate) mod remote;
-use crate::{archive::Location, filesystems::Filesystems, lsp::Launch, vscode};
+use crate::{archive::Location, extension_adapter, filesystems::Filesystems, lsp::Launch};
 use anyhow::{Context, Result, bail};
 use gpui_kit::component::input::Rope;
 use serde_json::{Value, json};
@@ -16,9 +16,9 @@ pub(crate) type OpenFiles = Arc<RwLock<HashMap<Location, Rope>>>;
 
 pub(crate) fn extension<'a>(
     path: &Location,
-    extensions: &'a [vscode::Extension],
-    settings: &vscode::Settings,
-) -> Option<(&'a vscode::Extension, &'a str)> {
+    extensions: &'a [extension_adapter::Extension],
+    settings: &extension_adapter::Settings,
+) -> Option<(&'a extension_adapter::Extension, &'a str)> {
     path.archive_member()?;
     let extension = extensions
         .iter()
@@ -26,7 +26,10 @@ pub(crate) fn extension<'a>(
     Some((extension, extension.language_for(path.name_path())?))
 }
 
-pub(crate) fn launch(extension: &vscode::Extension, settings: &vscode::Settings) -> Launch {
+pub(crate) fn launch(
+    extension: &extension_adapter::Extension,
+    settings: &extension_adapter::Settings,
+) -> Launch {
     let configured_node = settings.node.clone();
     Launch {
         protocol: crate::lsp::Protocol::ExtensionHost,
@@ -38,9 +41,9 @@ pub(crate) fn launch(extension: &vscode::Extension, settings: &vscode::Settings)
             Ok(script.into_temp_path())
         })),
         command: Box::new(move || {
-            let node = vscode::node_path(configured_node.as_deref())
+            let node = extension_adapter::node_path(configured_node.as_deref())
                 .context("Node.js 22.15 or newer is required for TypeScript in archives")?;
-            let mut command = vscode::node_command(&node);
+            let mut command = extension_adapter::node_command(&node);
             command.env("NODE_DISABLE_COMPILE_CACHE", "1");
             Ok(command)
         }),

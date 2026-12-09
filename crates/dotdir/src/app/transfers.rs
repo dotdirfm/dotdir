@@ -273,14 +273,14 @@ impl DotDir {
         let mut items = t
             .offers
             .iter()
-            .map(|(_, _, o)| vscode::QuickPickItem {
+            .map(|(_, _, o)| extension_adapter::QuickPickItem {
                 label: o.title.clone(),
                 description: o.kind.clone(),
                 detail: None,
                 separator: false,
             })
             .collect::<Vec<_>>();
-        items.push(vscode::QuickPickItem {
+        items.push(extension_adapter::QuickPickItem {
             label: "Plain Text".into(),
             description: None,
             detail: None,
@@ -293,7 +293,7 @@ impl DotDir {
         };
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(title.into()),
                     place_holder: None,
                     items,
@@ -334,7 +334,7 @@ impl DotDir {
         &mut self,
         p: Peer,
         id: String,
-        files: Vec<vscode::WorkspaceTextEdit>,
+        files: Vec<extension_adapter::WorkspaceTextEdit>,
         error: Option<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -377,7 +377,7 @@ impl DotDir {
         if let Err(e) = self.apply_workspace_edits(
             files
                 .into_iter()
-                .map(vscode::WorkspaceChange::Text)
+                .map(extension_adapter::WorkspaceChange::Text)
                 .collect(),
             w,
             cx,

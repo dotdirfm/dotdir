@@ -117,7 +117,7 @@ impl LanguageServers {
     pub(crate) fn load_projections(
         &mut self,
         catalog: &crate::configuration::Catalog,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
     ) -> Vec<String> {
         self.projections.clear();
         let mut errors = vec![];
@@ -198,8 +198,8 @@ mod tests {
             include_str!("../../../../examples/template-projection/project.js"),
         )
         .unwrap();
-        let mut settings = vscode::Settings::default();
-        let (_, catalog) = vscode::discover_with_catalog(temp.path(), &settings);
+        let mut settings = extension_adapter::Settings::default();
+        let (_, catalog) = extension_adapter::discover_with_catalog(temp.path(), &settings);
         let mut servers =
             LanguageServers::new(temp.path().into(), ExtensionLogs::default(), |_| {});
         let path = Path::new("demo.ddtemplate");
@@ -256,7 +256,7 @@ mod tests {
             let manifest = serde_json::json!({"publisher":"astro-build","name":"astro-vscode","version":"1.0.0","contributes":{"grammars":[{"language":"astro","scopeName":"source.astro"}]}});
             std::fs::write(other.join("package.json"), manifest.to_string()).unwrap();
         }
-        let mut settings = vscode::Settings {
+        let mut settings = extension_adapter::Settings {
             enabled: vec![
                 "example.template-projection".into(),
                 "astro-build.astro-vscode".into(),
@@ -268,7 +268,7 @@ mod tests {
         let incompatible =
             serde_json::json!({"publisher":"dotdirfm","name":"typescript","version":"2.0.0"});
         assert!(
-            vscode::validate_dependency_update(
+            extension_adapter::validate_dependency_update(
                 &directory,
                 crate::native_package::ID,
                 &directory,
@@ -292,12 +292,16 @@ mod tests {
                 .any(|e| e.contains("Invalid projection version"))
         );
         assert!(!servers.projected(Path::new("Page.astro")));
-        let mut check = |settings: &vscode::Settings, expected: bool| {
-            let (extensions, catalog) = vscode::discover_with_catalog(&directory, settings);
+        let mut check = |settings: &extension_adapter::Settings, expected: bool| {
+            let (extensions, catalog) =
+                extension_adapter::discover_with_catalog(&directory, settings);
             if external.is_some() {
-                let (extension, language) =
-                    vscode::language_extension(&extensions, settings, Path::new("Page.astro"))
-                        .expect("External Astro must remain selectable");
+                let (extension, language) = extension_adapter::language_extension(
+                    &extensions,
+                    settings,
+                    Path::new("Page.astro"),
+                )
+                .expect("External Astro must remain selectable");
                 assert_eq!(extension.id, "astro-build.astro-vscode");
                 assert_eq!(language, "astro");
             }

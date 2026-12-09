@@ -56,7 +56,7 @@ pub(in crate::app) fn invoke(
     let exe = crate::native_package::provider_binary(&provider.package, &provider.id)?;
     let bytes = serde_json::to_vec(request)?;
     let output = dotdir_vcs_api::run(
-        crate::vscode::background_command(&exe)
+        crate::extension_adapter::background_command(&exe)
             .arg(PROTOCOL_ARG)
             .arg(root),
         Some(&bytes),

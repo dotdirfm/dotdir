@@ -168,7 +168,8 @@ mod tests {
             {"id":"unsafe","label":"Bad","template":"\u{1b}[2J"}
         ]}});
         std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
-        let discover = || crate::vscode::discover_with_catalog(tmp.path(), &Default::default()).1;
+        let discover =
+            || crate::extension_adapter::discover_with_catalog(tmp.path(), &Default::default()).1;
         let catalog = discover();
         assert_eq!(catalog.prompts.get("demo.prompts/small"), Some("{folder}$"));
         assert_eq!(catalog.prompts.get("demo.prompts/unsafe"), None);

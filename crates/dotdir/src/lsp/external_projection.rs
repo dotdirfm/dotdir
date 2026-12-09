@@ -35,7 +35,7 @@ impl External {
             crate::native_package::hash(&self.binary)? == self.digest,
             "Projection executable changed"
         );
-        let mut child = crate::vscode::background_command(&self.binary)
+        let mut child = crate::extension_adapter::background_command(&self.binary)
             .arg("--dotdir-project-v1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

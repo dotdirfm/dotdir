@@ -195,7 +195,7 @@ impl DotDir {
             .map(|(id, label)| {
                 (
                     id,
-                    vscode::QuickPickItem {
+                    extension_adapter::QuickPickItem {
                         label,
                         description: None,
                         detail: None,
@@ -206,7 +206,7 @@ impl DotDir {
             .unzip();
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some("Open Saved Collection".into()),
                     place_holder: None,
                     items,

@@ -151,9 +151,10 @@ impl Response {
                 } => Ok(Value::Null),
                 Prepare::DefaultBehavior { .. } => bail!("This symbol cannot be renamed"),
                 Prepare::Range(range) => {
-                    let start =
-                        vscode::offset_at(&text, range.start).context("Invalid rename start")?;
-                    let end = vscode::offset_at(&text, range.end).context("Invalid rename end")?;
+                    let start = extension_adapter::offset_at(&text, range.start)
+                        .context("Invalid rename start")?;
+                    let end = extension_adapter::offset_at(&text, range.end)
+                        .context("Invalid rename end")?;
                     ensure!(start <= end, "Invalid rename range");
                     Ok(json!(text.slice(start..end).to_string()))
                 }
@@ -165,7 +166,7 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vscode::PrepareWorkspaceEdit;
+    use crate::extension_adapter::PrepareWorkspaceEdit;
     #[test]
     fn native_actions_hide_disabled_empty_and_command_dependent_edits() {
         let base = Baseline::capture(&HashMap::new());
@@ -228,7 +229,7 @@ mod tests {
         };
         let edit = |version| json!({"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"newText":"next"}]}]});
         assert!(base.edits(edit(3)).is_err());
-        let files: Vec<vscode::WorkspaceTextEdit> =
+        let files: Vec<extension_adapter::WorkspaceTextEdit> =
             serde_json::from_value(base.edits(edit(4)).unwrap()).unwrap();
         assert!(files[0].prepare(&Rope::from("draft")).is_ok());
         assert!(files[0].prepare(&Rope::from("changed")).is_err());

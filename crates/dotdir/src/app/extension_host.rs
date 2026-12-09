@@ -201,7 +201,7 @@ impl DotDir {
             self.report_extension_error(error);
         });
         (self.vscode_extensions, self.config_catalog) =
-            vscode::discover_with_catalog(directory, &self.settings.vscode);
+            extension_adapter::discover_with_catalog(directory, &self.settings.vscode);
         for id in self.documents.keys().copied().collect::<Vec<_>>() {
             self.refresh_detected_language(id, cx);
         }
@@ -301,7 +301,7 @@ impl DotDir {
         &self,
     ) -> impl Iterator<
         Item = (
-            &vscode::Extension,
+            &extension_adapter::Extension,
             &crate::extension_actions::ExtensionCommand,
         ),
     > {
@@ -313,7 +313,7 @@ impl DotDir {
         document: Option<&'a Document>,
     ) -> impl Iterator<
         Item = (
-            &'a vscode::Extension,
+            &'a extension_adapter::Extension,
             &'a crate::extension_actions::ExtensionCommand,
         ),
     > {
@@ -408,10 +408,14 @@ impl DotDir {
                         .map(|b| b.language.as_str())
                 })
                 .or_else(|| {
-                    vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
-                        .map(|(_, lang)| lang)
+                    extension_adapter::language_extension(
+                        &self.vscode_extensions,
+                        &self.settings.vscode,
+                        path,
+                    )
+                    .map(|(_, lang)| lang)
                 })
-                .unwrap_or_else(|| vscode::language_id(path));
+                .unwrap_or_else(|| extension_adapter::language_id(path));
             if doc.is_some() {
                 values.insert("editorLangId".into(), json!(language));
             }
@@ -826,7 +830,7 @@ impl DotDir {
         }
         let snapshot = document.map(|doc| {
             let editor = doc.input.read(cx);
-            vscode::editor_snapshot(
+            extension_adapter::editor_snapshot(
                 doc.path.local().expect("local editor"),
                 doc.version,
                 editor.text(),
@@ -886,7 +890,7 @@ impl DotDir {
                         .and_then(|value| {
                             let revision = value["documentVersion"].as_i64().unwrap_or(revision);
                             let action = serde_json::from_value::<
-                                Option<vscode::LanguageCommandResult>,
+                                Option<extension_adapter::LanguageCommandResult>,
                             >(value)?;
                             Ok((action, revision))
                         });
@@ -922,7 +926,9 @@ impl DotDir {
                                         }) =>
                             {
                                 match action {
-                                    vscode::LanguageCommandResult::GoToLocation { location } => {
+                                    extension_adapter::LanguageCommandResult::GoToLocation {
+                                        location,
+                                    } => {
                                         if let Some(path) = this.documents[&origin]
                                             .services
                                             .session(session)
@@ -949,9 +955,9 @@ impl DotDir {
                                             );
                                         }
                                     }
-                                    vscode::LanguageCommandResult::Status { message } => {
-                                        this.status = message
-                                    }
+                                    extension_adapter::LanguageCommandResult::Status {
+                                        message,
+                                    } => this.status = message,
                                 }
                             }
                             Ok(_) => {}
@@ -1025,7 +1031,7 @@ impl DotDir {
                 let Some(trusted) = trust else {
                     return reply.error("No active language host");
                 };
-                match vscode::optional_packages(
+                match extension_adapter::optional_packages(
                     &self.vscode_extensions,
                     &self.settings.vscode,
                     &extension,
@@ -1302,7 +1308,7 @@ impl DotDir {
 
     pub(super) fn handle_vscode(
         &mut self,
-        event: vscode::Event,
+        event: extension_adapter::Event,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1324,17 +1330,19 @@ impl DotDir {
             }
         };
         match reply {
-            vscode::Reply::SaveListeners { active } => self.vscode_host.save_listener(active),
-            vscode::Reply::SaveEdits { id, batches } => {
+            extension_adapter::Reply::SaveListeners { active } => {
+                self.vscode_host.save_listener(active)
+            }
+            extension_adapter::Reply::SaveEdits { id, batches } => {
                 self.vscode_host.receive_save_edits(id, batches)
             }
-            vscode::Reply::UpdateUserConfiguration { id, update } => {
+            extension_adapter::Reply::UpdateUserConfiguration { id, update } => {
                 let result = self.update_user_configuration(update, self.vscode_host.trusted, cx);
                 if let Err(error) = self.vscode_host.configuration_result(id, result) {
                     self.report_error("User Settings", &error, cx);
                 }
             }
-            vscode::Reply::UpdateConfiguration {
+            extension_adapter::Reply::UpdateConfiguration {
                 id,
                 directory,
                 update,
@@ -1348,41 +1356,41 @@ impl DotDir {
                     self.report_error("Workspace Settings", &e, cx);
                 }
             }
-            vscode::Reply::Prompt { request } => {
+            extension_adapter::Reply::Prompt { request } => {
                 if let Some(update) = self.vscode_host.prompt(request) {
                     self.extension_prompt(update, window, cx);
                 }
             }
-            vscode::Reply::Window { event } => {
+            extension_adapter::Reply::Window { event } => {
                 if let Some(peer) = self.vscode_host.window_peer() {
                     self.handle_extension_window(peer, event, window, cx);
                 }
             }
-            vscode::Reply::Progress { request } => {
+            extension_adapter::Reply::Progress { request } => {
                 if let Some(task) = self.vscode_host.progress(request) {
                     self.extension_progress
                         .open(task, &self.notifications, window, cx);
                 }
             }
-            vscode::Reply::ShowMessage { request } => {
+            extension_adapter::Reply::ShowMessage { request } => {
                 if let Some(toast) = self.vscode_host.notification(request) {
                     toast.present(&self.notifications, window, cx);
                 }
             }
-            vscode::Reply::Filesystem { message } => {
+            extension_adapter::Reply::Filesystem { message } => {
                 if let Some(endpoint) = self.vscode_host.filesystem() {
                     self.handle_extension_fs(endpoint, message);
                 }
             }
-            vscode::Reply::Context { key, value } => {
+            extension_adapter::Reply::Context { key, value } => {
                 self.vscode_host.set_context(key, value);
             }
-            vscode::Reply::Log { extension, message } => {
+            extension_adapter::Reply::Log { extension, message } => {
                 self.extension_logs
                     .source(&extension, "VS Code commands")
                     .append(&message);
             }
-            vscode::Reply::Edit {
+            extension_adapter::Reply::Edit {
                 id,
                 serial,
                 version,
@@ -1396,7 +1404,7 @@ impl DotDir {
                     self.error(error, cx);
                 }
             }
-            vscode::Reply::WorkspaceEdit {
+            extension_adapter::Reply::WorkspaceEdit {
                 id,
                 serial,
                 version,
@@ -1427,7 +1435,7 @@ impl DotDir {
                         pending.version += 1;
                         pending.text = editor.text().clone();
                     }
-                    Ok(vscode::editor_snapshot(
+                    Ok(extension_adapter::editor_snapshot(
                         doc.path.local().unwrap(),
                         pending.version,
                         editor.text(),
@@ -1445,7 +1453,7 @@ impl DotDir {
                     self.error(error, cx);
                 }
             }
-            vscode::Reply::Done { id, error } => {
+            extension_adapter::Reply::Done { id, error } => {
                 if let Some(pending) = self.vscode_host.pending.take_if(|pending| pending.id == id)
                 {
                     if let Some(error) = error {

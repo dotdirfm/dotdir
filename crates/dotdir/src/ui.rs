@@ -5058,14 +5058,14 @@ impl Render for DotDir {
                         .map(|b| b.language.as_str())
                 })
                 .or_else(|| {
-                    crate::vscode::language_extension(
+                    crate::extension_adapter::language_extension(
                         &self.vscode_extensions,
                         &self.settings.vscode,
                         path,
                     )
                     .map(|(_, l)| l)
                 })
-                .unwrap_or_else(|| crate::vscode::language_id(path));
+                .unwrap_or_else(|| crate::extension_adapter::language_id(path));
             (language, "file", path.to_str().unwrap_or(""))
         });
         let sessions: Vec<_> = document

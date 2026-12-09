@@ -92,7 +92,7 @@ fn toggle(
     selection: Range<usize>,
     rules: &Value,
     block: bool,
-) -> Option<vscode::EditBatch> {
+) -> Option<extension_adapter::EditBatch> {
     let first = text.offset_to_point(selection.start).row;
     let mut last = text.offset_to_point(selection.end).row;
     if last > first && text.line_start_offset(last) == selection.end {
@@ -186,7 +186,7 @@ fn toggle(
             replace(r.end..r.end, after);
         }
     }
-    vscode::EditBatch::prepare(text, edits)
+    extension_adapter::EditBatch::prepare(text, edits)
 }
 impl DotDir {
     pub(super) fn toggle_comment(
@@ -208,7 +208,7 @@ impl DotDir {
             .requested_language()
             .or_else(|| doc.services.primary().map(|b| b.language.as_str()))
             .or_else(|| registry.language(path))
-            .unwrap_or_else(|| vscode::language_id(path));
+            .unwrap_or_else(|| extension_adapter::language_id(path));
         let mut rules = registry
             .rules
             .get(id)

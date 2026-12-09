@@ -16,7 +16,7 @@ mod protocol;
 mod resilience;
 mod sessions;
 
-use crate::vscode::PrepareWorkspaceEdit;
+use crate::extension_adapter::PrepareWorkspaceEdit;
 use std::fs;
 
 fn installed_extensions_root() -> PathBuf {
@@ -36,7 +36,7 @@ fn query(buffer: &Buffer, method: &'static str, line: u32, character: u32) -> Va
     result.recv_blocking().unwrap().unwrap()
 }
 
-fn installed_typescript_sdk(extension: &vscode::Extension, executable: &str) -> PathBuf {
+fn installed_typescript_sdk(extension: &extension_adapter::Extension, executable: &str) -> PathBuf {
     fs::read_dir(extension.directory().join("node_modules/@typescript"))
         .unwrap()
         .filter_map(|entry| Some(entry.ok()?.path().join("lib")))
@@ -94,12 +94,16 @@ fn exercise_navigation(id: &str) {
         )
     };
     fs::write(&path, "// disk version\n").unwrap();
-    let extensions = vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
-    let mut settings = vscode::Settings {
+    let extensions = extension_adapter::discover(
+        &installed_extensions_root(),
+        &extension_adapter::Settings::default(),
+    );
+    let mut settings = extension_adapter::Settings {
         enabled: vec![id.into()],
         ..Default::default()
     };
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     if !rust {
         let sdk =
             installed_typescript_sdk(extension, if cfg!(windows) { "tsc.exe" } else { "tsc" });
@@ -372,7 +376,7 @@ fn exercise_navigation(id: &str) {
                 }) => {
                     assert_eq!(document, 1);
                     assert_eq!(revision, buffer.revision());
-                    let batch = vscode::EditBatch::prepare(&text, edits).unwrap();
+                    let batch = extension_adapter::EditBatch::prepare(&text, edits).unwrap();
                     let mut edited = draft.to_string();
                     edited.replace_range(batch.range, &batch.text);
                     assert!(edited.contains("1 + 2;"), "{edited}");
@@ -417,12 +421,16 @@ fn exercise_formatter(id: &str) {
         )
     };
     fs::write(&path, "// on disk\n").unwrap();
-    let extensions = vscode::discover(&installed_extensions_root(), &vscode::Settings::default());
-    let mut settings = vscode::Settings {
+    let extensions = extension_adapter::discover(
+        &installed_extensions_root(),
+        &extension_adapter::Settings::default(),
+    );
+    let mut settings = extension_adapter::Settings {
         enabled: vec![id.into()],
         ..Default::default()
     };
-    let (extension, language) = vscode::language_extension(&extensions, &settings, &path).unwrap();
+    let (extension, language) =
+        extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
     if rust {
         settings.configuration.insert(
             "rust-analyzer.server.extraEnv".into(),
@@ -485,8 +493,11 @@ fn exercise_formatter(id: &str) {
             .unwrap()
             .unwrap();
         let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(result.clone()).unwrap();
-        let batch = vscode::EditBatch::prepare(&text, edits.into_iter().map(Into::into).collect())
-            .unwrap_or_else(|| panic!("{method}: {result}\n{}", logs.snapshot()));
+        let batch = extension_adapter::EditBatch::prepare(
+            &text,
+            edits.into_iter().map(Into::into).collect(),
+        )
+        .unwrap_or_else(|| panic!("{method}: {result}\n{}", logs.snapshot()));
         let mut formatted = source.clone();
         formatted.replace_range(batch.range, &batch.text);
         assert!(formatted.contains("1 + 2"), "{method}: {formatted}");
@@ -547,14 +558,14 @@ fn check_archive(native: bool) {
     };
     let source = archive.resolve_archive_member("project/main.ts").unwrap();
     let dependency = archive.resolve_archive_member("project/lib.ts").unwrap();
-    let settings = vscode::Settings {
+    let settings = extension_adapter::Settings {
         enabled: vec!["typescriptteam.native-preview".into()],
         ..Default::default()
     };
     let extensions = if native {
         vec![]
     } else {
-        vscode::discover(&installed_extensions_root(), &settings)
+        extension_adapter::discover(&installed_extensions_root(), &settings)
     };
     let extension = (!native).then(|| {
         archive_typescript::extension(&source, &extensions, &settings)
@@ -716,7 +727,7 @@ fn accept_workspace_edit(
             };
             assert_eq!(uri, buffer.uri());
             let path = uri_to_path(&uri.parse().unwrap()).unwrap();
-            let mut value = json!(vscode::editor_snapshot(
+            let mut value = json!(extension_adapter::editor_snapshot(
                 &path,
                 buffer.revision() as u64,
                 &buffer.text.borrow(),
@@ -742,7 +753,7 @@ fn accept_workspace_edit(
                 (buffer.session(), buffer.id, buffer.revision())
             );
             assert_eq!(files.len(), 1);
-            let vscode::WorkspaceChange::Text(file) = files.pop().unwrap() else {
+            let extension_adapter::WorkspaceChange::Text(file) = files.pop().unwrap() else {
                 panic!("expected text edit")
             };
             assert_eq!(file.uri.as_str(), buffer.uri());

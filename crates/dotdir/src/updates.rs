@@ -1,9 +1,8 @@
 //! Profile-wide Open VSX updates. Workers only write staging directories.
 //! The UI publishes a verified candidate after checking all windows for busy hosts.
 use crate::{
-    node_runtime as node,
+    extension_adapter, node_runtime as node,
     open_vsx::{self as market, Entry, Installed},
-    vscode,
 };
 use anyhow::{Context, Result, ensure};
 use node_semver::Version;
@@ -269,7 +268,7 @@ pub fn check(dir: &Path, prefs: &Preferences) -> Vec<(String, Result<Option<Entr
 }
 pub fn prepare(
     dir: &Path,
-    settings: &vscode::Settings,
+    settings: &extension_adapter::Settings,
     job: Job,
     previous: Option<Prepared>,
 ) -> Result<Prepared> {
@@ -300,7 +299,7 @@ pub fn prepare(
         (stage, new)
     };
     let manifest: serde_json::Value = dotdir_extension_host::discovery::inventory(&new.root)?;
-    vscode::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
+    extension_adapter::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
         let required = runtime_ranges(dir, &new, manifest, settings)?;
@@ -338,7 +337,7 @@ pub(crate) fn runtime_ranges(
     dir: &Path,
     new: &Installed,
     manifest: serde_json::Value,
-    settings: &vscode::Settings,
+    settings: &extension_adapter::Settings,
 ) -> Result<Vec<String>> {
     let id = new.entry.id();
     let main = new.root.join(manifest["main"].as_str().unwrap());
@@ -350,7 +349,8 @@ pub(crate) fn runtime_ranges(
             || main.join("package.json").is_file(),
         "Missing extension entry point"
     );
-    let packages = vscode::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
+    let packages =
+        extension_adapter::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
     let ext = packages
         .iter()
         .find(|e| e.id == id)
@@ -401,8 +401,8 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
             );
             if old.local_vsix && old.root != p.old {
                 ensure!(
-                    vscode::version_key(&old.entry.version)
-                        < vscode::version_key(&p.job.entry.version),
+                    extension_adapter::version_key(&old.entry.version)
+                        < extension_adapter::version_key(&p.job.entry.version),
                     "A separately installed VSIX would override this version"
                 );
                 continue;
@@ -612,7 +612,7 @@ mod tests {
         let root = p.package.join("extension");
         fs::write(root.join("main.js"), "").unwrap();
         fs::write(root.join("package.json"),json!({"publisher":"demo","name":"test","version":"2.0.0","main":"./main.js","engines":{"node":"22.22.0"}}).to_string()).unwrap();
-        let settings = vscode::Settings::default();
+        let settings = extension_adapter::Settings::default();
         let mut p = prepare(&dir, &settings, p.job.clone(), Some(p)).unwrap();
         assert!(p.ranges.is_some());
         assert_eq!(market::installed(&dir)["demo.test"].entry.version, "1.0.0");

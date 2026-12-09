@@ -8,6 +8,7 @@ use crate::{
     cursor_history::CursorPosition,
     diagnostics::{DiagnosticDecorations, DiagnosticStyles},
     document::{self, ContentHash, DiskRevision, ExternalChange, TextUpdate},
+    extension_adapter,
     extension_logs::ExtensionLogs,
     filesystems::{Filesystems, LOG_SCHEME, ProviderPath, RemoteDocument},
     folder_sizes::{FolderSizeEvent, FolderSizes},
@@ -29,7 +30,6 @@ use crate::{
     terminal::Terminal,
     theme::Palette,
     viewer_presentation::{Presentation as ViewerPresentation, ViewerMenu},
-    vscode,
     vscode_theme::{ImportedTheme, ThemeSource},
     workspace::{self, SavedPane, SavedTab, WindowPlacement, WindowSession, Workspace},
 };
@@ -217,7 +217,7 @@ pub(crate) enum Message {
         id: u64,
         request: serde_json::Value,
     },
-    VsCode(vscode::Event),
+    VsCode(extension_adapter::Event),
     ExtensionReply {
         origin: Option<(u64, Location)>,
         notify: bool,
@@ -1415,7 +1415,7 @@ impl DotDir {
                                         return false;
                                     }
                                     let Some(batch) =
-                                        vscode::EditBatch::prepare(editor.text(), edits)
+                                        extension_adapter::EditBatch::prepare(editor.text(), edits)
                                     else {
                                         return false;
                                     };
@@ -1640,7 +1640,7 @@ impl DotDir {
                             let uris: std::collections::HashSet<_> = files
                                 .iter()
                                 .filter_map(|f| match f {
-                                    vscode::WorkspaceChange::Text(f) => {
+                                    extension_adapter::WorkspaceChange::Text(f) => {
                                         Some(f.uri.as_str().to_owned())
                                     }
                                     _ => None,
@@ -3146,7 +3146,7 @@ pub(crate) enum Modal {
         input: Entity<InputState>,
     },
     QuickPick {
-        request: vscode::QuickPick,
+        request: extension_adapter::QuickPick,
         action: QuickPickAction,
     },
     PanelMenu(PanelMenu),
@@ -3405,13 +3405,13 @@ pub(crate) struct DotDir {
     viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,
     pub node_ui: node_ui::State,
-    pub vscode_extensions: Vec<vscode::Extension>,
+    pub vscode_extensions: Vec<extension_adapter::Extension>,
     keymaps: crate::keymaps::Keymaps,
     palette_editor_focus: bool,
     pub(crate) palette_bindings: HashMap<String, KeyBinding>,
     shortcut_editor_state: (bool, bool),
     activation_scan: Option<ActivationScan>,
-    vscode_host: vscode::Host,
+    vscode_host: extension_adapter::Host,
     vscode_language_command: Option<(u64, u64)>,
     language_servers: LanguageServers,
     pub hover: HoverHints,
@@ -3590,7 +3590,7 @@ impl DotDir {
             .map(|pane| Pane::restore_tabs(pane, &mut next_id, Some(&workspace)));
         let cache = crate::profile::cache();
         let vscode_tx = tx.clone();
-        let vscode_host = vscode::Host::new(
+        let vscode_host = extension_adapter::Host::new(
             cache.join("node"),
             settings_path.with_file_name(crate::state_db::FILENAME),
             extension_logs.clone(),
@@ -7230,7 +7230,7 @@ Selected entries will be permanently removed from the archive."
             path: name,
             language: requested
                 .or_else(|| self.config_catalog.languages.language(name))
-                .or_else(|| Some(vscode::language_id(name))),
+                .or_else(|| Some(extension_adapter::language_id(name))),
             mime: self.viewer_hints.get(path).map(|h| h.mime),
             archive: self.viewer_archive(path).is_some(),
             viewer: self.provider(path).is_some(),
@@ -7323,13 +7323,13 @@ Selected entries will be permanently removed from the archive."
         languages.extend(self.grammars.selectable_languages().map(str::to_owned));
         let mut ids: Vec<_> = languages.into_iter().collect();
         ids.sort_by_cached_key(|s| Self::language_title(s).to_lowercase());
-        let items = std::iter::once(vscode::QuickPickItem {
+        let items = std::iter::once(extension_adapter::QuickPickItem {
             label: "Automatic".into(),
             description: Some("Use language detection".into()),
             detail: None,
             separator: false,
         })
-        .chain(ids.iter().map(|s| vscode::QuickPickItem {
+        .chain(ids.iter().map(|s| extension_adapter::QuickPickItem {
             label: Self::language_title(s),
             description: Some(s.clone()),
             detail: None,
@@ -7343,7 +7343,7 @@ Selected entries will be permanently removed from the archive."
         };
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(title.into()),
                     place_holder: Some("Search languages".into()),
                     items,
@@ -7368,7 +7368,7 @@ Selected entries will be permanently removed from the archive."
             })
             .or_else(|| {
                 if self.config_catalog.languages.language(name).is_some()
-                    || vscode::language_id(name) != "plaintext"
+                    || extension_adapter::language_id(name) != "plaintext"
                     || self.config_catalog.json.language(name).is_some()
                 {
                     return None;
@@ -8414,8 +8414,12 @@ Selected entries will be permanently removed from the archive."
         if self.is_settings_file(&Location::Local(path.into()))
             || path.ends_with(".vscode/settings.json")
             || json.associated(path)
-            || vscode::language_extension(&self.vscode_extensions, &self.settings.vscode, path)
-                .is_none()
+            || extension_adapter::language_extension(
+                &self.vscode_extensions,
+                &self.settings.vscode,
+                path,
+            )
+            .is_none()
         {
             Some(language)
         } else {
@@ -8530,7 +8534,7 @@ Selected entries will be permanently removed from the archive."
                         .max_by_key(|(score, _)| *score)
                         .map(|(_, e)| (e, id))
                 } else {
-                    vscode::matching_language_extension(
+                    extension_adapter::matching_language_extension(
                         &self.vscode_extensions,
                         &self.settings.vscode,
                         local,
@@ -8565,7 +8569,7 @@ Selected entries will be permanently removed from the archive."
                 if let Some(root) = untrusted {
                     let doc = self.documents.get_mut(&id).unwrap();
                     doc.lsp_status = None;
-                    if extension.restricted_support() != vscode::RestrictedSupport::Full
+                    if extension.restricted_support() != extension_adapter::RestrictedSupport::Full
                         && self.trust_prompt.is_none()
                         && self.declined_trust.insert(root.to_owned())
                     {

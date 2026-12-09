@@ -189,11 +189,12 @@ mod tests {
                 root.join("grammar.json"),
                 r#"{"scopeName":"source.fixture","patterns":[]}"#,
             )?;
-            let settings = crate::vscode::Settings {
+            let settings = crate::extension_adapter::Settings {
                 locale: Some("fr".into()),
                 ..Default::default()
             };
-            let discover = || crate::vscode::discover_with_catalog(tmp.path(), &settings);
+            let discover =
+                || crate::extension_adapter::discover_with_catalog(tmp.path(), &settings);
             let (hosts, catalog) = discover();
             assert!(hosts.is_empty());
             assert_eq!(

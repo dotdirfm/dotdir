@@ -912,7 +912,7 @@ impl DotDir {
                 let r = h.replacement.as_ref().unwrap();
                 files
                     .entry(i)
-                    .or_insert_with(|| crate::vscode::WorkspaceTextEdit {
+                    .or_insert_with(|| crate::extension_adapter::WorkspaceTextEdit {
                         uri,
                         digest: r.digest,
                         edits: vec![],

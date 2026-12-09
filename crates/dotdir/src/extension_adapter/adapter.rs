@@ -11,7 +11,7 @@ pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
 const ADAPTER_PROTOCOL: u64 = 3;
 #[cfg(test)]
 const MANIFEST: &[u8] =
-    include_bytes!("../../../extensions/marketplace/vscode-adapter/extension.yaml");
+    include_bytes!("../../../../extensions/marketplace/vscode-adapter/extension.yaml");
 fn compatible(manifest: &[u8]) -> Result<()> {
     let raw = dotdir_extension_api::manifest_bytes(manifest)?;
     let package = dotdir_extension_api::adapter::resolve(

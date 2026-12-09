@@ -537,7 +537,7 @@ impl DotDir {
         let mut items = vec![];
         let mut choices = vec![];
         let mut add = |label: String, description: Option<String>, choice| {
-            items.push(vscode::QuickPickItem {
+            items.push(extension_adapter::QuickPickItem {
                 label,
                 description,
                 detail: None,
@@ -597,7 +597,7 @@ impl DotDir {
         }
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(
                         if default {
                             "Select Default Shell"

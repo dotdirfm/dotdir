@@ -409,7 +409,7 @@ impl Workspace {
                     )
                 });
         if let Ok(identity) = db.host_identity() {
-            let _ = crate::vscode::HOST_IDENTITY.set(identity);
+            let _ = crate::extension_adapter::HOST_IDENTITY.set(identity);
         }
         let sessions = if sessions.is_empty() {
             BTreeMap::from([(1, WindowSession::from_settings(&settings))])

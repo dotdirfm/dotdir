@@ -52,7 +52,7 @@ impl Selection {
         language: &str,
         trusted: bool,
         catalog: &crate::configuration::Catalog,
-        settings: &mut crate::vscode::Settings,
+        settings: &mut crate::extension_adapter::Settings,
     ) -> Self {
         // Resolve the initial override before starting either server. Subsequent
         // edits come from the shared workspace settings watcher.
@@ -75,7 +75,7 @@ impl Selection {
     pub fn configured(
         &self,
         catalog: &crate::configuration::Catalog,
-        settings: &crate::vscode::Settings,
+        settings: &crate::extension_adapter::Settings,
     ) -> Mode {
         let value = catalog.runtime_value(
             SETTING,
@@ -94,7 +94,7 @@ impl Selection {
 }
 
 pub fn language(path: &std::path::Path) -> Option<&'static str> {
-    by_id(crate::vscode::language_id(path))
+    by_id(crate::extension_adapter::language_id(path))
 }
 pub fn by_id(id: &str) -> Option<&'static str> {
     match id {
@@ -109,7 +109,7 @@ pub fn by_id(id: &str) -> Option<&'static str> {
 // tsrs requests one nested configuration per project, without a document URI.
 pub fn preferences(
     catalog: &crate::configuration::Catalog,
-    settings: &crate::vscode::Settings,
+    settings: &crate::extension_adapter::Settings,
     root: &std::path::Path,
 ) -> serde_json::Value {
     use serde_json::{Value, json};
@@ -228,7 +228,7 @@ mod tests {
         )
         .unwrap();
         let catalog = crate::configuration::Catalog::builtin();
-        let mut prefs = crate::vscode::Settings::default();
+        let mut prefs = crate::extension_adapter::Settings::default();
         let original = prefs.clone();
         prefs
             .configuration
@@ -270,7 +270,7 @@ pub fn server_command(app: &std::path::Path) -> anyhow::Result<std::process::Com
         "TypeScript server missing at {}. Install TypeScript from the DotDir Marketplace.",
         path.display()
     );
-    let mut command = crate::vscode::background_command(&path);
+    let mut command = crate::extension_adapter::background_command(&path);
     command.arg(dotdir_language_protocol::PROTOCOL);
     Ok(command)
 }

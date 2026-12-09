@@ -1,5 +1,5 @@
 use super::*;
-use crate::vscode::{PrepareWorkspaceEdit, WorkspaceTextEdit};
+use crate::extension_adapter::{PrepareWorkspaceEdit, WorkspaceTextEdit};
 use anyhow::{Result, ensure};
 use gpui_kit::component::input::Rope;
 use sha2::{Digest, Sha256};
@@ -21,8 +21,8 @@ fn local_entry_path(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-impl vscode::PrepareWorkspaceEdit for WorkspaceTextEdit {
-    fn prepare(&self, text: &Rope) -> Result<vscode::EditBatch> {
+impl extension_adapter::PrepareWorkspaceEdit for WorkspaceTextEdit {
+    fn prepare(&self, text: &Rope) -> Result<extension_adapter::EditBatch> {
         let mut hash = Sha256::new();
         for chunk in text.chunks() {
             hash.update(chunk.as_bytes());
@@ -31,8 +31,11 @@ impl vscode::PrepareWorkspaceEdit for WorkspaceTextEdit {
             <[u8; 32]>::from(hash.finalize()) == self.digest,
             "Contents changed during workspace edit"
         );
-        vscode::EditBatch::prepare(text, self.edits.iter().cloned().map(Into::into).collect())
-            .context("Language server returned invalid or overlapping text ranges")
+        extension_adapter::EditBatch::prepare(
+            text,
+            self.edits.iter().cloned().map(Into::into).collect(),
+        )
+        .context("Language server returned invalid or overlapping text ranges")
     }
 }
 
@@ -134,7 +137,7 @@ impl DiskEdit {
     }
 }
 
-impl vscode::ResourceEdit {
+impl extension_adapter::ResourceEdit {
     fn apply(self, mut guard_path: impl FnMut(&Path, Option<&Path>) -> Result<()>) -> Result<bool> {
         use base64::Engine;
         use std::fs;
@@ -462,7 +465,7 @@ impl DotDir {
                     .find_map(|b| b.source_location(&target.uri))
                     .map(|p| p.display())
                     .unwrap_or_else(|| target.uri.as_str().to_owned());
-                vscode::QuickPickItem {
+                extension_adapter::QuickPickItem {
                     label: format!(
                         "{}:{}:{}",
                         path.rsplit(['/', '\\']).next().unwrap_or(&path),
@@ -477,7 +480,7 @@ impl DotDir {
             .collect();
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some(format!("{title} ({})", locations.len())),
                     place_holder: Some(format!("Filter {}", title.to_lowercase())),
                     items,
@@ -493,7 +496,7 @@ impl DotDir {
 
     pub(super) fn apply_workspace_edits(
         &mut self,
-        changes: Vec<vscode::WorkspaceChange>,
+        changes: Vec<extension_adapter::WorkspaceChange>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize> {
@@ -502,8 +505,8 @@ impl DotDir {
         let mut text = Vec::new();
         for change in changes {
             match change {
-                vscode::WorkspaceChange::Text(file) => text.push(file),
-                vscode::WorkspaceChange::Resource(resource) => {
+                extension_adapter::WorkspaceChange::Text(file) => text.push(file),
+                extension_adapter::WorkspaceChange::Resource(resource) => {
                     if !text.is_empty() {
                         self.apply_workspace_text(std::mem::take(&mut text), window, cx)?;
                     }
@@ -519,7 +522,7 @@ impl DotDir {
 
     fn apply_file_operation(
         &mut self,
-        edit: vscode::ResourceEdit,
+        edit: extension_adapter::ResourceEdit,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let others: Vec<_> = self
@@ -875,9 +878,9 @@ impl DotDir {
 mod tests {
     use super::{
         DiskEdit, Duration, ExtensionLogs, HashSet, Instant, LanguageServers, PathBuf, Result,
-        Rope, WorkspaceTextEdit, json, lsp, vscode,
+        Rope, WorkspaceTextEdit, extension_adapter, json, lsp,
     };
-    use crate::vscode::PrepareWorkspaceEdit;
+    use crate::extension_adapter::PrepareWorkspaceEdit;
     use std::fs;
 
     #[test]
@@ -963,16 +966,16 @@ mod tests {
             ext.join("main.cjs"),
             include_str!("../../tests/fixtures/workspace-fs.cjs"),
         )?;
-        let settings = vscode::Settings {
+        let settings = extension_adapter::Settings {
             enabled: vec!["fixture.fs".into()],
             ..Default::default()
         };
-        let extensions = vscode::discover(&root, &settings);
+        let extensions = extension_adapter::discover(&root, &settings);
         let logs = ExtensionLogs::default();
         logs.append("fixture", "hello from DotDir");
         let files = Filesystems::new(logs.clone());
         let (send, events) = mpsc::channel();
-        let mut host = vscode::Host::new(
+        let mut host = extension_adapter::Host::new(
             root.join("cache"),
             root.join("state.sqlite3"),
             logs,
@@ -991,7 +994,7 @@ mod tests {
         assert_eq!((&*listed[0].name, listed[0].size), ("probe #.bin", 3));
         // Startup can publish other notices before the provider registers.
         let message = loop {
-            if let vscode::Reply::Filesystem { message } =
+            if let extension_adapter::Reply::Filesystem { message } =
                 events.recv_timeout(Duration::from_secs(5))?.reply?
             {
                 assert_eq!(message["op"], "register");
@@ -1015,7 +1018,7 @@ mod tests {
         fs::write(&source, "source")?;
         fs::write(root.join("remove"), "remove me")?;
         let text = Rope::from("source");
-        let snapshot = || vscode::editor_snapshot(&source, 1, &text, 0..0, false);
+        let snapshot = || extension_adapter::editor_snapshot(&source, 1, &text, 0..0, false);
         let extension = &extensions[0];
         host.run(
             &settings,
@@ -1026,30 +1029,30 @@ mod tests {
         )?;
         loop {
             match events.recv_timeout(Duration::from_secs(5))?.reply? {
-                vscode::Reply::Filesystem { message } => {
+                extension_adapter::Reply::Filesystem { message } => {
                     files.handle_extension_fs(endpoint.clone(), message)?;
                 }
-                vscode::Reply::WorkspaceEdit {
+                extension_adapter::Reply::WorkspaceEdit {
                     files, id, serial, ..
                 } => {
                     assert_eq!(files.len(), 5);
                     for change in files {
                         match change {
-                            vscode::WorkspaceChange::Text(file) => {
+                            extension_adapter::WorkspaceChange::Text(file) => {
                                 let mut edits = [DiskEdit::prepare(
                                     lsp::uri_to_path(&file.uri).unwrap(),
                                     file,
                                 )?];
                                 DiskEdit::commit(&mut edits)?;
                             }
-                            vscode::WorkspaceChange::Resource(file) => {
+                            extension_adapter::WorkspaceChange::Resource(file) => {
                                 file.apply(|_, _| Ok(()))?;
                             }
                         }
                     }
                     host.acknowledge(id, serial, Some(snapshot()))?;
                 }
-                vscode::Reply::Done { error, .. } => {
+                extension_adapter::Reply::Done { error, .. } => {
                     if let Some(error) = error {
                         return Err(error.into());
                     }
@@ -1072,7 +1075,7 @@ mod tests {
         fs::write(path.join("child"), "keep")?;
         let uri = url::Url::from_file_path(&path).unwrap().to_string();
         let apply = |kind: &str, options| -> Result<()> {
-            serde_json::from_value::<vscode::ResourceEdit>(
+            serde_json::from_value::<extension_adapter::ResourceEdit>(
                 json!({"kind":kind,"uri":uri,"options":options}),
             )?
             .apply(|_, _| Ok(()))
@@ -1177,13 +1180,13 @@ mod tests {
             let extension_dir = std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| crate::profile::config().join("extensions"));
-            let mut settings = vscode::Settings {
+            let mut settings = extension_adapter::Settings {
                 enabled: vec![id.into()],
                 ..Default::default()
             };
-            let extensions = vscode::discover(&extension_dir, &settings);
+            let extensions = extension_adapter::discover(&extension_dir, &settings);
             let (extension, language) =
-                vscode::language_extension(&extensions, &settings, &path).unwrap();
+                extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
             if !rust {
                 let sdk = fs::read_dir(extension.directory().join("node_modules/@typescript"))
                     .unwrap()

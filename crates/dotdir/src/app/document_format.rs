@@ -68,7 +68,7 @@ impl DotDir {
                     .is_some_and(|v| v.eq_ignore_ascii_case(b.extension_id()));
                 (
                     b.session(),
-                    vscode::QuickPickItem {
+                    extension_adapter::QuickPickItem {
                         label: b.server_name().to_owned(),
                         description: Some(format!(
                             "{}{}",
@@ -83,7 +83,7 @@ impl DotDir {
             .unzip();
         self.show_modal(
             Modal::QuickPick {
-                request: vscode::QuickPick {
+                request: extension_adapter::QuickPick {
                     title: Some("Format Code With".into()),
                     place_holder: Some("Choose a formatter for this operation".into()),
                     items,
@@ -246,10 +246,10 @@ impl DotDir {
         &mut self,
         id: u64,
         version: u64,
-        edits: Vec<vscode::Edit>,
+        edits: Vec<extension_adapter::Edit>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<vscode::Snapshot> {
+    ) -> Option<extension_adapter::Snapshot> {
         let pending = self.vscode_host.pending.as_mut()?;
         if id != pending.id || version != pending.version {
             return None;
@@ -263,12 +263,12 @@ impl DotDir {
             if editor.text() != &pending.text {
                 return None;
             }
-            let batch = vscode::EditBatch::prepare(editor.text(), edits)?;
+            let batch = extension_adapter::EditBatch::prepare(editor.text(), edits)?;
             if batch.apply(editor, window, cx) {
                 pending.version += 1;
                 pending.text = editor.text().clone();
             }
-            Some(vscode::editor_snapshot(
+            Some(extension_adapter::editor_snapshot(
                 path,
                 pending.version,
                 editor.text(),

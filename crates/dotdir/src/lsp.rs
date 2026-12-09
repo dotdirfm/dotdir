@@ -41,10 +41,10 @@ mod projection;
 use crate::{
     archive::Location,
     archive_typescript::{self, OpenFiles, Workspace},
+    extension_adapter,
     extension_logs::{ExtensionLogs, LogSource},
     filesystems::{Filesystems, extension_fs::Endpoint},
     notifications::{MessageRequest, MessageRequests, Toast},
-    vscode,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 pub(crate) use bundled::Registration;
@@ -155,14 +155,14 @@ pub enum Notice {
     WorkspaceEdit {
         session: u64,
         origin: WorkspaceEditOrigin,
-        files: Vec<vscode::WorkspaceChange>,
+        files: Vec<extension_adapter::WorkspaceChange>,
         respond: Box<dyn FnOnce(Value) + Send>,
     },
     EditorEdit {
         document: u64,
         session: u64,
         revision: i32,
-        edits: Vec<vscode::Edit>,
+        edits: Vec<extension_adapter::Edit>,
         respond: Box<dyn FnOnce(bool) + Send>,
     },
     EditorProviders {
@@ -270,7 +270,7 @@ impl Project {
 
     fn for_extension(
         path: &Path,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         contributed: &[String],
     ) -> Option<Self> {
         Self::discover(path, Some(extension), contributed)
@@ -278,7 +278,7 @@ impl Project {
 
     fn marked_root(
         path: &Path,
-        extension: Option<&vscode::Extension>,
+        extension: Option<&extension_adapter::Extension>,
         contributed: &[String],
     ) -> Option<PathBuf> {
         let parent = path.parent()?;
@@ -302,7 +302,7 @@ impl Project {
 
     fn discover(
         path: &Path,
-        extension: Option<&vscode::Extension>,
+        extension: Option<&extension_adapter::Extension>,
         contributed: &[String],
     ) -> Option<Self> {
         let parent = path.parent()?;
@@ -413,7 +413,7 @@ impl LanguageServers {
     pub fn validate_rename_edits(
         &self,
         session: u64,
-        files: &[vscode::WorkspaceChange],
+        files: &[extension_adapter::WorkspaceChange],
     ) -> Result<()> {
         let connection = self
             .sessions
@@ -421,7 +421,7 @@ impl LanguageServers {
             .find(|c| c.id == session && c.running.load(Ordering::Relaxed))
             .context("The originating extension session has closed")?;
         for file in files {
-            let vscode::WorkspaceChange::Text(file) = file else {
+            let extension_adapter::WorkspaceChange::Text(file) = file else {
                 bail!("Import updates require text edits");
             };
             let path = uri_to_path(&file.uri)
@@ -515,10 +515,10 @@ impl LanguageServers {
         id: u64,
         path: &Location,
         text: Rope,
-        extension: Option<&vscode::Extension>,
+        extension: Option<&extension_adapter::Extension>,
         executable: &Path,
         language: &str,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
         let root = archive_typescript::root(path).context("Expected a virtual workspace")?;
@@ -622,8 +622,8 @@ impl LanguageServers {
         path: &Path,
         text: &Rope,
         requested: Option<&str>,
-        extensions: &[vscode::Extension],
-        settings: &vscode::Settings,
+        extensions: &[extension_adapter::Extension],
+        settings: &extension_adapter::Settings,
         trusted: impl Fn(&Path) -> bool,
     ) {
         for ext in extensions {
@@ -689,7 +689,7 @@ impl LanguageServers {
     pub(crate) fn marked_root(
         &self,
         path: &Path,
-        extension: Option<&vscode::Extension>,
+        extension: Option<&extension_adapter::Extension>,
         language: &str,
     ) -> Option<PathBuf> {
         Project::marked_root(path, extension, self.workspace_markers.files(language))
@@ -698,7 +698,7 @@ impl LanguageServers {
     pub(crate) fn project_for(
         &self,
         path: &Path,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         language: &str,
     ) -> Option<Project> {
         let project =
@@ -719,8 +719,8 @@ impl LanguageServers {
         path: &Path,
         text: Rope,
         language: &str,
-        extension: &vscode::Extension,
-        settings: &vscode::Settings,
+        extension: &extension_adapter::Extension,
+        settings: &extension_adapter::Settings,
     ) -> Option<Rc<Buffer>> {
         let mut project = self.project_for(path, extension, language)?;
         project.trusted = true;
@@ -734,8 +734,8 @@ impl LanguageServers {
         path: &Path,
         text: Rope,
         language: &str,
-        extension: &vscode::Extension,
-        settings: &vscode::Settings,
+        extension: &extension_adapter::Extension,
+        settings: &extension_adapter::Settings,
     ) -> Option<Rc<Buffer>> {
         if !extension.available(project.trusted) {
             return None;
@@ -759,10 +759,10 @@ impl LanguageServers {
 
     pub fn restore_panel(
         &mut self,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         root: PathBuf,
         trusted: bool,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
         data: Value,
     ) -> Result<()> {
         let project = Project {
@@ -776,10 +776,10 @@ impl LanguageServers {
     }
     pub fn uri_callback(
         &mut self,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         root: PathBuf,
         trusted: bool,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
         uri: String,
     ) -> Result<()> {
         let project = Project {
@@ -795,10 +795,10 @@ impl LanguageServers {
     }
     pub fn activate_extension(
         &mut self,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         root: PathBuf,
         trusted: bool,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
     ) -> Vec<u64> {
         if !extension.available(trusted) {
             return Vec::new();
@@ -835,7 +835,7 @@ impl LanguageServers {
     pub fn configure_typescript(
         &self,
         catalog: &crate::configuration::Catalog,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
     ) {
         for ((id, project), connection) in &self.sessions {
             if (id == crate::typescript::ID || id == "dotdir.projected-typescript")
@@ -899,9 +899,9 @@ impl LanguageServers {
 
     fn extension_connection(
         &mut self,
-        extension: &vscode::Extension,
+        extension: &extension_adapter::Extension,
         project: Project,
-        settings: &vscode::Settings,
+        settings: &extension_adapter::Settings,
     ) -> Rc<Connection> {
         let key = (extension.id.clone(), project);
         self.expire_idle(Instant::now());
@@ -948,12 +948,16 @@ pub enum MovePreparation {
 
 pub struct PreparedRename {
     root: PathBuf,
-    files: Vec<vscode::WorkspaceTextEdit>,
+    files: Vec<extension_adapter::WorkspaceTextEdit>,
 }
 
 impl PreparedRename {
     /// Resolve edits to the moved entry (or its children) at their committed paths.
-    pub fn into_files(self, old: &Path, new: &Path) -> Result<Vec<vscode::WorkspaceTextEdit>> {
+    pub fn into_files(
+        self,
+        old: &Path,
+        new: &Path,
+    ) -> Result<Vec<extension_adapter::WorkspaceTextEdit>> {
         let mut files = self.files;
         for file in &mut files {
             let path = uri_to_path(&file.uri).context("Import updates require local files")?;
@@ -1560,7 +1564,7 @@ impl Buffer {
         text: &Rope,
         selection: Option<std::ops::Range<usize>>,
         cx: &App,
-    ) -> Task<Result<Option<vscode::EditBatch>>> {
+    ) -> Task<Result<Option<extension_adapter::EditBatch>>> {
         let (method, params) = self.formatting_params(text, selection);
         let request = self.query(text, method, params, cx);
         let text = text.clone();
@@ -1571,8 +1575,11 @@ impl Buffer {
                 return Ok(None);
             }
             Ok(Some(
-                vscode::EditBatch::prepare(&text, edits.into_iter().map(Into::into).collect())
-                    .context("Formatter returned invalid or overlapping edits")?,
+                extension_adapter::EditBatch::prepare(
+                    &text,
+                    edits.into_iter().map(Into::into).collect(),
+                )
+                .context("Formatter returned invalid or overlapping edits")?,
             ))
         })
     }
@@ -3436,7 +3443,7 @@ impl Server {
                     }
                 }
                 "dotdir/activationFailed" => {
-                    return Err(vscode::host_error(
+                    return Err(extension_adapter::host_error(
                         message["params"]["message"]
                             .as_str()
                             .unwrap_or("Extension activation failed"),
@@ -3556,9 +3563,9 @@ impl Server {
                             Some(base) => base.edits(value)?,
                             None => value,
                         };
-                        Ok(serde_json::from_value::<Vec<vscode::WorkspaceTextEdit>>(
-                            value,
-                        )?)
+                        Ok(serde_json::from_value::<
+                            Vec<extension_adapter::WorkspaceTextEdit>,
+                        >(value)?)
                     }) {
                         Ok(files) if !files.is_empty() => {
                             let _ = reply.ready.send(MovePreparation::Edits(PreparedRename {
@@ -3737,7 +3744,7 @@ fn send_diagnostics(
 
 fn response_result(mut message: Value) -> Result<Value> {
     if let Some(error) = message.get("error") {
-        return Err(vscode::host_error(
+        return Err(extension_adapter::host_error(
             error["message"]
                 .as_str()
                 .unwrap_or("Language server request failed"),

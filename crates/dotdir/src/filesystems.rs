@@ -5,8 +5,8 @@ use extension_fs::ExtensionProvider;
 use crate::{
     archive::PREVIEW_LIMIT,
     archive_passwords::{ArchiveAccess, ArchiveKey, ArchivePasswords, PasswordScope},
+    extension_adapter,
     extension_logs::ExtensionLogs,
-    vscode,
 };
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_core::copy::CancelToken;
@@ -949,13 +949,13 @@ struct NodeProvider {
 
 impl NodeProvider {
     fn request(&self, operation: &str, path: &ProviderPath, limit: usize) -> Result<Vec<u8>> {
-        let node = vscode::node_path(self.node.as_deref())
+        let node = extension_adapter::node_path(self.node.as_deref())
             .context("Node.js 22.15 or newer is required for filesystem extensions")?;
         let cache = crate::profile::cache().join("node");
         let address =
             json!({"uri": path.to_string(), "scheme": path.scheme, "segments": path.parts})
                 .to_string();
-        let mut child = vscode::host_command(
+        let mut child = extension_adapter::host_command(
             &node,
             &cache,
             include_str!("../node-hosts/dist/filesystem_host.mjs"),
