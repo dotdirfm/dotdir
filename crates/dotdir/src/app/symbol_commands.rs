@@ -984,7 +984,7 @@ mod tests {
         host.start(&settings, &extensions)?;
         let endpoint = host.filesystem().unwrap();
         let scheme = extensions[0].filesystem_schemes().next().unwrap();
-        files.mount_vscode(scheme, &endpoint, false)?;
+        files.mount_extension(scheme, &endpoint, false)?;
         let folder = ProviderPath::root(scheme);
         let listed = files.read_directory(&folder)?;
         assert_eq!(listed.len(), 1);
@@ -998,7 +998,7 @@ mod tests {
                 break message;
             }
         };
-        files.handle_vscode_fs(endpoint.clone(), message)?;
+        files.handle_extension_fs(endpoint.clone(), message)?;
         let path = folder.checked_child("probe #.bin")?;
         let cancel = CancelToken::new();
         assert_eq!(files.read_file(&path, 3, &cancel)?, [255, 0, 42]);
@@ -1027,7 +1027,7 @@ mod tests {
         loop {
             match events.recv_timeout(Duration::from_secs(5))?.reply? {
                 vscode::Reply::Filesystem { message } => {
-                    files.handle_vscode_fs(endpoint.clone(), message)?;
+                    files.handle_extension_fs(endpoint.clone(), message)?;
                 }
                 vscode::Reply::WorkspaceEdit {
                     files, id, serial, ..

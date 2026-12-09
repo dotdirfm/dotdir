@@ -557,7 +557,7 @@ fn language_host_serves_files_while_a_command_awaits_workspace_fs() -> Result<()
     {
         match next()? {
             Notice::Filesystem { endpoint, message } => {
-                files.handle_vscode_fs(endpoint, message)?;
+                files.handle_extension_fs(endpoint, message)?;
             }
             Notice::Failed { error, .. } => bail!("{error}"),
             _ => {}
@@ -575,7 +575,7 @@ fn language_host_serves_files_while_a_command_awaits_workspace_fs() -> Result<()
                     1
                 );
             }
-            files.handle_vscode_fs(endpoint, message)?;
+            files.handle_extension_fs(endpoint, message)?;
             if waiting {
                 break;
             }

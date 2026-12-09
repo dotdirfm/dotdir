@@ -1,6 +1,6 @@
-#[path = "vscode_filesystem.rs"]
-pub(crate) mod vscode_fs;
-use vscode_fs::ExtensionProvider;
+#[path = "extension_filesystems.rs"]
+pub(crate) mod extension_fs;
+use extension_fs::ExtensionProvider;
 
 use crate::{
     archive::PREVIEW_LIMIT,
@@ -198,7 +198,7 @@ pub enum RemoteDocument {
         profile: Profile,
         target: Arc<dyn EditTarget>,
     },
-    Extension(vscode_fs::ExtensionDocument),
+    Extension(extension_fs::ExtensionDocument),
 }
 
 trait Provider: Send + Sync {
@@ -250,7 +250,7 @@ impl Provider for TypeScriptLibrary {
 #[derive(Clone)]
 pub struct Filesystems {
     providers: Arc<HashMap<String, Arc<dyn Provider>>>,
-    vscode: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
+    extension_providers: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
     remote: Arc<HashMap<String, RemoteProvider>>,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
@@ -262,7 +262,7 @@ impl Filesystems {
         Self {
             providers: Self::builtin_providers(logs),
             remote: Arc::new(HashMap::new()),
-            vscode: Default::default(),
+            extension_providers: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
             interactive: true,
@@ -333,7 +333,7 @@ impl Filesystems {
     }
 
     pub fn check(&self, path: &ProviderPath) -> Result<()> {
-        if self.vscode_provider(&path.scheme).is_some() {
+        if self.extension_provider(&path.scheme).is_some() {
             return Ok(());
         }
         self.provider(path).map(|_| ())
@@ -348,7 +348,7 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<Vec<ProviderEntry>> {
-        let entries = if let Some(provider) = self.vscode_provider(&path.scheme) {
+        let entries = if let Some(provider) = self.extension_provider(&path.scheme) {
             provider.read_directory(path, cancel)?
         } else {
             self.provider(path)?.read_directory(path, cancel)?
@@ -376,7 +376,7 @@ impl Filesystems {
         cancel: &CancelToken,
     ) -> Result<Vec<u8>> {
         ensure!(!cancel.is_cancelled(), "File read cancelled");
-        let data = if let Some(provider) = self.vscode_provider(&path.scheme) {
+        let data = if let Some(provider) = self.extension_provider(&path.scheme) {
             provider.read_file(path, limit, cancel)?
         } else {
             self.provider(path)?.read_file(path, limit, cancel)?
@@ -461,14 +461,14 @@ impl Filesystems {
     }
 
     pub fn can_edit_remote(&self, path: &ProviderPath) -> bool {
-        if let Some(provider) = self.vscode_provider(&path.scheme) {
+        if let Some(provider) = self.extension_provider(&path.scheme) {
             return provider.writable && path.name().is_some();
         }
         self.can_create_remote_file(path) && path.parts.len() > 1
     }
 
     pub fn can_create_remote_file(&self, directory: &ProviderPath) -> bool {
-        self.vscode_provider(&directory.scheme)
+        self.extension_provider(&directory.scheme)
             .is_some_and(|p| p.writable)
             || directory.scheme == Protocol::S3.scheme() && self.can_upload_to(directory)
     }
@@ -532,8 +532,8 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<()> {
-        if let Some(provider) = self.vscode_provider(&path.scheme) {
-            let uri = vscode_fs::panel_uri(path);
+        if let Some(provider) = self.extension_provider(&path.scheme) {
+            let uri = extension_fs::panel_uri(path);
             match provider.call(json!({"method":"stat","uri":uri}), cancel) {
                 Ok(stat) => {
                     ensure!(
@@ -570,10 +570,10 @@ impl Filesystems {
     }
 
     pub fn create_remote_dir(&self, path: &ProviderPath, cancel: &CancelToken) -> Result<()> {
-        if let Some(provider) = self.vscode_provider(&path.scheme) {
+        if let Some(provider) = self.extension_provider(&path.scheme) {
             ensure!(provider.writable, "Destination filesystem is read-only");
             provider.call(
-                json!({"method":"createDirectory","uri":vscode_fs::panel_uri(path)}),
+                json!({"method":"createDirectory","uri":extension_fs::panel_uri(path)}),
                 cancel,
             )?;
             return Ok(());
@@ -657,7 +657,7 @@ impl Filesystems {
         path: &ProviderPath,
         cancel: &CancelToken,
     ) -> Result<(RemoteFile, Option<RemoteDocument>)> {
-        if let Some(provider) = self.vscode_provider(&path.scheme) {
+        if let Some(provider) = self.extension_provider(&path.scheme) {
             return provider.open_document(path, cancel);
         }
         let provider = self

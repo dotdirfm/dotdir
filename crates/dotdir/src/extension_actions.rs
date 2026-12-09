@@ -1,5 +1,5 @@
 //! Shared command metadata. Runtime dispatch stays with the owning extension.
-use crate::{app::resource_menus::Menus, vscode_nls::ManifestMessages, vscode_when::Rule};
+use crate::{app::resource_menus::Menus, vscode_nls::ManifestMessages, when::Rule};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};

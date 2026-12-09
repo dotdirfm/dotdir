@@ -723,7 +723,8 @@ impl DotDir {
                             .vscode_host
                             .filesystem()
                             .context("Filesystem host exited")?;
-                        self.filesystems.mount_vscode(&scheme, &endpoint, false)?;
+                        self.filesystems
+                            .mount_extension(&scheme, &endpoint, false)?;
                     }
                     Ok(())
                 });
@@ -1249,12 +1250,12 @@ impl DotDir {
         }
     }
 
-    pub(super) fn handle_vscode_fs(
+    pub(super) fn handle_extension_fs(
         &mut self,
-        endpoint: Arc<crate::filesystems::vscode_fs::Endpoint>,
+        endpoint: Arc<crate::filesystems::extension_fs::Endpoint>,
         message: serde_json::Value,
     ) {
-        match self.filesystems.handle_vscode_fs(endpoint, message) {
+        match self.filesystems.handle_extension_fs(endpoint, message) {
             Ok(Some(scheme)) => self.refresh_directories(
                 |location| matches!(location, Location::Provider(p) if p.scheme() == scheme),
             ),
@@ -1370,7 +1371,7 @@ impl DotDir {
             }
             vscode::Reply::Filesystem { message } => {
                 if let Some(endpoint) = self.vscode_host.filesystem() {
-                    self.handle_vscode_fs(endpoint, message);
+                    self.handle_extension_fs(endpoint, message);
                 }
             }
             vscode::Reply::Context { key, value } => {

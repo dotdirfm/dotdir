@@ -42,7 +42,7 @@ use crate::{
     archive::Location,
     archive_typescript::{self, OpenFiles, Workspace},
     extension_logs::{ExtensionLogs, LogSource},
-    filesystems::{Filesystems, vscode_fs::Endpoint},
+    filesystems::{Filesystems, extension_fs::Endpoint},
     notifications::{MessageRequest, MessageRequests, Toast},
     vscode,
 };
