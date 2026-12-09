@@ -5,8 +5,10 @@ mod schema;
 
 use anyhow::{Context as _, Result, ensure};
 use dotdir_language_protocol::{read_message, write_message};
-use editing::{Cursor, description, diagnostic_range, position_offset, wire_range};
-use jsonc_parser::{CollectOptions, ParseOptions, ast::Value as Ast};
+use editing::{
+    Cursor, description, diagnostic_offsets, diagnostic_range, position_offset, wire_range,
+};
+use jsonc_parser::{CollectOptions, ParseOptions, ast::Value as Ast, common::Ranged};
 use lsp_types::{Position, Range};
 use schema::Schemas;
 use serde_json::{Value, json};
@@ -22,6 +24,7 @@ const DOCUMENT_LIMIT: usize = 16 * 1024 * 1024;
 struct Document {
     text: String,
     jsonc: bool,
+    jsonl: bool,
 }
 
 impl Document {
@@ -134,27 +137,41 @@ impl Service {
             });
         };
         let url = Url::parse(uri)?;
-        let ast = document.ast();
+        if document.jsonl && method == "textDocument/diagnostic" {
+            return Ok(json!({
+                "kind":"full",
+                "items": jsonl_diagnostics(&mut self.schemas, document, &url)?
+            }));
+        }
+        let ast: Result<Option<Ast<'_>>, _> = if document.jsonl {
+            Ok(None)
+        } else {
+            document.ast()
+        };
         let parsed = ast.as_ref().ok().and_then(Option::as_ref);
-        let explicit = document.explicit_schema(parsed);
+        let explicit = if document.jsonl {
+            None
+        } else {
+            document.explicit_schema(parsed)
+        };
         let schemas = self.schemas.for_document(&url, explicit.as_deref());
         if method == "textDocument/diagnostic" {
-            let diagnostics = match &ast {
-                Err(error) => {
-                    let range = error.range();
-                    vec![diagnostic(
-                        &document.text,
-                        range.start..range.end,
-                        1,
-                        error.to_string(),
-                    )]
-                }
-                Ok(Some(ast)) if !schemas.is_empty() => {
+            let mut diagnostics = Vec::new();
+            if let Err(error) = &ast {
+                let range = error.range();
+                diagnostics.push(diagnostic(
+                    &document.text,
+                    range.start..range.end,
+                    1,
+                    error.to_string(),
+                ));
+            } else if let Some(ast) = parsed {
+                diagnostics.extend(duplicate_keys(&document.text, ast));
+                if !schemas.is_empty() {
                     let value: Value = jsonc_parser::parse_to_serde_value(
                         &document.text,
                         &document.parse_options(),
                     )?;
-                    let mut diagnostics = Vec::new();
                     let mut seen = std::collections::BTreeSet::new();
                     for schema in &schemas {
                         let validator = match self.schemas.validator(schema) {
@@ -188,23 +205,48 @@ impl Service {
                             break;
                         }
                     }
-                    diagnostics
                 }
-                _ => Vec::new(),
-            };
+            }
             return Ok(json!({"kind":"full","items":diagnostics}));
         }
         let position: Position = serde_json::from_value(params["position"].clone())?;
-        let cursor = position_offset(&document.text, position)
-            .and_then(|offset| Cursor::at(&document.text, offset));
+        let (cursor, source, line) = if document.jsonl {
+            let Some(offset) = position_offset(&document.text, position) else {
+                return Ok(Value::Null);
+            };
+            let line_start = document.text[..offset]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            let line_end = document.text[offset..]
+                .find('\n')
+                .map_or(document.text.len(), |index| offset + index);
+            let line = document.text[line_start..line_end].trim_end_matches('\r');
+            (
+                Cursor::at(line, offset - line_start),
+                line,
+                Some(position.line),
+            )
+        } else {
+            (
+                position_offset(&document.text, position)
+                    .and_then(|offset| Cursor::at(&document.text, offset)),
+                document.text.as_str(),
+                None,
+            )
+        };
         match method {
-            "textDocument/completion" => Ok(json!({"isIncomplete":false,"items": cursor
+            "textDocument/completion" => {
+                let mut items = cursor
                     .map(|cursor| {
                         let candidates = self.schemas.at(&schemas, cursor.schema_path());
-                        cursor.complete(&document.text, &candidates, parsed)
+                        cursor.complete(source, &candidates)
                     })
-                    .unwrap_or_default()
-            })),
+                    .unwrap_or_default();
+                if let Some(line) = line {
+                    shift_completion_lines(&mut items, line);
+                }
+                Ok(json!({"isIncomplete":false,"items":items}))
+            }
             "textDocument/hover" => {
                 let Some(cursor) = cursor else {
                     return Ok(Value::Null);
@@ -217,7 +259,13 @@ impl Service {
                     .at(&schemas, &path)
                     .iter()
                     .find_map(description);
-                Ok(contents.map_or(Value::Null, |contents| json!({"contents":contents,"range":cursor.hover_range(&document.text)})))
+                Ok(contents.map_or(Value::Null, |contents| {
+                    let mut range = cursor.hover_range(source);
+                    if let Some(line) = line {
+                        shift_range(&mut range, line);
+                    }
+                    json!({"contents":contents,"range":range})
+                }))
             }
             _ => Ok(Value::Null),
         }
@@ -240,6 +288,7 @@ impl Service {
                     Document {
                         text: text.to_owned(),
                         jsonc: doc["languageId"] == "jsonc",
+                        jsonl: uri.ends_with(".jsonl") || uri.ends_with(".ndjson"),
                     },
                 );
             }
@@ -270,6 +319,136 @@ impl Service {
 
 fn diagnostic(text: &str, offsets: std::ops::Range<usize>, severity: u8, message: String) -> Value {
     json!({"range":wire_range(text, offsets),"severity":severity,"source":"JSON","message":message})
+}
+
+fn duplicate_keys(text: &str, value: &Ast<'_>) -> Vec<Value> {
+    duplicate_keys_at(text, value, 0)
+}
+
+fn duplicate_keys_at(text: &str, value: &Ast<'_>, base: usize) -> Vec<Value> {
+    fn walk(text: &str, value: &Ast<'_>, base: usize, diagnostics: &mut Vec<Value>) {
+        match value {
+            Ast::Object(object) => {
+                let mut seen = std::collections::BTreeSet::new();
+                for property in &object.properties {
+                    let name = property.name.as_str();
+                    if !seen.insert(name) && diagnostics.len() < 100 {
+                        diagnostics.push(diagnostic(
+                            text,
+                            base + property.name.start()..base + property.name.end(),
+                            1,
+                            format!("Duplicate object key \"{name}\"."),
+                        ));
+                    }
+                    walk(text, &property.value, base, diagnostics);
+                }
+            }
+            Ast::Array(array) => {
+                for element in &array.elements {
+                    walk(text, element, base, diagnostics);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut diagnostics = Vec::new();
+    walk(text, value, base, &mut diagnostics);
+    diagnostics
+}
+
+fn jsonl_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut offset = 0;
+    text.split_inclusive('\n').map(move |line| {
+        let start = offset;
+        offset += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        (start, line.strip_suffix('\r').unwrap_or(line))
+    })
+}
+
+fn shift_completion_lines(items: &mut [Value], line: u32) {
+    for item in items {
+        if let Some(range) = item
+            .get_mut("textEdit")
+            .and_then(|edit| edit.get_mut("range"))
+        {
+            shift_range(range, line);
+        }
+    }
+}
+
+fn shift_range(range: &mut Value, line: u32) {
+    for key in ["start", "end"] {
+        if let Some(value) = range[key]["line"].as_u64() {
+            range[key]["line"] = json!(value + u64::from(line));
+        }
+    }
+}
+
+fn jsonl_diagnostics(schemas: &mut Schemas, document: &Document, url: &Url) -> Result<Vec<Value>> {
+    let associations = schemas.for_document(url, None);
+    let options = document.parse_options();
+    let mut diagnostics = Vec::new();
+    for (base, line) in jsonl_lines(&document.text) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ast = match jsonc_parser::parse_to_ast(line, &CollectOptions::default(), &options) {
+            Ok(ast) => ast.value,
+            Err(error) => {
+                let range = error.range();
+                diagnostics.push(diagnostic(
+                    &document.text,
+                    base + range.start..base + range.end,
+                    1,
+                    error.to_string(),
+                ));
+                continue;
+            }
+        };
+        let Some(ast) = ast else {
+            continue;
+        };
+        diagnostics.extend(duplicate_keys_at(&document.text, &ast, base));
+        if associations.is_empty() {
+            continue;
+        }
+        let value: Value = jsonc_parser::parse_to_serde_value(line, &options)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for schema in &associations {
+            let validator = match schemas.validator(schema) {
+                Ok(validator) => validator,
+                Err(error) => {
+                    if diagnostics.len() < 100 {
+                        diagnostics.push(diagnostic(
+                            &document.text,
+                            base..base,
+                            2,
+                            format!("Could not load JSON schema: {error:#}"),
+                        ));
+                    }
+                    continue;
+                }
+            };
+            for error in validator.iter_errors(&value).take(100) {
+                let path = error.instance_path().to_string();
+                let message = error.to_string();
+                if seen.insert((path.clone(), message.clone())) {
+                    let offsets = diagnostic_offsets(&ast, &path);
+                    diagnostics.push(diagnostic(
+                        &document.text,
+                        base + offsets.start..base + offsets.end,
+                        1,
+                        message,
+                    ));
+                }
+                if diagnostics.len() >= 100 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(diagnostics)
 }
 
 pub(crate) fn serve() -> Result<()> {
@@ -350,6 +529,130 @@ mod tests {
             &json!({"textDocument":{"uri":uri},"position":{"line":1,"character":22}}),
         )?;
         assert_eq!(completion["items"][0]["label"], "native");
+        Ok(())
+    }
+
+    #[test]
+    fn reports_duplicate_keys_and_hides_used_keys_from_completion() -> Result<()> {
+        let mut service = Service::new();
+        service.request(
+            "initialize",
+            &json!({
+                "initializationOptions": {
+                    "trusted": true,
+                    "schemas": [{
+                        "uri":"dotdir://schemas/test",
+                        "fileMatch":["test.json"],
+                        "schema":{"type":"object","properties":{"a":{},"b":{},"c":{}}}
+                    }]
+                }
+            }),
+        )?;
+        let uri = "file:///test/test.json";
+        let mut out = Vec::new();
+        service.notify(
+            "textDocument/didOpen",
+            &json!({"textDocument":{
+                "uri":uri,"languageId":"json","text":"{\"a\": 1, \"a\": 2, \"b\": 3}"
+            }}),
+            &mut out,
+        )?;
+        let diagnostics = service.request(
+            "textDocument/diagnostic",
+            &json!({"textDocument":{"uri":uri}}),
+        )?;
+        assert_eq!(diagnostics["items"].as_array().unwrap().len(), 1);
+        assert_eq!(diagnostics["items"][0]["source"], "JSON");
+        assert_eq!(
+            diagnostics["items"][0]["message"],
+            "Duplicate object key \"a\"."
+        );
+
+        let text = "{\"a\": 1, \"b\": 2, \"\"}";
+        let offset = text.find("\"\"").unwrap() + 1;
+        service.notify(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":uri},
+                "contentChanges":[{"text":text}]
+            }),
+            &mut out,
+        )?;
+        let completion = service.request(
+            "textDocument/completion",
+            &json!({
+                "textDocument":{"uri":uri},
+                "position":{"line":0,"character":offset}
+            }),
+        )?;
+        let labels: Vec<_> = completion["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert_eq!(labels, ["c"]);
+        Ok(())
+    }
+
+    #[test]
+    fn jsonl_reports_duplicate_keys_and_completes_per_line() -> Result<()> {
+        let mut service = Service::new();
+        service.request(
+            "initialize",
+            &json!({
+                "initializationOptions": {
+                    "trusted": true,
+                    "schemas": [{
+                        "uri":"dotdir://schemas/test",
+                        "fileMatch":["*.jsonl"],
+                        "schema":{"type":"object","properties":{"a":{},"b":{},"c":{}}}
+                    }]
+                }
+            }),
+        )?;
+        let uri = "file:///test/data.jsonl";
+        let mut out = Vec::new();
+        service.notify(
+            "textDocument/didOpen",
+            &json!({"textDocument":{
+                "uri":uri,"languageId":"json","text":"{\"a\": 1, \"a\": 2}\n{\"b\": 3}\n"
+            }}),
+            &mut out,
+        )?;
+        let diagnostics = service.request(
+            "textDocument/diagnostic",
+            &json!({"textDocument":{"uri":uri}}),
+        )?;
+        let items = diagnostics["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["message"], "Duplicate object key \"a\".");
+        assert_eq!(items[0]["range"]["start"]["line"], 0);
+
+        let text = "{\"a\": 1}\n{\"b\": 3, \"\"}\n";
+        let offset = text.find("\"\"}").unwrap() + 1;
+        service.notify(
+            "textDocument/didChange",
+            &json!({
+                "textDocument":{"uri":uri},
+                "contentChanges":[{"text":text}]
+            }),
+            &mut out,
+        )?;
+        let completion = service.request(
+            "textDocument/completion",
+            &json!({
+                "textDocument":{"uri":uri},
+                "position":{"line":1,"character":offset - text.find('\n').unwrap() - 1}
+            }),
+        )?;
+        let items = completion["items"].as_array().unwrap();
+        let labels: Vec<_> = items
+            .iter()
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert_eq!(labels, ["a", "c"]);
+        assert_eq!(items[0]["textEdit"]["range"]["start"]["line"], 1);
         Ok(())
     }
 }
