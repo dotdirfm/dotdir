@@ -136,18 +136,12 @@ impl DotDir {
         };
         let result = grant_target(folder, *trust_parent)
             .map(Path::to_owned)
-            .and_then(|target| {
-                self.update_shared_settings(
-                    |settings| {
-                        if settings.trust_source(&target).is_none() {
-                            settings.trusted_folders.push(target);
-                        }
-                    },
-                    cx,
-                )
-            });
+            .and_then(|target| self.workspace.grant_trust(target));
         match result {
-            Ok(()) => self.close_modal(window, cx),
+            Ok(()) => {
+                self.sync_workspace(cx);
+                self.close_modal(window, cx)
+            }
             Err(error) => self.report_error("Could Not Trust Folder", &error, cx),
         }
     }
@@ -242,18 +236,15 @@ impl DotDir {
                     "trust-definitions",
                     "Automatically trust external workspaces reached by Go to Definition",
                     enabled,
-                    move |this, checked, _, cx| {
-                        let result = this.update_shared_settings(
-                            |s| {
-                                if let Some(entry) = s.trust_usage.get_mut(&root) {
-                                    entry.follow_definitions = checked;
-                                }
-                            },
-                            cx,
-                        );
-                        if let Err(e) = result {
-                            this.report_error("Workspace Trust", &e, cx);
+                    move |this, checked, _, cx| match this
+                        .workspace
+                        .set_trust_follow_definitions(&root, checked)
+                    {
+                        Ok(()) => {
+                            this.sync_workspace(cx);
+                            cx.notify();
                         }
+                        Err(e) => this.report_error("Workspace Trust", &e, cx),
                     },
                     cx,
                 );
@@ -434,10 +425,13 @@ impl DotDir {
                         ("remove-trust", i),
                         "Remove",
                         move |this, _, cx| {
-                            if let Err(e) =
-                                this.update_shared_settings(|s| s.remove_trust(&root), cx)
-                            {
-                                this.report_error("Could Not Remove Trusted Folder", &e, cx);
+                            match this.workspace.remove_trust(&root) {
+                                Ok(()) => {
+                                    this.sync_workspace(cx);
+                                }
+                                Err(e) => {
+                                    this.report_error("Could Not Remove Trusted Folder", &e, cx)
+                                }
                             }
                             cx.notify();
                         },

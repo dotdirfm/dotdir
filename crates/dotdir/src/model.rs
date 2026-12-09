@@ -876,6 +876,14 @@ pub fn trust_now() -> u64 {
         .as_secs()
 }
 
+/// Workspace trust grants and their bookkeeping, persisted in the profile state database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrustState {
+    pub trusted_folders: Vec<PathBuf>,
+    pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
+}
+
 #[derive(schemars::JsonSchema, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
@@ -910,11 +918,14 @@ pub struct Settings {
     /// Ask before Enter opens a program, script, installer or link file.
     pub confirm_run_programs: bool,
     /// Folders whose code language servers and VS Code extensions may run,
-    /// for example build scripts. Subfolders are trusted too.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// for example build scripts. Subfolders are trusted too. Loaded from the
+    /// profile state database; legacy settings.json keys are migrated on open.
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub trusted_folders: Vec<PathBuf>,
     /// Last use and optional definition navigation policy for each explicit folder grant.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
     #[serde(
         rename = "pathAliases",
@@ -961,46 +972,8 @@ impl Default for Settings {
         }
     }
 }
-impl Settings {
-    pub fn panel_wheel_sensitivity(&self) -> u16 {
-        self.panel_wheel_sensitivity.clamp(10, 300)
-    }
 
-    pub fn panel_wheel_scale(&self) -> f32 {
-        f32::from(self.panel_wheel_sensitivity()) / 100.
-    }
-
-    // Start automatic grants and expiry from disk so a manual revocation wins.
-    pub fn update_disk_trust(
-        &mut self,
-        path: &Path,
-        update: impl FnOnce(&mut Settings),
-    ) -> anyhow::Result<()> {
-        let mut latest: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
-        update(&mut latest);
-        latest.save_trust(path)?;
-        self.trusted_folders = latest.trusted_folders;
-        self.trust_usage = latest.trust_usage;
-        Ok(())
-    }
-
-    // Background bookkeeping must preserve other settings edited outside DotDir.
-    pub fn save_trust(&self, path: &Path) -> anyhow::Result<()> {
-        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        let object = json
-            .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("Expected a settings object"))?;
-        object.insert(
-            "trusted_folders".into(),
-            serde_json::to_value(&self.trusted_folders)?,
-        );
-        object.insert(
-            "trust_usage".into(),
-            serde_json::to_value(&self.trust_usage)?,
-        );
-        save_json(path, &json)
-    }
-
+impl TrustState {
     pub fn maintain_trust(&mut self, now: u64, active: &[PathBuf]) -> bool {
         const TTL: u64 = 180 * 86400;
         let before = (self.trusted_folders.clone(), self.trust_usage.clone());
@@ -1072,6 +1045,50 @@ impl Settings {
         }
     }
 
+    /// The most specific saved grant covering an already canonicalized path.
+    pub fn trust_source(&self, canonical: &Path) -> Option<&Path> {
+        most_specific_trust(&self.trusted_folders, canonical)
+    }
+}
+
+fn most_specific_trust<'a>(trusted_folders: &'a [PathBuf], canonical: &Path) -> Option<&'a Path> {
+    trusted_folders
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|root| root.is_absolute() && canonical.starts_with(root))
+        .max_by_key(|root| root.components().count())
+}
+
+impl Settings {
+    pub fn panel_wheel_sensitivity(&self) -> u16 {
+        self.panel_wheel_sensitivity.clamp(10, 300)
+    }
+
+    pub fn panel_wheel_scale(&self) -> f32 {
+        f32::from(self.panel_wheel_sensitivity()) / 100.
+    }
+
+    pub fn trust_state(&self) -> TrustState {
+        TrustState {
+            trusted_folders: self.trusted_folders.clone(),
+            trust_usage: self.trust_usage.clone(),
+        }
+    }
+
+    pub fn set_trust_state(&mut self, trust: TrustState) {
+        self.trusted_folders = trust.trusted_folders;
+        self.trust_usage = trust.trust_usage;
+    }
+
+    pub fn maintain_trust(&mut self, now: u64, active: &[PathBuf]) -> bool {
+        let mut trust = self.trust_state();
+        let changed = trust.maintain_trust(now, active);
+        if changed {
+            self.set_trust_state(trust);
+        }
+        changed
+    }
+
     /// Whether code in `path` may run through language servers and extensions.
     pub fn trusts(&self, path: &Path) -> bool {
         self.trusted_path(path).is_some()
@@ -1085,11 +1102,7 @@ impl Settings {
 
     /// The most specific saved grant covering an already canonicalized path.
     pub fn trust_source(&self, canonical: &Path) -> Option<&Path> {
-        self.trusted_folders
-            .iter()
-            .map(PathBuf::as_path)
-            .filter(|root| root.is_absolute() && canonical.starts_with(root))
-            .max_by_key(|root| root.components().count())
+        most_specific_trust(&self.trusted_folders, canonical)
     }
 
     pub fn presentation(&self, pane: usize) -> Presentation {
@@ -1124,6 +1137,52 @@ impl Settings {
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         save_json(path, self)
     }
+}
+
+/// Trust grants from a settings file written before trust moved to the state database.
+/// Missing, malformed or unrelated files return `None` so a later launch can retry.
+pub fn legacy_trust(path: &Path) -> Option<TrustState> {
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let object = value.as_object()?;
+    if !object.contains_key("trusted_folders") && !object.contains_key("trust_usage") {
+        return None;
+    }
+    Some(TrustState {
+        trusted_folders: object
+            .get("trusted_folders")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .ok()?
+            .unwrap_or_default(),
+        trust_usage: object
+            .get("trust_usage")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .ok()?
+            .unwrap_or_default(),
+    })
+}
+
+/// Removes migrated trust keys while preserving the rest of settings.json.
+pub fn strip_legacy_trust(path: &Path) -> anyhow::Result<bool> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let Some(object) = json.as_object_mut() else {
+        return Ok(false);
+    };
+    let folders = object.remove("trusted_folders").is_some();
+    let usage = object.remove("trust_usage").is_some();
+    if !folders && !usage {
+        return Ok(false);
+    }
+    save_json(path, &json)?;
+    Ok(true)
 }
 
 pub(crate) fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
@@ -1161,22 +1220,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_trust_respects_disk_revocation_and_preserves_other_settings() {
+    fn trust_moves_out_of_settings_without_losing_unrelated_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let mut s = Settings::default();
         let a = dir.path().join("a");
         let b = dir.path().join("b");
-        s.trusted_folders.push(a.clone());
-        s.maintain_trust(10, &[]);
-        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
-        std::fs::write(&path, r#"{"trusted_folders":[],"other":42}"#).unwrap();
-        s.update_disk_trust(&path, |s| s.follow_definition(&a, &b, 11))
-            .unwrap();
-        assert!(s.trusted_folders.is_empty());
+        let mut legacy = TrustState::default();
+        legacy.trusted_folders = vec![a.clone(), b.clone()];
+        legacy.trust_usage.insert(
+            a.clone(),
+            TrustUsage {
+                last_used: 11,
+                follow_definitions: true,
+                added_from: None,
+            },
+        );
+        legacy.trust_usage.insert(
+            b.clone(),
+            TrustUsage {
+                last_used: 12,
+                follow_definitions: false,
+                added_from: Some(a.clone()),
+            },
+        );
+        let mut json = serde_json::to_value(&legacy).unwrap();
+        json.as_object_mut()
+            .unwrap()
+            .insert("other".into(), 42.into());
+        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+        let imported = legacy_trust(&path).unwrap();
+        assert_eq!(imported.trusted_folders, vec![a.clone(), b.clone()]);
+        assert!(imported.trust_usage[&a].follow_definitions);
+        assert_eq!(
+            imported.trust_usage[&b].added_from.as_deref(),
+            Some(a.as_path())
+        );
+        assert!(strip_legacy_trust(&path).unwrap());
         let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["other"], 42);
+        assert!(json.get("trusted_folders").is_none());
+        assert!(json.get("trust_usage").is_none());
+
+        let mut settings = Settings::default();
+        settings.trusted_folders.push(a);
+        settings.trust_usage.insert(
+            b,
+            TrustUsage {
+                last_used: 13,
+                ..Default::default()
+            },
+        );
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(saved.get("trusted_folders").is_none());
+        assert!(saved.get("trust_usage").is_none());
     }
 
     #[test]
@@ -1185,40 +1283,51 @@ mod tests {
         let a = dir.path().join("a");
         let b = dir.path().join("b");
         let c = dir.path().join("c");
-        let mut s = Settings::default();
-        s.trusted_folders.push(a.clone());
-        s.follow_definition(&a, &b, 10);
-        assert!(s.trust_source(&b).is_none());
-        s.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
-        s.follow_definition(&a, dir.path(), 11);
-        assert!(s.trust_source(dir.path()).is_none());
-        s.follow_definition(&a.join("src/main.ts"), &b, 12);
-        assert_eq!(s.trust_source(&b), Some(b.as_path()));
-        s.follow_definition(&b, &c, 13);
-        assert!(s.trust_source(&c).is_none());
-        s.remove_trust(&b);
-        s.follow_definition(&a, &b, 14);
-        assert!(s.trust_source(&b).is_none());
+        let mut trust = TrustState::default();
+        trust.trusted_folders.push(a.clone());
+        trust.follow_definition(&a, &b, 10);
+        assert!(trust.trust_source(&b).is_none());
+        trust.trust_usage.get_mut(&a).unwrap().follow_definitions = true;
+        trust.follow_definition(&a, dir.path(), 11);
+        assert!(trust.trust_source(dir.path()).is_none());
+        trust.follow_definition(&a.join("src/main.ts"), &b, 12);
+        assert_eq!(trust.trust_source(&b), Some(b.as_path()));
+        trust.follow_definition(&b, &c, 13);
+        assert!(trust.trust_source(&c).is_none());
+        trust.remove_trust(&b);
+        trust.follow_definition(&a, &b, 14);
+        assert!(trust.trust_source(&b).is_none());
+    }
+
+    #[test]
+    fn trust_fields_are_not_advertised_in_the_settings_schema() {
+        let generator = schemars::generate::SchemaSettings::draft07().into_generator();
+        let schema = serde_json::to_value(generator.into_root_schema_for::<Settings>()).unwrap();
+        let properties = &schema["properties"];
+        assert!(properties.get("trusted_folders").is_none());
+        assert!(properties.get("trust_usage").is_none());
+        assert!(properties.get("theme").is_some());
     }
 
     #[test]
     fn trust_retention_preserves_recent_use_and_expires_old_grants() {
         let dir = tempfile::tempdir().unwrap();
         let root = |n: i32| dir.path().join(n.to_string());
-        let mut s = Settings::default();
-        s.trusted_folders = (0..500).map(root).collect();
-        s.maintain_trust(100, &[]);
-        s.maintain_trust(100 + 86400, &[root(0).join("src")]);
-        s.trusted_folders.push(root(500));
-        s.maintain_trust(101 + 86400, &[]);
-        assert_eq!(s.trusted_folders.len(), 500);
-        assert!(!s.trust_usage.contains_key(&root(1)));
-        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        s.maintain_trust(100 + 180 * 86400, &[]);
-        assert_eq!(s.trust_usage.len(), 2);
-        assert!(s.trust_source(&root(0)).is_some());
-        s.maintain_trust(101 + 181 * 86400, &[root(0)]);
-        assert!(s.trusted_folders.is_empty());
+        let mut trust = TrustState::default();
+        trust.trusted_folders = (0..500).map(root).collect();
+        trust.maintain_trust(100, &[]);
+        trust.maintain_trust(100 + 86400, &[root(0).join("src")]);
+        trust.trusted_folders.push(root(500));
+        trust.maintain_trust(101 + 86400, &[]);
+        assert_eq!(trust.trusted_folders.len(), 500);
+        assert!(!trust.trust_usage.contains_key(&root(1)));
+        let mut trust: TrustState =
+            serde_json::from_str(&serde_json::to_string(&trust).unwrap()).unwrap();
+        trust.maintain_trust(100 + 180 * 86400, &[]);
+        assert_eq!(trust.trust_usage.len(), 2);
+        assert!(trust.trust_source(&root(0)).is_some());
+        trust.maintain_trust(101 + 181 * 86400, &[root(0)]);
+        assert!(trust.trusted_folders.is_empty());
     }
 
     #[test]

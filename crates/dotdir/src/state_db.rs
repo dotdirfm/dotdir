@@ -1,7 +1,7 @@
 //! Per-profile state shared by DotDir windows. User-editable configuration lives separately.
 use crate::{
-    archive::SavedLocation, cursor_history::CursorPosition, path_input::PathHistory,
-    workspace::WindowSession,
+    archive::SavedLocation, cursor_history::CursorPosition, model::TrustState,
+    path_input::PathHistory, workspace::WindowSession,
 };
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -80,6 +80,7 @@ impl StateDb {
             CREATE INDEX IF NOT EXISTS cursors_recent ON cursors(recent);
             CREATE TABLE IF NOT EXISTS find_options (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS path_history (id INTEGER PRIMARY KEY CHECK(id=1), entries TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS workspace_trust (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         ")?;
         Ok(Self(db))
     }
@@ -391,6 +392,45 @@ impl StateDb {
         tx.commit()?;
         Ok(())
     }
+
+    fn read_trust(db: &Connection) -> Result<Option<TrustState>> {
+        let json: Option<String> = db
+            .query_row("SELECT data FROM workspace_trust WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(json.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    pub fn trust(&self) -> Result<Option<TrustState>> {
+        Self::read_trust(&self.0)
+    }
+
+    pub fn save_trust(&self, trust: &TrustState) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO workspace_trust (id,data) VALUES (1,?1)",
+            [serde_json::to_string(trust)?],
+        )?;
+        Ok(())
+    }
+
+    /// Applies a read-modify-write update so separate profile windows keep one grant list.
+    pub fn update_trust(&mut self, update: impl FnOnce(&mut TrustState)) -> Result<TrustState> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut trust = Self::read_trust(&tx)?.unwrap_or_default();
+        let before = trust.clone();
+        update(&mut trust);
+        if trust != before {
+            tx.execute(
+                "INSERT OR REPLACE INTO workspace_trust (id,data) VALUES (1,?1)",
+                [serde_json::to_string(&trust)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(trust)
+    }
 }
 
 #[test]
@@ -411,6 +451,50 @@ fn profile_identity_survives_restart_but_session_changes() {
     assert_ne!(first["sessionId"], next["sessionId"]);
     assert_eq!(first["isNewAppInstall"], true);
     assert_eq!(next["isNewAppInstall"], false);
+}
+
+#[test]
+fn trust_is_shared_by_connections_and_survives_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(FILENAME);
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let mut first = StateDb::open(&path)?;
+    let mut second = StateDb::open(&path)?;
+    assert!(first.trust()?.is_none());
+    first.update_trust(|trust| {
+        trust.trusted_folders.push(a.clone());
+        trust.maintain_trust(10, &[]);
+    })?;
+    let stored = second.trust()?.unwrap();
+    assert_eq!(stored.trusted_folders, vec![a.clone()]);
+    assert_eq!(stored.trust_usage[&a].last_used, 10);
+    second.update_trust(|trust| {
+        trust.trusted_folders.push(b.clone());
+        trust.maintain_trust(20, &[]);
+    })?;
+    let stored = first.trust()?.unwrap();
+    assert_eq!(stored.trusted_folders, vec![a, b]);
+    assert_eq!(stored.trust_usage.len(), 2);
+    drop((first, second));
+    assert_eq!(
+        StateDb::open(&path)?
+            .trust()?
+            .unwrap()
+            .trusted_folders
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_trust_update_does_not_create_a_row() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = StateDb::open(&dir.path().join(FILENAME))?;
+    db.update_trust(|_| {})?;
+    assert!(db.trust()?.is_none());
+    Ok(())
 }
 
 #[test]
