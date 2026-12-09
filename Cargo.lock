@@ -2858,6 +2858,7 @@ dependencies = [
 name = "dotdir-lsp-client"
 version = "2.13.0"
 dependencies = [
+ "anyhow",
  "dotdir-language-protocol",
  "serde_json",
 ]

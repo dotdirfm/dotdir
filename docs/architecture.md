@@ -383,17 +383,18 @@ Register a built-in provider with `lsp::Registration` and route matching
 documents through `LanguageServers::attach_bundled`. Supply a stable provider
 ID, an explicit Restricted Mode policy, a project and a lazy launcher. Use a
 separate session partition when initialization options differ within a project
-(as for DotDir profile JSON). The shared connection owns stdio, capability
-negotiation and idle shutdown. `lsp::documents::DocumentSync` owns the protocol
-sequencing: it parses `textDocumentSync` and builds the open, change, save and
-close notifications. The application owns buffer identity, workspace trust,
-Rope snapshots and virtual-document mapping, so the same policy can serve any
-host.
+(as for DotDir profile JSON). The shared connection owns capability negotiation
+and idle shutdown. `lsp::documents::DocumentSync` owns the protocol sequencing:
+it parses `textDocumentSync` and builds the open, change, save and close
+notifications. The application owns buffer identity, workspace trust, Rope
+snapshots and virtual-document mapping, so the same policy can serve any host.
 
-The UI-independent request plumbing lives in `dotdir-lsp-client`: JSON-RPC
-envelopes, framing with the 64 MiB bound, and a pending-request table with
-per-connection IDs, deadlines and settle-once semantics. Launch policy,
-workspace identity, document state and UI scheduling stay with the desktop.
+The UI-independent session plumbing lives in `dotdir-lsp-client`: JSON-RPC
+envelopes, framing with the 64 MiB bound, the child process and its
+reader/writer threads, and a pending-request table with per-connection IDs,
+deadlines and settle-once semantics. Callers supply typed event constructors
+and custom incoming/outgoing hooks; launch policy, workspace identity,
+document state and UI scheduling stay with the desktop.
 
 Standard sessions follow the server's `textDocumentSync` capability: full,
 incremental or no change delivery; open and close notifications; and save

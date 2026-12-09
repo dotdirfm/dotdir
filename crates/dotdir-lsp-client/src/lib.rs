@@ -7,6 +7,7 @@
 
 pub mod message;
 pub mod requests;
+pub mod session;
 
 pub use dotdir_language_protocol::{MAX_MESSAGE_SIZE, read_message, write_message};
 pub use message::{
@@ -14,3 +15,4 @@ pub use message::{
     response,
 };
 pub use requests::{Entry, Requests};
+pub use session::{Session, Setup};
