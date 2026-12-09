@@ -203,7 +203,9 @@ the same versioned host-service frames and desktop checks as the VS Code
 adapter. Only open documents are readable, read-only documents reject edits,
 and the host binds the guest identity. Document events are queued behind a
 running command and dropped if a subscriber falls too far behind. The VM still
-exposes no filesystem, process, network or DOM APIs.
+exposes no process, network or DOM APIs. `dotdir.files` provides bounded UTF-8
+workspace reads and trusted writes, restricted to the command workspace or
+available provider mounts.
 
 The semantic panel tree supports column, row, text, button and table nodes.
 The host validates depth and dimensions, then renders real GPUI controls. This is
@@ -211,8 +213,10 @@ also the intended contract for future WASM panels; `panels.wit` is a draft
 transport contract. The WASM panel loader is not implemented in this version.
 Canvas rendering and virtual table data requests need future protocol additions.
 
-The VM exposes no filesystem, process, network, Node or DOM APIs. Extension
-callbacks can return Promises. Use `await dotdir.sleep(ms)` for a bounded delay
+The VM exposes no process, network, Node or DOM APIs. `dotdir.files` is the
+only filesystem surface; it is path-scoped and requires trust for writes.
+Extension callbacks can return Promises. Use `await dotdir.sleep(ms)` for a
+bounded delay
 inside a callback. Calls run in order per extension. While one extension waits,
 others can respond. Each call has 10 seconds to finish, including waits, and
 250 ms of execution time outside waits. A pending Promise without runnable

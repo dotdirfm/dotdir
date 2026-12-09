@@ -166,7 +166,7 @@ dotdir.registerCommand('example.upper', 'Insert banner', async () => {
   a worker thread, so editor work is scheduled on the UI thread.
 - The host binds the guest identity. Only loaded extensions can call these
   services, reads are limited to open documents, and read-only documents
-  reject edits. The API grants no filesystem access.
+  reject edits. Filesystem access is separate under `dotdir.files`.
 - Document change events are debounced, may be dropped if a callback falls
   more than 64 events behind, and callback failures are isolated from other
   subscribers.
@@ -179,6 +179,30 @@ evaluates a clause against the same snapshot. Malformed clauses evaluate to
 false, matching the desktop's command availability rules. Both calls return
 Promises and use the neutral `dotdir_extension_api::services::context`
 contract.
+
+#### QuickJS filesystem
+
+`dotdir.files` exposes bounded UTF-8 workspace access:
+
+```js
+const text = await dotdir.files.readText('file:///project/notes.txt', 64 * 1024);
+await dotdir.files.writeText('file:///project/notes.txt', text + '\n');
+const info = await dotdir.files.stat('file:///project/notes.txt');
+const entries = await dotdir.files.readDirectory('file:///project');
+```
+
+- `file:` paths must resolve inside the canonical command workspace. Symlinks
+  that escape it are rejected.
+- Writes require a trusted workspace. Local writes create missing parent
+  directories.
+- Mounted provider URIs use the same filesystem service as the VS Code
+  adapter; provider availability and writable checks still apply. Password
+  prompts are never shown from a guest call.
+- Reads default to 1 MiB and are capped at 4 MiB. Text is UTF-8; binary files
+  are not available through this text API.
+- `stat` metadata uses the VS Code file types (`1` file, `2` directory, `64`
+  symbolic link) with size and millisecond timestamps. Calls are asynchronous
+  and use the neutral `dotdir_extension_api::services::filesystem` contract.
 
 ### Native provider request streams
 

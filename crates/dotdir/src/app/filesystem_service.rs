@@ -1,0 +1,328 @@
+//! Desktop adapter for the neutral workspace filesystem service.
+//!
+//! Local files stay inside the canonical command workspace and writes require
+//! a trusted workspace. Provider URIs use the same mounted filesystem service
+//! as the VS Code adapter and remain subject to its availability and writable
+//! checks.
+
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use dotdir_extension_api::services::Request;
+use dotdir_extension_api::services::filesystem::{
+    self, DIRECTORY, DirectoryEntry, FILE, MAX_TEXT_LIMIT, Metadata, SYMLINK,
+};
+use serde_json::{Value, json};
+use std::{
+    io::Read as _,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+pub(super) struct Files {
+    filesystems: crate::filesystems::Filesystems,
+    root: Option<PathBuf>,
+    trusted: bool,
+}
+
+impl Files {
+    pub(super) fn new(
+        filesystems: crate::filesystems::Filesystems,
+        root: Option<PathBuf>,
+        trusted: bool,
+    ) -> Self {
+        Self {
+            filesystems,
+            root: root.and_then(|root| root.canonicalize().ok()),
+            trusted,
+        }
+    }
+
+    fn local_path(&self, uri: &str) -> Result<Option<PathBuf>, String> {
+        let url = url::Url::parse(uri).map_err(|_| "Invalid file URI".to_owned())?;
+        if url.scheme() != "file" {
+            return Ok(None);
+        }
+        let root = self
+            .root
+            .as_deref()
+            .ok_or_else(|| "No workspace folder is active".to_owned())?;
+        let path = url
+            .to_file_path()
+            .map_err(|_| "Invalid local file URI".to_owned())?;
+        resolve_inside(root, &path).map(Some)
+    }
+
+    fn provider_call(&self, uri: &str, method: &str, extra: Value) -> Result<Value, String> {
+        let mut params = extra;
+        params["uri"] = json!(uri);
+        params["method"] = json!(method);
+        self.filesystems
+            .workspace_fs(&params)
+            .map_err(|error| format!("{error:#}"))
+    }
+
+    fn provider_read(&self, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
+        let data = self.provider_call(uri, "readFile", json!({}))?;
+        let data = STANDARD
+            .decode(data.as_str().ok_or("Invalid provider file contents")?)
+            .map_err(|_| "Invalid provider file contents".to_owned())?;
+        if data.len() > limit {
+            return Err(format!("File exceeds the {limit}-byte read limit"));
+        }
+        Ok(data)
+    }
+}
+
+impl filesystem::Service for Files {
+    fn read_text(&mut self, uri: &str, limit: usize) -> Result<String, String> {
+        let data = match self.local_path(uri)? {
+            Some(path) => {
+                let mut file = std::fs::File::open(&path).map_err(io_error)?;
+                let mut data = Vec::new();
+                file.by_ref()
+                    .take(limit as u64 + 1)
+                    .read_to_end(&mut data)
+                    .map_err(io_error)?;
+                if data.len() > limit {
+                    return Err(format!("File exceeds the {limit}-byte read limit"));
+                }
+                data
+            }
+            None => self.provider_read(uri, limit)?,
+        };
+        String::from_utf8(data).map_err(|_| "File is not valid UTF-8".to_owned())
+    }
+
+    fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String> {
+        if !self.trusted {
+            return Err("Workspace is not trusted".into());
+        }
+        if text.len() > MAX_TEXT_LIMIT as usize {
+            return Err(format!("Text write exceeds {MAX_TEXT_LIMIT} bytes"));
+        }
+        match self.local_path(uri)? {
+            Some(path) => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(io_error)?;
+                }
+                std::fs::write(path, text.as_bytes()).map_err(io_error)
+            }
+            None => {
+                self.provider_call(uri, "writeFile", json!({"data": STANDARD.encode(text)}))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn stat(&mut self, uri: &str) -> Result<Metadata, String> {
+        match self.local_path(uri)? {
+            Some(path) => {
+                let metadata = std::fs::metadata(&path).map_err(io_error)?;
+                let kind = if metadata.is_dir() {
+                    DIRECTORY
+                } else if metadata.is_file() {
+                    FILE
+                } else {
+                    0
+                };
+                Ok(Metadata {
+                    kind,
+                    size: metadata.len(),
+                    ctime: millis(metadata.created()),
+                    mtime: millis(metadata.modified()),
+                })
+            }
+            None => {
+                let value = self.provider_call(uri, "stat", json!({}))?;
+                serde_json::from_value(value).map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    fn read_directory(&mut self, uri: &str) -> Result<Vec<DirectoryEntry>, String> {
+        match self.local_path(uri)? {
+            Some(path) => {
+                let mut entries = std::fs::read_dir(path)
+                    .map_err(io_error)?
+                    .map(|entry| {
+                        let entry = entry.map_err(io_error)?;
+                        let kind = entry.file_type().map_err(io_error).map(|kind| {
+                            if kind.is_symlink() {
+                                SYMLINK
+                            } else if kind.is_dir() {
+                                DIRECTORY
+                            } else if kind.is_file() {
+                                FILE
+                            } else {
+                                0
+                            }
+                        });
+                        Ok((entry.file_name().to_string_lossy().into_owned(), kind?))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+                Ok(entries)
+            }
+            None => {
+                let value = self.provider_call(uri, "readDirectory", json!({}))?;
+                serde_json::from_value(value).map_err(|error| error.to_string())
+            }
+        }
+    }
+}
+
+fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    let mut resolved = loop {
+        if let Ok(canonical) = current.canonicalize() {
+            break canonical;
+        }
+        let name = current
+            .file_name()
+            .ok_or_else(|| "Invalid file path".to_owned())?;
+        missing.push(name.to_os_string());
+        current = current
+            .parent()
+            .ok_or_else(|| "Invalid file path".to_owned())?;
+    };
+    for part in missing.iter().rev() {
+        resolved.push(part);
+    }
+    if resolved.starts_with(root) {
+        Ok(resolved)
+    } else {
+        Err("Path is outside the workspace".into())
+    }
+}
+
+fn millis(time: std::io::Result<std::time::SystemTime>) -> i64 {
+    time.ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn io_error(error: std::io::Error) -> String {
+    error.to_string()
+}
+
+impl DotDir {
+    pub(super) fn quickjs_filesystem_request(
+        &mut self,
+        peer: crate::extension_window::Peer,
+        id: u64,
+        request: Request,
+        cx: &mut Context<Self>,
+    ) {
+        let filesystems = self.filesystems.clone().without_password_prompts();
+        let root = self.vscode_host.workspace().map(Path::to_owned);
+        let trusted = self.vscode_host.trusted;
+        let task = cx.background_executor().spawn(async move {
+            let mut files = Files::new(filesystems, root, trusted);
+            filesystem::dispatch(&mut files, &request)
+        });
+        cx.spawn(async move |_, _| {
+            let reply = crate::extension_window::Reply { peer, id };
+            match task.await {
+                Some(Ok(value)) => reply.send(value),
+                Some(Err(error)) => reply.error(error),
+                None => reply.error("Unsupported filesystem request"),
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extension_logs::ExtensionLogs;
+    use dotdir_extension_api::services::filesystem::{DEFAULT_TEXT_LIMIT, Service as _};
+
+    fn service(root: &Path, trusted: bool) -> Files {
+        Files::new(
+            crate::filesystems::Filesystems::new(ExtensionLogs::default()),
+            Some(root.to_owned()),
+            trusted,
+        )
+    }
+
+    fn uri(path: &Path) -> String {
+        url::Url::from_file_path(path).unwrap().to_string()
+    }
+
+    #[::core::prelude::v1::test]
+    fn reads_writes_and_lists_text_inside_the_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("nested/a.txt");
+        std::fs::create_dir(root.join("nested")).unwrap();
+        std::fs::write(&path, "hello").unwrap();
+        let mut files = service(&root, true);
+
+        assert_eq!(files.read_text(&uri(&path), 16).unwrap(), "hello");
+        files.write_text(&uri(&path), "next").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "next");
+
+        let metadata = files.stat(&uri(&path)).unwrap();
+        assert_eq!(metadata.kind, FILE);
+        assert_eq!(metadata.size, 4);
+        let entries = files.read_directory(&uri(&root)).unwrap();
+        assert_eq!(entries, [("nested".into(), DIRECTORY)]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn rejects_paths_outside_the_workspace_and_untrusted_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = outside.path().canonicalize().unwrap();
+        let outside_file = outside.join("a.txt");
+        std::fs::write(&outside_file, "outside").unwrap();
+
+        let mut files = service(&root, true);
+        assert!(
+            files
+                .read_text(&uri(&outside_file), DEFAULT_TEXT_LIMIT as usize)
+                .unwrap_err()
+                .contains("outside the workspace")
+        );
+        assert!(
+            files
+                .write_text(&uri(&root.join("../outside.txt")), "x")
+                .unwrap_err()
+                .contains("outside the workspace")
+        );
+
+        let mut untrusted = service(&root, false);
+        assert!(
+            untrusted
+                .write_text(&uri(&root.join("a.txt")), "x")
+                .unwrap_err()
+                .contains("not trusted")
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn enforces_text_limits_and_utf8() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("a.txt");
+        std::fs::write(&path, "0123456789").unwrap();
+        let mut files = service(&root, true);
+        assert!(
+            files
+                .read_text(&uri(&path), 4)
+                .unwrap_err()
+                .contains("read limit")
+        );
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(
+            files
+                .read_text(&uri(&path), 16)
+                .unwrap_err()
+                .contains("UTF-8")
+        );
+    }
+}
