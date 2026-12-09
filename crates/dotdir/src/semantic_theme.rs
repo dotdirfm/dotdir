@@ -329,6 +329,36 @@ mod tests {
     }
 
     #[test]
+    fn yaml_property_keeps_the_string_key_color() {
+        let manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/yaml/extension.yaml"
+        ))
+        .unwrap();
+        let mut contributions = Contributions::default();
+        contributions.register(&manifest["contributes"]);
+        let textmate = irosashi::Theme::parse(include_bytes!("../assets/midnight.json")).unwrap();
+        let resolver = Resolver {
+            contributions: contributions.into(),
+            rules: ThemeRules::default(),
+            textmate: Some(textmate.into()),
+            editor: HighlightTheme::default_dark(),
+        };
+        let property = resolver.resolve("property", &[], "yaml").unwrap();
+        assert_eq!(property.color, parse_color("#92e4bf"));
+
+        let mut builtin = Contributions::default();
+        builtin.register(&manifest["contributes"]);
+        let resolver = Resolver {
+            contributions: builtin.into(),
+            rules: ThemeRules::default(),
+            textmate: None,
+            editor: HighlightTheme::default_dark(),
+        };
+        let property = resolver.resolve("property", &[], "yaml").unwrap();
+        assert_eq!(property.color, parse_color("#A3E09F"));
+    }
+
+    #[test]
     #[ignore = "requires Red Hat Java's extension manifest"]
     fn redhat_java_semantic_contributions() {
         let path = std::env::var_os("DOTDIR_TEST_JAVA_MANIFEST").unwrap();
