@@ -11,16 +11,17 @@ def versions(files):
     result = {}
     for path, data in files:
         name = path.parent.name
-        if name in result:
-            raise ValueError(f"Multiple manifests for {name}")
         if path.suffix == ".yaml":
             manifest = yaml.safe_load(data)
             if manifest["id"] != f"dotdirfm.{name}":
                 raise ValueError(f"Unexpected package identity in {path}")
         else:
             manifest = json.loads(data)
-            if (manifest["publisher"], manifest["name"]) != ("dotdirfm", name):
-                raise ValueError(f"Unexpected package identity in {path}")
+            # Marketplace directories may also contain a private Node package.json.
+            if (manifest.get("publisher"), manifest.get("name")) != ("dotdirfm", name):
+                continue
+        if name in result:
+            raise ValueError(f"Multiple manifests for {name}")
         result[name] = manifest["version"]
     return result
 
