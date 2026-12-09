@@ -2940,6 +2940,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotdir-rust"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "dotdir-language-protocol",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "dotdir-sevenz"
 version = "1.0.0"
 dependencies = [

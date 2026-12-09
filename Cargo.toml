@@ -14,6 +14,7 @@ members = [
     "crates/dotdir-vscode-theme",
     "extensions/marketplace/tree-sitter",
     "extensions/marketplace/typescript",
+    "extensions/marketplace/rust",
     "extensions/marketplace/pdf",
     "extensions/marketplace/font",
     "extensions/marketplace/sqlite",

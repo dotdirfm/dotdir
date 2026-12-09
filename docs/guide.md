@@ -1254,14 +1254,19 @@ Click a diagnostic marker on the editor scrollbar to jump to the issue. Go to
 Definition reuses an italic preview tab for definitions in other files.
 Double-click its header to keep the tab.
 
-**rust-analyzer** runs the JavaScript client from an unpacked
-`rust-lang.rust-analyzer` VSIX when enabled through **F11**. The package should
-include its native server, or you can set `rust-analyzer.server.path` in
-`vscode.configuration`. If DotDir starts from Finder and Cargo is outside the
-app's PATH, set `rust-analyzer.server.extraEnv` to an object with a `PATH` entry
-that includes Cargo's bin directory.
-Rust projects use the same diagnostics, hover, completion, and definition
-features as TypeScript. [rust-analyzer releases](https://github.com/rust-lang/rust-analyzer/releases)
+Install **Rust for .dir** (`dotdirfm.rust`) from F11. It uses the installed
+rust-analyzer without Node.js. Install the server and standard-library sources
+with `rustup component add rust-analyzer rust-src`, then open a Cargo project.
+The **Tree-sitter Languages** dependency provides syntax highlighting, while
+rust-analyzer adds diagnostics, completion, hover, inlay hints, semantic
+highlighting and navigation. If DotDir starts from Finder and Cargo is outside
+the app's PATH, the extension adds Cargo's bin directory and the analyzer's
+directory to the server environment. Set `rust-analyzer.server.path` in **F9**
+or a workspace setting when the analyzer is elsewhere.
+Choose **native**, **external**, or **disabled** under **Rust Provider** in F9.
+The external option uses an enabled `rust-lang.rust-analyzer` VSIX through the
+VS Code extension host. Rust projects use the same features as TypeScript.
+[rust-analyzer releases](https://github.com/rust-lang/rust-analyzer/releases)
 
 **Red Hat YAML** runs through the VS Code extension host. Unpack
 `redhat.vscode-yaml` into the extensions directory, enable **YAML** through
