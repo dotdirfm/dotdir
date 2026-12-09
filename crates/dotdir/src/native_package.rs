@@ -385,7 +385,10 @@ mod tests {
             let services =
                 crate::native_language::Service::from_manifest_all(id, Path::new("."), &manifest);
             assert_eq!(services.len(), if name == "yaml" { 2 } else { 1 }, "{name}");
-            assert!(services.iter().any(|service| service.supports(language)), "{name}");
+            assert!(
+                services.iter().any(|service| service.supports(language)),
+                "{name}"
+            );
         }
     }
 
