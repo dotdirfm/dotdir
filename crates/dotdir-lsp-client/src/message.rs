@@ -4,10 +4,27 @@
 //! explicit `null`. Responses with a null ID are notifications and must not be
 //! written back.
 
+use anyhow::Result;
+use lsp_types::{notification::Notification, request::Request};
 use serde_json::{Value, json};
 
 pub fn request(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+/// Build a request from an `lsp-types` request definition.
+pub fn typed_request<R: Request>(id: u64, params: &R::Params) -> Result<Value> {
+    Ok(request(id, R::METHOD, serde_json::to_value(params)?))
+}
+
+/// Build a notification from an `lsp-types` notification definition.
+pub fn typed_notification<N: Notification>(params: &N::Params) -> Result<Value> {
+    Ok(notification(N::METHOD, serde_json::to_value(params)?))
+}
+
+/// Build a response to an `lsp-types` request definition.
+pub fn typed_response<R: Request>(id: &Value, result: &R::Result) -> Result<Option<Value>> {
+    Ok(response(id, serde_json::to_value(result)?))
 }
 
 pub fn request_without_params(id: u64, method: &str) -> Value {
@@ -90,5 +107,32 @@ mod tests {
             }))
         );
         assert_eq!(error_response(&Value::Null, -32601, "ignored"), None);
+    }
+    #[test]
+    fn typed_builders_use_lsp_type_methods() {
+        enum Echo {}
+        impl lsp_types::request::Request for Echo {
+            type Params = Value;
+            type Result = Value;
+            const METHOD: &'static str = "test/echo";
+        }
+        enum Notice {}
+        impl lsp_types::notification::Notification for Notice {
+            type Params = Value;
+            const METHOD: &'static str = "test/notice";
+        }
+
+        assert_eq!(
+            typed_request::<Echo>(1, &json!({"x": 1})).unwrap(),
+            request(1, "test/echo", json!({"x": 1}))
+        );
+        assert_eq!(
+            typed_notification::<Notice>(&json!({"x": 1})).unwrap(),
+            notification("test/notice", json!({"x": 1}))
+        );
+        assert_eq!(
+            typed_response::<Echo>(&json!(2), &json!({"ok": true})).unwrap(),
+            response(&json!(2), json!({"ok": true}))
+        );
     }
 }

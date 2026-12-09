@@ -8,8 +8,9 @@
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
 //!   `dotdir-lsp-client` provides the framing, JSON-RPC envelopes, generic
-//!   pending-request table and process reader/writer lifecycle; this module
-//!   supplies launch policy, pending state and UI scheduling.
+//!   pending-request table, initialize/capability negotiation and process
+//!   reader/writer lifecycle; this module supplies launch policy, pending
+//!   state and UI scheduling.
 //! - `documents` constructs open/change/save/close notifications from the
 //!   server's negotiated `textDocumentSync` options: full, incremental or no
 //!   changes; open/close; and save with or without text. Buffer identity,
@@ -82,19 +83,6 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 use bundled::StandardProviders;
 use documents::DocumentSync;
 pub use dotdir_extension_api::services::language::{EditorProviders, SemanticMode};
-fn semantic_capabilities() -> Value {
-    json!({
-        "requests":{"range":true,"full":true},
-        "formats":["relative"],
-        "tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter",
-            "parameter","variable","property","enumMember","event","function","method","macro",
-            "keyword","modifier","comment","string","number","regexp","operator","decorator","label"],
-        "tokenModifiers":["declaration","definition","readonly","static","deprecated","abstract",
-            "async","modification","documentation","defaultLibrary","local"],
-        "multilineTokenSupport":false,
-        "overlappingTokenSupport":false
-    })
-}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2632,29 +2620,12 @@ impl Server {
         }
         let init = self.request(
             "initialize",
-            json!({
-                "clientInfo": {"name": "DotDir"},
-                "processId": std::process::id(),
-                "rootUri": root_uri,
-                "workspaceFolders": self.workspace_folders,
-                "initializationOptions": options,
-                "capabilities": {
-                    "general": {"positionEncodings": ["utf-16"]},
-                    "workspace": {"configuration": true, "workspaceFolders": true,
-                        "semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},"fileOperations":{"willRename":true},
-                        "diagnostics": {"refreshSupport": true}},
-                    "textDocument": {
-                        "semanticTokens":semantic_capabilities(),"inlayHint":{},
-                        "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","source","source.organizeImports","source.sortImports","source.removeUnusedImports"]}}},
-                        "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
-                        "signatureHelp":{"contextSupport":true,"signatureInformation":{"activeParameterSupport":true,"parameterInformation":{"labelOffsetSupport":true}}},
-                        "completion": {"contextSupport": true,"completionItem":{"snippetSupport":true,"documentationFormat":["markdown","plaintext"]}},
-                        "definition": {"linkSupport": true},
-                        "hover": {"contentFormat": ["markdown", "plaintext"]},
-                        "diagnostic": {"dynamicRegistration": false}
-                    }
-                }
-            }),
+            client::initialize_params(
+                std::process::id(),
+                root_uri.as_deref(),
+                self.workspace_folders.clone(),
+                options,
+            ),
         )?;
         let mut waiting = Vec::new();
         let deadline = Instant::now() + REQUEST_TIMEOUT;
@@ -2668,22 +2639,14 @@ impl Server {
                     if message["id"].as_u64() == Some(init) && message.get("method").is_none() =>
                 {
                     let response = response_result(message)?;
-                    let capabilities = &response["capabilities"];
-                    ensure!(
-                        capabilities["positionEncoding"]
-                            .as_str()
-                            .unwrap_or("utf-16")
-                            == "utf-16",
-                        "Unsupported language server position encoding"
-                    );
-                    self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
-                    self.sync = DocumentSync::from_capabilities(capabilities);
+                    let capabilities = client::Capabilities::parse(&response)?;
+                    self.pull_diagnostics = capabilities.pull_diagnostics;
+                    self.sync = DocumentSync::new(capabilities.sync);
                     if standard_lsp {
-                        self.prepare_rename =
-                            capabilities["renameProvider"]["prepareProvider"] == true;
+                        self.prepare_rename = capabilities.prepare_rename;
                         self.commands.write().unwrap().listens_for_rename =
-                            capabilities["workspace"]["fileOperations"]["willRename"].is_object();
-                        let providers = EditorProviders::standard(capabilities);
+                            capabilities.file_rename;
+                        let providers = EditorProviders::standard(&response["capabilities"]);
                         self.standard_providers = Some(providers);
                     }
                     break;

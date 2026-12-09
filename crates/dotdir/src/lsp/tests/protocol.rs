@@ -1,5 +1,6 @@
 //! See the parent `tests` module for shared helpers.
 use super::*;
+use dotdir_lsp_client::SyncSettings;
 
 #[test]
 fn document_keys_decode_file_escapes_once() {
@@ -14,7 +15,9 @@ fn document_keys_decode_file_escapes_once() {
 
 #[test]
 fn edit_ranges_use_utf16_and_keep_crlf_boundaries() {
-    let sync = DocumentSync::from_capabilities(&json!({"textDocumentSync": 2}));
+    let sync = DocumentSync::new(SyncSettings::from_capabilities(
+        &json!({"textDocumentSync": 2}),
+    ));
     let old = Rope::from("const s = '😀x';\r\nconst s2 = 'α';\r\n");
     let new = Rope::from("const s = '😀y';\r\nconst s2 = 'α';\r\n");
     let change = sync.change(&old, &new).unwrap();
@@ -180,11 +183,15 @@ fn projected_documents_honor_negotiated_sync() {
         None,
     )
     .unwrap();
-    let full = DocumentSync::from_capabilities(&json!({"textDocumentSync": 1}));
+    let full = DocumentSync::new(SyncSettings::from_capabilities(
+        &json!({"textDocumentSync": 1}),
+    ));
     let change = view.refresh(&Rope::from("two"), &full).unwrap().unwrap();
     assert_eq!(change, json!({"text": "/* 🦀 */ two"}));
 
-    let incremental = DocumentSync::from_capabilities(&json!({"textDocumentSync": 2}));
+    let incremental = DocumentSync::new(SyncSettings::from_capabilities(
+        &json!({"textDocumentSync": 2}),
+    ));
     let change = view
         .refresh(&Rope::from("XYZ"), &incremental)
         .unwrap()
