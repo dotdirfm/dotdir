@@ -8618,6 +8618,22 @@ Selected entries will be permanently removed from the archive."
                 let Some((service, language, mut project)) = native else {
                     return;
                 };
+                let mut service = service.clone();
+                if let Some(setting) = &service.executable_setting
+                    && let Some(path) = self
+                        .config_catalog
+                        .runtime_value(
+                            setting,
+                            &self.settings.vscode,
+                            Some(&project.root),
+                            Some(language),
+                            true,
+                        )
+                        .and_then(|value| value.as_str().map(PathBuf::from))
+                        .filter(|path| !path.as_os_str().is_empty())
+                {
+                    service.external_executable = Some(path);
+                }
                 let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
@@ -8636,7 +8652,7 @@ Selected entries will be permanently removed from the archive."
                 }
                 let buffer = self
                     .language_servers
-                    .attach_native(project, id, local, text, language, service);
+                    .attach_native(project, id, local, text, language, &service);
                 self.language_servers.configure_native_languages(
                     &self.config_catalog,
                     &self.settings.vscode,

@@ -174,7 +174,9 @@ pub(crate) fn repository_declaration(
 }
 
 pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) -> bool {
-    matches!(service_kind(id, m), Ok("language")) && check_inventory(root, m).is_ok()
+    m["contributes"]["languageService"]["protocol"] == "jsonSchemaV1"
+        && matches!(service_kind(id, m), Ok("language"))
+        && check_inventory(root, m).is_ok()
 }
 fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
@@ -337,6 +339,22 @@ fn verify_with_id(
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn schema_service_requires_the_json_protocol() {
+        let manifest = serde_json::json!({
+            "dotdirNative": {"protocol": 1, "capabilities": ["language"]},
+            "contributes": {"languageService": {
+                "protocol": "lspV1",
+                "languages": ["fixture"]
+            }}
+        });
+        assert!(!is_schema_service(
+            "example.fixture",
+            Path::new("."),
+            &manifest
+        ));
+    }
+
     #[test]
     fn accepts_the_typescript_language_service_manifest() {
         let mut manifest = dotdir_extension_api::manifest_str(include_str!(
