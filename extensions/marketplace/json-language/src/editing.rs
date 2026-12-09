@@ -15,6 +15,7 @@ enum Slot {
 struct Frame {
     segment: Option<String>,
     slot: Slot,
+    keys: Vec<String>,
 }
 
 pub(super) struct Cursor {
@@ -24,6 +25,7 @@ pub(super) struct Cursor {
     token: Option<String>,
     key: bool,
     has_colon: bool,
+    existing: Vec<String>,
 }
 
 impl Cursor {
@@ -70,7 +72,11 @@ impl Cursor {
                     } else {
                         Slot::Item(0)
                     };
-                    frames.push(Frame { segment, slot });
+                    frames.push(Frame {
+                        segment,
+                        slot,
+                        keys: Vec::new(),
+                    });
                 }
                 "}" | "]" => {
                     frames.pop();
@@ -93,7 +99,11 @@ impl Cursor {
                 other => {
                     if let Some(frame) = frames.last_mut() {
                         match frame.slot {
-                            Slot::Key => frame.slot = Slot::Colon(token_value(other)),
+                            Slot::Key => {
+                                let key = token_value(other);
+                                frame.slot = Slot::Colon(key.clone());
+                                frame.keys.push(key);
+                            }
                             Slot::Value(_) => frame.slot = Slot::After,
                             _ => {}
                         }
@@ -123,6 +133,14 @@ impl Cursor {
             .map_or(offset..offset, |token| token.range());
         let prefix = token_value(&text[range.start..offset.min(range.end)]);
         let has_colon = text[range.end..].trim_start().starts_with(':');
+        let existing = if key {
+            frames
+                .last()
+                .map(|frame| frame.keys.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Some(Self {
             path,
             range,
@@ -130,6 +148,7 @@ impl Cursor {
             token: active.map(|token| token_value(token.as_str())),
             key,
             has_colon,
+            existing,
         })
     }
 
@@ -150,12 +169,7 @@ impl Cursor {
         wire_range(text, self.range.clone())
     }
 
-    pub fn complete(
-        &self,
-        text: &str,
-        schemas: &[Value],
-        document: Option<&Ast<'_>>,
-    ) -> Vec<Value> {
+    pub fn complete(&self, text: &str, schemas: &[Value]) -> Vec<Value> {
         let range = wire_range(text, self.range.clone());
         let prefix = self.prefix.to_ascii_lowercase();
         let mut candidates = BTreeMap::<String, Value>::new();
@@ -164,12 +178,9 @@ impl Cursor {
                 let Some(properties) = schema["properties"].as_object() else {
                     continue;
                 };
-                let existing = document
-                    .and_then(|ast| at_path(ast, &self.path))
-                    .and_then(Ast::as_object);
                 for (name, spec) in properties {
                     if !name.to_ascii_lowercase().starts_with(&prefix)
-                        || (existing.is_some_and(|o| o.get(name).is_some())
+                        || (self.existing.iter().any(|key| key == name)
                             && self.token.as_deref() != Some(name))
                     {
                         continue;
@@ -281,7 +292,7 @@ pub(super) fn at_path<'a, 'text>(
     Some(node)
 }
 
-pub(super) fn diagnostic_range(text: &str, document: &Ast<'_>, pointer: &str) -> Value {
+pub(super) fn diagnostic_offsets(document: &Ast<'_>, pointer: &str) -> std::ops::Range<usize> {
     let mut path: Vec<_> = pointer
         .split('/')
         .skip(1)
@@ -296,7 +307,11 @@ pub(super) fn diagnostic_range(text: &str, document: &Ast<'_>, pointer: &str) ->
         Ast::Object(_) | Ast::Array(_) => (span.start + 1).min(span.end),
         _ => span.end,
     };
-    wire_range(text, span.start..end)
+    span.start..end
+}
+
+pub(super) fn diagnostic_range(text: &str, document: &Ast<'_>, pointer: &str) -> Value {
+    wire_range(text, diagnostic_offsets(document, pointer))
 }
 
 pub(super) fn position_offset(text: &str, position: Position) -> Option<usize> {
@@ -352,10 +367,20 @@ mod tests {
         let items = cursor.complete(
             text,
             &[json!({"properties":{"style":{"enum":["dark"]},"count":{"type":"number"}}})],
-            None,
         );
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["textEdit"]["newText"], "\"style\": \"dark\"");
+    }
+
+    #[test]
+    fn completion_hides_keys_already_used_in_an_incomplete_object() {
+        let text = "{ \"a\": 1, \"b\": 2, \"\" }";
+        let offset = text.find("\"\"").unwrap() + 1;
+        let cursor = Cursor::at(text, offset).unwrap();
+        assert!(cursor.key);
+        let items = cursor.complete(text, &[json!({"properties":{"a":{},"b":{},"c":{}}})]);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["label"], "c");
     }
 
     #[test]
