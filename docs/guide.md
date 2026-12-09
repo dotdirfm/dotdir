@@ -1366,7 +1366,8 @@ the VS Code extension host.
 YAML and TOML settings such as `yaml.schemas` and
 `toml.schema.associations` live in **F9** and workspace settings. A
 `# yaml-language-server: $schema=…` modeline still selects a schema for one
-YAML document.
+YAML document, including relative local schema paths. Local YAML schemas also
+provide enum value completion and schema hover.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call

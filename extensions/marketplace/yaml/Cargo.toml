@@ -1,13 +1,21 @@
 [package]
 name = "dotdir-yaml"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 publish = false
 
 [dependencies]
 anyhow.workspace = true
 dotdir-language-protocol = { path = "../../../crates/dotdir-language-protocol" }
+globset = "0.4"
+jsonschema = { version = "0.64.1", default-features = false }
 rlsp-yaml = "0.14"
+rlsp-yaml-parser = "0.11"
+serde = { workspace = true }
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "io-std"] }
 tower-lsp = { version = "0.20", features = ["proposed"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

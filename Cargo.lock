@@ -3181,14 +3181,20 @@ dependencies = [
 
 [[package]]
 name = "dotdir-yaml"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
+ "globset",
+ "jsonschema 0.64.1",
  "rlsp-yaml",
+ "rlsp-yaml-parser",
+ "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tower-lsp",
+ "url",
 ]
 
 [[package]]
