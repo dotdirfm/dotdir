@@ -7,9 +7,10 @@
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
-//! - Document notifications follow the server's negotiated `textDocumentSync`
-//!   options: full, incremental or no changes; open/close; and save with or
-//!   without text.
+//! - `documents` constructs open/change/save/close notifications from the
+//!   server's negotiated `textDocumentSync` options: full, incremental or no
+//!   changes; open/close; and save with or without text. Buffer identity,
+//!   trust and virtual-document mapping stay in the application.
 //! - `Buffer` is the application-facing view of one document in a session: the
 //!   text snapshot and revision sent to the server, provider capabilities,
 //!   diagnostics and pending actions. The application feeds it changes and
@@ -28,6 +29,7 @@ pub(crate) mod command;
 pub(crate) mod command_files;
 #[cfg(test)]
 mod components;
+mod documents;
 mod external_projection;
 mod market_projections;
 mod native_edits;
@@ -76,6 +78,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 use bundled::StandardProviders;
+use documents::DocumentSync;
 pub use dotdir_extension_api::services::language::{EditorProviders, SemanticMode};
 fn semantic_capabilities() -> Value {
     json!({
@@ -912,7 +915,9 @@ impl LanguageServers {
     ) -> Rc<Connection> {
         let key = (extension.id.clone(), project);
         self.expire_idle(Instant::now());
-        let active = self.sessions.get(&key).cloned();
+        // A dead process cannot serve new buffers; launch a fresh session
+        // instead of routing requests into a closed transport.
+        let active = self.sessions.get(&key).cloned().filter(|c| c.running());
         if let Some(active) = active {
             active
         } else {
@@ -1215,6 +1220,13 @@ struct ListedActions {
     actions: Vec<CodeAction>,
 }
 
+/// Whether a reply captured at `revision` still describes the current buffer.
+/// Late replies for a closed or edited buffer are dropped rather than applied
+/// to unrelated text.
+fn accepts_result(current: i32, revision: i32, closed: bool) -> bool {
+    !closed && current == revision
+}
+
 impl Buffer {
     pub fn workspace_root(&self) -> &Path {
         &self.connection.root
@@ -1513,7 +1525,7 @@ impl Buffer {
             ensure!(
                 buffer
                     .upgrade()
-                    .is_some_and(|b| !b.closed.get() && b.revision() == revision),
+                    .is_some_and(|b| { accepts_result(b.revision(), revision, b.closed.get()) }),
                 "Language server result is for a previous revision"
             );
             Ok(value)
@@ -2187,105 +2199,6 @@ fn editor_range(text: &Rope, range: Range) -> Range {
     )
 }
 
-#[derive(Clone, Copy)]
-struct SyncSettings {
-    kind: lsp_types::TextDocumentSyncKind,
-    open_close: bool,
-    save: bool,
-    include_text: bool,
-}
-impl Default for SyncSettings {
-    fn default() -> Self {
-        Self {
-            kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
-            open_close: true,
-            save: true,
-            include_text: false,
-        }
-    }
-}
-
-fn document_sync(capabilities: &Value) -> SyncSettings {
-    use lsp_types::{TextDocumentSyncCapability, TextDocumentSyncSaveOptions};
-    let default = SyncSettings::default();
-    let Ok(capability) = serde_json::from_value::<TextDocumentSyncCapability>(
-        capabilities["textDocumentSync"].clone(),
-    ) else {
-        // Servers that omit sync negotiate the client's previous behavior.
-        return default;
-    };
-    match capability {
-        TextDocumentSyncCapability::Kind(kind) => SyncSettings { kind, ..default },
-        TextDocumentSyncCapability::Options(options) => {
-            let (save, include_text) = match options.save {
-                Some(TextDocumentSyncSaveOptions::Supported(false)) => (false, false),
-                Some(TextDocumentSyncSaveOptions::SaveOptions(save)) => {
-                    (true, save.include_text.unwrap_or(false))
-                }
-                Some(TextDocumentSyncSaveOptions::Supported(true)) | None => (true, false),
-            };
-            SyncSettings {
-                kind: options.change.unwrap_or(default.kind),
-                open_close: options.open_close.unwrap_or(default.open_close),
-                save,
-                include_text,
-            }
-        }
-    }
-}
-
-fn document_change(sync: lsp_types::TextDocumentSyncKind, old: &Rope, new: &Rope) -> Option<Value> {
-    use lsp_types::TextDocumentSyncKind;
-    if sync == TextDocumentSyncKind::NONE {
-        return None;
-    }
-    if sync == TextDocumentSyncKind::FULL {
-        let same = old.len() == new.len() && old.bytes().eq(new.bytes());
-        return (!same).then(|| json!({"text": new.to_string()}));
-    }
-    incremental_change(old, new)
-}
-
-fn incremental_change(old: &Rope, new: &Rope) -> Option<Value> {
-    let prefix = old
-        .bytes()
-        .zip(new.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    if prefix == old.len() && prefix == new.len() {
-        return None;
-    }
-    let mut prefix = old.char_to_byte_idx(old.byte_to_char_idx(prefix));
-    if splits_crlf(old, prefix) || splits_crlf(new, prefix) {
-        prefix -= 1;
-    }
-    let suffix = old
-        .bytes_at(old.len())
-        .reversed()
-        .zip(new.bytes_at(new.len()).reversed())
-        .take(old.len().min(new.len()) - prefix)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let old_end = old.len() - suffix;
-    let mut old_boundary = old.char_to_byte_idx(old.byte_to_char_idx(old_end));
-    if old_boundary < old_end {
-        old_boundary = old.char_to_byte_idx(old.byte_to_char_idx(old_end) + 1);
-    }
-    let mut new_end = new.len() - (old.len() - old_boundary);
-    if splits_crlf(old, old_boundary) || splits_crlf(new, new_end) {
-        old_boundary += 1;
-        new_end += 1;
-    }
-    Some(json!({
-        "range": Range::new(wire_position(old, prefix), wire_position(old, old_boundary)),
-        "text": new.slice(prefix..new_end).to_string(),
-    }))
-}
-
-fn splits_crlf(text: &Rope, byte: usize) -> bool {
-    byte > 0 && byte < text.len() && text.byte(byte - 1) == b'\r' && text.byte(byte) == b'\n'
-}
-
 #[derive(Default)]
 struct CommandState {
     listens_for_rename: bool,
@@ -2381,6 +2294,10 @@ impl Connection {
             }
         });
         connection
+    }
+
+    fn running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
     }
 
     fn retain_until_idle(&self, now: Instant) -> bool {
@@ -2486,6 +2403,7 @@ enum Pending {
     PrepareRename(RenameReply, Option<native_edits::Baseline>),
     FileRename,
     Query {
+        document: u64,
         projection: Option<(u64, &'static str, u64)>,
         reply: Reply,
         command_document: Option<u64>,
@@ -2529,7 +2447,7 @@ fn standard_servers_cannot_call_adapter_services() {
 
 struct Server {
     dependencies: HashMap<String, projection::Dependency>,
-    sync: SyncSettings,
+    sync: DocumentSync,
     projection_epoch: u64,
     window: Arc<crate::extension_window::Endpoint>,
     settings_root: Option<PathBuf>,
@@ -2685,7 +2603,7 @@ impl Server {
             dependencies: HashMap::new(),
             projection_epoch: 0,
             standard_providers: None,
-            sync: SyncSettings::default(),
+            sync: DocumentSync::default(),
             configuration: Value::Null,
             prepare_rename: false,
             pull_diagnostics: false,
@@ -2789,7 +2707,7 @@ impl Server {
                         "Unsupported language server position encoding"
                     );
                     self.pull_diagnostics = capabilities["diagnosticProvider"].is_object();
-                    self.sync = document_sync(capabilities);
+                    self.sync = DocumentSync::from_capabilities(capabilities);
                     if standard_lsp {
                         self.prepare_rename =
                             capabilities["renameProvider"]["prepareProvider"] == true;
@@ -2907,8 +2825,10 @@ impl Server {
                 } else {
                     &language
                 };
-                if self.dependencies.remove(&uri).is_some() && self.sync.open_close {
-                    self.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+                if self.dependencies.remove(&uri).is_some()
+                    && let Some(params) = self.sync.close(&uri)
+                {
+                    self.notify("textDocument/didClose", params)?;
                 }
                 // A server tracks documents by URI. Retire any older buffer
                 // before opening its replacement, even if the editor still
@@ -2920,10 +2840,8 @@ impl Server {
                 {
                     self.close_document(old)?;
                 }
-                if self.sync.open_close {
-                    self.notify("textDocument/didOpen", json!({
-                        "textDocument": {"uri": uri, "languageId": language, "version": 1, "text": wire.to_string()},
-                    }))?;
+                if let Some(params) = self.sync.open(&uri, language, &wire.to_string()) {
+                    self.notify("textDocument/didOpen", params)?;
                 }
                 self.documents.insert(
                     id,
@@ -2989,12 +2907,7 @@ impl Server {
                 if let Some(document) = self.documents.get_mut(&id) {
                     let uri = document.uri.clone();
                     document.due = Some(Instant::now());
-                    if self.sync.save {
-                        let params = if self.sync.include_text {
-                            json!({"textDocument": {"uri": uri}, "text": document.text.to_string()})
-                        } else {
-                            json!({"textDocument": {"uri": uri}})
-                        };
+                    if let Some(params) = self.sync.save(&uri, &document.text.to_string()) {
                         self.notify("textDocument/didSave", params)?;
                     }
                 }
@@ -3132,6 +3045,7 @@ impl Server {
                         (
                             Instant::now() + REQUEST_TIMEOUT,
                             Pending::Query {
+                                document: id,
                                 projection,
                                 reply,
                                 native,
@@ -3172,18 +3086,28 @@ impl Server {
         if document.view.is_some() {
             self.projection_epoch += 1;
         }
-        if let Some(request) = document.diagnostic {
+        // Replies for a closed document can no longer be applied, so cancel
+        // them instead of waiting for the timeout.
+        let pending = self
+            .requests
+            .iter()
+            .filter_map(|(&request, (_, pending))| match pending {
+                Pending::Diagnostic { document, .. } | Pending::Query { document, .. }
+                    if *document == id =>
+                {
+                    Some(request)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for request in pending {
             self.requests.remove(&request);
             self.notify("$/cancelRequest", json!({"id": request}))?;
         }
-        if self.sync.open_close {
-            self.notify(
-                "textDocument/didClose",
-                json!({"textDocument": {"uri": document.uri}}),
-            )
-        } else {
-            Ok(())
+        if let Some(params) = self.sync.close(&document.uri) {
+            self.notify("textDocument/didClose", params)?;
         }
+        Ok(())
     }
 
     fn flush_document(&mut self, id: u64) -> Result<()> {
@@ -3196,9 +3120,9 @@ impl Server {
         };
         if let Some((revision, text)) = document.pending.take() {
             let change = if let Some(view) = &mut document.view {
-                Some(view.refresh(&text)?)
+                view.refresh(&text, &self.sync)?
             } else {
-                document_change(self.sync.kind, &document.text, &text)
+                self.sync.change(&document.text, &text)
             };
             document.text = text;
             document.revision = revision;
