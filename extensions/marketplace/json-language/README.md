@@ -19,4 +19,6 @@ a key used in one record does not hide the same key in the next.
 
 In Restricted Mode, the service uses settings definitions and schemas supplied
 by installed extensions. Trust a project only if you know its authors. Trusted
-projects can also load local schemas and follow HTTPS references.
+projects can also load local schemas and follow HTTPS references. A relative
+`$schema` path resolves next to the document, including local meta-schemas used
+to edit JSON Schema files.
