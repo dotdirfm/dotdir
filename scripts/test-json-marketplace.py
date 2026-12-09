@@ -29,7 +29,7 @@ def check(name):
             "--key", key, "--public", root / "public.pem", "--out", root, target)
         package, = root.glob("*.dotdirext")
         package.rename(root / "json.dotdirext")
-        run("cargo", "test", "--locked", "-p", "dotdir", "--bin", "dotdir",
+        run("cargo", "test", "--locked", "-p", "dotdir", "--lib",
             "json_schema_completions_and_diagnostics_follow_unsaved_text", "--", "--ignored",
             env=dict(os.environ, DOTDIR_CONFIG_DIR=tmp, DOTDIR_TEST_JSON_PUBLIC=str(root / "public.der")))
 
