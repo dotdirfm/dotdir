@@ -177,7 +177,7 @@ impl DotDir {
             .and_then(|id| {
                 let doc = self.documents.get(&id)?;
                 doc.path.local()?;
-                doc.typescript
+                doc.native_language
                     .as_ref()
                     .map(|selection| selection.root.clone())
                     .or_else(|| {

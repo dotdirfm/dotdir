@@ -62,7 +62,7 @@ use lsp_types::{
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, Ref, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
@@ -331,6 +331,7 @@ pub(crate) struct Launch {
     pub script: Option<Box<dyn FnOnce() -> Result<tempfile::TempPath> + Send>>,
     pub command: Box<dyn FnOnce() -> Result<Command> + Send>,
     pub options: Value,
+    pub uri_aliases: std::collections::BTreeMap<String, String>,
 }
 
 pub struct LanguageServers {
@@ -515,7 +516,7 @@ impl LanguageServers {
         id: u64,
         path: &Location,
         text: Rope,
-        executable: &Path,
+        service: &crate::native_language::Service,
         language: &str,
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
@@ -541,11 +542,10 @@ impl LanguageServers {
                 root: workspace.root.clone(),
                 detached: None,
             };
-            let launch =
-                crate::typescript::launch_at(executable.to_owned(), Some(workspace.root.clone()));
+            let launch = service.launch(Some(workspace.root.clone()));
             let connection = Connection::start(
                 self.next_session,
-                crate::typescript::ID.into(),
+                service.id.clone(),
                 launch,
                 project,
                 Some(workspace),
@@ -588,6 +588,7 @@ impl LanguageServers {
             Registration {
                 id: &provider.service.id,
                 restricted_mode: provider.restricted,
+                projected: false,
             },
             profile.then_some("dotdir.profile-json"),
             project,
@@ -613,7 +614,7 @@ impl LanguageServers {
         for ext in extensions {
             if self.projected(path)
                 && ext
-                    .language_match(path)
+                    .language_match(path, &settings.native_languages)
                     .is_some_and(|(score, _)| score >= 2)
             {
                 continue;
@@ -623,10 +624,10 @@ impl LanguageServers {
             }
             let Some(language) = (match requested {
                 Some(id) => ext
-                    .match_id(id)
-                    .filter(|(score, _)| *score < 2 || crate::typescript::by_id(id).is_none())
+                    .match_id(id, &settings.native_languages)
+                    .filter(|(score, _)| *score < 2 || !settings.native_languages.contains(id))
                     .map(|(_, id)| id),
-                None => ext.companion_language(path),
+                None => ext.companion_language(path, &settings.native_languages),
             }) else {
                 continue;
             };
@@ -645,10 +646,41 @@ impl LanguageServers {
         }
     }
 
-    pub(crate) fn typescript_project(&self, path: &Path, language: &str) -> Option<Project> {
+    pub(crate) fn native_project(&self, path: &Path, language: &str) -> Option<Project> {
         Project::discover(path, None, self.workspace_markers.files(language))
     }
 
+    pub(crate) fn attach_native(
+        &mut self,
+        project: Project,
+        id: u64,
+        path: &Path,
+        text: Rope,
+        language: &str,
+        service: &crate::native_language::Service,
+    ) -> Option<Rc<Buffer>> {
+        self.attach_bundled(
+            Registration {
+                id: &service.id,
+                restricted_mode: false,
+                projected: service.projected,
+            },
+            None,
+            project,
+            id,
+            path,
+            text,
+            language,
+            || service.launch(None),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn typescript_project(&self, path: &Path, language: &str) -> Option<Project> {
+        self.native_project(path, language)
+    }
+
+    #[cfg(test)]
     pub(crate) fn attach_typescript(
         &mut self,
         project: Project,
@@ -658,16 +690,23 @@ impl LanguageServers {
         language: &str,
         executable: PathBuf,
     ) -> Option<Rc<Buffer>> {
-        self.attach_bundled(
-            crate::typescript::PROVIDER,
-            None,
+        self.attach_native(
             project,
             id,
             path,
             text,
             language,
-            || crate::typescript::launch(executable),
+            &crate::native_language::Service::test_for_app(&executable),
         )
+    }
+
+    #[cfg(test)]
+    pub fn configure_typescript(
+        &self,
+        catalog: &crate::configuration::Catalog,
+        settings: &extension_adapter::Settings,
+    ) {
+        self.configure_native_languages(catalog, settings, &crate::native_language::test_registry())
     }
 
     pub(crate) fn marked_root(
@@ -816,18 +855,21 @@ impl LanguageServers {
             .map(|((_, p), _)| &p.root)
     }
 
-    pub fn configure_typescript(
+    pub fn configure_native_languages(
         &self,
         catalog: &crate::configuration::Catalog,
         settings: &extension_adapter::Settings,
+        registry: &crate::native_language::Registry,
     ) {
-        for ((id, project), connection) in &self.sessions {
-            if (id == crate::typescript::ID || id == "dotdir.projected-typescript")
-                && project.trusted
+        for ((_, project), connection) in &self.sessions {
+            if project.trusted
+                && let Some(service) = registry.get(&connection.extension)
             {
-                let _ = connection.send(Event::StandardConfiguration(
-                    crate::typescript::preferences(catalog, settings, &project.root),
-                ));
+                let _ = connection.send(Event::StandardConfiguration(service.preferences(
+                    catalog,
+                    settings,
+                    &project.root,
+                )));
             }
         }
     }
@@ -1467,14 +1509,14 @@ impl Buffer {
 
     pub(crate) fn request(
         &self,
-        method: &'static str,
+        method: &str,
         params: Value,
     ) -> Result<async_channel::Receiver<Result<Value>>> {
         ensure!(!self.closed.get(), "Editor is closed");
         let (reply, receiver) = async_channel::bounded(1);
         self.connection.send(Event::Query {
             id: self.id,
-            method,
+            method: method.to_owned(),
             params,
             reply,
         })?;
@@ -1484,7 +1526,7 @@ impl Buffer {
     pub(crate) fn query(
         self: &Rc<Self>,
         text: &Rope,
-        method: &'static str,
+        method: &str,
         params: Value,
         cx: &App,
     ) -> Task<Result<Value>> {
@@ -2255,6 +2297,7 @@ impl Connection {
                     log.clone(),
                     commands,
                     virtual_workspace,
+                    launch.uri_aliases,
                 )?;
                 server.run(
                     &project,
@@ -2360,7 +2403,7 @@ enum Event {
     Close(u64),
     Query {
         id: u64,
-        method: &'static str,
+        method: String,
         params: Value,
         reply: Reply,
     },
@@ -2385,7 +2428,7 @@ enum Pending {
     FileRename,
     Query {
         document: u64,
-        projection: Option<(u64, &'static str, u64)>,
+        projection: Option<(u64, String, u64)>,
         reply: Reply,
         command_document: Option<u64>,
         native: Option<native_edits::Response>,
@@ -2396,8 +2439,8 @@ enum Pending {
     },
 }
 
-#[path = "typescript_alias.rs"]
-mod typescript_alias;
+#[path = "uri_alias.rs"]
+mod uri_alias;
 // Standard language servers do not acquire extension privileges by speaking
 // private RPC. Archive bridges only need file reads and lifecycle notifications.
 fn allows_host_method(adapter: bool, virtual_workspace: bool, method: &str) -> bool {
@@ -2470,6 +2513,7 @@ impl Server {
         log: LogSource,
         commands: Arc<RwLock<CommandState>>,
         virtual_workspace: Option<Arc<Workspace>>,
+        uri_aliases: BTreeMap<String, String>,
     ) -> Result<Self> {
         let (outgoing, queue) = mpsc::channel();
         let fs_out = outgoing.clone();
@@ -2478,11 +2522,8 @@ impl Server {
         });
         let git_scope = filesystem.git_scope.clone();
         let git_folder = root.to_owned();
-        let aliases = (virtual_workspace.is_none()
-            && command
-                .get_args()
-                .eq([dotdir_language_protocol::PROTOCOL, "serve"].map(std::ffi::OsStr::new)))
-        .then(|| Arc::new(RwLock::new(typescript_alias::Aliases::default())));
+        let aliases = (!uri_aliases.is_empty())
+            .then(|| Arc::new(RwLock::new(uri_alias::Aliases::new(uri_aliases))));
         let outgoing_aliases = aliases.clone();
         let outgoing_hook = move |message: &mut Value| {
             if let Some(map) = &outgoing_aliases {
@@ -2896,7 +2937,7 @@ impl Server {
                 if !reply.is_closed() && self.documents.contains_key(&id) {
                     if self.documents[&id].view.is_some()
                         || matches!(
-                            method,
+                            method.as_str(),
                             "textDocument/references"
                                 | "textDocument/prepareRename"
                                 | "textDocument/codeAction"
@@ -2926,41 +2967,42 @@ impl Server {
                     let projection = self.documents[&id]
                         .view
                         .as_ref()
-                        .map(|_| (id, method, self.projection_epoch));
+                        .map(|_| (id, method.clone(), self.projection_epoch));
                     if self.documents[&id]
-                        .project_request(method, &mut params)
+                        .project_request(&method, &mut params)
                         .is_none()
                     {
                         let _ = reply.try_send(Ok(Value::Null));
                         return Ok(());
                     }
-                    let (method, native) = match (self.standard_providers.is_some(), method) {
-                        (true, "textDocument/prepareRename") => {
-                            if !self.prepare_rename {
-                                let _ = reply.try_send(Ok(Value::Null));
-                                return Ok(());
+                    let (method, native) =
+                        match (self.standard_providers.is_some(), method.as_str()) {
+                            (true, "textDocument/prepareRename") => {
+                                if !self.prepare_rename {
+                                    let _ = reply.try_send(Ok(Value::Null));
+                                    return Ok(());
+                                }
+                                (
+                                    "textDocument/prepareRename",
+                                    Some(native_edits::Response::Prepare(
+                                        self.documents[&id].text.clone(),
+                                    )),
+                                )
                             }
-                            (
-                                method,
-                                Some(native_edits::Response::Prepare(
-                                    self.documents[&id].text.clone(),
+                            (true, "textDocument/codeAction") => (
+                                "textDocument/codeAction",
+                                Some(native_edits::Response::Actions(
+                                    native_edits::Baseline::capture(&self.documents),
                                 )),
-                            )
-                        }
-                        (true, "textDocument/codeAction") => (
-                            method,
-                            Some(native_edits::Response::Actions(
-                                native_edits::Baseline::capture(&self.documents),
-                            )),
-                        ),
-                        (true, "dotdir/renameSymbol") => (
-                            "textDocument/rename",
-                            Some(native_edits::Response::Rename(
-                                native_edits::Baseline::capture(&self.documents),
-                            )),
-                        ),
-                        _ => (method, None),
-                    };
+                            ),
+                            (true, "dotdir/renameSymbol") => (
+                                "textDocument/rename",
+                                Some(native_edits::Response::Rename(
+                                    native_edits::Baseline::capture(&self.documents),
+                                )),
+                            ),
+                            _ => (method.as_str(), None),
+                        };
                     let request = self.request(method, params)?;
                     self.requests.insert(
                         request,
@@ -3575,7 +3617,7 @@ impl Server {
                     ..
                 } => {
                     let result = if let Some((id, method, epoch)) = projection {
-                        result.and_then(|value| self.project_reply(id, method, epoch, value))
+                        result.and_then(|value| self.project_reply(id, &method, epoch, value))
                     } else {
                         result
                     };

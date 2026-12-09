@@ -90,12 +90,14 @@ fn attach_as(
             Ok(command)
         }),
         options: json!({}),
+        uri_aliases: Default::default(),
     };
     servers
         .attach_bundled(
             Registration {
                 id: registration,
                 restricted_mode: true,
+                projected: false,
             },
             None,
             project,

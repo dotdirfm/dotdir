@@ -86,9 +86,10 @@ lifetime rules independently of the UI.
   shows a masked prompt in the UI. It retains sealed credentials per structured
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
-- The TypeScript extension starts the installed [native server](../extensions/marketplace/typescript/README.md).
-  Only the server links tsrs and embeds the standard declarations.
-  Multiple providers can serve an editor.
+- A native language package declares its server, language associations and
+  settings in `contributes.languageService`. DotDir verifies the signed package
+  and launches it; only the TypeScript server links tsrs and embeds the standard
+  declarations. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
   positions to Unicode-scalar positions and associates results with revisions.
 - Each archive or remote mount gets an isolated synthetic path namespace.
@@ -412,8 +413,9 @@ result captured at an older revision is never applied. A stopped language
 server is replaced on the next attach rather than reused; stopping a session
 performs the `shutdown`/`exit` handshake.
 
-TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
-Both use `Protocol::Standard`. The VS Code host uses
+Native language services declared by marketplace packages launch their verified
+executable from the signed manifest. JSON starts DotDir's embedded Rust language
+server in a subprocess. Both use `Protocol::Standard`. The VS Code host uses
 `Protocol::ExtensionHost` for its extra messages and per-document capabilities.
 
 ### Virtual language documents

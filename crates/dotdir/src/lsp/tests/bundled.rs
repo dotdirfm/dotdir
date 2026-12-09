@@ -307,6 +307,7 @@ fn bundled_typescript_with_svelte_companion() {
 
 #[test]
 fn native_typescript_languages() {
+    let service = crate::native_language::Service::test(PathBuf::new());
     for (ext, id) in [
         ("js", "javascript"),
         ("mjs", "javascript"),
@@ -318,17 +319,18 @@ fn native_typescript_languages() {
         ("tsx", "typescriptreact"),
     ] {
         assert_eq!(
-            crate::typescript::language(Path::new(&format!("file.{ext}"))),
+            service.language(Path::new(&format!("file.{ext}"))),
             Some(id)
         );
     }
-    assert_eq!(crate::typescript::language(Path::new("file.svelte")), None);
+    assert_eq!(service.language(Path::new("file.svelte")), None);
 }
 
 #[test]
 #[ignore = "set DOTDIR_TEST_BINARY to a built DotDir executable"]
 fn native_typescript_projects() {
     let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+    let service = crate::native_language::Service::test_for_app(&exe);
     let temp = tempfile::tempdir().unwrap();
     let (tx, rx) = mpsc::channel();
     let mut servers = LanguageServers::new(
@@ -351,7 +353,7 @@ fn native_typescript_projects() {
         fs::write(&lib, format!("export const data = {{ {name}: 42 }};")).unwrap();
         let path = root.join(format!("src/main.{ext}"));
         fs::write(&path, "").unwrap();
-        let language = crate::typescript::language(&path).unwrap();
+        let language = service.language(&path).unwrap();
         let mut project = servers.typescript_project(&path, language).unwrap();
         assert_eq!(project.root, root);
         let text = Rope::from("import { data } from '../lib';\ndata.missing;");
@@ -489,7 +491,7 @@ fn bundled_typescript_remote_mounts() {
                 i as u64 + 1,
                 &source,
                 Rope::from(main),
-                &exe,
+                &crate::native_language::Service::test_for_app(&exe),
                 "typescript",
                 fs.clone(),
             )

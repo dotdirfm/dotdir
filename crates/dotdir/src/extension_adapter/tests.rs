@@ -333,13 +333,17 @@ fn file_association_and_dedicated_language_client_win_over_incidental_activation
                 "activationEvents":["onLanguage:typescript"],"contributes":{"languages":languages}});
         std::fs::write(path.join("package.json"), manifest.to_string()).unwrap();
     }
+    let native_languages: std::collections::BTreeSet<String> =
+        ["typescript"].into_iter().map(String::from).collect();
     let settings = Settings {
         enabled: vec!["test.components".into(), "test.typescript".into()],
+        native_languages: native_languages.clone(),
         ..Default::default()
     };
     let packages = discover(dir.path(), &settings);
     let companion_only = Settings {
         enabled: vec!["test.components".into()],
+        native_languages: native_languages.clone(),
         ..Default::default()
     };
     let ts = std::path::Path::new("host.ts");
@@ -349,7 +353,7 @@ fn file_association_and_dedicated_language_client_win_over_incidental_activation
             .iter()
             .find(|e| e.id == "test.components")
             .unwrap()
-            .companion_language(ts),
+            .companion_language(ts, &native_languages),
         Some("typescript")
     );
     let mut fresh = discover(dir.path(), &settings);
@@ -358,7 +362,10 @@ fn file_association_and_dedicated_language_client_win_over_incidental_activation
         .find(|e| e.id == "test.typescript")
         .unwrap();
     broad.activation_events.push("onLanguage:python".into());
-    assert_eq!(broad.companion_language(ts), Some("typescript"));
+    assert_eq!(
+        broad.companion_language(ts, &native_languages),
+        Some("typescript")
+    );
     for (file, expected) in [
         ("file.ts", "test.typescript"),
         ("file.component", "test.components"),

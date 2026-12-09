@@ -1000,11 +1000,13 @@ impl DotDir {
             declaration: supports(|p| p.declaration),
             type_definition: supports(|p| p.type_definition),
             rename_symbol: supports(|p| p.rename) && document.is_some_and(|d| !d.readonly),
-            native_typescript: document.is_some_and(|d| {
-                d.services
-                    .buffers
-                    .iter()
-                    .any(|b| b.extension_id() == crate::typescript::ID)
+            native_language: document.is_some_and(|d| {
+                d.services.buffers.iter().any(|b| {
+                    self.config_catalog
+                        .native_languages
+                        .get(b.extension_id())
+                        .is_some()
+                })
             }),
             organize_imports: editable.is_some_and(|d| {
                 d.services
@@ -2563,7 +2565,7 @@ pub(crate) struct Document {
     pub reload_error: Option<String>,
     pub services: lsp::Services,
     editing: language_editing::Editing,
-    typescript: Option<crate::typescript::Selection>,
+    native_language: Option<crate::native_language::Selection>,
     pub lsp_status: Option<String>,
     pub restricted_folder: Option<PathBuf>,
     pub _subscription: Subscription,
@@ -4040,8 +4042,10 @@ impl DotDir {
                 self.settings.vscode.configuration.get(*k)
                     != shared.settings.vscode.configuration.get(*k)
             });
+        let native_languages = std::mem::take(&mut self.settings.vscode.native_languages);
         self.settings.vscode = shared.settings.vscode;
         self.settings.vscode.project_layers = layers;
+        self.settings.vscode.native_languages = native_languages;
         if resort {
             self.refresh_directories(|_| true)
         }
@@ -4098,9 +4102,12 @@ impl DotDir {
         if user_settings_changed {
             self.language_servers
                 .user_configuration_changed(&self.settings.vscode.configuration);
-            self.language_servers
-                .configure_typescript(&self.config_catalog, &self.settings.vscode);
-            self.refresh_typescript_modes(cx);
+            self.language_servers.configure_native_languages(
+                &self.config_catalog,
+                &self.settings.vscode,
+                &self.config_catalog.native_languages,
+            );
+            self.refresh_native_modes(cx);
         }
         if user_settings_changed
             && let Err(error) = self
@@ -6382,8 +6389,8 @@ impl DotDir {
             "document-symbols" | "workspace-symbols" => {
                 self.open_symbols(id == "workspace-symbols", window, cx)
             }
-            "typescript.projectStatus" | "typescript.restart" => {
-                self.native_typescript_command(id, window, cx)
+            "nativeLanguage.projectStatus" | "nativeLanguage.restart" => {
+                self.native_language_command(id, window, cx)
             }
             "source.organizeImports" | "source.sortImports" | "source.removeUnusedImports" => {
                 self.run_native_source_action(id, window, cx)
@@ -7514,7 +7521,7 @@ Selected entries will be permanently removed from the archive."
             reload_error: None,
             services: Default::default(),
             editing: Default::default(),
-            typescript: None,
+            native_language: None,
             lsp_status: None,
             restricted_folder: None,
             _subscription: subscription,
@@ -8489,26 +8496,37 @@ Selected entries will be permanently removed from the archive."
                     None
                 }
             };
-            use crate::typescript::{Mode, Selection};
-            let native = match requested.as_deref() {
-                choice
-                    if self.language_servers.projected(local)
-                        && choice
-                            .is_none_or(|id| local.extension().is_some_and(|ext| ext == id)) =>
-                {
-                    local.extension().and_then(|ext| ext.to_str())
-                }
-                Some(id) => crate::typescript::by_id(id),
-                None => crate::typescript::language(local),
-            }
-            .and_then(|language| {
-                Some((
-                    language,
-                    self.language_servers.typescript_project(local, language)?,
-                ))
-            });
+            use crate::native_language::{Mode, Selection};
+            let registry = &self.config_catalog.native_languages;
+            let native = if self.language_servers.projected(local) {
+                let language = requested
+                    .as_deref()
+                    .filter(|id| local.extension().and_then(|ext| ext.to_str()) == Some(*id))
+                    .or_else(|| local.extension().and_then(|ext| ext.to_str()));
+                language
+                    .zip(registry.projected())
+                    .and_then(|(language, service)| {
+                        Some((
+                            service,
+                            language,
+                            self.language_servers.native_project(local, language)?,
+                        ))
+                    })
+            } else {
+                let selected = match requested.as_deref() {
+                    Some(id) => registry.by_id(id),
+                    None => registry.language(local),
+                };
+                selected.and_then(|(service, language)| {
+                    Some((
+                        service,
+                        language,
+                        self.language_servers.native_project(local, language)?,
+                    ))
+                })
+            };
             let doc = self.documents.get_mut(&id).unwrap();
-            doc.typescript = native.as_ref().map(|(language, project)| {
+            doc.native_language = native.as_ref().map(|(service, language, project)| {
                 doc.restricted_folder = restricted_folder_for(&self.settings, &project.root);
                 Selection::load(
                     &project.root,
@@ -8516,9 +8534,11 @@ Selected entries will be permanently removed from the archive."
                     doc.restricted_folder.is_none(),
                     &self.config_catalog,
                     &mut self.settings.vscode,
+                    service,
                 )
             });
-            let mode = doc.typescript.as_ref().map_or(Mode::Auto, |s| s.mode);
+            let mode = doc.native_language.as_ref().map_or(Mode::Auto, |s| s.mode);
+            let native_languages = registry.languages();
             let candidate = |restricted_only: bool| {
                 let (extension, language) = if let Some(id) = requested.as_deref() {
                     self.vscode_extensions
@@ -8528,7 +8548,10 @@ Selected entries will be permanently removed from the archive."
                             self.settings.vscode.enabled(&e.id)
                                 && (!restricted_only || e.available(false))
                         })
-                        .filter_map(|e| e.match_id(id).map(|(score, _)| (score, e)))
+                        .filter_map(|e| {
+                            e.match_id(id, &native_languages)
+                                .map(|(score, _)| (score, e))
+                        })
                         .filter(|(score, _)| *score >= 2 || native.is_none())
                         .max_by_key(|(score, _)| *score)
                         .map(|(_, e)| (e, id))
@@ -8592,39 +8615,33 @@ Selected entries will be permanently removed from the archive."
                     &self.settings.vscode,
                 )
             } else {
-                let Some((language, mut project)) = native else {
+                let Some((service, language, mut project)) = native else {
                     return;
                 };
-                if let Err(error) =
-                    crate::native_package::installed_package(&self.extensions_directory())
-                {
-                    self.documents.get_mut(&id).unwrap().lsp_status = Some(error.to_string());
-                    return;
-                }
                 let restricted = restricted_folder_for(&self.settings, &project.root);
                 self.documents.get_mut(&id).unwrap().restricted_folder = restricted.clone();
                 if let Some(root) = restricted {
                     self.documents.get_mut(&id).unwrap().lsp_status =
-                        Some("Native TypeScript requires workspace trust".into());
+                        Some(format!("{} requires workspace trust", service.title));
                     if self.trust_prompt.is_none() && self.declined_trust.insert(root.clone()) {
                         self.trust_prompt = Some(root);
                     }
                     return;
                 }
                 project.trusted = true;
-                let executable = match std::env::current_exe() {
-                    Ok(path) => path,
-                    Err(error) => {
-                        self.documents.get_mut(&id).unwrap().lsp_status =
-                            Some(format!("Cannot start native TypeScript: {error}"));
-                        return;
-                    }
-                };
+                if let Err(error) = service.binary() {
+                    self.documents.get_mut(&id).unwrap().lsp_status =
+                        Some(format!("Cannot start {}: {error}", service.title));
+                    return;
+                }
                 let buffer = self
                     .language_servers
-                    .attach_typescript(project, id, local, text, language, executable);
-                self.language_servers
-                    .configure_typescript(&self.config_catalog, &self.settings.vscode);
+                    .attach_native(project, id, local, text, language, service);
+                self.language_servers.configure_native_languages(
+                    &self.config_catalog,
+                    &self.settings.vscode,
+                    &self.config_catalog.native_languages,
+                );
                 buffer
             }
         } else if self.virtual_workspace(&path) {
@@ -8632,23 +8649,19 @@ Selected entries will be permanently removed from the archive."
                 self.language_servers
                     .virtual_text(&path, Some(text.clone()));
             }
-            let Some(language) =
-                Self::virtual_typescript(&path, &self.config_catalog, &self.settings.vscode)
+            let Some((service, language)) =
+                Self::virtual_native(&path, &self.config_catalog, &self.settings.vscode)
             else {
                 return;
             };
-            match std::env::current_exe()
-                .map_err(anyhow::Error::from)
-                .and_then(|exe| {
-                    self.language_servers.attach_virtual(
-                        id,
-                        &path,
-                        text,
-                        &exe,
-                        language,
-                        self.filesystems.clone(),
-                    )
-                }) {
+            match self.language_servers.attach_virtual(
+                id,
+                &path,
+                text,
+                service,
+                language,
+                self.filesystems.clone(),
+            ) {
                 Ok(buffer) => Some(buffer),
                 Err(error) => {
                     self.documents.get_mut(&id).unwrap().lsp_status = Some(format!("{error:#}"));

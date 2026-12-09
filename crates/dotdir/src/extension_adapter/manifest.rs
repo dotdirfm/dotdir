@@ -19,10 +19,10 @@ pub(crate) fn matching_language_extension<'a>(
         .rev() // Keep discovery order for equally specific matches.
         .filter(|extension| settings.enabled(&extension.id) && eligible(extension))
         .filter_map(|extension| {
-            let (score, language) = extension.language_match(path)?;
+            let (score, language) = extension.language_match(path, &settings.native_languages)?;
             // Incidental activation is useful alongside a language server, but
-            // must never displace the bundled JS/TS implementation.
-            if score < 2 && crate::typescript::language(path).is_some() {
+            // must never displace an installed native implementation.
+            if score < 2 && settings.native_languages.contains(language_id(path)) {
                 return None;
             }
             Some((score, extension, language))
@@ -307,6 +307,8 @@ pub(crate) fn discover_permitted(
         packages.remove(&id);
         catalog.policy_blocks.insert(id, error);
     }
+    catalog.native_languages =
+        crate::native_language::Registry::collect(directory, &packages, settings);
     if settings.enabled(adapter::ID) {
         catalog.vscode_adapter = packages.get(adapter::ID).map(|(_, root, _)| root.clone());
     }
@@ -641,17 +643,30 @@ impl Extension {
     }
 
     #[cfg(test)]
-    pub fn language_for<'a>(&'a self, path: &Path) -> Option<&'a str> {
-        self.language_match(path).map(|(_, language)| language)
+    pub fn language_for<'a>(
+        &'a self,
+        path: &Path,
+        native_languages: &std::collections::BTreeSet<String>,
+    ) -> Option<&'a str> {
+        self.language_match(path, native_languages)
+            .map(|(_, language)| language)
     }
 
-    pub(crate) fn companion_language(&self, path: &Path) -> Option<&str> {
-        let (score, language) = self.language_match(path)?;
-        // A dedicated JS/TS implementation is selected by the provider setting.
-        (score < 2 || crate::typescript::language(path).is_none()).then_some(language)
+    pub(crate) fn companion_language(
+        &self,
+        path: &Path,
+        native_languages: &std::collections::BTreeSet<String>,
+    ) -> Option<&str> {
+        let (score, language) = self.language_match(path, native_languages)?;
+        // A dedicated native implementation is selected by the provider setting.
+        (score < 2 || !native_languages.contains(language_id(path))).then_some(language)
     }
 
-    pub(crate) fn language_match(&self, path: &Path) -> Option<(u8, &str)> {
+    pub(crate) fn language_match(
+        &self,
+        path: &Path,
+        native_languages: &std::collections::BTreeSet<String>,
+    ) -> Option<(u8, &str)> {
         let name = path.file_name()?.to_str()?;
         let lower = name.to_ascii_lowercase();
         if let Some(language) = self.languages.iter().find(|language| {
@@ -663,9 +678,13 @@ impl Extension {
         }) {
             return Some((3, &language.id));
         }
-        self.match_id(language_id(path))
+        self.match_id(language_id(path), native_languages)
     }
-    pub(crate) fn match_id<'a>(&self, language: &'a str) -> Option<(u8, &'a str)> {
+    pub(crate) fn match_id<'a>(
+        &self,
+        language: &'a str,
+        native_languages: &std::collections::BTreeSet<String>,
+    ) -> Option<(u8, &'a str)> {
         if self.languages.iter().any(|l| l.id == language) {
             return Some((3, language));
         }
@@ -676,15 +695,12 @@ impl Extension {
         {
             // Some clients also activate on their host language to install plugins.
             // Prefer a dedicated client over one contributing other file types.
-            let broad_activation = crate::typescript::by_id(language).is_some()
+            let broad_activation = native_languages.contains(language)
                 && self.activation_events.iter().any(|event| {
                     event == "onLanguage"
-                        || event.strip_prefix("onLanguage:").is_some_and(|id| {
-                            !matches!(
-                                id,
-                                "typescript" | "typescriptreact" | "javascript" | "javascriptreact"
-                            )
-                        })
+                        || event
+                            .strip_prefix("onLanguage:")
+                            .is_some_and(|id| !native_languages.contains(id))
                 });
             let dedicated = (self.languages.is_empty() && !broad_activation)
                 || self.languages.iter().any(|l| l.id == language);
@@ -772,6 +788,7 @@ impl Extension {
 
                 "storage": config.join("vscode-storage"),
             }),
+            uri_aliases: Default::default(),
         }
     }
 

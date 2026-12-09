@@ -1075,12 +1075,14 @@ For **JavaScript and TypeScript**, including JSX and TSX, install **TypeScript**
 completion, signature help, hover and navigation without Node.js. DotDir reuses
 the server per project for 30 seconds after the last editor closes.
 
-In **F9 → Text Editor → TypeScript Provider** (`editor.typescriptProvider`),
-choose **auto** (prefer an enabled matching extension), **native** (installed tsrs provider),
-**external** (require an extension), or **disabled**. The editor status shows
-the active providers. Changes apply to open editors, including unsaved buffers.
-Trusted projects can override the choice in `.vscode/settings.json`, including
-language overrides such as `[typescriptreact]`.
+In **F9 → TypeScript and JavaScript for .dir → TypeScript Provider**
+(`editor.typescriptProvider`), choose **auto** (prefer an enabled matching
+extension), **native** (installed tsrs provider), **external** (require an
+extension), or **disabled**. The extension contributes this setting and the
+language associations it owns. The editor status shows the active providers.
+Changes apply to open editors, including unsaved buffers. Trusted projects can
+override the choice in `.vscode/settings.json`, including language overrides
+such as `[typescriptreact]`.
 
 Several providers can serve the same document. For example, Svelte can listen
 to changes in a TypeScript file while native TypeScript handles navigation.
@@ -1112,12 +1114,12 @@ across local files. Open editors keep their unsaved changes and receive undoable
 edits. Closed files are updated on disk. Review the changes before committing.
 
 Local moves through F6, Shift+F6 and drag-and-drop can update imports after
-the move succeeds. Use **TypeScript: Show Project Status** to see the project
-configuration and open document count, or **TypeScript: Restart Native Server**
-to reconnect the editors with their current contents. Configure parameter
-and type hints under `js/ts.inlayHints` in F9.
+the move succeeds. Use **Native Language Server: Show Project Status** to see
+the project configuration and open document count, or **Native Language
+Server: Restart** to reconnect the editors with their current contents.
+Configure parameter and type hints under `js/ts.inlayHints` in F9.
 
-The **F1 → TypeScript** import commands are
+The import commands are
 
 - **Organize Imports** sorts imports and removes unused ones.
 - **Sort Imports** keeps unused imports.

@@ -155,7 +155,9 @@ impl LanguageServers {
                     }
                     ensure!(
                         !self.projections.contains_key(&ext)
-                            && crate::typescript::language(Path::new(&format!("file.{ext}")))
+                            && catalog
+                                .native_languages
+                                .language(Path::new(&format!("file.{ext}")))
                                 .is_none(),
                         "Projection conflict for {ext}"
                     );

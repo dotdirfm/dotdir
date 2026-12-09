@@ -253,7 +253,7 @@ mod tests {
             reload_error: None,
             services: Default::default(),
             editing: Default::default(),
-            typescript: None,
+            native_language: None,
             lsp_status: None,
             restricted_folder: None,
             _subscription: Subscription::new(|| {}),
