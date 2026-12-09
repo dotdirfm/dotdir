@@ -41,18 +41,25 @@ impl LanguageServers {
             partition
         };
         let key = (partition.unwrap_or(provider.id).to_owned(), project);
-        let connection = self.sessions.entry(key.clone()).or_insert_with(|| {
-            self.next_session += 1;
-            Connection::start(
-                self.next_session,
-                provider.id.into(),
-                launch(),
-                key.1,
-                None,
-                self.logs.clone(),
-                self.notify.clone(),
-            )
-        });
+        // Reuse a live server; a stopped one is replaced so new buffers do not
+        // inherit a closed transport.
+        let connection = match self.sessions.get(&key) {
+            Some(connection) if connection.running() => connection.clone(),
+            _ => {
+                self.next_session += 1;
+                let connection = Connection::start(
+                    self.next_session,
+                    provider.id.into(),
+                    launch(),
+                    key.1.clone(),
+                    None,
+                    self.logs.clone(),
+                    self.notify.clone(),
+                );
+                self.sessions.insert(key, connection.clone());
+                connection
+            }
+        };
         Buffer::open_with_provider(id, uri, text, language, connection.clone(), projection).ok()
     }
 }

@@ -48,6 +48,30 @@ fn attach(
     path: &Path,
     text: &str,
 ) -> Rc<Buffer> {
+    attach_as(
+        servers,
+        root,
+        node,
+        script,
+        "fixture-peer",
+        mode,
+        id,
+        path,
+        text,
+    )
+}
+
+fn attach_as(
+    servers: &mut LanguageServers,
+    root: &Path,
+    node: &Path,
+    script: &Path,
+    registration: &str,
+    mode: &'static str,
+    id: u64,
+    path: &Path,
+    text: &str,
+) -> Rc<Buffer> {
     let project = Project {
         trusted: true,
         root: root.to_owned(),
@@ -55,13 +79,14 @@ fn attach(
     };
     let node = node.to_owned();
     let script = script.to_owned();
+    let marker = root.join("peer-exit");
     let launch = move || Launch {
         protocol: Protocol::Standard,
         name: "fake-peer".into(),
         script: None,
         command: Box::new(move || {
             let mut command = Command::new(&node);
-            command.arg(&script).arg(mode);
+            command.arg(&script).arg(mode).arg(&marker);
             Ok(command)
         }),
         options: json!({}),
@@ -69,7 +94,7 @@ fn attach(
     servers
         .attach_bundled(
             Registration {
-                id: "fixture-peer",
+                id: registration,
                 restricted_mode: true,
             },
             None,
@@ -209,8 +234,35 @@ fn fake_peer_full_sync_sends_the_whole_document() {
 #[test]
 #[ignore = "requires Node.js 22.15 or newer"]
 fn fake_peer_close_reports_did_close() {
-    let (_temp, _servers, buffer) = start_with("close", "text");
-    let report = report(&buffer).unwrap();
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let buffer = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "close",
+        1,
+        &path,
+        "text",
+    );
+    // Report through another document: closing `buffer` cancels its own
+    // pending queries, and this peer releases reports on any didClose.
+    let other = root.join("other.fixture");
+    fs::write(&other, "other").unwrap();
+    let reporter = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "close",
+        2,
+        &other,
+        "other",
+    );
+    let report = report(&reporter).unwrap();
     buffer.close();
     let events = reported(report);
     assert!(
@@ -312,4 +364,118 @@ fn fake_peer_replaces_an_older_view_of_the_same_uri() {
         .expect("second didOpen");
     assert!(close < second_open);
     drop(first);
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_cancels_requests_for_a_closed_document() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let first = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "cancel",
+        1,
+        &path,
+        "text",
+    );
+    let other = root.join("other.fixture");
+    fs::write(&other, "other").unwrap();
+    let second = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "cancel",
+        2,
+        &other,
+        "other",
+    );
+    // The peer holds this reply until it is cancelled or the request times out.
+    let pending = hover(&first, 0).unwrap();
+    first.close();
+    // The report is processed after the close; by then the server must have
+    // cancelled the query and dropped its reply channel.
+    let events = reported(report(&second).unwrap());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["method"] == "$/cancelRequest")
+    );
+    assert!(matches!(
+        pending.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_reconnects_after_the_server_exits() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let first = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "disconnect",
+        1,
+        &path,
+        "text",
+    );
+    let connection = first.connection.clone();
+    let deadline = Instant::now() + TIMEOUT;
+    while connection.running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!connection.running(), "fixture peer should exit");
+    let other = root.join("other.fixture");
+    fs::write(&other, "other").unwrap();
+    let second = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "echo",
+        2,
+        &other,
+        "other",
+    );
+    let reply = receive(hover(&second, 0).unwrap()).expect("reconnected reply");
+    assert_eq!(reply["contents"]["value"], "line-0");
+}
+
+#[test]
+#[ignore = "requires Node.js 22.15 or newer"]
+fn fake_peer_exits_when_the_session_is_stopped() {
+    let (_temp, root, node, script) = fixture();
+    let mut servers = servers_for(&root);
+    let path = root.join("main.fixture");
+    fs::write(&path, "text").unwrap();
+    let buffer = attach(
+        &mut servers,
+        &root,
+        &node,
+        &script,
+        "echo",
+        1,
+        &path,
+        "text",
+    );
+    receive(hover(&buffer, 0).unwrap()).expect("initialized reply");
+    let connection = buffer.connection.clone();
+    buffer.close();
+    connection.stop();
+    let marker = root.join("peer-exit");
+    let deadline = Instant::now() + TIMEOUT;
+    while !marker.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "peer should exit after shutdown");
 }

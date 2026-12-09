@@ -384,13 +384,21 @@ documents through `LanguageServers::attach_bundled`. Supply a stable provider
 ID, an explicit Restricted Mode policy, a project and a lazy launcher. Use a
 separate session partition when initialization options differ within a project
 (as for DotDir profile JSON). The shared connection owns stdio, capability
-negotiation, document synchronization and idle shutdown.
+negotiation and idle shutdown. `lsp::documents::DocumentSync` owns the protocol
+sequencing: it parses `textDocumentSync` and builds the open, change, save and
+close notifications. The application owns buffer identity, workspace trust,
+Rope snapshots and virtual-document mapping, so the same policy can serve any
+host.
 
 Standard sessions follow the server's `textDocumentSync` capability: full,
 incremental or no change delivery; open and close notifications; and save
 notifications with text when the server requests it. Servers that omit the
 capability keep the client's incremental/open/save defaults. Extension-host
-sessions keep the adapter's declared options.
+sessions keep the adapter's declared options. Closing a document cancels its
+pending requests and drops late replies for closed or edited buffers, so a
+result captured at an older revision is never applied. A stopped language
+server is replaced on the next attach rather than reused; stopping a session
+performs the `shutdown`/`exit` handshake.
 
 TypeScript launches the installed native helper. JSON starts DotDir's embedded Rust language server in a subprocess.
 Both use `Protocol::Standard`. The VS Code and legacy archive hosts use
@@ -415,8 +423,9 @@ any required edit cannot be mapped safely.
 
 The native TypeScript adapter accepts one TSX output per source. A trusted
 project shares a separate tsrs session for projected documents. The worker
-reprojects after the normal edit debounce or before a query, sends incremental
-changes, and invalidates pending replies whenever the projection set changes.
+reprojects after the normal edit debounce or before a query, sends changes
+using the negotiated sync kind, and invalidates pending replies whenever the
+projection set changes.
 Definitions, references, hover, signatures, diagnostics and completion edits
 use the original document coordinates. Unmapped edits and unsupported actions
 are withheld. The adapter skips files whose adjacent .tsx name is already

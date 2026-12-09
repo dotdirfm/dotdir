@@ -1,9 +1,11 @@
 // Deterministic LSP peer for protocol resilience tests.
 // Modes: echo (default), reorder, server-request, delay, disconnect,
-// incremental, full, close.
+// incremental, full, close, no-open-close, no-save, save-text, cancel.
 'use strict';
 
+const fs = require('node:fs');
 const mode = process.argv[2] || 'echo';
+const exitMarker = process.argv[3];
 let buffer = Buffer.alloc(0);
 let configResult = null;
 let firstHover = null;
@@ -26,6 +28,10 @@ function answerHover(message) {
 }
 
 function onMessage(message) {
+  if (message.method === '$/cancelRequest') {
+    events.push({ method: message.method, params: message.params });
+    return;
+  }
   if (
     message.method === 'textDocument/didOpen' ||
     message.method === 'textDocument/didChange' ||
@@ -76,8 +82,13 @@ function onMessage(message) {
     respond(message.id, null);
     return;
   }
-  if (message.method === 'exit') process.exit(0);
+  if (message.method === 'exit') {
+    if (exitMarker) fs.writeFileSync(exitMarker, 'exit');
+    process.exit(0);
+  }
   if (message.method === 'textDocument/hover') {
+    // The cancel mode holds replies until the client cancels them.
+    if (mode === 'cancel') return;
     if (mode === 'reorder') {
       if (!firstHover) {
         firstHover = message;

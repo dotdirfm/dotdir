@@ -1,4 +1,5 @@
 //! Translate at the worker boundary. The editor always sees the original URI and text.
+use super::documents::DocumentSync;
 use super::*;
 use dotdir_core::projection::{Document, Provider, Snapshot};
 
@@ -57,15 +58,16 @@ impl View {
             map: mapped.map_err(|e| e.to_string()),
         })
     }
-    pub fn refresh(&mut self, source: &Rope) -> Result<Value> {
+    pub fn refresh(&mut self, source: &Rope, sync: &DocumentSync) -> Result<Option<Value>> {
         let next = Self::new(
             self.provider.clone(),
             self.source_uri.clone(),
             source,
             self.root.as_deref(),
         )?;
-        let change = incremental_change(&self.text, &next.text)
-            .unwrap_or_else(|| json!({"text":next.text.to_string()}));
+        // The projected text follows the same negotiated change policy as a
+        // physical document.
+        let change = sync.change(&self.text, &next.text);
         *self = next;
         Ok(change)
     }

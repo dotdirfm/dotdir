@@ -14,9 +14,10 @@ fn document_keys_decode_file_escapes_once() {
 
 #[test]
 fn edit_ranges_use_utf16_and_keep_crlf_boundaries() {
+    let sync = DocumentSync::from_capabilities(&json!({"textDocumentSync": 2}));
     let old = Rope::from("const s = '😀x';\r\nconst s2 = 'α';\r\n");
     let new = Rope::from("const s = '😀y';\r\nconst s2 = 'α';\r\n");
-    let change = incremental_change(&old, &new).unwrap();
+    let change = sync.change(&old, &new).unwrap();
     assert_eq!(
         change,
         json!({"range":{"start":{"line":0,"character":13},"end":{"line":0,"character":14}}, "text":"y"})
@@ -25,7 +26,9 @@ fn edit_ranges_use_utf16_and_keep_crlf_boundaries() {
         editor_position(&old, Position::new(0, 13)),
         Position::new(0, 12)
     );
-    let change = incremental_change(&Rope::from("a\r\nb"), &Rope::from("a\nb")).unwrap();
+    let change = sync
+        .change(&Rope::from("a\r\nb"), &Rope::from("a\nb"))
+        .unwrap();
     assert_eq!(
         change,
         json!({"range":{"start":{"line":0,"character":1},"end":{"line":1,"character":0}}, "text":"\n"})
@@ -145,56 +148,47 @@ fn standard_semantic_tokens_prefer_ranges_and_require_a_usable_legend() {
 }
 
 #[test]
-fn sync_negotiation_selects_full_incremental_or_none() {
-    use lsp_types::TextDocumentSyncKind;
+fn stale_results_are_rejected_by_revision_or_close() {
+    assert!(accepts_result(3, 3, false));
+    // A newer edit, or a closed buffer, makes the captured reply unusable.
+    assert!(!accepts_result(4, 3, false));
+    assert!(!accepts_result(3, 3, true));
+}
 
-    assert_eq!(
-        document_sync(&json!({"textDocumentSync": 1})).kind,
-        TextDocumentSyncKind::FULL
-    );
-    assert_eq!(
-        document_sync(&json!({"textDocumentSync": {"change": 2, "openClose": true}})).kind,
-        TextDocumentSyncKind::INCREMENTAL
-    );
-    // Servers that omit the capability keep the previous incremental behavior.
-    assert_eq!(
-        document_sync(&json!({})).kind,
-        TextDocumentSyncKind::INCREMENTAL
-    );
+#[test]
+fn projected_documents_honor_negotiated_sync() {
+    use dotdir_core::projection::{Output, Provider, Span};
+    struct Template;
+    impl Provider for Template {
+        fn project(&self, _: &Path, source: &str) -> Result<Vec<Output>, String> {
+            let prefix = "/* 🦀 */ ";
+            Ok(vec![Output {
+                id: "template".into(),
+                language: "typescriptreact".into(),
+                text: format!("{prefix}{source}"),
+                spans: vec![Span {
+                    source: 0..source.len(),
+                    generated: prefix.len()..prefix.len() + source.len(),
+                }],
+            }])
+        }
+    }
+    let mut view = projection::View::new(
+        Arc::new(Template),
+        "file:///Page.template".into(),
+        &Rope::from("one"),
+        None,
+    )
+    .unwrap();
+    let full = DocumentSync::from_capabilities(&json!({"textDocumentSync": 1}));
+    let change = view.refresh(&Rope::from("two"), &full).unwrap().unwrap();
+    assert_eq!(change, json!({"text": "/* 🦀 */ two"}));
 
-    let sync = document_sync(&json!({
-        "textDocumentSync": {"change": 1, "openClose": false, "save": false}
-    }));
-    assert_eq!(sync.kind, TextDocumentSyncKind::FULL);
-    assert!(!sync.open_close);
-    assert!(!sync.save);
-    assert!(!sync.include_text);
-
-    let sync = document_sync(&json!({
-        "textDocumentSync": {"change": 2, "save": {"includeText": true}}
-    }));
-    assert!(sync.open_close);
-    assert!(sync.save);
-    assert!(sync.include_text);
-
-    let old = Rope::from("a\r\n😀b");
-    let new = Rope::from("a\r\n😀c");
-    assert_eq!(
-        document_change(TextDocumentSyncKind::FULL, &old, &new),
-        Some(json!({"text": "a\r\n😀c"}))
-    );
-    assert_eq!(
-        document_change(TextDocumentSyncKind::FULL, &old, &old),
-        None
-    );
-    assert_eq!(
-        document_change(TextDocumentSyncKind::NONE, &old, &new),
-        None
-    );
-    let incremental = document_change(TextDocumentSyncKind::INCREMENTAL, &old, &new).unwrap();
-    assert_eq!(
-        incremental["range"]["start"],
-        json!({"line": 1, "character": 2})
-    );
-    assert_eq!(incremental["text"], "c");
+    let incremental = DocumentSync::from_capabilities(&json!({"textDocumentSync": 2}));
+    let change = view
+        .refresh(&Rope::from("XYZ"), &incremental)
+        .unwrap()
+        .unwrap();
+    assert!(change.get("range").is_some());
+    assert_eq!(change["text"], "XYZ");
 }
