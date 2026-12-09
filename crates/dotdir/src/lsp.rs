@@ -7,8 +7,9 @@
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
 //!   matched by request ID; late replies and released documents are ignored.
-//!   `dotdir-lsp-client` provides the framing, JSON-RPC envelopes and generic
-//!   pending-request table; this module supplies deadlines and pending state.
+//!   `dotdir-lsp-client` provides the framing, JSON-RPC envelopes, generic
+//!   pending-request table and process reader/writer lifecycle; this module
+//!   supplies launch policy, pending state and UI scheduling.
 //! - `documents` constructs open/change/save/close notifications from the
 //!   server's negotiated `textDocumentSync` options: full, incremental or no
 //!   changes; open/close; and save with or without text. Buffer identity,
@@ -61,9 +62,8 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::{HashMap, HashSet},
-    io::{BufReader, BufWriter},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     rc::Rc,
     sync::{
         Arc, RwLock,
@@ -2459,8 +2459,7 @@ struct Server {
     progress: crate::extension_progress::Host,
     filesystem: Arc<Endpoint>,
     id: u64,
-    child: Child,
-    outgoing: mpsc::Sender<Value>,
+    session: client::Session,
     receiver: mpsc::Receiver<Event>,
     documents: HashMap<u64, TrackedDocument>,
     requests: client::Requests<Pending>,
@@ -2478,10 +2477,6 @@ struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.filesystem.disconnect();
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
     }
 }
 
@@ -2489,7 +2484,7 @@ impl Server {
     fn start(
         id: u64,
         extension_host: bool,
-        mut command: Command,
+        command: Command,
         root: &Path,
         events: mpsc::Sender<Event>,
         receiver: mpsc::Receiver<Event>,
@@ -2497,24 +2492,10 @@ impl Server {
         commands: Arc<RwLock<CommandState>>,
         virtual_workspace: Option<Arc<Workspace>>,
     ) -> Result<Self> {
-        let program = command.get_program().to_os_string();
-        if virtual_workspace.is_none() {
-            command.current_dir(root);
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("Could not start {}", Path::new(&program).display()))?;
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        log.capture(child.stderr.take().expect("piped stderr"));
         let (outgoing, queue) = mpsc::channel();
         let fs_out = outgoing.clone();
         let filesystem = Endpoint::new(move |params| {
-            let _ =
-                fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":dotdir_extension_api::services::frame(params)}));
+            let _ = fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":dotdir_extension_api::services::frame(params)}));
         });
         let git_scope = filesystem.git_scope.clone();
         let git_folder = root.to_owned();
@@ -2524,79 +2505,68 @@ impl Server {
                 .eq([dotdir_language_protocol::PROTOCOL, "serve"].map(std::ffi::OsStr::new)))
         .then(|| Arc::new(RwLock::new(typescript_alias::Aliases::default())));
         let outgoing_aliases = aliases.clone();
-        let write_events = events.clone();
-        std::thread::spawn(move || {
-            let mut stream = BufWriter::new(stdin);
-            for mut message in queue {
-                if let Some(map) = &outgoing_aliases {
-                    map.write().unwrap().outgoing(&mut message)
-                }
-                if extension_host && message["method"] == "initialize" {
-                    *git_scope.lock().unwrap() = (
-                        Some(git_folder.clone()),
-                        message["params"]["initializationOptions"]["isTrusted"] == true,
-                    );
-                }
-                if let Err(error) = write_message(&mut stream, &message) {
-                    let _ = write_events.send(Event::Disconnected(error.to_string()));
-                    break;
-                }
+        let outgoing_hook = move |message: &mut Value| {
+            if let Some(map) = &outgoing_aliases {
+                map.write().unwrap().outgoing(message)
             }
-        });
+            if extension_host && message["method"] == "initialize" {
+                *git_scope.lock().unwrap() = (
+                    Some(git_folder.clone()),
+                    message["params"]["initializationOptions"]["isTrusted"] == true,
+                );
+            }
+        };
+        let incoming_aliases = aliases;
         let fs_replies = Arc::downgrade(&filesystem);
-        std::thread::spawn(move || {
-            let mut stream = BufReader::new(stdout);
-            loop {
-                match read_message(&mut stream) {
-                    Ok(mut message) => {
-                        if let Some(map) = &aliases {
-                            map.read().unwrap().incoming(&mut message)
-                        }
-                        if extension_host && message["method"] == "dotdir/filesystem" {
-                            message["params"] = match dotdir_extension_api::services::decode(
-                                message["params"].take(),
-                            ) {
-                                Ok(payload) => payload,
-                                Err(error) => {
-                                    let _ = events.send(Event::Disconnected(error.to_string()));
-                                    break;
-                                }
-                            };
-                            if fs_replies
-                                .upgrade()
-                                .is_some_and(|fs| fs.receive_result(&mut message["params"]))
-                            {
-                                continue;
-                            }
-                        }
-                        if events.send(Event::Message(message)).is_err() {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        let _ = events.send(Event::Disconnected(error.to_string()));
-                        break;
-                    }
+        let incoming = move |message: &mut Value| -> Result<Option<Event>, String> {
+            if let Some(map) = &incoming_aliases {
+                map.read().unwrap().incoming(message)
+            }
+            if extension_host && message["method"] == "dotdir/filesystem" {
+                message["params"] =
+                    match dotdir_extension_api::services::decode(message["params"].take()) {
+                        Ok(payload) => payload,
+                        Err(error) => return Err(error.to_string()),
+                    };
+                if fs_replies
+                    .upgrade()
+                    .is_some_and(|fs| fs.receive_result(&mut message["params"]))
+                {
+                    return Ok(None);
                 }
             }
+            Ok(Some(Event::Message(message.take())))
+        };
+        let capture = log.clone();
+        let setup = client::Setup::new(events, Event::Message, Event::Disconnected)
+            .outgoing(outgoing_hook)
+            .incoming(incoming)
+            .stderr(move |stderr| capture.capture(stderr));
+        let prompts = crate::prompts::Host::new({
+            let outgoing = outgoing.clone();
+            move |event| {
+                let _ = outgoing
+                    .send(json!({"jsonrpc":"2.0","method":"dotdir/promptEvent","params":event}));
+            }
         });
-        let prompt_tx = outgoing.clone();
-        let prompts = crate::prompts::Host::new(move |event| {
-            let _ = prompt_tx
-                .send(json!({"jsonrpc":"2.0","method":"dotdir/promptEvent","params":event}));
-        });
+        let window = {
+            let outgoing = outgoing.clone();
+            crate::extension_window::endpoint(move |event| {
+                let _ = outgoing.send(json!({"jsonrpc":"2.0","method":"dotdir/window","params":dotdir_extension_api::services::frame(event)}));
+            })
+        };
+        let session = client::Session::start(
+            command,
+            virtual_workspace.is_none().then_some(root),
+            outgoing,
+            queue,
+            setup,
+        )?;
         Ok(Self {
             id,
-            child,
+            session,
             filesystem,
-            window: {
-                let tx = outgoing.clone();
-                crate::extension_window::endpoint(move |event| {
-                    let _ =
-                        tx.send(json!({"jsonrpc":"2.0","method":"dotdir/window","params":dotdir_extension_api::services::frame(event)}));
-                })
-            },
-            outgoing,
+            window,
             receiver,
             documents: HashMap::new(),
             requests: client::Requests::new(),
@@ -3254,7 +3224,7 @@ impl Server {
                 "dotdir/updateUserConfiguration" if self.standard_providers.is_none() => {
                     match serde_json::from_value(message["params"].clone()) {
                         Ok(update) => {
-                            let outgoing = self.outgoing.clone();
+                            let outgoing = self.session.sender();
                             let id = message["id"].clone();
                             notify(Notice::UserConfiguration {
                                 session: self.id,
@@ -3287,7 +3257,7 @@ impl Server {
                         .as_ref()
                         .and_then(|w| w.remote.as_ref())
                     {
-                        return remote.request(message, self.outgoing.clone());
+                        return remote.request(message, self.session.sender());
                     }
                     let result = self
                         .virtual_workspace
@@ -3323,7 +3293,7 @@ impl Server {
                     if let Some(origin) = origin
                         && let Ok(files) = serde_json::from_value(params["files"].clone())
                     {
-                        let outgoing = self.outgoing.clone();
+                        let outgoing = self.session.sender();
                         let id = message["id"].clone();
                         notify(Notice::WorkspaceEdit {
                             origin,
@@ -3346,7 +3316,7 @@ impl Server {
                     if let Some((document, revision)) = self.command_edit_origin(params)
                         && let Ok(edits) = serde_json::from_value(params["edits"].clone())
                     {
-                        let outgoing = self.outgoing.clone();
+                        let outgoing = self.session.sender();
                         let id = message["id"].clone();
                         notify(Notice::EditorEdit {
                             document,
@@ -3370,7 +3340,7 @@ impl Server {
                             .iter()
                             .find(|(_, doc)| doc.uri == document.source)
                     {
-                        let outgoing = self.outgoing.clone();
+                        let outgoing = self.session.sender();
                         let id = message["id"].clone();
                         let subscription = VirtualSubscription {
                             session: self.id,
@@ -3423,7 +3393,7 @@ impl Server {
                     }
                 }
                 "dotdir/progress" => {
-                    let outgoing = self.outgoing.clone();
+                    let outgoing = self.session.sender();
                     if let Some(task) = self.progress.receive(serde_json::from_value(message["params"].clone())?, move |id| {
                         let _ = outgoing.send(json!({"jsonrpc":"2.0","method":"dotdir/cancelProgress","params":{"id":id}}));
                     }) {
@@ -3751,9 +3721,7 @@ impl Server {
     }
 
     fn write(&self, message: Value) -> Result<()> {
-        self.outgoing
-            .send(message)
-            .map_err(|_| anyhow!("Language server disconnected"))
+        self.session.send(message)
     }
 
     fn shutdown(&mut self) -> Result<()> {
@@ -3770,13 +3738,7 @@ impl Server {
             {
                 if matches!(event, Event::Message(ref msg) if msg["id"].as_u64() == Some(id) && msg.get("method").is_none())
                 {
-                    let _ = self.write(client::notification_without_params("exit"));
-                    for _ in 0..20 {
-                        if self.child.try_wait()?.is_some() {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
+                    let _ = self.session.exit();
                     break;
                 }
                 if Instant::now() >= deadline {
@@ -3823,7 +3785,6 @@ fn response_result(mut message: Value) -> Result<Value> {
 }
 
 use dotdir_lsp_client as client;
-use dotdir_lsp_client::{read_message, write_message};
 
 #[cfg(test)]
 mod tests;
