@@ -1,0 +1,46 @@
+format: 1
+api_version: 1
+id: dotdirfm.json
+name: JSON and JSON5
+version: 1.0.0
+description: JSON5 completion, hover, diagnostics, outline and semantic tokens, plus JSON and JSONC schema support from JSON Language Service.
+runtime: native
+native:
+  protocol: 1
+  capabilities:
+  - language
+dependencies:
+  dotdirfm.tree-sitter: ^1.1.0
+  dotdirfm.textmate: ^1.1.0
+  dotdirfm.json-language: ^1.0.0
+contributes:
+  fileRecommendations:
+  - kind: language
+    extensions: [json5]
+    mimetypes: [application/json5]
+  languages:
+  - id: json5
+    aliases: [json5]
+    extensions:
+    - .json5
+  languageService:
+    protocol: lspV1
+    languages: [json5]
+    providerSetting: editor.jsonProvider
+    serve: serve
+  configuration:
+    properties:
+      editor.jsonProvider:
+        default: native
+        description: Choose the language server for JSON5. Changes apply to open editors.
+          Workspace overrides require trust.
+        disallowConfigurationDefault: true
+        enum: [native, external, disabled]
+        enumDescriptions:
+        - Use the bundled native JSON5 language server.
+        - Use an enabled JSON5 VS Code extension instead.
+        - Turn off JSON5 language services.
+        restricted: true
+        scope: language-overridable
+        title: JSON Provider
+        type: string

@@ -1336,7 +1336,7 @@ An invalid file keeps the last valid settings active until corrected. Existing
 profile workspace overrides supply fallback values. Restricted Mode filters
 restricted settings from the workspace layer, including language overrides.
 
-For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → .dir**. Settings in F9 work without it.
+For JSON completion, hover help and validation, install and enable **JSON Language Service** from **F11 → .dir**. Installing **JSON and JSON5** also brings it in. Settings in F9 work without it.
 
 In the editor, **Ctrl+Space** completes setting names and values from the same
 catalog as F9. JSON diagnostics flag unknown settings, invalid types, and enum
@@ -1347,12 +1347,26 @@ including document `$schema` declarations and relative `$ref` references. In Res
 Mode it uses built-in and packaged schemas. Trusted workspaces can also load
 project schemas and fetch remote schemas over HTTPS.
 
+Install **JSON and JSON5** from **F11 → .dir** for native JSON5 diagnostics,
+completion, hover, document symbols, semantic tokens and folding. Choose
+**JSON Provider** in **F9** to use the native server, an installed JSON5 VS
+Code extension, or no JSON5 services. **TextMate Grammars** supplies JSON5
+syntax highlighting and is installed as a dependency.
+
 DotDir provides highlighting for YAML (`.yaml`, `.yml`), TOML (`.toml`),
-and INI-style files (`.ini`, `.conf`). An enabled language extension can still
-provide completion, schema validation, and other editor features. For YAML,
-install Red Hat YAML from **F11 → Open VSX** and configure its `yaml.schemas`
-setting or use a `# yaml-language-server: $schema=…` directive. Red Hat YAML
-uses the VS Code extension host and requires Node.js.
+and INI-style files (`.ini`, `.conf`). Install **YAML** from **F11 → .dir** for
+native schema validation, completion, hover, formatting, navigation and Schema
+Store associations. Install **TOML** for the same features in TOML files,
+including `Cargo.toml` schema completion and formatting. Both servers run
+without Node.js. Use **YAML Provider** or **TOML Provider** in **F9** to choose
+the native server, an installed VS Code extension, or no language services.
+Red Hat YAML remains available from **F11 → Open VSX** for setups that prefer
+the VS Code extension host.
+
+YAML and TOML settings such as `yaml.schemas` and
+`toml.schema.associations` live in **F9** and workspace settings. A
+`# yaml-language-server: $schema=…` modeline still selects a schema for one
+YAML document.
 
 Enabled packages in the command host can discover each other with
 `vscode.extensions.getExtension`, activate declared dependencies, call

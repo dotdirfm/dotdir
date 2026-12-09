@@ -157,7 +157,7 @@ impl DotDir {
                         &self.config_catalog,
                         &self.settings.vscode,
                     )
-                    .map(|(service, _)| service.id.as_str());
+                    .map(|(service, _)| service.key.as_str());
                     return (wanted != doc.services.primary().map(|b| b.extension_id()))
                         .then_some(doc.id);
                 }

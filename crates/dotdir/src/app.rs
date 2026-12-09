@@ -8692,6 +8692,36 @@ Selected entries will be permanently removed from the archive."
         };
         let doc = self.documents.get_mut(&id).unwrap();
         doc.services.buffers.push(buffer);
+        let native_primary = doc.services.primary().is_some_and(|buffer| {
+            self.config_catalog
+                .native_languages
+                .get(buffer.extension_id())
+                .is_some()
+                || self
+                    .config_catalog
+                    .json
+                    .provider
+                    .as_ref()
+                    .is_some_and(|provider| provider.service.id == buffer.extension_id())
+        });
+        if native_primary
+            && let Some(local) = path.local()
+            && let Ok(target) = local.canonicalize()
+        {
+            self.language_servers.attach_native_companions(
+                &mut doc.services,
+                id,
+                local,
+                &snapshot,
+                &self.config_catalog.native_languages,
+                |root| self.settings.trusts(root) && self.settings.trust_source(&target).is_some(),
+            );
+            self.language_servers.configure_native_languages(
+                &self.config_catalog,
+                &self.settings.vscode,
+                &self.config_catalog.native_languages,
+            );
+        }
         if let Some(local) = path.local()
             && let Ok(target) = local.canonicalize()
         {

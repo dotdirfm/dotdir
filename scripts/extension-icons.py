@@ -6,6 +6,9 @@ import sys
 # Keep the orange DotDir dot separate from the pictogram at small sizes.
 glyphs = {
     "json-language": "M11 5H9q-2 0-2 3v3q0 3-3 3 3 0 3 3v2q0 3 2 3h2 M19 5h2q2 0 2 3v3q0 3 3 3-3 0-3 3v2q0 3-2 3h-2 M14 11h2 M14 17h2",
+    "json": "M11 5H9q-2 0-2 3v3q0 3-3 3 3 0 3 3v2q0 3 2 3h2 M19 5h2q2 0 2 3v3q0 3 3 3-3 0-3 3v2q0 3-2 3h-2 M14 11h2 M14 17h2 M14 22l2-2",
+    "yaml": "M7 6h8l5 5-6 6-6-6 M14 11l4 4 5-5v11H7",
+    "toml": "M7 6h18v4H7z M7 13h11v4H7z M7 20h14v4H7z",
     "zip": "M6 4h15l4 4v14H6z M14 4v2h3v2h-3v2h3v2h-3v2 M13 15h5v4h-5z",
     "sevenz": "M6 4h15l4 4v14H6z M11 9h9l-6 9",
     "tar": "M5 5h20v5H5z M7 10v12h16V10 M12 14h6",

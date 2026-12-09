@@ -545,7 +545,7 @@ impl LanguageServers {
             let launch = service.launch(Some(workspace.root.clone()));
             let connection = Connection::start(
                 self.next_session,
-                service.id.clone(),
+                service.key.clone(),
                 launch,
                 project,
                 Some(workspace),
@@ -661,7 +661,7 @@ impl LanguageServers {
     ) -> Option<Rc<Buffer>> {
         self.attach_bundled(
             Registration {
-                id: &service.id,
+                id: &service.key,
                 restricted_mode: false,
                 projected: service.projected,
             },
@@ -673,6 +673,38 @@ impl LanguageServers {
             language,
             || service.launch(None),
         )
+    }
+
+    pub(crate) fn attach_native_companions(
+        &mut self,
+        services: &mut Services,
+        id: u64,
+        path: &Path,
+        text: &Rope,
+        registry: &crate::native_language::Registry,
+        trusted: impl Fn(&Path) -> bool,
+    ) {
+        for (service, language) in registry.companions(path) {
+            if services
+                .buffers
+                .iter()
+                .any(|buffer| buffer.extension_id() == service.key)
+            {
+                continue;
+            }
+            let Some(mut project) = self.native_project(path, language) else {
+                continue;
+            };
+            project.trusted = trusted(&project.root);
+            if !project.trusted {
+                continue;
+            }
+            if let Some(buffer) =
+                self.attach_native(project, id, path, text.clone(), language, service)
+            {
+                services.buffers.push(buffer);
+            }
+        }
     }
 
     #[cfg(test)]

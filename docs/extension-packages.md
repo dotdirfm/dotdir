@@ -253,6 +253,23 @@ external server such as rust-analyzer.
 The extension's `contributes.languages` and `contributes.configuration` entries
 provide file associations and the setting schema.
 
+A package that serves several entrypoints can use
+`contributes.languageServices`, an array of the same contribution objects.
+Each entry must use a distinct `serve` command; DotDir runs each as a separate
+session. `settings.stripPrefix` removes one namespace from the settings object
+before forwarding it, which adapts native settings such as `yaml.schemas` to a
+server that expects `schemas` at the root. An `options` object is forwarded as
+the LSP `initializationOptions`.
+
+A service with `role: companion` is attached after the primary server for a
+document instead of competing for primary selection. Companion services are
+launched only in trusted workspaces and can target a whole language or a
+specific filename through `contributes.languages.filenames`. DotDir merges
+diagnostics, completion, hover and inlay hints from the primary and companion
+servers. This is the native equivalent of a companion VS Code extension, so a
+package can add dependency hints or version completion on top of a base
+language server.
+
 A projected service also advertises `projectedDocuments`, `standardLibraries`
 and `readOnlyWorkspace`. Its `describe` response must match the installed
 package ID, version and protocol. Component converters remain separate

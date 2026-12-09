@@ -14,6 +14,18 @@ The library runs inside the editor. Only the product-signed package is accepted.
 Changes in F11 refresh open editors. Previously loaded parser libraries stay
 mapped until exit so existing trees can finish using them. Build with `cargo dist extension tree-sitter`.
 
+## YAML, TOML and JSON
+
+These native packages link their language servers into the verified package
+binary, so no external server or Node.js runtime is required. Build with
+`cargo dist extension yaml`, `cargo dist extension toml`, or
+`cargo dist extension json` and run `cargo test -p dotdir-<name>`.
+
+YAML embeds `rlsp-yaml`; TOML embeds `taplo-lsp`; JSON5 embeds the tabnas
+JSON5 grammar. The packages expose their native settings through
+`settings.prefixes` and `settings.stripPrefix`, and JSON depends on JSON
+Language Service for JSON/JSONC schema features.
+
 ## TypeScript
 
 Extensions can declare a `dotdirDependencies` object mapping package IDs to
