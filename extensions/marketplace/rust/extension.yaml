@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.rust
 name: Rust for .dir
-version: 1.0.0
+version: 1.0.1
 description: Rust navigation, diagnostics, completion and semantic highlighting with the installed
   rust-analyzer. Native syntax highlighting comes from Tree-sitter Languages.
 runtime: native
