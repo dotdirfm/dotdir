@@ -692,18 +692,21 @@ mod tests {
 
     #[test]
     fn resolves_relative_and_workspace_schema_paths() {
-        let uri = Url::parse("file:///tmp/project/sample.yaml").unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let document = temp.path().join("sample.yaml");
+        let uri = Url::from_file_path(&document).unwrap();
         assert_eq!(
             resolve_local("./dressSize.json", &uri).unwrap(),
-            PathBuf::from("/tmp/project/dressSize.json")
+            temp.path().join("dressSize.json")
         );
         let settings = parse_settings(
             &serde_json::json!({"schemas": {"dressSize.json": "sample.yaml"}}),
-            Some(Path::new("/tmp/project")),
+            Some(temp.path()),
         );
-        assert!(settings.associations[0].matches(
-            Path::new("/tmp/project/sample.yaml"),
-            Some(Path::new("/tmp/project"))
-        ));
+        assert!(
+            settings.associations[0].matches(&document, Some(temp.path())),
+            "settings association did not match {}",
+            document.display()
+        );
     }
 }
