@@ -82,10 +82,10 @@ fn locate() -> Result<PathBuf> {
     {
         return Ok(path);
     }
-    if let Some(path) = find_tool(NAME, cargo_home.as_deref()) {
+    if let Some(path) = find_tool(NAME, cargo_home.as_deref()).filter(|path| usable(path)) {
         return Ok(path);
     }
-    if let Some(path) = default_toolchain(rustup_home().as_deref()) {
+    if let Some(path) = default_toolchain(rustup_home().as_deref()).filter(|path| usable(path)) {
         return Ok(path);
     }
     bail!(
@@ -146,6 +146,16 @@ fn rustup_which(rustup: &Path) -> Option<PathBuf> {
     }
     let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
     path.is_file().then_some(path)
+}
+
+fn usable(path: &Path) -> bool {
+    Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn default_toolchain(rustup_home: Option<&Path>) -> Option<PathBuf> {
@@ -277,5 +287,20 @@ mod tests {
             env::split_paths(&path).any(|dir| dir == temp.path()),
             "{path:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_binary_that_cannot_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let runnable = |name: &str, code: u8| {
+            let path = temp.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        assert!(usable(&runnable("working", 0)));
+        assert!(!usable(&runnable("broken", 1)));
     }
 }
