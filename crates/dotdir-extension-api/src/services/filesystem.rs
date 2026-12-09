@@ -4,6 +4,7 @@
 //! available. This module only defines the seam and the shared dispatch.
 
 use crate::services::Request;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -28,8 +29,13 @@ pub type DirectoryEntry = (String, u8);
 pub trait Service {
     /// Read a UTF-8 text file, rejecting contents larger than `limit`.
     fn read_text(&mut self, uri: &str, limit: usize) -> Result<String, String>;
+    /// Read binary contents, rejecting files larger than `limit`.
+    fn read_file(&mut self, uri: &str, limit: usize) -> Result<Vec<u8>, String>;
+
     /// Write UTF-8 text. The host decides whether the target is writable.
     fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String>;
+    /// Write binary contents. The host decides whether the target is writable.
+    fn write_file(&mut self, uri: &str, data: &[u8]) -> Result<(), String>;
     fn stat(&mut self, uri: &str) -> Result<Metadata, String>;
     fn read_directory(&mut self, uri: &str) -> Result<Vec<DirectoryEntry>, String>;
     fn create_directory(&mut self, uri: &str) -> Result<(), String>;
@@ -42,21 +48,38 @@ pub trait Service {
 pub fn dispatch(service: &mut dyn Service, request: &Request) -> Option<Result<Value, String>> {
     match request {
         Request::ReadText { uri, limit } => {
-            let limit = match *limit {
-                None => DEFAULT_TEXT_LIMIT as usize,
-                Some(0) => return Some(Err("Read limit must be positive".into())),
-                Some(limit) if limit > MAX_TEXT_LIMIT => {
-                    return Some(Err(format!("Read limit exceeds {MAX_TEXT_LIMIT} bytes")));
-                }
-                Some(limit) => limit as usize,
+            let limit = match read_limit(*limit) {
+                Ok(limit) => limit,
+                Err(error) => return Some(Err(error)),
             };
             Some(service.read_text(uri, limit).map(|text| json!(text)))
+        }
+        Request::ReadFile { uri, limit } => {
+            let limit = match read_limit(*limit) {
+                Ok(limit) => limit,
+                Err(error) => return Some(Err(error)),
+            };
+            Some(
+                service
+                    .read_file(uri, limit)
+                    .map(|data| json!(STANDARD.encode(data))),
+            )
         }
         Request::WriteText { uri, text } => {
             if text.len() > MAX_TEXT_LIMIT as usize {
                 return Some(Err(format!("Text write exceeds {MAX_TEXT_LIMIT} bytes")));
             }
             Some(service.write_text(uri, text).map(|()| Value::Null))
+        }
+        Request::WriteFile { uri, data } => {
+            let data = match STANDARD.decode(data) {
+                Ok(data) => data,
+                Err(_) => return Some(Err("Invalid base64 file contents".into())),
+            };
+            if data.len() > MAX_TEXT_LIMIT as usize {
+                return Some(Err(format!("Binary write exceeds {MAX_TEXT_LIMIT} bytes")));
+            }
+            Some(service.write_file(uri, &data).map(|()| Value::Null))
         }
         Request::Stat { uri } => Some(
             service
@@ -94,6 +117,17 @@ pub fn dispatch(service: &mut dyn Service, request: &Request) -> Option<Result<V
     }
 }
 
+fn read_limit(limit: Option<u64>) -> Result<usize, String> {
+    match limit {
+        None => Ok(DEFAULT_TEXT_LIMIT as usize),
+        Some(0) => Err("Read limit must be positive".into()),
+        Some(limit) if limit > MAX_TEXT_LIMIT => {
+            Err(format!("Read limit exceeds {MAX_TEXT_LIMIT} bytes"))
+        }
+        Some(limit) => Ok(limit as usize),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,8 +143,18 @@ mod tests {
             Ok("hello".into())
         }
 
+        fn read_file(&mut self, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
+            self.calls.push(format!("readFile {uri} {limit}"));
+            Ok(vec![1, 2, 3])
+        }
+
         fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String> {
             self.calls.push(format!("write {uri} {text}"));
+            Ok(())
+        }
+
+        fn write_file(&mut self, uri: &str, data: &[u8]) -> Result<(), String> {
+            self.calls.push(format!("writeFile {uri} {}", data.len()));
             Ok(())
         }
 
@@ -246,6 +290,31 @@ mod tests {
                 .calls
                 .contains(&"copy file:///a file:///b true".into())
         );
+
+        let data = dispatch(
+            &mut service,
+            &Request::ReadFile {
+                uri: "file:///a".into(),
+                limit: Some(8),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(data, json!("AQID"));
+        assert!(service.calls.contains(&"readFile file:///a 8".into()));
+        assert_eq!(
+            dispatch(
+                &mut service,
+                &Request::WriteFile {
+                    uri: "file:///a".into(),
+                    data: "AQID".into()
+                }
+            )
+            .unwrap()
+            .unwrap(),
+            Value::Null
+        );
+        assert!(service.calls.contains(&"writeFile file:///a 3".into()));
     }
 
     #[test]

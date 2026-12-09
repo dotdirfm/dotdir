@@ -75,38 +75,35 @@ impl Files {
 
 impl filesystem::Service for Files {
     fn read_text(&mut self, uri: &str, limit: usize) -> Result<String, String> {
-        let data = match self.local_path(uri)? {
-            Some(path) => {
-                let mut file = std::fs::File::open(&path).map_err(io_error)?;
-                let mut data = Vec::new();
-                file.by_ref()
-                    .take(limit as u64 + 1)
-                    .read_to_end(&mut data)
-                    .map_err(io_error)?;
-                if data.len() > limit {
-                    return Err(format!("File exceeds the {limit}-byte read limit"));
-                }
-                data
-            }
-            None => self.provider_read(uri, limit)?,
-        };
-        String::from_utf8(data).map_err(|_| "File is not valid UTF-8".to_owned())
+        String::from_utf8(self.read_file(uri, limit)?)
+            .map_err(|_| "File is not valid UTF-8".to_owned())
+    }
+
+    fn read_file(&mut self, uri: &str, limit: usize) -> Result<Vec<u8>, String> {
+        match self.local_path(uri)? {
+            Some(path) => read_local(&path, limit),
+            None => self.provider_read(uri, limit),
+        }
     }
 
     fn write_text(&mut self, uri: &str, text: &str) -> Result<(), String> {
+        self.write_file(uri, text.as_bytes())
+    }
+
+    fn write_file(&mut self, uri: &str, data: &[u8]) -> Result<(), String> {
         self.writable()?;
-        if text.len() > MAX_TEXT_LIMIT as usize {
-            return Err(format!("Text write exceeds {MAX_TEXT_LIMIT} bytes"));
+        if data.len() > MAX_TEXT_LIMIT as usize {
+            return Err(format!("File write exceeds {MAX_TEXT_LIMIT} bytes"));
         }
         match self.local_path(uri)? {
             Some(path) => {
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent).map_err(io_error)?;
                 }
-                std::fs::write(path, text.as_bytes()).map_err(io_error)
+                std::fs::write(path, data).map_err(io_error)
             }
             None => {
-                self.provider_call(uri, "writeFile", json!({"data": STANDARD.encode(text)}))?;
+                self.provider_call(uri, "writeFile", json!({"data": STANDARD.encode(data)}))?;
                 Ok(())
             }
         }
@@ -259,6 +256,19 @@ impl Files {
     }
 }
 
+fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let mut file = std::fs::File::open(path).map_err(io_error)?;
+    let mut data = Vec::new();
+    file.by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(io_error)?;
+    if data.len() > limit {
+        return Err(format!("File exceeds the {limit}-byte read limit"));
+    }
+    Ok(data)
+}
+
 fn remove_path(path: &Path, recursive: bool) -> Result<(), String> {
     let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
     if metadata.is_dir() {
@@ -403,6 +413,12 @@ mod tests {
         assert_eq!(metadata.size, 4);
         let entries = files.read_directory(&uri(&root)).unwrap();
         assert_eq!(entries, [("nested".into(), DIRECTORY)]);
+
+        let binary = root.join("data.bin");
+        files.write_file(&uri(&binary), &[0, 255, 1]).unwrap();
+        assert_eq!(std::fs::read(&binary).unwrap(), [0, 255, 1]);
+        assert_eq!(files.read_file(&uri(&binary), 3).unwrap(), [0, 255, 1]);
+        assert!(files.read_file(&uri(&binary), 2).is_err());
     }
 
     #[::core::prelude::v1::test]

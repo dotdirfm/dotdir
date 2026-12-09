@@ -316,6 +316,40 @@ const __refresh = new Set();
 let __timers = [];
 let __serviceRequests = new Map();
 let __serviceId = 0;
+const __base64Chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function __toBase64(bytes) {
+  let output = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = bytes[i + 1];
+    const c = bytes[i + 2];
+    output += __base64Chars[a >> 2];
+    output += __base64Chars[((a & 3) << 4) | ((b === undefined ? 0 : b) >> 4)];
+    output += b === undefined ? '=' : __base64Chars[((b & 15) << 2) | ((c === undefined ? 0 : c) >> 6)];
+    output += c === undefined ? '=' : __base64Chars[c & 63];
+  }
+  return output;
+}
+function __fromBase64(text) {
+  if (typeof text !== 'string') throw new Error('Invalid base64');
+  const input = text.replace(/=+$/, '');
+  if (input.length % 4 === 1) throw new Error('Invalid base64');
+  const output = new Uint8Array(Math.floor(input.length * 3 / 4));
+  let buffer = 0;
+  let bits = 0;
+  let index = 0;
+  for (let i = 0; i < input.length; i++) {
+    const value = __base64Chars.indexOf(input[i]);
+    if (value < 0) throw new Error('Invalid base64');
+    buffer = ((buffer << 6) | value) & 0xffffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output[index++] = (buffer >> bits) & 255;
+    }
+  }
+  return output.slice(0, index);
+}
 let __sendService = null;
 globalThis.__serviceCall = request => {
   if (typeof __sendService !== 'function') return Promise.reject(new Error('Host services are unavailable'));
@@ -488,6 +522,16 @@ globalThis.dotdir = Object.freeze({
     writeText(uri, text) {
       if (typeof uri !== 'string' || !uri || typeof text !== 'string') throw new Error('Invalid file write');
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'writeText', uri, text}});
+    },
+    readFile(uri, limit) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
+      if (limit !== undefined && (!Number.isInteger(limit) || limit <= 0)) throw new Error('Invalid read limit');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'readFile', uri, limit}}).then(__fromBase64);
+    },
+    writeFile(uri, data) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
+      if (!(data instanceof Uint8Array)) throw new Error('Expected a Uint8Array');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'writeFile', uri, data: __toBase64(data)}});
     },
     stat(uri) {
       if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
@@ -1399,13 +1443,16 @@ mod tests {
             r#"dotdir.registerCommand('fs','Files',async ()=>{
             const text=await dotdir.files.readText('file:///workspace/a.txt', 8);
             await dotdir.files.writeText('file:///workspace/b.txt', 'next');
+            const bytes=await dotdir.files.readFile('file:///workspace/a.bin', 3);
+            await dotdir.files.writeFile('file:///workspace/b.bin', new Uint8Array([1,2,3]));
+            await dotdir.files.writeFile('file:///workspace/c.bin', new Uint8Array([1]));
             const stat=await dotdir.files.stat('file:///workspace/a.txt');
             const entries=await dotdir.files.readDirectory('file:///workspace');
             await dotdir.files.createDirectory('file:///workspace/nested');
             await dotdir.files.rename('file:///workspace/a.txt','file:///workspace/b.txt',{overwrite:true});
             await dotdir.files.copy('file:///workspace/b.txt','file:///workspace/c.txt');
             await dotdir.files.delete('file:///workspace/c.txt',{recursive:true});
-            return {message:[text,stat.type,entries[0][0]].join(':')};
+            return {message:[text,stat.type,entries[0][0],bytes.length,bytes[1]].join(':')};
           });"#,
         );
         let (calls, received) = mpsc::channel();
@@ -1445,6 +1492,28 @@ mod tests {
                 "id":call.id,
                 "value":null
             }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "readFile");
+        assert_eq!(call.request["event"]["uri"], "file:///workspace/a.bin");
+        assert_eq!(call.request["event"]["limit"], 3);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":"AQID"}),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "writeFile");
+        assert_eq!(call.request["event"]["data"], "AQID");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "writeFile");
+        assert_eq!(call.request["event"]["data"], "AQ==");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
         );
         let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(call.request["event"]["action"], "stat");
@@ -1496,7 +1565,7 @@ mod tests {
             serde_json::json!({"kind":"documentResponse","id":call.id,"value":null}),
         );
         let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-        assert_eq!(reply.message.as_deref(), Some("hello:1:a.txt"));
+        assert_eq!(reply.message.as_deref(), Some("hello:1:a.txt:3:2"));
     }
     #[test]
     fn documents_save_uses_the_shared_request_frame() {

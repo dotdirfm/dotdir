@@ -11,6 +11,7 @@ members = [
     "crates/dotdir-lsp-client",
     "crates/dotdir-vcs-api",
     "crates/dotdir-vscode-protocol",
+    "crates/dotdir-vscode-theme",
     "extensions/marketplace/tree-sitter",
     "extensions/marketplace/typescript",
     "extensions/marketplace/pdf",

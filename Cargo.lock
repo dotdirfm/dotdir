@@ -2625,6 +2625,7 @@ dependencies = [
  "dotdir-tar",
  "dotdir-vcs-api",
  "dotdir-vscode-protocol",
+ "dotdir-vscode-theme",
  "dotdir-zip",
  "embed-resource",
  "encoding_rs",
@@ -2765,6 +2766,7 @@ name = "dotdir-extension-api"
 version = "2.13.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "lsp-types",
  "node-semver",
  "serde",
@@ -3045,7 +3047,21 @@ version = "2.13.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sys-locale",
+ "tempfile",
  "ts-rs",
+]
+
+[[package]]
+name = "dotdir-vscode-theme"
+version = "2.13.0"
+dependencies = [
+ "anyhow",
+ "jsonc-parser",
+ "plist",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

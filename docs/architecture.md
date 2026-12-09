@@ -527,6 +527,12 @@ bind a contribution to code linked into the desktop. Existing signed packages
 must be verified against their original bytes before translation. This proposal
 does not change the public archive format yet.
 
+Color theme parsing (JSON, JSONC, TextMate includes and semantic token rules)
+lives in `dotdir-vscode-theme`; the desktop maps the parsed data to GPUI
+palettes and highlight themes. Localization bundle discovery lives in
+`dotdir-vscode-protocol::localization` and is shared by the desktop and
+adapter tooling.
+
 ### Importer boundary
 
 Importer protocol 1 selects a trusted reader by manifest filename. Inventory

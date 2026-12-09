@@ -175,6 +175,16 @@ pub enum Request {
         uri: String,
         limit: Option<u64>,
     },
+    /// Read binary file contents. The response is base64 encoded.
+    ReadFile {
+        uri: String,
+        limit: Option<u64>,
+    },
+    /// Write binary file contents supplied as base64.
+    WriteFile {
+        uri: String,
+        data: String,
+    },
     /// Write a UTF-8 text file. Host policy decides whether the path is writable.
     WriteText {
         uri: String,
@@ -316,6 +326,20 @@ fn document_actions_decode_through_the_shared_versioned_frame() {
     })))
     .unwrap();
     assert!(matches!(decoded, Request::WriteText { .. }));
+    let decoded = decode_value(frame(json!({
+        "action":"readFile",
+        "uri":"file:///workspace/a.bin",
+        "limit":4
+    })))
+    .unwrap();
+    assert!(matches!(decoded, Request::ReadFile { limit: Some(4), .. }));
+    let decoded = decode_value(frame(json!({
+        "action":"writeFile",
+        "uri":"file:///workspace/a.bin",
+        "data":"AQID"
+    })))
+    .unwrap();
+    assert!(matches!(decoded, Request::WriteFile { .. }));
     assert!(matches!(
         decode_value(frame(json!({"action":"stat","uri":"file:///a"}))).unwrap(),
         Request::Stat { .. }
