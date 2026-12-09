@@ -478,6 +478,25 @@ globalThis.dotdir = Object.freeze({
       if (typeof when !== 'string' || !when.trim()) throw new Error('Invalid when clause');
       return __serviceCall({protocol: __serviceProtocol, event: {action: 'evaluateWhen', when}});
     }
+  }),
+  files: Object.freeze({
+    readText(uri, limit) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
+      if (limit !== undefined && (!Number.isInteger(limit) || limit <= 0)) throw new Error('Invalid read limit');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'readText', uri, limit}});
+    },
+    writeText(uri, text) {
+      if (typeof uri !== 'string' || !uri || typeof text !== 'string') throw new Error('Invalid file write');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'writeText', uri, text}});
+    },
+    stat(uri) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid file URI');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'stat', uri}});
+    },
+    readDirectory(uri) {
+      if (typeof uri !== 'string' || !uri) throw new Error('Invalid directory URI');
+      return __serviceCall({protocol: __serviceProtocol, event: {action: 'readDirectory', uri}});
+    }
   })
 });
 globalThis.__list = () => JSON.stringify(__contributions);
@@ -1354,6 +1373,78 @@ mod tests {
         );
         let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(reply.message.as_deref(), Some("ok"));
+    }
+    #[test]
+    fn filesystem_calls_use_the_shared_request_frames() {
+        let (_temp, dir, cache) = fixture(
+            r#"dotdir.registerCommand('fs','Files',async ()=>{
+            const text=await dotdir.files.readText('file:///workspace/a.txt', 8);
+            await dotdir.files.writeText('file:///workspace/b.txt', 'next');
+            const stat=await dotdir.files.stat('file:///workspace/a.txt');
+            const entries=await dotdir.files.readDirectory('file:///workspace');
+            return {message:[text,stat.type,entries[0][0]].join(':')};
+          });"#,
+        );
+        let (calls, received) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call: ServiceCall| {
+                let _ = calls.send(call);
+            })),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "test".into(),
+            "fs".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "readText");
+        assert_eq!(call.request["event"]["uri"], "file:///workspace/a.txt");
+        assert_eq!(call.request["event"]["limit"], 8);
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":"hello"
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "writeText");
+        assert_eq!(call.request["event"]["text"], "next");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":null
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "stat");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":{"type":1,"size":5,"ctime":1,"mtime":2}
+            }),
+        );
+        let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.request["event"]["action"], "readDirectory");
+        host.respond(
+            call.extension.clone(),
+            serde_json::json!({
+                "kind":"documentResponse",
+                "id":call.id,
+                "value":[["a.txt",1]]
+            }),
+        );
+        let reply = reply.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("hello:1:a.txt"));
     }
     #[test]
     fn documents_save_uses_the_shared_request_frame() {

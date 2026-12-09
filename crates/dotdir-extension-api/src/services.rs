@@ -170,6 +170,24 @@ pub enum Request {
     EvaluateWhen {
         when: String,
     },
+    /// Read a UTF-8 text file through the host's workspace filesystem.
+    ReadText {
+        uri: String,
+        limit: Option<u64>,
+    },
+    /// Write a UTF-8 text file. Host policy decides whether the path is writable.
+    WriteText {
+        uri: String,
+        text: String,
+    },
+    /// Read file metadata through the host's workspace filesystem.
+    Stat {
+        uri: String,
+    },
+    /// List one workspace filesystem directory.
+    ReadDirectory {
+        uri: String,
+    },
     Edit {
         uri: String,
         revision: String,
@@ -254,6 +272,34 @@ fn document_actions_decode_through_the_shared_versioned_frame() {
     })))
     .unwrap();
     assert!(matches!(decoded, Request::EvaluateWhen { .. }));
+    let decoded = decode_value(frame(json!({
+        "action":"readText",
+        "uri":"file:///workspace/a.txt",
+        "limit":1024
+    })))
+    .unwrap();
+    assert!(matches!(
+        decoded,
+        Request::ReadText {
+            limit: Some(1024),
+            ..
+        }
+    ));
+    let decoded = decode_value(frame(json!({
+        "action":"writeText",
+        "uri":"file:///workspace/a.txt",
+        "text":"next"
+    })))
+    .unwrap();
+    assert!(matches!(decoded, Request::WriteText { .. }));
+    assert!(matches!(
+        decode_value(frame(json!({"action":"stat","uri":"file:///a"}))).unwrap(),
+        Request::Stat { .. }
+    ));
+    assert!(matches!(
+        decode_value(frame(json!({"action":"readDirectory","uri":"file:///"}))).unwrap(),
+        Request::ReadDirectory { .. }
+    ));
     assert!(decode_value(json!({"protocol":VERSION+1,"event":{"action":"snapshot"}})).is_err());
 }
 
@@ -296,5 +342,6 @@ impl FileRequest {
 
 pub mod context;
 pub mod document;
+pub mod filesystem;
 pub mod language;
 pub mod ui;

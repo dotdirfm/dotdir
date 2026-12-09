@@ -65,6 +65,7 @@ mod document_format;
 mod document_impl;
 mod document_service;
 mod file_launch;
+mod filesystem_service;
 use file_launch::LaunchTarget;
 mod code_lenses;
 pub(crate) mod comments;

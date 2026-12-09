@@ -193,6 +193,16 @@ impl DotDir {
                 Err(error) => Reply { peer, id }.error(error),
             };
         }
+        if matches!(
+            request,
+            Request::ReadText { .. }
+                | Request::WriteText { .. }
+                | Request::Stat { .. }
+                | Request::ReadDirectory { .. }
+        ) {
+            self.quickjs_filesystem_request(peer, id, request, cx);
+            return;
+        }
         if !matches!(
             request,
             Request::Snapshot { .. }
@@ -657,6 +667,12 @@ impl DotDir {
             | Request::Snippet { uri, .. }
             | Request::Edit { uri, .. }
             | Request::Save { uri, .. } => uri,
+            Request::ReadText { .. }
+            | Request::WriteText { .. }
+            | Request::Stat { .. }
+            | Request::ReadDirectory { .. } => {
+                unreachable!("filesystem requests are routed separately")
+            }
         };
         let Some(id) = self.extension_document_id(uri) else {
             match request {
@@ -876,7 +892,11 @@ impl DotDir {
             | Request::OpenExternal { .. }
             | Request::PickPaths { .. }
             | Request::Release { .. }
-            | Request::Dirty { .. } => {
+            | Request::Dirty { .. }
+            | Request::ReadText { .. }
+            | Request::WriteText { .. }
+            | Request::Stat { .. }
+            | Request::ReadDirectory { .. } => {
                 unreachable!()
             }
         }
