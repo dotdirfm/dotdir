@@ -99,6 +99,26 @@ impl Document {
     }
 }
 
+/// Validate the resolved schema URL even when `$schema` uses a relative path.
+/// Without this, the draft-07 meta-schema reports the author's relative path as
+/// an invalid `uri` format.
+fn absolutize_schema_reference(value: &mut Value, document: &Url, explicit: Option<&str>) {
+    let Some(explicit) = explicit else {
+        return;
+    };
+    if Url::parse(explicit).is_ok() {
+        return;
+    }
+    let Ok(resolved) = document.join(explicit) else {
+        return;
+    };
+    if let Some(field) = value.get_mut("$schema")
+        && field.is_string()
+    {
+        *field = Value::String(resolved.to_string());
+    }
+}
+
 struct Service {
     documents: HashMap<String, Document>,
     schemas: Schemas,
@@ -168,10 +188,13 @@ impl Service {
             } else if let Some(ast) = parsed {
                 diagnostics.extend(duplicate_keys(&document.text, ast));
                 if !schemas.is_empty() {
-                    let value: Value = jsonc_parser::parse_to_serde_value(
+                    let mut value: Value = jsonc_parser::parse_to_serde_value(
                         &document.text,
                         &document.parse_options(),
                     )?;
+                    // The meta-schema for draft-07 requires an absolute URI,
+                    // while editors commonly write a relative schema path.
+                    absolutize_schema_reference(&mut value, &url, explicit.as_deref());
                     let mut seen = std::collections::BTreeSet::new();
                     for schema in &schemas {
                         let validator = match self.schemas.validator(schema) {
@@ -653,6 +676,60 @@ mod tests {
             .collect();
         assert_eq!(labels, ["a", "c"]);
         assert_eq!(items[0]["textEdit"]["range"]["start"]["line"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn relative_schema_reference_validates_against_a_local_meta_schema() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("meta.json"),
+            r#"{
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "$id": "https://example.invalid/meta",
+                "type": "object",
+                "properties": {
+                    "$schema": {"type": "string", "format": "uri"},
+                    "type": {"type": "string"}
+                }
+            }"#,
+        )?;
+        let mut service = Service::new();
+        service.request(
+            "initialize",
+            &json!({
+                "rootUri": Url::from_directory_path(dir.path().canonicalize()?)
+                    .unwrap()
+                    .to_string(),
+                "initializationOptions": {"trusted": true, "schemas": [], "extensionRoots": []}
+            }),
+        )?;
+        let uri = Url::from_file_path(dir.path().join("schema.json"))
+            .unwrap()
+            .to_string();
+        let mut out = Vec::new();
+        service.notify(
+            "textDocument/didOpen",
+            &json!({"textDocument":{
+                "uri": uri,
+                "languageId": "json",
+                "text": "{\n  \"$schema\": \"./meta.json\",\n  \"type\": 4\n}"
+            }}),
+            &mut out,
+        )?;
+        let diagnostics = service.request(
+            "textDocument/diagnostic",
+            &json!({"textDocument":{"uri":uri}}),
+        )?;
+        let items = diagnostics["items"].as_array().unwrap();
+        assert!(items.iter().all(|item| {
+            !item["message"]
+                .as_str()
+                .unwrap()
+                .contains("is not a \"uri\"")
+        }));
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["range"]["start"]["line"], 2);
         Ok(())
     }
 }
