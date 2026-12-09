@@ -3453,6 +3453,15 @@ pub(crate) struct DotDir {
     pub quit_pending: bool,
     exit_focus: Option<FocusHandle>,
 }
+
+fn schema_language(json: &crate::json_language::Associations, path: &Path) -> Option<&'static str> {
+    if crate::syntax::configuration_language(path).is_some() {
+        return None;
+    }
+    // The native JSON provider owns files it recognizes. VS Code extensions
+    // still attach as companions afterwards for formatting and extra features.
+    json.language(path)
+}
 impl DotDir {
     pub fn new(
         workspace: Workspace,
@@ -8411,26 +8420,7 @@ Selected entries will be permanently removed from the archive."
         });
     }
     fn schema_language(&self, path: &Path) -> Option<&'static str> {
-        if crate::syntax::configuration_language(path).is_some() {
-            return None;
-        }
-        let json = &self.config_catalog.json;
-        let language = json.language(path)?;
-        // Keep explicitly enabled language providers for files without a schema association.
-        if self.is_settings_file(&Location::Local(path.into()))
-            || path.ends_with(".vscode/settings.json")
-            || json.associated(path)
-            || extension_adapter::language_extension(
-                &self.vscode_extensions,
-                &self.settings.vscode,
-                path,
-            )
-            .is_none()
-        {
-            Some(language)
-        } else {
-            None
-        }
+        schema_language(&self.config_catalog.json, path)
     }
 
     fn enable_language_server(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -10184,3 +10174,32 @@ mod tab_tests {
 }
 
 pub(crate) mod native_viewer;
+
+#[cfg(test)]
+mod schema_tests {
+    use super::schema_language;
+    use std::path::Path;
+
+    #[test]
+    fn native_json_provider_owns_files_it_recognizes() {
+        let json = crate::json_language::Associations::with_test_provider(&[
+            ("json", "json"),
+            ("jsonc", "jsonc"),
+            ("jsonl", "json"),
+            ("ndjson", "json"),
+        ]);
+        assert_eq!(
+            schema_language(&json, Path::new("/tmp/111.json")),
+            Some("json")
+        );
+        assert_eq!(
+            schema_language(&json, Path::new("/tmp/settings.jsonc")),
+            Some("jsonc")
+        );
+        assert_eq!(
+            schema_language(&json, Path::new("/tmp/data.jsonl")),
+            Some("json")
+        );
+        assert_eq!(schema_language(&json, Path::new("/tmp/notes.yaml")), None);
+    }
+}
