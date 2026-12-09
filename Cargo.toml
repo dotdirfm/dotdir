@@ -2,6 +2,7 @@
 members = [
     "crates/dotdir",
     "crates/dotdir-http",
+    "extensions/marketplace/json",
     "extensions/marketplace/json-language",
     "crates/dotdir-archive-api",
     "crates/dotdir-core",
@@ -15,6 +16,8 @@ members = [
     "extensions/marketplace/tree-sitter",
     "extensions/marketplace/typescript",
     "extensions/marketplace/rust",
+    "extensions/marketplace/yaml",
+    "extensions/marketplace/toml",
     "extensions/marketplace/pdf",
     "extensions/marketplace/font",
     "extensions/marketplace/sqlite",
@@ -41,7 +44,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.14.1"
+version = "2.15.0"
 
 [workspace.dependencies]
 anyhow = "1"

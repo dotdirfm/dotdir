@@ -182,7 +182,9 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     let grammar = m["contributes"]["treeSitterGrammars"].is_array();
     let native = &m["dotdirNative"];
     let projected = projected_service(m);
-    let language = m["contributes"].get("languageService").is_some() && !projected;
+    let language = (m["contributes"].get("languageService").is_some()
+        || m["contributes"].get("languageServices").is_some())
+        && !projected;
     let viewer = m["contributes"]["dotdirViewer"].is_object();
     let source_control = repository_declaration(&m["contributes"])?.is_some();
     let processes = m["contributes"].get("processPanel").is_some();
@@ -230,11 +232,15 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
     } else if viewer {
         "viewer"
     } else if language {
-        let service = &m["contributes"]["languageService"];
-        match service["protocol"].as_str() {
-            Some("jsonSchemaV1") => crate::json_language::validate(service)?,
-            Some("lspV1") => crate::native_language::validate(service)?,
-            _ => anyhow::bail!("Invalid native language service protocol"),
+        if m["contributes"].get("languageServices").is_some() {
+            crate::native_language::validate_all(m)?;
+        } else {
+            let service = &m["contributes"]["languageService"];
+            match service["protocol"].as_str() {
+                Some("jsonSchemaV1") => crate::json_language::validate(service)?,
+                Some("lspV1") => crate::native_language::validate(service)?,
+                _ => anyhow::bail!("Invalid native language service protocol"),
+            }
         }
         "language"
     } else if projected {
@@ -254,7 +260,10 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
                         o.keys().all(|key| {
                             matches!(
                                 key.as_str(),
-                                "languages" | "languageService" | "configuration"
+                                "languages"
+                                    | "languageService"
+                                    | "languageServices"
+                                    | "configuration"
                             )
                         })
                     })
@@ -263,6 +272,9 @@ fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
         );
         if m["contributes"].get("languageService").is_some() {
             crate::native_language::validate(&m["contributes"]["languageService"])?;
+        }
+        if m["contributes"].get("languageServices").is_some() {
+            crate::native_language::validate_all(m)?;
         }
         "projectedDocuments"
     } else {
@@ -353,6 +365,60 @@ mod tests {
             Path::new("."),
             &manifest
         ));
+    }
+
+    #[test]
+    fn accepts_yaml_toml_and_json_language_manifests() {
+        for (name, id, language) in [
+            ("yaml", "dotdirfm.yaml", "yaml"),
+            ("toml", "dotdirfm.toml", "toml"),
+            ("json", "dotdirfm.json", "json5"),
+        ] {
+            let mut manifest = dotdir_extension_api::manifest_str(match name {
+                "yaml" => include_str!("../../../extensions/marketplace/yaml/extension.yaml"),
+                "toml" => include_str!("../../../extensions/marketplace/toml/extension.yaml"),
+                _ => include_str!("../../../extensions/marketplace/json/extension.yaml"),
+            })
+            .unwrap();
+            manifest["dotdirNative"] = manifest["native"].clone();
+            assert_eq!(service_kind(id, &manifest).unwrap(), "language");
+            let services =
+                crate::native_language::Service::from_manifest_all(id, Path::new("."), &manifest);
+            assert_eq!(services.len(), 1, "{name}");
+            assert!(services[0].supports(language), "{name}");
+        }
+    }
+
+    #[test]
+    fn accepts_multiple_language_services_in_one_manifest() {
+        let mut manifest = serde_json::json!({
+            "dotdirNative": {"protocol": 1, "capabilities": ["language"]},
+            "contributes": {
+                "languages": [
+                    {"id": "json", "extensions": [".json"]},
+                    {"id": "json5", "extensions": [".json5"]}
+                ],
+                "languageServices": [
+                    {"protocol": "lspV1", "languages": ["json"], "role": "companion", "serve": "serve-json"},
+                    {"protocol": "lspV1", "languages": ["json5"], "serve": "serve-json5"}
+                ]
+            }
+        });
+        assert_eq!(
+            service_kind("dotdirfm.json", &manifest).unwrap(),
+            "language"
+        );
+        let services = crate::native_language::Service::from_manifest_all(
+            "dotdirfm.json",
+            Path::new("."),
+            &manifest,
+        );
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].key, "dotdirfm.json#serve-json");
+        assert_eq!(services[1].key, "dotdirfm.json#serve-json5");
+        manifest["contributes"]["languageServices"][0]["protocol"] =
+            serde_json::json!("jsonSchemaV1");
+        assert!(service_kind("dotdirfm.json", &manifest).is_err());
     }
 
     #[test]

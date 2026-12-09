@@ -87,9 +87,12 @@ lifetime rules independently of the UI.
   archive location and opens them into zeroizing byte buffers only for use.
   Mounts backed by decrypted nested entries are scoped to the operation.
 - A native language package declares its server, language associations and
-  settings in `contributes.languageService`. DotDir verifies the signed package
-  and launches it; only the TypeScript server links tsrs and embeds the standard
-  declarations. Multiple providers can serve an editor.
+  settings in `contributes.languageService` or `contributes.languageServices`.
+  DotDir verifies the signed package and launches each service; only the
+  TypeScript server links tsrs and embeds the standard declarations. A package
+  can also declare companion services that attach after the primary server and
+  contribute diagnostics, completion, hover and inlay hints without competing
+  for provider selection. Multiple providers can serve an editor.
   The client sends versioned incremental edits over stdio, converts UTF-16
   positions to Unicode-scalar positions and associates results with revisions.
 - Each archive or remote mount gets an isolated synthetic path namespace.

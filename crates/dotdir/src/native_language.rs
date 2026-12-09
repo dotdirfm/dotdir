@@ -28,9 +28,17 @@ pub(crate) struct Libraries {
     pub read: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Primary,
+    Companion,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Service {
     pub id: String,
+    pub key: String,
+    pub role: Role,
     pub title: String,
     pub version: String,
     pub root: PathBuf,
@@ -38,8 +46,10 @@ pub(crate) struct Service {
     pub provider_setting: Option<String>,
     pub executable_setting: Option<String>,
     pub settings_prefixes: Vec<String>,
+    pub settings_strip: Option<String>,
     pub editor_settings: Vec<String>,
     pub excluded_settings: Vec<String>,
+    pub options: Value,
     pub uri_aliases: BTreeMap<String, String>,
     pub libraries: Option<Libraries>,
     pub projected: bool,
@@ -51,12 +61,50 @@ pub(crate) struct Service {
 }
 
 impl Service {
+    #[cfg(test)]
     pub fn from_manifest(id: &str, root: &Path, manifest: &Value) -> Option<Self> {
-        let contribution = &manifest["contributes"]["languageService"];
+        Self::from_manifest_all(id, root, manifest)
+            .into_iter()
+            .next()
+    }
+
+    pub fn from_manifest_all(id: &str, root: &Path, manifest: &Value) -> Vec<Self> {
+        let contributions = contributions(manifest);
+        let multiple = contributions.len() > 1;
+        contributions
+            .into_iter()
+            .filter_map(|contribution| {
+                let serve = contribution["serve"].as_str().unwrap_or("serve");
+                let key = if multiple {
+                    format!("{id}#{serve}")
+                } else {
+                    id.to_owned()
+                };
+                Self::from_contribution(id, key, root, manifest, contribution)
+            })
+            .collect()
+    }
+
+    fn from_contribution(
+        id: &str,
+        key: String,
+        root: &Path,
+        manifest: &Value,
+        contribution: &Value,
+    ) -> Option<Self> {
         if contribution["protocol"] != "lspV1" {
             return None;
         }
-        let languages = languages(manifest);
+        let mut languages = languages(manifest);
+        let selected: BTreeSet<&str> = contribution["languages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if !selected.is_empty() {
+            languages.retain(|language| selected.contains(language.id.as_str()));
+        }
         if languages.is_empty() {
             return None;
         }
@@ -82,6 +130,12 @@ impl Service {
         });
         Some(Self {
             id: id.to_owned(),
+            key,
+            role: if contribution["role"] == "companion" {
+                Role::Companion
+            } else {
+                Role::Primary
+            },
             title: manifest["displayName"]
                 .as_str()
                 .filter(|title| !title.trim().is_empty())
@@ -99,8 +153,16 @@ impl Service {
                 .filter(|setting| !setting.is_empty())
                 .map(str::to_owned),
             settings_prefixes: strings(&contribution["settings"]["prefixes"]),
+            settings_strip: contribution["settings"]["stripPrefix"]
+                .as_str()
+                .filter(|prefix| !prefix.is_empty())
+                .map(str::to_owned),
             editor_settings: strings(&contribution["settings"]["editor"]),
             excluded_settings: strings(&contribution["settings"]["exclude"]),
+            options: contribution
+                .get("options")
+                .cloned()
+                .unwrap_or_else(|| json!({})),
             uri_aliases: contribution["uriAliases"]
                 .as_object()
                 .into_iter()
@@ -203,7 +265,7 @@ impl Service {
                 }
                 Ok(command)
             }),
-            options: json!({}),
+            options: self.options.clone(),
             uri_aliases,
         }
     }
@@ -250,6 +312,13 @@ impl Service {
                     .or_insert(Value::Null);
             }
             *target = value;
+        }
+        if let Some(prefix) = &self.settings_strip {
+            let mut value = result;
+            for part in prefix.split('.').filter(|part| !part.is_empty()) {
+                value = value.get(part).cloned().unwrap_or_else(|| json!({}));
+            }
+            result = value;
         }
         result
     }
@@ -314,10 +383,54 @@ pub(crate) fn languages(manifest: &Value) -> Vec<Language> {
         .collect()
 }
 
+pub(crate) fn contributions(manifest: &Value) -> Vec<&Value> {
+    let contributes = &manifest["contributes"];
+    contributes["languageServices"]
+        .as_array()
+        .filter(|services| !services.is_empty())
+        .map(|services| services.iter().collect())
+        .or_else(|| {
+            contributes
+                .get("languageService")
+                .filter(|service| service.is_object())
+                .map(|service| vec![service])
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn validate_all(manifest: &Value) -> Result<()> {
+    ensure!(
+        manifest["contributes"].get("languageService").is_none()
+            || manifest["contributes"].get("languageServices").is_none(),
+        "Ambiguous native language services"
+    );
+    let services = contributions(manifest);
+    ensure!(!services.is_empty(), "Missing native language service");
+    let mut serves = BTreeSet::new();
+    for service in services {
+        validate(service)?;
+        ensure!(
+            serves.insert(service["serve"].as_str().unwrap_or("serve")),
+            "Duplicate native language service entrypoint"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(value: &Value) -> Result<()> {
     ensure!(
         value["protocol"] == "lspV1" && value.is_object(),
         "Invalid native language service protocol"
+    );
+    if let Some(role) = value.get("role") {
+        ensure!(
+            matches!(role.as_str(), Some("primary" | "companion")),
+            "Invalid native language service role"
+        );
+    }
+    ensure!(
+        value.get("options").is_none_or(Value::is_object),
+        "Invalid native language service options"
     );
     ensure!(
         value["languages"].as_array().is_some_and(|languages| {
@@ -347,6 +460,12 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
                 "Invalid native language settings"
             );
         }
+    }
+    if let Some(strip) = value["settings"].get("stripPrefix") {
+        ensure!(
+            strip.as_str().is_some_and(|strip| !strip.is_empty()),
+            "Invalid native language settings"
+        );
     }
     if let Some(aliases) = value.get("uriAliases") {
         ensure!(
@@ -399,68 +518,87 @@ impl Registry {
     ) -> Self {
         let mut services = vec![];
         for (id, (_, root, manifest)) in packages {
-            let Some(service) = Service::from_manifest(id, root, manifest) else {
-                continue;
-            };
-            let enabled = if service.projected {
-                !crate::native_package::disabled(directory, id)
-            } else {
-                settings.enabled(id)
-            };
-            let native = &manifest["dotdirNative"];
-            let supported = native["protocol"] == 1
-                && (service.projected
-                    || native["capabilities"]
-                        .as_array()
-                        .is_some_and(|capabilities| {
-                            capabilities.iter().any(|cap| cap == "language")
-                        }));
-            if enabled && supported {
-                services.push(service);
+            for service in Service::from_manifest_all(id, root, manifest) {
+                let enabled = if service.projected {
+                    !crate::native_package::disabled(directory, id)
+                } else {
+                    settings.enabled(id)
+                };
+                let native = &manifest["dotdirNative"];
+                let supported = native["protocol"] == 1
+                    && (service.projected
+                        || native["capabilities"]
+                            .as_array()
+                            .is_some_and(|capabilities| {
+                                capabilities.iter().any(|cap| cap == "language")
+                            }));
+                if enabled && supported {
+                    services.push(service);
+                }
             }
         }
         Self { services }
     }
 
-    pub fn language(&self, path: &Path) -> Option<(&Service, &str)> {
-        let name = path.file_name()?.to_str()?;
+    fn matches<'a>(
+        &'a self,
+        path: &Path,
+        role: Role,
+    ) -> Vec<(&'a Service, &'a str, (bool, usize))> {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return vec![];
+        };
         let lower = name.to_ascii_lowercase();
-        let mut best: Option<(&Service, &str, (bool, usize))> = None;
-        for service in &self.services {
-            let Some((language, score)) = service
-                .languages
-                .iter()
-                .filter_map(|language| {
-                    let filename = language.filenames.iter().any(|file| file == name);
-                    let extension = language
-                        .extensions
-                        .iter()
-                        .filter(|suffix| lower.ends_with(&suffix.to_ascii_lowercase()))
-                        .map(String::len)
-                        .max()
-                        .unwrap_or(0);
-                    (filename || extension > 0).then_some((language, (filename, extension)))
-                })
-                .max_by_key(|(_, score)| *score)
-            else {
-                continue;
-            };
-            if best.is_none_or(|(_, _, current)| score > current) {
-                best = Some((service, language.id.as_str(), score));
-            }
-        }
-        best.map(|(service, language, _)| (service, language))
+        self.services
+            .iter()
+            .filter(|service| service.role == role)
+            .filter_map(|service| {
+                let (language, score) = service
+                    .languages
+                    .iter()
+                    .filter_map(|language| {
+                        let filename = language.filenames.iter().any(|file| file == name);
+                        let extension = language
+                            .extensions
+                            .iter()
+                            .filter(|suffix| lower.ends_with(&suffix.to_ascii_lowercase()))
+                            .map(String::len)
+                            .max()
+                            .unwrap_or(0);
+                        (filename || extension > 0).then_some((language, (filename, extension)))
+                    })
+                    .max_by_key(|(_, score)| *score)?;
+                Some((service, language.id.as_str(), score))
+            })
+            .collect()
+    }
+
+    pub fn language(&self, path: &Path) -> Option<(&Service, &str)> {
+        self.matches(path, Role::Primary)
+            .into_iter()
+            .max_by_key(|(_, _, score)| *score)
+            .map(|(service, language, _)| (service, language))
+    }
+
+    pub fn companions(&self, path: &Path) -> Vec<(&Service, &str)> {
+        self.matches(path, Role::Companion)
+            .into_iter()
+            .map(|(service, language, _)| (service, language))
+            .collect()
     }
 
     pub fn by_id<'a>(&'a self, language: &'a str) -> Option<(&'a Service, &'a str)> {
         self.services
             .iter()
+            .filter(|service| service.role == Role::Primary)
             .find(|service| service.supports(language))
             .map(|service| (service, language))
     }
 
     pub fn get(&self, id: &str) -> Option<&Service> {
-        self.services.iter().find(|service| service.id == id)
+        self.services
+            .iter()
+            .find(|service| service.key == id || service.id == id)
     }
 
     pub fn projected(&self) -> Option<&Service> {
@@ -470,6 +608,7 @@ impl Registry {
     pub fn languages(&self) -> BTreeSet<String> {
         self.services
             .iter()
+            .filter(|service| service.role == Role::Primary)
             .flat_map(|service| service.languages.iter().map(|language| language.id.clone()))
             .collect()
     }
@@ -569,6 +708,8 @@ impl Service {
     pub(crate) fn test(binary: PathBuf) -> Self {
         Self {
             id: "dotdirfm.typescript".into(),
+            key: "dotdirfm.typescript".into(),
+            role: Role::Primary,
             title: "TypeScript".into(),
             version: "1.0.0".into(),
             root: PathBuf::new(),
@@ -596,11 +737,13 @@ impl Service {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            settings_strip: None,
             editor_settings: ["tabSize", "insertSpaces"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
             excluded_settings: Vec::new(),
+            options: json!({}),
             uri_aliases: [
                 ("javascript", "js"),
                 ("javascriptreact", "jsx"),
@@ -660,6 +803,96 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[test]
+    fn parses_multiple_language_services_and_companions() {
+        let manifest = json!({
+            "displayName": "JSON",
+            "version": "1.0.0",
+            "dotdirNative": {"protocol": 1, "capabilities": ["language"]},
+            "contributes": {
+                "languages": [
+                    {"id": "json", "extensions": [".json"]},
+                    {"id": "json5", "extensions": [".json5"]}
+                ],
+                "languageServices": [
+                    {
+                        "protocol": "lspV1",
+                        "languages": ["json"],
+                        "role": "companion",
+                        "serve": "serve-json",
+                        "settings": {"prefixes": ["json."], "stripPrefix": "json"}
+                    },
+                    {
+                        "protocol": "lspV1",
+                        "languages": ["json5"],
+                        "serve": "serve-json5"
+                    }
+                ]
+            }
+        });
+        let services = Service::from_manifest_all("dotdirfm.json", Path::new("/tmp"), &manifest);
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].key, "dotdirfm.json#serve-json");
+        assert_eq!(services[0].role, Role::Companion);
+        assert_eq!(services[0].languages[0].id, "json");
+        assert_eq!(services[0].settings_strip.as_deref(), Some("json"));
+        assert_eq!(services[1].key, "dotdirfm.json#serve-json5");
+        assert_eq!(services[1].role, Role::Primary);
+        assert_eq!(services[1].languages[0].id, "json5");
+        validate_all(&manifest).unwrap();
+    }
+
+    #[test]
+    fn registry_keeps_companions_out_of_primary_selection() {
+        let mut manifest = manifest();
+        manifest["contributes"]["languageService"]["role"] = json!("primary");
+        let primary =
+            Service::from_manifest("example.fixture", Path::new("/tmp"), &manifest).unwrap();
+        let mut companion_manifest = manifest.clone();
+        companion_manifest["contributes"]["languageService"]["role"] = json!("companion");
+        let mut companion =
+            Service::from_manifest("example.companion", Path::new("/tmp"), &companion_manifest)
+                .unwrap();
+        companion.languages = vec![Language {
+            id: "fixture".into(),
+            extensions: vec![".fx".into()],
+            filenames: vec!["fixture.fx".into()],
+        }];
+        let registry = Registry::test(vec![primary, companion]);
+        assert_eq!(
+            registry
+                .language(Path::new("fixture.fx"))
+                .map(|(s, _)| s.id.as_str()),
+            Some("example.fixture")
+        );
+        assert_eq!(
+            registry
+                .companions(Path::new("fixture.fx"))
+                .iter()
+                .map(|(s, _)| s.id.as_str())
+                .collect::<Vec<_>>(),
+            ["example.companion"]
+        );
+    }
+
+    #[test]
+    fn settings_can_strip_their_namespace() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::builtin();
+        let mut settings = Settings::default();
+        settings.configuration.insert(
+            "fixture.schemas".into(),
+            json!({"https://example.com/schema.json": "*.fx"}),
+        );
+        let mut manifest = manifest();
+        manifest["contributes"]["languageService"]["settings"] =
+            json!({"prefixes": ["fixture."], "stripPrefix": "fixture"});
+        let service = Service::from_manifest("example.fixture", temp.path(), &manifest).unwrap();
+        let values = service.preferences(&catalog, &settings, temp.path());
+        assert!(values.get("schemas").is_some(), "{values}");
+        assert!(values.get("fixture").is_none(), "{values}");
     }
 
     #[test]
