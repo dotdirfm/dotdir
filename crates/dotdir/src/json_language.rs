@@ -34,6 +34,25 @@ pub(crate) struct Associations {
 }
 
 impl Associations {
+    #[cfg(test)]
+    pub(crate) fn with_test_provider(extensions: &[(&str, &'static str)]) -> Self {
+        Self {
+            provider: Some(Provider {
+                service: crate::native_package::Service {
+                    id: "test.json-language".into(),
+                    root: std::path::PathBuf::new(),
+                },
+                name: "Test JSON Language Service".into(),
+                restricted: false,
+                extensions: extensions
+                    .iter()
+                    .map(|(extension, language)| ((*extension).into(), *language))
+                    .collect(),
+            }),
+            ..Default::default()
+        }
+    }
+
     pub fn offer(&mut self, id: &str, root: &Path, m: &Value) {
         if self.provider.is_some() || !crate::native_package::is_schema_service(id, root, m) {
             return;
