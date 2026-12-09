@@ -884,15 +884,9 @@ mod tests {
     use std::fs;
 
     #[test]
-    #[ignore = "requires the installed TypeScript 7 VS Code extension"]
-    fn typescript_references_and_cross_file_rename() {
-        exercise_symbols(false, false);
-    }
-
-    #[test]
     #[ignore = "requires the installed rust-analyzer VS Code extension"]
     fn rust_references_and_cross_file_rename() {
-        exercise_symbols(true, false);
+        exercise_symbols(true);
     }
 
     #[test]
@@ -1099,13 +1093,13 @@ mod tests {
     #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY"]
     fn bundled_typescript_references_and_cross_file_rename() {
-        exercise_symbols(false, true);
+        exercise_symbols(false);
     }
 
-    fn exercise_symbols(rust: bool, native: bool) {
+    fn exercise_symbols(rust: bool) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let (id, path, unopened, original, consumer) = if rust {
+        let (path, unopened, original, consumer) = if rust {
             fs::create_dir(root.join("src")).unwrap();
             fs::write(
                 root.join("Cargo.toml"),
@@ -1113,7 +1107,6 @@ mod tests {
             )
             .unwrap();
             (
-                "rust-lang.rust-analyzer",
                 root.join("src/lib.rs"),
                 root.join("src/caller.rs"),
                 "mod caller;\nmod draft;\npub fn original() -> u32 { 1 }\n",
@@ -1126,7 +1119,6 @@ mod tests {
             )
             .unwrap();
             (
-                "typescriptteam.native-preview",
                 root.join("source.ts"),
                 root.join("caller.ts"),
                 "export function original() { return 1; }\n",
@@ -1155,7 +1147,7 @@ mod tests {
                 }
             },
         );
-        let (buffer, draft_buffer) = if native {
+        let (buffer, draft_buffer) = if !rust {
             let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
             let mut project = servers.typescript_project(&path, "typescript").unwrap();
             project.trusted = true;
@@ -1180,30 +1172,13 @@ mod tests {
             let extension_dir = std::env::var_os("DOTDIR_TEST_LSP_EXTENSIONS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| crate::profile::config().join("extensions"));
-            let mut settings = extension_adapter::Settings {
-                enabled: vec![id.into()],
+            let settings = extension_adapter::Settings {
+                enabled: vec!["rust-lang.rust-analyzer".into()],
                 ..Default::default()
             };
             let extensions = extension_adapter::discover(&extension_dir, &settings);
             let (extension, language) =
                 extension_adapter::language_extension(&extensions, &settings, &path).unwrap();
-            if !rust {
-                let sdk = fs::read_dir(extension.directory().join("node_modules/@typescript"))
-                    .unwrap()
-                    .flatten()
-                    .map(|e| e.path().join("lib"))
-                    .find(|p| {
-                        p.join(if cfg!(windows) { "tsc.exe" } else { "tsc" })
-                            .is_file()
-                    })
-                    .unwrap();
-                settings
-                    .configuration
-                    .insert("js/ts.experimental.useTsgo".into(), json!(true));
-                settings
-                    .configuration
-                    .insert("js/ts.tsdk.path".into(), json!(sdk));
-            }
             let buffer = servers
                 .attach_extension(1, &path, text.clone(), language, extension, &settings)
                 .unwrap();
@@ -1219,7 +1194,7 @@ mod tests {
                 .unwrap();
             (buffer, draft_buffer)
         };
-        if native {
+        if !rust {
             assert!(
                 rx.recv_timeout(Duration::from_secs(15)).unwrap(),
                 "Rename Symbol must be available in F1"

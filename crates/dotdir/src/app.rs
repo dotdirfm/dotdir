@@ -2,7 +2,6 @@ use crate::{
     archive::{Archive, Location, SavedLocation},
     archive_extensions::BUNDLED as ARCHIVE_FORMATS,
     archive_passwords::{ArchivePasswords, PASSWORD_REQUIRED, PasswordRequest, UnlockCancelled},
-    archive_typescript,
     column_scroll::ColumnScroll,
     commands::{COMMANDS, CommandState, RunCommand},
     cursor_history::CursorPosition,
@@ -8633,12 +8632,9 @@ Selected entries will be permanently removed from the archive."
                 self.language_servers
                     .virtual_text(&path, Some(text.clone()));
             }
-            let Some((extension, language)) = Self::virtual_typescript(
-                &path,
-                &self.vscode_extensions,
-                &self.config_catalog,
-                &self.settings.vscode,
-            ) else {
+            let Some(language) =
+                Self::virtual_typescript(&path, &self.config_catalog, &self.settings.vscode)
+            else {
                 return;
             };
             match std::env::current_exe()
@@ -8648,10 +8644,8 @@ Selected entries will be permanently removed from the archive."
                         id,
                         &path,
                         text,
-                        extension,
                         &exe,
                         language,
-                        &self.settings.vscode,
                         self.filesystems.clone(),
                     )
                 }) {

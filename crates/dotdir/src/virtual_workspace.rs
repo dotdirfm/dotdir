@@ -1,5 +1,13 @@
+//! In-memory workspaces for editable archives and remote mounts.
+//!
+//! The native TypeScript server reads these files through its own VFS bridge,
+//! which multiplexes `dotdir/archiveFile` requests over the LSP connection.
+//! This module maps the server's synthetic absolute paths back to structured
+//! archive or provider locations, overlays unsaved editor text, and serves
+//! cached remote reads on a cancellable worker.
+
 pub(crate) mod remote;
-use crate::{archive::Location, extension_adapter, filesystems::Filesystems, lsp::Launch};
+use crate::{archive::Location, filesystems::Filesystems};
 use anyhow::{Context, Result, bail};
 use gpui_kit::component::input::Rope;
 use serde_json::{Value, json};
@@ -9,49 +17,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-const HOST: &str = include_str!("../node-hosts/dist/archive_typescript.mjs");
-const EXTENSION_ID: &str = "typescriptteam.native-preview";
-
 pub(crate) type OpenFiles = Arc<RwLock<HashMap<Location, Rope>>>;
 
-pub(crate) fn extension<'a>(
-    path: &Location,
-    extensions: &'a [extension_adapter::Extension],
-    settings: &extension_adapter::Settings,
-) -> Option<(&'a extension_adapter::Extension, &'a str)> {
-    path.archive_member()?;
-    let extension = extensions
-        .iter()
-        .find(|extension| extension.id == EXTENSION_ID && settings.enabled(&extension.id))?;
-    Some((extension, extension.language_for(path.name_path())?))
-}
-
-pub(crate) fn launch(
-    extension: &extension_adapter::Extension,
-    settings: &extension_adapter::Settings,
-) -> Launch {
-    let configured_node = settings.node.clone();
-    Launch {
-        protocol: crate::lsp::Protocol::ExtensionHost,
-        name: "TypeScript 7 (Archive)".into(),
-        script: Some(Box::new(|| {
-            use std::io::Write;
-            let mut script = tempfile::Builder::new().suffix(".mjs").tempfile()?;
-            script.write_all(HOST.as_bytes())?;
-            Ok(script.into_temp_path())
-        })),
-        command: Box::new(move || {
-            let node = extension_adapter::node_path(configured_node.as_deref())
-                .context("Node.js 22.15 or newer is required for TypeScript in archives")?;
-            let mut command = extension_adapter::node_command(&node);
-            command.env("NODE_DISABLE_COMPILE_CACHE", "1");
-            Ok(command)
-        }),
-        options: json!({"extensionRoot": extension.directory()}),
-    }
-}
-
-pub fn root(path: &Location) -> Option<Location> {
+pub(crate) fn root(path: &Location) -> Option<Location> {
     match path {
         Location::Provider(p) => Some(Location::Provider(p.mount_root()?)),
         _ => path.archive_root(),
@@ -78,7 +46,7 @@ impl Workspace {
             .ancestors()
             .last()
             .context("Missing filesystem root")?;
-        // The SDK needs an absolute filename namespace. This directory is never created.
+        // The server needs an absolute filename namespace. This directory is never created.
         let root = volume.join(format!(".dotdir-archive-{}-{id}", std::process::id()));
         let remote = if let Location::Provider(p) = &archive {
             anyhow::ensure!(filesystems.is_remote(p), "Expected a remote connection");

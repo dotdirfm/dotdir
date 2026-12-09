@@ -1117,7 +1117,7 @@ mod tests {
     fn extension_logs_are_organized_as_read_only_files_in_a_panel() {
         let logs = ExtensionLogs::default();
         logs.register("disabled.extension");
-        logs.source("typescriptteam.native-preview", "TypeScript 7 #2")
+        logs.source("fixture.typescript", "TypeScript #2")
             .append("Language client ready");
         logs.append("another.extension", "other output");
         let filesystems = Filesystems::new(logs.clone());
@@ -1129,7 +1129,7 @@ mod tests {
             [
                 "another.extension",
                 "disabled.extension",
-                "typescriptteam.native-preview"
+                "fixture.typescript"
             ]
         );
         assert!(entries.iter().all(|e| e.directory && !e.parent));
@@ -1139,10 +1139,10 @@ mod tests {
         assert_eq!(files[0].path, root);
         assert_eq!(
             files[1].path.display(),
-            "ext-logs://typescriptteam.native-preview/output.log"
+            "ext-logs://fixture.typescript/output.log"
         );
         let content = String::from_utf8(files[1].path.read_preview(&filesystems).unwrap()).unwrap();
-        assert!(content.ends_with("[TypeScript 7 #2] Language client ready"));
+        assert!(content.ends_with("[TypeScript #2] Language client ready"));
         assert!(!content.contains("other output"));
         assert_eq!(files[1].size, content.len() as u64);
         let empty = Location::Provider(address("ext-logs://disabled.extension/output.log"));

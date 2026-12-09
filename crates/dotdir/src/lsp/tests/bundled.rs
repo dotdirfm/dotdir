@@ -489,10 +489,8 @@ fn bundled_typescript_remote_mounts() {
                 i as u64 + 1,
                 &source,
                 Rope::from(main),
-                None,
                 &exe,
                 "typescript",
-                &Default::default(),
                 fs.clone(),
             )
             .unwrap();
@@ -559,7 +557,7 @@ fn bundled_typescript_remote_mounts() {
 #[test]
 #[ignore = "requires DOTDIR_TEST_BINARY"]
 fn bundled_typescript_nested_archive() {
-    check_archive(true)
+    check_archive()
 }
 
 #[test]

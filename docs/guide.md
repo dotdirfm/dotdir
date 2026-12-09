@@ -901,10 +901,10 @@ Saving checks for external changes and replaces the archive only after the
 rewrite succeeds. Nested saves rebuild inner archives in memory with the same
 64 MiB limit.
 
-With **TypeScript 7** enabled in **F11**, editing TypeScript or JavaScript in
-a ZIP enables diagnostics, completion, hover, and Go to Definition. The
-adapter serves source files and unsaved edits from memory and the archive.
-The workspace is never unpacked to disk.
+With the native **TypeScript** extension enabled in **F11**, editing TypeScript
+or JavaScript in a ZIP enables diagnostics, completion, hover, and Go to
+Definition. The server reads source files and unsaved edits from memory and the
+archive. The workspace is never unpacked to disk.
 
 Use **F5** to copy and **F6** to move files or folders between a local directory
 and a writable archive, or between archive directories. Open the destination
@@ -1125,13 +1125,13 @@ The **F1 → TypeScript** import commands are
 
 Place the cursor on a diagnostic and open the lightbulb for available quick
 fixes, such as adding a missing import. These actions use the current editor
-contents and support Undo. Actions that require a VS Code command still need
-the external TypeScript extension.
-In editable archives, **auto** keeps the TypeScript 7 archive adapter when
-enabled and otherwise uses the installed native server. Select **native** to use it
-explicitly. The helper reads configs, declarations and unsaved imports through
-DotDir, including nested archives. No project files are extracted. Cross-file
-workspace edits still require local files.
+contents and support Undo.
+
+In editable archives, the installed native TypeScript server reads configs,
+declarations and unsaved imports through DotDir, including nested archives.
+No project files are extracted. **auto** and **native** use the native server;
+**external** and **disabled** turn off TypeScript services in archives and
+remote mounts. Cross-file workspace edits still require local files.
 
 On remote connections the installed native server reads through the selected mount.
 S3 editors can use unsaved imports. Read-only protocols can use navigation
@@ -1144,21 +1144,6 @@ cached file contents, 256 directory listings and 32,768 entries. Dependencies
 outside those limits may appear unresolved. Run
 `python3 scripts/test-native-typescript-remote.py target/debug/dotdir` after
 building to exercise both protocols on loopback.
-
-**TypeScript 7** runs the JavaScript client from an unpacked
-`TypeScriptTeam.native-preview` VSIX. Enable it through **F11** and set
-`js/ts.experimental.useTsgo` to `true` in `vscode.configuration`. Use a VSIX
-that matches Node.js's architecture, or point `js/ts.tsdk.path` to the directory
-containing the SDK's `tsc` executable. On Apple Silicon this setting can point
-to an Intel SDK that runs under Rosetta. Edit supports diagnostics for unsaved
-changes, hovers, completions (**Ctrl+Space**), and Go to Definition
-(**⌘⌥↓**, **⌘-click**, or **F1**). To follow a definition in a preview tab,
-**Cmd-click** on macOS or **Ctrl-click** on Windows and Linux. Hold **Shift**
-as well to pin the source tab first. Hold **Option** (macOS) or **Alt**
-(Windows/Linux) to open the definition in the opposite panel. You can combine
-both modifiers. Highlight a completion to see its detail and
-documentation excerpt in the editor status line. Accepting an auto-import
-applies the import and the completion together so one Undo removes both.
 
 Right-click a symbol and choose **Find All References**, or press **Shift+F12**.
 The opposite panel groups matches by file. Click a match to open its source,
@@ -1184,9 +1169,6 @@ until you save. Closed importers are updated on disk.
 
 The editor lightbulb opens Code Actions. A quick fix can edit several local
 text files, run an extension command, or apply edits and then run its command.
-In a TypeScript 7 editor, **F1 → TypeScript: Sort Imports** keeps unused imports.
-**F1 → TypeScript: Remove Unused Imports** removes them. Each command edits
-the current buffer and can be undone in one step.
 
 Commands can also submit text changes through `vscode.workspace.applyEdit`.
 DotDir checks each target before writing, including unsaved buffers in other
