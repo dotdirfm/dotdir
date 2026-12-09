@@ -988,9 +988,11 @@ Folder** to enable project tools. To trust sibling projects too, select the
 parent-folder checkbox and review the displayed path before confirming.
 
 Reopen the editor from **F1 → Workspaces: Manage Workspace Trust** or click
-**Restricted Mode** in the editor status bar. The trusted folders list is shared
-across windows. Remove a folder there to revoke its grant. A folder still
-inherits trust from any remaining trusted ancestor.
+**Restricted Mode** in the editor status bar. Trust decisions are stored in the
+profile's `state.sqlite3` rather than `settings.json`. The trusted folders list
+is shared across windows. Remove a folder there to revoke its grant. A folder
+still inherits trust from any remaining trusted ancestor. Existing grants in
+`settings.json` from older versions are imported automatically.
 
 Trust expires after 180 days without use. DotDir keeps up to 500 recently used
 grants across windows. Existing grants without a usage date start their clock
