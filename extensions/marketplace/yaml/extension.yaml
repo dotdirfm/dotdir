@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.yaml
 name: YAML
-version: 1.0.0
+version: 1.1.0
 description: YAML validation, schema completion, hover, formatting and navigation with a bundled native language server.
 runtime: native
 native:
@@ -22,14 +22,21 @@ contributes:
     extensions:
     - .yaml
     - .yml
-  languageService:
-    protocol: lspV1
+  languageServices:
+  - protocol: lspV1
     languages: [yaml]
     providerSetting: editor.yamlProvider
     settings:
       prefixes: [yaml.]
       stripPrefix: yaml
     serve: serve
+  - protocol: lspV1
+    languages: [yaml]
+    role: companion
+    settings:
+      prefixes: [yaml.]
+      stripPrefix: yaml
+    serve: serve-schema
   configuration:
     properties:
       editor.yamlProvider:

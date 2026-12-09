@@ -1,3 +1,5 @@
+mod schema_server;
+
 use anyhow::{Result, bail, ensure};
 use std::{env, ffi::OsStr, path::PathBuf};
 use tower_lsp::{LspService, Server};
@@ -26,6 +28,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("serve") => serve(arg.map(PathBuf::from)),
+        Some("serve-schema") => serve_schema(arg.map(PathBuf::from)),
         _ => bail!("Unknown YAML language service command"),
     }
 }
@@ -45,6 +48,14 @@ fn serve(root: Option<PathBuf>) -> Result<()> {
             .await;
         Ok::<_, anyhow::Error>(())
     })
+}
+
+fn serve_schema(root: Option<PathBuf>) -> Result<()> {
+    ensure!(
+        root.is_none(),
+        "YAML language services support local projects only"
+    );
+    schema_server::serve()
 }
 
 #[cfg(test)]
