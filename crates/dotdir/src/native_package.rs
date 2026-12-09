@@ -356,6 +356,38 @@ mod tests {
     }
 
     #[test]
+    fn accepts_the_rust_language_service_manifest() {
+        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/rust/extension.yaml"
+        ))
+        .unwrap();
+        manifest["dotdirNative"] = manifest["native"].clone();
+        assert_eq!(
+            service_kind("dotdirfm.rust", &manifest).unwrap(),
+            "language"
+        );
+        assert!(!is_schema_service(
+            "dotdirfm.rust",
+            Path::new("."),
+            &manifest
+        ));
+        let service = crate::native_language::Service::from_manifest(
+            "dotdirfm.rust",
+            Path::new("."),
+            &manifest,
+        )
+        .expect("language service");
+        assert!(!service.projected);
+        assert_eq!(service.language(Path::new("src/lib.rs")), Some("rust"));
+        assert_eq!(
+            service.executable_setting.as_deref(),
+            Some("rust-analyzer.server.path")
+        );
+        assert_eq!(service.settings_prefixes, ["rust-analyzer."]);
+        assert_eq!(service.excluded_settings, ["rust-analyzer.server.path"]);
+    }
+
+    #[test]
     fn accepts_the_typescript_language_service_manifest() {
         let mut manifest = dotdir_extension_api::manifest_str(include_str!(
             "../../../extensions/marketplace/typescript/extension.yaml"

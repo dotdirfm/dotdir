@@ -694,6 +694,68 @@ mod tests {
     }
 
     #[test]
+    fn discovery_registers_the_rust_service() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("rust");
+        std::fs::create_dir(&root).unwrap();
+        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/rust/extension.yaml"
+        ))
+        .unwrap();
+        manifest["publisher"] = json!("dotdirfm");
+        manifest["name"] = json!("rust");
+        manifest["dotdirNative"] = manifest["native"].clone();
+        std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        let settings = Settings {
+            enabled: vec!["dotdirfm.rust".into()],
+            ..Default::default()
+        };
+        let (extensions, catalog) =
+            crate::extension_adapter::discover_with_catalog(directory.path(), &settings);
+        assert!(extensions.is_empty());
+        let (service, language) = catalog
+            .native_languages
+            .language(Path::new("src/main.rs"))
+            .expect("Rust language service");
+        assert_eq!(service.id, "dotdirfm.rust");
+        assert_eq!(language, "rust");
+        assert!(catalog.properties.contains_key("editor.rustProvider"));
+        assert!(catalog.properties.contains_key("rust-analyzer.server.path"));
+    }
+
+    #[test]
+    fn registry_collects_the_rust_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+            "../../../extensions/marketplace/rust/extension.yaml"
+        ))
+        .unwrap();
+        manifest["dotdirNative"] = manifest["native"].clone();
+        let mut packages = crate::extension_inventory::Packages::new();
+        packages.insert(
+            "dotdirfm.rust".into(),
+            (
+                crate::extension_inventory::version_key("1.0.0"),
+                temp.path().to_owned(),
+                manifest,
+            ),
+        );
+        let settings = Settings {
+            enabled: vec!["dotdirfm.rust".into()],
+            ..Default::default()
+        };
+        let registry = Registry::collect(temp.path(), &packages, &settings);
+        let (service, language) = registry.language(Path::new("src/main.rs")).expect("Rust");
+        assert_eq!(service.id, "dotdirfm.rust");
+        assert_eq!(language, "rust");
+        assert_eq!(
+            service.executable_setting.as_deref(),
+            Some("rust-analyzer.server.path")
+        );
+        assert!(!service.read_only_workspace);
+    }
+
+    #[test]
     fn registry_collects_enabled_packages() {
         let temp = tempfile::tempdir().unwrap();
         let mut packages = crate::extension_inventory::Packages::new();

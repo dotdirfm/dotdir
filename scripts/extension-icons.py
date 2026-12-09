@@ -24,6 +24,7 @@ glyphs = {
     "svelte": "M23 9q-1-7-8-3l-6 4q-5 5 1 8 M7 18q2 8 9 4l6-4q5-6-2-9 M11 16l8-5",
     "tree-sitter": "M6 4v17h5 M6 10h7 M13 7h9v6h-9z M12 18h8v6h-8z",
     "textmate": "M5 6h19 M5 11h12 M9 16h15 M5 21h10",
+    "rust": "M16 11a5 5 0 1 0 .01 0 M16 4v3 M16 25v3 M4 16h3 M25 16h3 M7.5 7.5l2 2 M22.5 22.5l2 2 M24.5 7.5l-2 2 M9.5 22.5l-2 2",
 }
 root = Path(__file__).resolve().parents[1] / "extensions/marketplace"
 for name in sys.argv[1:] or glyphs:
