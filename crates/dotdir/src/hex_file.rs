@@ -31,6 +31,7 @@ pub enum OpenedFile {
     },
     Hex(HexFile),
     Image(ImageFormat, Vec<u8>),
+    Media(Vec<u8>),
 }
 
 pub struct HexFile {
@@ -397,7 +398,7 @@ mod tests {
                     Some(&mut |source, sample| {
                         catalog
                             .hint(path.name_path(), sample, true, &[])
-                            .open(&path, source, mode, false)
+                            .open(&path, source, sample, mode, false)
                     }),
                 )
                 .unwrap()

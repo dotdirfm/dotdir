@@ -5,4 +5,5 @@ use super::*;
 
 mod formats;
 mod mixed;
+mod remote_reads;
 mod zip_archive;

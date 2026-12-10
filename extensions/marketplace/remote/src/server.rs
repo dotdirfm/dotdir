@@ -102,8 +102,22 @@ impl State {
             Request::Read(n) => {
                 ensure!(n <= BLOCK, "Oversized read");
                 let mut b = vec![0; n];
-                let n = self.file.as_mut().context("No file")?.reader.read(&mut b)?;
-                Reply::Bytes(STANDARD.encode(&b[..n]))
+                let mut filled = 0;
+                while filled < n {
+                    match self
+                        .file
+                        .as_mut()
+                        .context("No file")?
+                        .reader
+                        .read(&mut b[filled..])
+                    {
+                        Ok(0) => break,
+                        Ok(count) => filled += count,
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                Reply::Bytes(STANDARD.encode(&b[..filled]))
             }
             Request::Seek(pos) => Reply::Position(
                 self.file

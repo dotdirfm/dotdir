@@ -3,7 +3,7 @@ api_version: 1
 id: dotdir.image-viewer
 name: Image & Video Viewer
 description: Preview images and videos in local folders and archives.
-version: 2.17.0
+version: 2.18.0
 runtime: native
 native:
   protocol: 1

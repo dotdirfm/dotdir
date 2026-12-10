@@ -184,6 +184,7 @@ pub struct MediaViewer {
     file_task: Option<Task<()>>,
     file_cancel: CancelToken,
     video_task: Option<Task<()>>,
+    preloaded: Option<Vec<u8>>,
 }
 impl EventEmitter<MediaEvent> for MediaViewer {}
 impl Focusable for MediaViewer {
@@ -201,6 +202,7 @@ impl MediaViewer {
         filter: MediaFilter,
         hidden: bool,
         sort: SortOrder,
+        preloaded: Option<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -247,6 +249,7 @@ impl MediaViewer {
             file_task: None,
             file_cancel: CancelToken::new(),
             video_task: None,
+            preloaded,
         };
         this.watch_task = Some(cx.spawn_in(window, async move |this, cx| {
             while rx.recv().await.is_ok() {
@@ -341,6 +344,7 @@ impl MediaViewer {
 
         let path = self.path.clone();
         let filesystems = self.filesystems.clone();
+        let preloaded = self.preloaded.take();
         self.file_cancel = CancelToken::new();
         let cancel = self.file_cancel.clone();
         let svg_renderer = cx.svg_renderer();
@@ -353,7 +357,10 @@ impl MediaViewer {
                 let file = path.open_seekable(&filesystems, &cancel)?;
                 Ok(MediaData::Video(file, extension.to_ascii_lowercase()))
             } else {
-                let bytes = path.read_limited(&filesystems, PREVIEW_LIMIT, &cancel)?;
+                let bytes = match preloaded {
+                    Some(bytes) => bytes,
+                    None => path.read_limited(&filesystems, PREVIEW_LIMIT, &cancel)?,
+                };
                 if avif {
                     Ok(MediaData::Avif(bytes))
                 } else {

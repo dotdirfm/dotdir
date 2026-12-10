@@ -1,6 +1,11 @@
 //! Directory presentations share selection, commands, watches and icon assets.
 use crate::{app::*, column_scroll::COLUMN_WIDTH, icon_theme::IconKind, model::*, ui::text};
-use gpui_kit::{base::Scrollbar, prelude::FluentBuilder, *};
+use gpui_kit::{
+    base::Scrollbar,
+    component::{Sizable, spinner::Spinner},
+    prelude::FluentBuilder,
+    *,
+};
 
 #[path = "file_drag.rs"]
 mod file_drag;
@@ -93,6 +98,48 @@ impl DotDir {
         let (active, interactive) = state;
         let p = self.palette;
         let entry = &directory.entries[index];
+        if entry.loading {
+            let item = if layout.presentation == Presentation::Icons {
+                div()
+                    .id(SharedString::from(format!(
+                        "file-{pane}-{}-{index}",
+                        directory.id
+                    )))
+                    .role(Role::Label)
+                    .aria_label("Loading")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .h(px(112.))
+                    .flex_1()
+                    .min_w_0()
+                    .mx(px(3.))
+                    .my(px(2.))
+                    .gap(px(5.))
+                    .px(px(4.))
+                    .child(Spinner::new().small())
+                    .child(text("Loading…").text_size(px(12.)).text_color(p.muted))
+            } else {
+                div()
+                    .id(SharedString::from(format!(
+                        "file-{pane}-{}-{index}",
+                        directory.id
+                    )))
+                    .role(Role::Label)
+                    .aria_label("Loading")
+                    .flex()
+                    .items_center()
+                    .h(px(26.))
+                    .px(px(10.))
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(Spinner::new().small())
+                    .child(text("Loading…").flex_1().min_w_0())
+            };
+            return item.into_any_element();
+        }
         let cursor = directory.cursor == index;
         let marked = directory.marked.contains(&entry.path);
         let presentation = layout.presentation;
@@ -368,6 +415,7 @@ impl DotDir {
         let p = self.palette;
         let now = std::time::Instant::now();
         let (mut directory, retained_at) = directory.into_display(now);
+        directory.insert_loading_entry();
         let interactive = retained_at.is_none();
         if let Some(retained_at) = retained_at {
             self.redraw_at(retained_at + PREVIOUS_LISTING_DURATION, window, cx);
