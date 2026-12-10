@@ -6072,6 +6072,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn accessibility_full_text_is_bounded_by_line_count(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            crate::input::EditorState::new(window, cx).default_value("one\ntwo")
+        });
+        assert!(editor.read_with(cx, |editor, _| { editor.exposes_full_accessibility_text() }));
+
+        let text = "x\n".repeat(super::super::a11y_text::FULL_ACCESSIBILITY_TEXT_MAX_LINES + 1);
+        cx.update(|window, cx| {
+            editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+        });
+        assert!(!editor.read_with(cx, |editor, _| { editor.exposes_full_accessibility_text() }));
+    }
+
+    #[gpui::test]
     fn revealing_a_password_keeps_text_assistance_disabled(cx: &mut TestAppContext) {
         cx.update(crate::init);
         cx.open_window(size(px(400.), px(100.)), |window, cx| {
