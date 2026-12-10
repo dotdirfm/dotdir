@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.yaml
 name: YAML
-version: 1.1.1
+version: 1.2.0
 description: YAML validation, schema completion, hover, formatting and navigation with a bundled native language server.
 runtime: native
 native:
