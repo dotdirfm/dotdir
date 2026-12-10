@@ -483,15 +483,13 @@ impl Operation {
                         let version = filesystems.upload_version(path, cancel)?;
                         if let Some(version) = version {
                             version.directory
-                        } else if path.scheme() == "s3" {
-                            // Object storage can list a directory without a directory marker.
+                        } else {
+                            // Some providers expose directories without a marker object.
                             let parent = path.parent().context("Missing destination parent")?;
                             filesystems
                                 .read_directory_cancellable(&parent, cancel)?
                                 .iter()
                                 .any(|e| e.directory && Some(e.name.as_str()) == path.name())
-                        } else {
-                            false
                         }
                     }
                     Location::Provider(_) => true,

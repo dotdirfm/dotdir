@@ -471,8 +471,8 @@ fn bundled_typescript_remote_mounts() {
     let exe = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let profiles:Vec<dotdir_remote::Profile>=serde_json::from_value(json!([
-            {"name":"one","protocol":"s3","share":"bucket","endpoint":base,"user":"fixture","credentialId":"fixture","region":"us-east-1"},
-            {"name":"two","protocol":"webdav","endpoint":format!("{base}/dav")}
+            {"name":"one","protocol":"webdav","endpoint":format!("{base}/one"),"user":"fixture","credentialId":"fixture"},
+            {"name":"two","protocol":"webdav","endpoint":format!("{base}/two")}
         ])).unwrap();
     let mut fs = Filesystems::new(Default::default());
     fs.set_remote_profiles(&profiles, &temp.path().join("settings.json"));
@@ -483,7 +483,7 @@ fn bundled_typescript_remote_mounts() {
         |s: &str| Location::Provider(crate::filesystems::ProviderPath::parse(s).unwrap().unwrap());
     let main = "import { value } from './lib';\nexport const n: string = value;";
     let mut open = vec![];
-    for (i, root) in ["s3://one", "webdav://two"].iter().enumerate() {
+    for (i, root) in ["webdav://one", "webdav://two"].iter().enumerate() {
         let source = path(&format!("{root}/main.ts"));
         let dep = path(&format!("{root}/lib.ts"));
         let b = servers

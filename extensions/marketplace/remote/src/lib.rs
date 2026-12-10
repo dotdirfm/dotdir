@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_core::copy::CancelToken;
+use url::Url;
 
 use std::sync::Arc;
 #[cfg(any(feature = "ftp", feature = "webdav", feature = "s3", feature = "smb"))]
@@ -20,9 +21,84 @@ pub use server::serve;
 trait Connect {
     fn connect_backend(&self, secret: &str, cancel: &CancelToken) -> Result<Connection>;
 }
+fn validate_protocol(profile: &Profile) -> Result<()> {
+    match profile.protocol.as_str() {
+        "ftp" => {
+            let endpoint = Url::parse(profile.endpoint()).context("Enter a complete server URL")?;
+            ensure!(
+                matches!(endpoint.scheme(), "ftps" | "ftp") && endpoint.host().is_some(),
+                "Expected an ftps:// or ftp:// server URL"
+            );
+            ensure!(
+                endpoint.path().is_empty() || endpoint.path() == "/",
+                "Enter the remote root separately"
+            );
+            ensure!(
+                profile.credential_id.is_none() || !profile.user().is_empty(),
+                "Enter a username for the saved password"
+            );
+        }
+        "webdav" => {
+            let endpoint = Url::parse(profile.endpoint()).context("Enter a complete server URL")?;
+            ensure!(
+                matches!(endpoint.scheme(), "https" | "http") && endpoint.host().is_some(),
+                "Expected an https:// or http:// server URL"
+            );
+            ensure!(
+                profile.credential_id.is_none() || !profile.user().is_empty(),
+                "Enter a username for the saved password"
+            );
+        }
+        "smb" => {
+            let endpoint = Url::parse(profile.endpoint()).context("Enter a complete server URL")?;
+            ensure!(
+                endpoint.scheme() == "smb" && endpoint.host().is_some(),
+                "Expected an smb:// server URL"
+            );
+            ensure!(
+                endpoint.path().is_empty() || endpoint.path() == "/",
+                "Enter the remote share separately"
+            );
+            ensure!(component(profile.share()), "Enter a share name");
+            ensure!(
+                profile.credential_id.is_none() || !profile.user().is_empty(),
+                "Enter a username for the saved password"
+            );
+        }
+        "s3" => {
+            if !profile.endpoint().is_empty() {
+                let endpoint =
+                    Url::parse(profile.endpoint()).context("Enter a complete server URL")?;
+                ensure!(
+                    matches!(endpoint.scheme(), "https" | "http") && endpoint.host().is_some(),
+                    "Expected an https:// or http:// endpoint URL"
+                );
+            }
+            ensure!(component(profile.share()), "Enter a bucket name");
+            ensure!(
+                profile.user().is_empty() == profile.credential_id.is_none(),
+                "Enter both the access key ID and secret access key, or use an AWS profile"
+            );
+            ensure!(
+                profile.endpoint().is_empty() || !profile.field("region").is_empty(),
+                "Enter the region for the S3 endpoint"
+            );
+            ensure!(
+                profile.endpoint().is_empty()
+                    || !profile.user().is_empty()
+                    || !profile.field("awsProfile").is_empty(),
+                "Choose an AWS profile or enter access keys for the custom endpoint"
+            );
+        }
+        protocol => bail!("Unsupported remote protocol: {protocol}"),
+    }
+    Ok(())
+}
+
 impl Connect for Profile {
     fn connect_backend(&self, secret: &str, cancel: &CancelToken) -> Result<Connection> {
         self.validate()?;
+        validate_protocol(self)?;
         #[cfg(any(feature = "webdav", feature = "s3"))]
         {
             static HTTP_SETUP: std::sync::Once = std::sync::Once::new();
@@ -32,19 +108,18 @@ impl Connect for Profile {
             });
         }
         let _ = (secret, cancel);
-        match self.protocol {
+        match self.protocol.as_str() {
             #[cfg(feature = "ftp")]
-            Protocol::Ftp => Ok(Connection(Arc::new(ftp::Backend::new(self, secret)?))),
+            "ftp" => Ok(Connection(Arc::new(ftp::Backend::new(self, secret)?))),
             #[cfg(feature = "webdav")]
-            Protocol::WebDav => Ok(Connection(Arc::new(webdav::Backend::new(self, secret)?))),
+            "webdav" => Ok(Connection(Arc::new(webdav::Backend::new(self, secret)?))),
             #[cfg(feature = "s3")]
-            Protocol::S3 => Ok(Connection(Arc::new(dal::Backend::s3(self, secret)?))),
+            "s3" => Ok(Connection(Arc::new(dal::Backend::s3(self, secret)?))),
             #[cfg(feature = "smb")]
-            Protocol::Smb => Ok(Connection(Arc::new(samba::Backend::connect(
+            "smb" => Ok(Connection(Arc::new(samba::Backend::connect(
                 self, secret, cancel,
             )?))),
-            #[allow(unreachable_patterns)]
-            _ => bail!("{} support is disabled", self.protocol.label()),
+            protocol => bail!("{protocol} support is disabled"),
         }
     }
 }
@@ -106,7 +181,7 @@ fn run<T>(cancel: &CancelToken, future: impl Future<Output = Result<T>>) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::{Connect, Profile, Protocol};
+    use super::{Connect, Profile};
     use dotdir_core::copy::CancelToken;
     use std::io::{Read, Seek, SeekFrom};
 
@@ -132,12 +207,13 @@ mod tests {
         )
         .unwrap();
         let secret = std::env::var("DOTDIR_TEST_REMOTE_SECRET").unwrap();
-        let names: Vec<_> = profiles.iter().map(|profile| profile.protocol).collect();
-        assert!(
-            Protocol::ALL
-                .into_iter()
-                .all(|protocol| names.contains(&protocol))
-        );
+        let names: Vec<_> = profiles
+            .iter()
+            .map(|profile| profile.protocol.as_str())
+            .collect();
+        for protocol in ["ftp", "webdav", "smb", "s3"] {
+            assert!(names.contains(&protocol), "missing {protocol} profile");
+        }
         let expected: Vec<_> = (0..2 * 1024 * 1024 + 17).map(|i| (i % 251) as u8).collect();
         for profile in profiles.into_iter() {
             let cancel = CancelToken::new();

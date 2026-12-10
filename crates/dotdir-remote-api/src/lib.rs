@@ -9,55 +9,16 @@ use url::Url;
 use zeroize::Zeroizing;
 mod client;
 pub mod wire;
-#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Protocol {
-    Ftp,
-    WebDav,
-    Smb,
-    S3,
-}
-
-impl Protocol {
-    pub const ALL: [Self; 4] = [Self::Ftp, Self::WebDav, Self::Smb, Self::S3];
-
-    pub fn scheme(self) -> &'static str {
-        match self {
-            Self::Ftp => "ftp",
-            Self::WebDav => "webdav",
-            Self::Smb => "smb",
-            Self::S3 => "s3",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Ftp => "FTP / FTPS",
-            Self::WebDav => "WebDAV",
-            Self::Smb => "SMB",
-            Self::S3 => "S3",
-        }
-    }
-}
-
 #[derive(schemars::JsonSchema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
 pub struct Profile {
-    pub protocol: Protocol,
+    /// Provider scheme, such as `webdav` or a scheme contributed by an
+    /// installed remote extension.
+    pub protocol: String,
     pub name: String,
-    #[serde(default)]
-    pub endpoint: String,
-    #[serde(default)]
-    pub root: String,
-    #[serde(default)]
-    pub user: String,
-    #[serde(default)]
-    pub share: String,
-    #[serde(default)]
-    pub region: String,
-    #[serde(default)]
-    pub aws_profile: String,
+    /// Protocol-specific connection fields, declared by the provider.
+    #[serde(flatten)]
+    pub fields: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<String>,
 }
@@ -75,63 +36,50 @@ impl Profile {
         uuid::Uuid::new_v4().to_string()
     }
 
+    pub fn field(&self, id: &str) -> &str {
+        self.fields.get(id).map_or("", String::as_str)
+    }
+
+    pub fn endpoint(&self) -> &str {
+        self.field("endpoint")
+    }
+
+    pub fn root(&self) -> &str {
+        self.field("root")
+    }
+
+    pub fn user(&self) -> &str {
+        self.field("user")
+    }
+
+    pub fn share(&self) -> &str {
+        self.field("share")
+    }
+
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            component(&self.protocol) && !self.protocol.contains(['@', '#', '?']),
+            "Invalid remote protocol"
+        );
         ensure!(
             component(&self.name) && !self.name.contains(['@', '#', '?']),
             "Enter a connection name without slashes or URL delimiters"
         );
-        let root = self.root.trim_matches('/');
+        let root = self.root().trim_matches('/');
         ensure!(
             root.is_empty() || root.split('/').all(component),
             "Invalid remote root path"
         );
 
-        let schemes: &[&str] = match self.protocol {
-            Protocol::Ftp => &["ftps", "ftp"],
-            Protocol::WebDav | Protocol::S3 => &["https", "http"],
-            Protocol::Smb => &["smb"],
-        };
-        if self.protocol != Protocol::S3 || !self.endpoint.is_empty() {
-            let endpoint = Url::parse(&self.endpoint).context("Enter a complete server URL")?;
-            ensure!(
-                schemes.contains(&endpoint.scheme()) && endpoint.host().is_some(),
-                "Expected a {} server URL",
-                schemes.join(" or ")
-            );
+        if !self.endpoint().is_empty() {
+            let endpoint = Url::parse(self.endpoint()).context("Enter a complete server URL")?;
+            ensure!(endpoint.host().is_some(), "Enter a complete server URL");
             ensure!(
                 endpoint.username().is_empty()
                     && endpoint.password().is_none()
                     && endpoint.query().is_none()
                     && endpoint.fragment().is_none(),
                 "Use the credential fields for sign-in details"
-            );
-            if matches!(self.protocol, Protocol::Ftp | Protocol::Smb) {
-                ensure!(
-                    endpoint.path().is_empty() || endpoint.path() == "/",
-                    "Enter the remote root or share separately"
-                );
-            }
-        }
-        if matches!(self.protocol, Protocol::S3 | Protocol::Smb) {
-            ensure!(component(&self.share), "Enter a bucket or share name");
-        }
-        if self.protocol == Protocol::S3 {
-            ensure!(
-                self.user.is_empty() == self.credential_id.is_none(),
-                "Enter both the S3 access key ID and secret access key, or use an AWS profile"
-            );
-            ensure!(
-                self.endpoint.is_empty() || !self.region.is_empty(),
-                "Enter the region for the S3 endpoint"
-            );
-            ensure!(
-                self.endpoint.is_empty() || !self.user.is_empty() || !self.aws_profile.is_empty(),
-                "Choose an AWS profile or enter access keys for the custom endpoint"
-            );
-        } else {
-            ensure!(
-                self.credential_id.is_none() || !self.user.is_empty(),
-                "Enter a username for the saved password"
             );
         }
         Ok(())

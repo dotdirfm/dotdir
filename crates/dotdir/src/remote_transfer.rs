@@ -712,7 +712,7 @@ mod tests {
         for profile in &profiles {
             assert!(
                 profile
-                    .endpoint
+                    .endpoint()
                     .split_once("://")
                     .unwrap()
                     .1
@@ -757,7 +757,7 @@ mod tests {
         };
         let cancel = CancelToken::new();
         let root = |profile: &dotdir_remote::Profile| {
-            ProviderPath::root(profile.protocol.scheme()).child(profile.name.clone())
+            ProviderPath::root(&profile.protocol).child(profile.name.clone())
         };
         let read = |file: &ProviderPath| filesystems.read_file(file, bytes.len(), &cancel).unwrap();
 
@@ -830,7 +830,7 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
-            if profile.protocol == dotdir_remote::Protocol::WebDav {
+            if profile.protocol == "webdav" {
                 let folder = base.child("workspace".into());
                 let destination = base.child("folder-move".into());
                 transfer(
@@ -858,18 +858,10 @@ mod tests {
             println!("{} upload, copy, move, and delete passed", profile.name);
         }
 
-        let mut pairs: Vec<_> = profiles
+        let pairs: Vec<_> = profiles
             .windows(2)
             .map(|pair| [&pair[0], &pair[1]])
             .collect();
-        if let (Some(ftp), Some(s3)) = (
-            profiles.iter().find(|p| p.name == "ftp"),
-            profiles
-                .iter()
-                .find(|p| p.protocol == dotdir_remote::Protocol::S3),
-        ) {
-            pairs.push([ftp, s3]);
-        }
         for pair in pairs {
             let first = root(&pair[0]).child(format!(
                 "stream-{}",
@@ -906,72 +898,6 @@ mod tests {
             assert_eq!(read(&second.child("example.txt".into())), bytes);
             println!("{} to {} streamed move passed", pair[0].name, pair[1].name);
         }
-    }
-
-    #[test]
-    #[ignore = "requires the local S3 fixture in DOTDIR_TEST_S3_ENDPOINT"]
-    fn copies_a_local_folder_to_s3() {
-        let endpoint = std::env::var("DOTDIR_TEST_S3_ENDPOINT").unwrap();
-        assert!(endpoint.starts_with("http://127.0.0.1:"));
-        let profile: dotdir_remote::Profile = serde_json::from_value(serde_json::json!({
-            "protocol": "s3", "name": "upload", "endpoint": endpoint,
-            "share": "dotdir-edit-fixture", "region": "us-east-1", "awsProfile": "dotdir-test"
-        }))
-        .unwrap();
-        let scratch = tempfile::tempdir().unwrap();
-        let mut filesystems = Filesystems::new(ExtensionLogs::default());
-        filesystems.set_remote_profiles(&[profile], &scratch.path().join("settings.json"));
-        let source = scratch.path().join("local folder");
-        std::fs::create_dir(&source).unwrap();
-        let sample = vec![b'x'; 9 * 1024 * 1024 + 17];
-        std::fs::write(source.join("large.bin"), &sample).unwrap();
-        std::fs::write(source.join("empty.txt"), []).unwrap();
-        let target = ProviderPath::root("s3")
-            .child("upload".into())
-            .child("nested".into());
-        let copy = |policy| {
-            let operation = Operation::transfer(
-                1,
-                OperationKind::Copy,
-                vec![source.clone().into()],
-                Location::Provider(target.clone()),
-                CopyOptions {
-                    conflict_policy: policy,
-                    ..Default::default()
-                },
-                filesystems.clone(),
-                false,
-            );
-            loop {
-                match operation
-                    .events
-                    .recv_timeout(Duration::from_secs(60))
-                    .unwrap()
-                {
-                    OperationEvent::Settled(result) => break result.unwrap(),
-                    OperationEvent::Conflict { .. } => panic!("Unexpected upload conflict prompt"),
-                    _ => {}
-                }
-            }
-        };
-        copy(ConflictPolicy::Ask);
-        let folder = target.child("local folder".into());
-        let read = |name: &str| {
-            filesystems
-                .read_file(
-                    &folder.child(name.into()),
-                    sample.len(),
-                    &CancelToken::new(),
-                )
-                .unwrap()
-        };
-        assert_eq!(read("large.bin"), sample);
-        assert!(read("empty.txt").is_empty());
-        std::fs::write(source.join("large.bin"), b"new contents").unwrap();
-        copy(ConflictPolicy::Skip);
-        assert_eq!(read("large.bin"), sample);
-        copy(ConflictPolicy::Overwrite);
-        assert_eq!(read("large.bin"), b"new contents");
     }
 }
 

@@ -535,12 +535,17 @@ mod tests {
         alternate["contributes"]["processPanel"]["columns"] = serde_json::json!([]);
         sign(&alternate)?;
         assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
-        alternate["contributes"] = serde_json::json!({"remoteProtocols":{"s3":"Storage"}});
+        alternate["contributes"] = serde_json::json!({"remoteProtocols":{
+            "example":{"label":"Storage","fields":[{"id":"endpoint","label":"Endpoint"}]}
+        }});
         alternate["dotdirNative"]["capabilities"] = serde_json::json!(["filesystem"]);
         sign(&alternate)?;
         verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
-        assert_eq!(protocols(&alternate)?, ["s3"]);
-        alternate["contributes"]["remoteProtocols"]["unknown"] = "Unsupported".into();
+        assert_eq!(
+            protocols(&alternate)?.into_keys().collect::<Vec<_>>(),
+            vec!["example".to_owned()]
+        );
+        alternate["contributes"]["remoteProtocols"]["example"]["label"] = "".into();
         sign(&alternate)?;
         assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
         panel["dotdirNative"]["capabilities"] = serde_json::json!(["viewer"]);
@@ -728,30 +733,103 @@ impl Service {
     }
 }
 
-fn protocols(m: &serde_json::Value) -> Result<Vec<String>> {
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(crate) struct RemoteProtocol {
+    pub label: String,
+    #[serde(default)]
+    pub fields: Vec<RemoteField>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(crate) struct RemoteField {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub schemes: Vec<String>,
+    #[serde(default)]
+    pub default: String,
+}
+
+fn valid_scheme(scheme: &str) -> bool {
+    !scheme.is_empty()
+        && scheme.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.')
+        })
+}
+
+fn protocols(m: &serde_json::Value) -> Result<std::collections::BTreeMap<String, RemoteProtocol>> {
     let map = m["contributes"]["remoteProtocols"]
         .as_object()
         .context("Missing remote protocols")?;
-    ensure!(
-        !map.is_empty()
-            && map
-                .iter()
-                .all(|(scheme, label)| dotdir_remote::Protocol::ALL
-                    .iter()
-                    .any(|p| p.scheme() == scheme)
-                    && label.as_str().is_some_and(|s| !s.trim().is_empty())),
-        "Invalid remote protocol"
-    );
-    Ok(map.keys().cloned().collect())
+    ensure!(!map.is_empty(), "Invalid remote protocol");
+    let mut result = std::collections::BTreeMap::new();
+    for (scheme, value) in map {
+        ensure!(valid_scheme(scheme), "Invalid remote protocol scheme");
+        let protocol: RemoteProtocol =
+            serde_json::from_value(value.clone()).context("Invalid remote protocol")?;
+        ensure!(
+            !protocol.label.trim().is_empty() && protocol.label.len() <= 128,
+            "Invalid remote protocol label"
+        );
+        let mut fields = std::collections::BTreeSet::new();
+        let mut secrets = 0;
+        for field in &protocol.fields {
+            ensure!(
+                !field.id.is_empty()
+                    && field.id.len() <= 64
+                    && !matches!(field.id.as_str(), "protocol" | "name" | "credentialId")
+                    && field
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+                "Invalid remote protocol field"
+            );
+            ensure!(fields.insert(&field.id), "Duplicate remote protocol field");
+            ensure!(
+                !field.label.trim().is_empty() && field.label.len() <= 128,
+                "Invalid remote protocol field label"
+            );
+            ensure!(
+                field.schemes.iter().all(|scheme| valid_scheme(scheme)),
+                "Invalid remote protocol field scheme"
+            );
+            if field.secret {
+                secrets += 1;
+            }
+        }
+        ensure!(secrets <= 1, "A remote protocol has multiple secret fields");
+        result.insert(scheme.clone(), protocol);
+    }
+    Ok(result)
 }
+
+pub(crate) fn remote_protocols(
+    dir: &Path,
+    enabled: &[String],
+) -> std::collections::BTreeMap<String, RemoteProtocol> {
+    let mut protocols_by_scheme = std::collections::BTreeMap::new();
+    for (_, _, m) in services(dir, enabled, "filesystem") {
+        if let Ok(protocols) = protocols(&m) {
+            for (scheme, protocol) in protocols {
+                protocols_by_scheme.entry(scheme).or_insert(protocol);
+            }
+        }
+    }
+    protocols_by_scheme
+}
+
 pub(crate) fn remote_services(
     dir: &Path,
     enabled: &[String],
 ) -> std::collections::BTreeMap<String, Service> {
     let mut providers = std::collections::BTreeMap::new();
     for (id, root, m) in services(dir, enabled, "filesystem") {
-        if let Ok(schemes) = protocols(&m) {
-            for scheme in schemes {
+        if let Ok(protocols) = protocols(&m) {
+            for scheme in protocols.into_keys() {
                 providers.entry(scheme).or_insert_with(|| Service {
                     id: id.clone(),
                     root: root.clone(),
@@ -1114,6 +1192,21 @@ fn repository_provider_upgrade() -> Result<()> {
 }
 
 #[test]
+fn bundled_remote_descriptors_are_complete() -> Result<()> {
+    let m: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../extensions/marketplace/remote/package.json"
+    ))?;
+    let protocols = protocols(&m)?;
+    assert_eq!(protocols.len(), 4);
+    for protocol in protocols.values() {
+        assert!(!protocol.label.is_empty());
+        assert!(!protocol.fields.is_empty());
+        assert!(protocol.fields.iter().any(|field| field.id == "endpoint"));
+    }
+    Ok(())
+}
+
+#[test]
 fn enabled_services_follow_signed_declarations() -> Result<()> {
     use ring::signature::{Ed25519KeyPair, KeyPair};
     let tmp = tempfile::tempdir()?;
@@ -1135,7 +1228,9 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
         m["name"] = name.into();
         m["dotdirNative"]["platforms"][target] = "0".repeat(64).into();
         if name == "storage" {
-            m["contributes"]["remoteProtocols"] = serde_json::json!({"s3":"Storage"});
+            m["contributes"]["remoteProtocols"] = serde_json::json!({
+                "example":{"label":"Storage","fields":[{"id":"endpoint","label":"Endpoint"}]}
+            });
         }
         let root = tmp.path().join(name).join("extension");
         fs::create_dir_all(&root)?;
@@ -1154,7 +1249,7 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     assert_eq!(layout.visible, 6);
     let remote = remote_services(tmp.path(), &enabled);
     assert_eq!(remote.len(), 1);
-    assert_eq!(remote["s3"].id, "example.storage");
+    assert_eq!(remote["example"].id, "example.storage");
     fs::write(service.root.join("package.sig"), [0; 64])?;
     assert!(process_service(tmp.path(), &enabled).is_none());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);

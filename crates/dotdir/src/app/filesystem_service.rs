@@ -536,7 +536,7 @@ mod tests {
         assert!(untrusted.delete(&uri(&source), false).is_err());
         assert!(
             files
-                .rename(&uri(&source), "s3://bucket/a.txt", true)
+                .rename(&uri(&source), "fixture://bucket/a.txt", true)
                 .unwrap_err()
                 .contains("between local and provider")
         );

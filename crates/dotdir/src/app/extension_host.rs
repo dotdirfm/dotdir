@@ -7,13 +7,13 @@ impl DotDir {
         let mut filesystems = self
             .filesystems
             .rebuild_providers(self.extension_logs.clone());
+        let extensions = self.extensions_directory();
+        self.remote_protocols =
+            crate::native_package::remote_protocols(&extensions, &self.settings.vscode.enabled);
         filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_services(
-                &self.extensions_directory(),
-                &self.settings.vscode.enabled,
-            ),
+            crate::native_package::remote_services(&extensions, &self.settings.vscode.enabled),
         );
         let directory = self.settings_path.with_file_name("extensions");
         self.processes

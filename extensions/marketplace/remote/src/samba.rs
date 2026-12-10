@@ -25,9 +25,9 @@ pub(crate) struct Backend {
 
 impl Backend {
     pub fn connect(profile: &Profile, secret: &str, cancel: &CancelToken) -> Result<Self> {
-        let address = Url::parse(&profile.endpoint)?;
+        let address = Url::parse(profile.endpoint())?;
         let share = UncPath::new(address.host_str().context("Enter an SMB host")?)?
-            .with_share(&profile.share)?;
+            .with_share(profile.share())?;
         let client = run(cancel, async {
             let client = Client::new(ClientConfig {
                 connection: ConnectionConfig {
@@ -38,14 +38,14 @@ impl Backend {
                 ..Default::default()
             });
             client
-                .share_connect(&share, &profile.user, secret.to_owned())
+                .share_connect(&share, profile.user(), secret.to_owned())
                 .await?;
             Ok(client)
         })?;
         Ok(Self {
             session: Arc::new(Session(Some(client))),
             share,
-            root: profile.root.trim_matches('/').to_string(),
+            root: profile.root().trim_matches('/').to_string(),
         })
     }
 

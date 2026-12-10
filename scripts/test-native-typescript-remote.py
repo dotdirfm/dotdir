@@ -1,4 +1,4 @@
-"""Run the real S3 and WebDAV readers against disposable loopback fixtures."""
+"""Run the real WebDAV reader against disposable loopback fixtures."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -14,8 +14,16 @@ class Fixture(BaseHTTPRequestHandler):
     reads = 0
 
     @property
+    def mount(self):
+        path = urlsplit(self.path).path
+        for prefix in ("/one", "/two"):
+            if path == prefix or path.startswith(prefix + "/"):
+                return prefix
+        return ""
+
+    @property
     def files(self):
-        value = "'text'" if self.path.startswith("/dav") else "42"
+        value = "42" if self.mount == "/one" else "'text'"
         return {
             "slow.txt": "wait",
             "main.ts": "",
@@ -37,7 +45,10 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_PROPFIND(self):
-        name = urlsplit(self.path).path.removeprefix("/dav/").strip("/")
+        prefix = self.mount
+        if not prefix:
+            return self.send_error(404)
+        name = urlsplit(self.path).path.removeprefix(prefix).strip("/")
         entries = [name] if name else ["", *self.files]
         if name and name not in self.files:
             return self.send_error(404)
@@ -46,7 +57,7 @@ class Fixture(BaseHTTPRequestHandler):
             kind = "" if key else "<D:collection/>"
             size = len(self.files.get(key, ""))
             xml += (
-                f"<D:response><D:href>/dav/{key}</D:href><D:propstat><D:prop>"
+                f"<D:response><D:href>{prefix}/{key}</D:href><D:propstat><D:prop>"
                 f"<D:resourcetype>{kind}</D:resourcetype>"
                 "<D:getlastmodified>Wed, 01 Jan 2025 00:00:00 GMT</D:getlastmodified>"
                 f"<D:getcontentlength>{size}</D:getcontentlength>"
@@ -56,18 +67,8 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        if "list-type=" in url.query:
-            entries = "".join(
-                f"<Contents><Key>{k}</Key><Size>{len(v)}</Size>"
-                "<LastModified>2025-01-01T00:00:00Z</LastModified></Contents>"
-                for k, v in self.files.items()
-            )
-            return self.reply(
-                200,
-                "<ListBucketResult><IsTruncated>false</IsTruncated>"
-                + entries
-                + "</ListBucketResult>",
-            )
+        if not self.mount:
+            return self.send_error(404)
         name = url.path.split("/")[-1]
         if name not in self.files:
             return self.send_error(404)
@@ -75,7 +76,7 @@ class Fixture(BaseHTTPRequestHandler):
             started.touch()
             threading.Event().wait(15)
             return
-        if url.path == "/bucket/lib.ts" and self.command == "GET":
+        if url.path == "/one/lib.ts" and self.command == "GET":
             Fixture.reads += 1
         content = self.files[name]
         partial = "Range" in self.headers

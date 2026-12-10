@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use dotdir_core::copy::CancelToken;
 use dotdir_remote::{
-    Connection, EditTarget, NativeTransfer, ObjectVersion, Profile, Protocol, RemoteFile, Upload,
+    Connection, EditTarget, NativeTransfer, ObjectVersion, Profile, RemoteFile, Upload,
 };
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
@@ -418,13 +418,15 @@ impl Filesystems {
         packages: std::collections::BTreeMap<String, crate::native_package::Service>,
     ) {
         let namespace = credential_namespace(settings_path);
+        let mut schemes: std::collections::BTreeSet<String> = packages.keys().cloned().collect();
+        schemes.extend(profiles.iter().map(|profile| profile.protocol.clone()));
         self.remote = Arc::new(
-            Protocol::ALL
+            schemes
                 .into_iter()
-                .map(|protocol| {
+                .map(|scheme| {
                     let mounts = profiles
                         .iter()
-                        .filter(|profile| profile.protocol == protocol)
+                        .filter(|profile| profile.protocol == scheme)
                         .map(|profile| {
                             (
                                 profile.name.clone(),
@@ -436,9 +438,9 @@ impl Filesystems {
                         })
                         .collect();
                     (
-                        protocol.scheme().to_owned(),
+                        scheme.clone(),
                         RemoteProvider {
-                            package: packages.get(protocol.scheme()).cloned(),
+                            package: packages.get(&scheme).cloned(),
                             namespace: namespace.clone(),
                             mounts,
                         },
@@ -456,7 +458,7 @@ impl Filesystems {
     ) -> Result<()> {
         let cancel = CancelToken::new();
         for profile in profiles {
-            let provider = &self.remote[profile.protocol.scheme()];
+            let provider = &self.remote[&profile.protocol];
             *provider.mounts[&profile.name]
                 .connection
                 .lock()
@@ -489,7 +491,7 @@ impl Filesystems {
     pub fn can_create_remote_file(&self, directory: &ProviderPath) -> bool {
         self.extension_provider(&directory.scheme)
             .is_some_and(|p| p.writable)
-            || directory.scheme == Protocol::S3.scheme() && self.can_upload_to(directory)
+            || self.can_upload_to(directory)
     }
 
     pub fn can_upload_to(&self, path: &ProviderPath) -> bool {
@@ -569,7 +571,7 @@ impl Filesystems {
         }
         ensure!(
             self.can_edit_remote(path),
-            "Choose a file inside an S3 connection"
+            "Choose a file inside a remote connection"
         );
         let (connection, parts) = self.upload_target(path, cancel)?;
         if let Some(existing) = connection.upload_version(parts, cancel)? {
@@ -647,8 +649,8 @@ impl Filesystems {
         };
         let a = &child_mount.profile;
         let b = &parent_mount.profile;
-        if a.endpoint.trim_end_matches('/') != b.endpoint.trim_end_matches('/')
-            || !a.share.eq_ignore_ascii_case(&b.share)
+        if a.endpoint().trim_end_matches('/') != b.endpoint().trim_end_matches('/')
+            || !a.share().eq_ignore_ascii_case(b.share())
         {
             return false;
         }
@@ -659,16 +661,16 @@ impl Filesystems {
                 .chain(parts.iter().cloned())
                 .collect::<Vec<_>>()
         };
-        let child = rooted(&a.root, child_parts);
-        let parent = rooted(&b.root, parent_parts);
+        let child = rooted(a.root(), child_parts);
+        let parent = rooted(b.root(), parent_parts);
         child.len() >= parent.len()
             && child.iter().zip(&parent).all(|(a, b)| {
-                a == b || child_mount.profile.protocol == Protocol::Smb && a.eq_ignore_ascii_case(b)
+                a == b || child_mount.profile.protocol == "smb" && a.eq_ignore_ascii_case(b)
             })
     }
 
     pub fn is_webdav(&self, path: &ProviderPath) -> bool {
-        path.scheme == Protocol::WebDav.scheme() && self.is_remote(path)
+        path.scheme == "webdav" && self.is_remote(path)
     }
 
     pub fn open_remote_document(
