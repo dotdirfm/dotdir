@@ -6,7 +6,7 @@
 mod activation;
 mod app;
 mod archive;
-mod archive_extensions;
+mod archive_formats;
 mod archive_ops;
 mod archive_passwords;
 mod archive_registry;

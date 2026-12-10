@@ -3714,7 +3714,7 @@ impl DotDir {
                 use crate::app::ArchiveOption;
                 use dotdir_archive_api::OptionKind;
 
-                for format in crate::archive_extensions::BUNDLED.creators() {
+                for format in crate::archive_formats::ARCHIVE_FORMATS.creators() {
                     let schema = format.creation().unwrap();
                     for field in schema.fields {
                         match &field.kind {
@@ -3728,7 +3728,7 @@ impl DotDir {
                     }
                 }
                 let mut formats = div().flex().flex_wrap().gap(px(6.));
-                for format in crate::archive_extensions::BUNDLED.creators() {
+                for format in crate::archive_formats::ARCHIVE_FORMATS.creators() {
                     let selected = dialog.format.info().id == format.info().id;
                     formats = formats.child(
                         self.button(
@@ -4063,7 +4063,7 @@ impl DotDir {
                         )),
                 );
                 content = content.child(self.icon_theme_controls("extension-icons", cx));
-                for format in crate::archive_extensions::BUNDLED.iter() {
+                for format in crate::archive_formats::ARCHIVE_FORMATS.iter() {
                     let suffixes = format
                         .suffixes
                         .iter()
@@ -4084,8 +4084,7 @@ impl DotDir {
                                     .font_weight(FontWeight::SEMIBOLD),
                             )
                             .child(
-                                text(format!("Bundled archive extension · {suffixes}"))
-                                    .text_color(p.muted),
+                                text(format!("Archive extension · {suffixes}")).text_color(p.muted),
                             ),
                     );
                 }
