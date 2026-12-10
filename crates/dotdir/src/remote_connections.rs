@@ -2,26 +2,24 @@ use crate::{
     app::{DotDir, Modal, read_password},
     archive::Location,
     filesystems::{ProviderPath, credential_namespace},
+    native_package::{RemoteField, RemoteProtocol},
     ui::text,
 };
-use anyhow::{Result, ensure};
-use dotdir_remote::{Profile, Protocol};
+use anyhow::{Context as _, Result, ensure};
+use dotdir_remote::Profile;
 use gpui_kit::{
     component::input::{Input, InputState},
     prelude::FluentBuilder,
     *,
 };
+use url::Url;
 
 pub(crate) struct ConnectionForm {
     original: Option<Profile>,
-    protocol: Protocol,
+    protocol: String,
+    descriptor: RemoteProtocol,
     name: Entity<InputState>,
-    endpoint: Entity<InputState>,
-    root: Entity<InputState>,
-    user: Entity<InputState>,
-    share: Entity<InputState>,
-    region: Entity<InputState>,
-    aws_profile: Entity<InputState>,
+    fields: std::collections::BTreeMap<String, Entity<InputState>>,
     password: Entity<InputState>,
     /// The user accepted sending credentials over an unencrypted connection.
     allow_cleartext: bool,
@@ -37,30 +35,28 @@ fn unencrypted(endpoint: &str) -> bool {
 impl ConnectionForm {
     fn new(
         original: Option<Profile>,
-        protocol: Protocol,
+        protocol: String,
+        descriptor: RemoteProtocol,
         window: &mut Window,
         cx: &mut Context<DotDir>,
     ) -> Self {
+        let profile = original.as_ref();
         let mut field =
             |value: &str| cx.new(|cx| InputState::new(window, cx).default_value(value.to_owned()));
-        let profile = original.as_ref();
         let name = field(profile.map_or("", |p| &p.name));
-        let endpoint = field(profile.map_or("", |p| &p.endpoint));
-        let root = field(profile.map_or("", |p| &p.root));
-        let user = field(profile.map_or("", |p| &p.user));
-        let share = field(profile.map_or("", |p| &p.share));
-        let region = field(profile.map_or("", |p| &p.region));
-        let aws_profile = field(profile.map_or("", |p| &p.aws_profile));
+        let mut fields = std::collections::BTreeMap::new();
+        for definition in descriptor.fields.iter().filter(|field| !field.secret) {
+            let value = profile.map_or(definition.default.as_str(), |profile| {
+                profile.field(&definition.id)
+            });
+            fields.insert(definition.id.clone(), field(value));
+        }
         Self {
             original,
             protocol,
+            descriptor,
             name,
-            endpoint,
-            root,
-            user,
-            share,
-            region,
-            aws_profile,
+            fields,
             password: cx.new(|cx| InputState::new(window, cx).masked(true)),
             allow_cleartext: false,
         }
@@ -76,36 +72,90 @@ impl ConnectionForm {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let input = if self.original.is_some() {
-            &self.endpoint
+            self.fields.get("endpoint").unwrap_or(&self.name)
         } else {
             &self.name
         };
         input.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    fn value(&self, id: &str, cx: &App) -> String {
+        self.fields
+            .get(id)
+            .map(|field| field.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    fn draft_values(&self, cx: &App) -> std::collections::BTreeMap<String, String> {
+        self.fields
+            .iter()
+            .map(|(id, field)| (id.clone(), field.read(cx).value().to_string()))
+            .collect()
+    }
+
     fn profile(&self, cx: &App, new_secret: bool) -> Result<Profile> {
-        let value = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
+        let name = self.name.read(cx).value().trim().to_owned();
+        let mut values = std::collections::BTreeMap::new();
+        for definition in self.descriptor.fields.iter().filter(|field| !field.secret) {
+            let value = self.value(&definition.id, cx);
+            ensure!(
+                !definition.required || !value.is_empty(),
+                "Enter {}",
+                definition.label.trim_end_matches("(optional)").trim()
+            );
+            if !value.is_empty() {
+                values.insert(definition.id.clone(), value);
+            }
+        }
+        let endpoint = values.get("endpoint").map_or("", String::as_str);
+        if let Some(definition) = self
+            .descriptor
+            .fields
+            .iter()
+            .find(|field| field.id == "endpoint")
+            && !endpoint.is_empty()
+            && !definition.schemes.is_empty()
+        {
+            let endpoint_url = Url::parse(endpoint).context("Enter a complete server URL")?;
+            ensure!(
+                definition
+                    .schemes
+                    .iter()
+                    .any(|scheme| scheme == endpoint_url.scheme())
+                    && endpoint_url.host().is_some(),
+                "Expected a {} server URL",
+                definition
+                    .schemes
+                    .iter()
+                    .map(|scheme| format!("{scheme}://"))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            );
+            ensure!(
+                endpoint_url.username().is_empty()
+                    && endpoint_url.password().is_none()
+                    && endpoint_url.query().is_none()
+                    && endpoint_url.fragment().is_none(),
+                "Use the credential fields for sign-in details"
+            );
+        }
+        if let Some(definition) = self.descriptor.fields.iter().find(|field| field.secret)
+            && definition.required
+            && !new_secret
+            && self
+                .original
+                .as_ref()
+                .is_none_or(|old| old.credential_id.is_none())
+        {
+            anyhow::bail!(
+                "Enter {}",
+                definition.label.trim_end_matches("(optional)").trim()
+            );
+        }
         let profile = Profile {
-            protocol: self.protocol,
-            name: value(&self.name),
-            endpoint: value(&self.endpoint),
-            root: value(&self.root),
-            user: value(&self.user),
-            share: if matches!(self.protocol, Protocol::S3 | Protocol::Smb) {
-                value(&self.share)
-            } else {
-                String::new()
-            },
-            region: if self.protocol == Protocol::S3 {
-                value(&self.region)
-            } else {
-                String::new()
-            },
-            aws_profile: if self.protocol == Protocol::S3 {
-                value(&self.aws_profile)
-            } else {
-                String::new()
-            },
+            protocol: self.protocol.clone(),
+            name,
+            fields: values,
             credential_id: if new_secret {
                 Some(Profile::new_credential_id())
             } else {
@@ -119,19 +169,30 @@ impl ConnectionForm {
             && !new_secret
         {
             ensure!(
-                profile.endpoint == old.endpoint
-                    && profile.user == old.user
-                    && profile.share == old.share,
-                "Re-enter the credential to change the server, share, or account"
+                profile.fields == old.fields,
+                "Re-enter the credential to change the connection"
             );
         }
         profile.validate()?;
         Ok(profile)
     }
+
+    fn secret_label(&self, field: &RemoteField) -> String {
+        if field.required
+            || !self
+                .original
+                .as_ref()
+                .is_some_and(|old| old.credential_id.is_some())
+        {
+            field.label.clone()
+        } else {
+            format!("New {} (optional)", field.label.to_lowercase())
+        }
+    }
 }
 
 fn location(profile: &Profile) -> Location {
-    Location::Provider(ProviderPath::root(profile.protocol.scheme()).child(profile.name.clone()))
+    Location::Provider(ProviderPath::root(&profile.protocol).child(profile.name.clone()))
 }
 
 impl DotDir {
@@ -152,18 +213,70 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let protocol = original.as_ref().map_or(Protocol::Ftp, |p| p.protocol);
-        {
-            let form = ConnectionForm::new(original, protocol, window, cx);
-            self.show_modal(
-                Modal::RemoteConnections {
-                    form: Some(Box::new(form)),
-                    busy: false,
-                },
-                window,
+        let protocol = original
+            .as_ref()
+            .map(|profile| profile.protocol.clone())
+            .or_else(|| self.remote_protocols.keys().next().cloned());
+        let Some(protocol) = protocol else {
+            self.report_error(
+                "Remote Connection",
+                &anyhow::anyhow!("Install and enable Remote Connections in F11 → .dir"),
                 cx,
             );
+            return;
+        };
+        let Some(descriptor) = self.remote_protocols.get(&protocol).cloned() else {
+            self.report_error(
+                "Remote Connection",
+                &anyhow::anyhow!("No installed provider supports {protocol} connections"),
+                cx,
+            );
+            return;
+        };
+        let form = ConnectionForm::new(original, protocol, descriptor, window, cx);
+        self.show_modal(
+            Modal::RemoteConnections {
+                form: Some(Box::new(form)),
+                busy: false,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn change_remote_protocol(
+        &mut self,
+        protocol: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(descriptor) = self.remote_protocols.get(&protocol).cloned() else {
+            return;
+        };
+        let Some(Modal::RemoteConnections {
+            form: Some(form),
+            busy: false,
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        let name = form.name.read(cx).value().to_owned();
+        let values = form.draft_values(cx);
+        let password = form.password.read(cx).value().to_owned();
+        let allow_cleartext = form.allow_cleartext;
+        let mut next = ConnectionForm::new(None, protocol, descriptor, window, cx);
+        next.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        for (id, value) in values {
+            if let Some(field) = next.fields.get(&id) {
+                field.update(cx, |input, cx| input.set_value(&value, window, cx));
+            }
         }
+        next.password
+            .update(cx, |input, cx| input.set_value(password, window, cx));
+        next.allow_cleartext = allow_cleartext;
+        **form = next;
+        cx.notify();
     }
 
     fn connect_remote(&mut self, profile: &Profile, window: &mut Window, cx: &mut Context<Self>) {
@@ -185,23 +298,30 @@ impl DotDir {
         let secret = read_password(form.password.read(cx));
         let new_credential = !secret.is_empty();
         let original = form.original.clone();
-        let profile = match form.profile(cx, !secret.is_empty()).and_then(|profile| {
-            ensure!(
-                form.original.is_some()
-                    || !self
-                        .settings
-                        .remote_connections
-                        .iter()
-                        .any(|saved| saved.protocol == profile.protocol
-                            && saved.name == profile.name),
-                "A connection with that name already exists"
-            );
-            ensure!(
-                !unencrypted(&profile.endpoint) || profile.user.is_empty() || form.allow_cleartext,
-                "This connection is not encrypted. Use ftps:// or https://, or confirm that the password may be sent without encryption"
-            );
-            Ok(profile)
-        }) {
+        let endpoint = form.value("endpoint", cx);
+        let user = form.value("user", cx);
+        let cleartext_allowed = form.allow_cleartext;
+        let existing_name = form.original.is_some();
+        let profile = match form
+            .profile(cx, new_credential)
+            .and_then(|profile| {
+                ensure!(
+                    existing_name
+                        || !self
+                            .settings
+                            .remote_connections
+                            .iter()
+                            .any(|saved| saved.protocol == profile.protocol
+                                && saved.name == profile.name),
+                    "A connection with that name already exists"
+                );
+                ensure!(
+                    !unencrypted(&endpoint) || user.is_empty() || cleartext_allowed,
+                    "This connection is not encrypted. Use ftps:// or https://, or confirm that the password may be sent without encryption"
+                );
+                Ok(profile)
+            })
+        {
             Ok(profile) => profile,
             Err(error) => {
                 self.report_error("Remote Connection", &error, cx);
@@ -367,56 +487,42 @@ impl DotDir {
         let p = self.palette;
         for label in [
             "Connection name",
-            "Server URL (ftps:// or ftp://)",
-            "Server URL (https://)",
-            "Server URL (smb://)",
-            "S3 endpoint (optional for AWS)",
-            "Share",
-            "Bucket",
-            "Region",
-            "AWS profile (optional)",
-            "Root folder (optional)",
-            "Access key ID",
-            "Username",
-            "New credential (optional)",
-            "Secret access key",
-            "Password",
             "Remove Connection",
             "Back",
             "Save and Connect",
         ] {
             self.mnemonics.reserve(label);
         }
-        for protocol in Protocol::ALL {
-            self.mnemonics.reserve(protocol.label());
+        for protocol in self.remote_protocols.values() {
+            self.mnemonics.reserve(protocol.label.clone());
+            for field in &protocol.fields {
+                self.mnemonics.reserve(field.label.clone());
+            }
         }
-        let protocol = form.protocol;
         let mut view = form_layout();
         if form.original.is_none() {
             let mut choices = div().flex().flex_wrap().gap(px(8.));
-            for option in Protocol::ALL.into_iter() {
+            for (scheme, descriptor) in &self.remote_protocols {
                 choices = choices.child(
                     self.button(
-                        ("remote-protocol", option as usize),
-                        option.label(),
-                        move |this, _, cx| {
-                            if let Some(Modal::RemoteConnections {
-                                form: Some(form),
-                                busy: false,
-                            }) = &mut this.modal
-                            {
-                                form.protocol = option;
-                                cx.notify();
+                        format!("remote-protocol-{scheme}"),
+                        descriptor.label.clone(),
+                        {
+                            let scheme = scheme.clone();
+                            move |this, window, cx| {
+                                this.change_remote_protocol(scheme.clone(), window, cx);
                             }
                         },
                         cx,
                     )
-                    .when(protocol == option, |button| button.border_color(p.accent)),
+                    .when(form.protocol == *scheme, |button| {
+                        button.border_color(p.accent)
+                    }),
                 );
             }
             view = view.child(choices);
         }
-        let field = |label: &'static str, state: &Entity<InputState>| {
+        let field = |label: &str, state: &Entity<InputState>| {
             div()
                 .flex()
                 .flex_col()
@@ -435,87 +541,42 @@ impl DotDir {
         } else {
             view = view.child(field("Connection name", &form.name));
         }
-        let endpoint_label = match protocol {
-            Protocol::Ftp => "Server URL (ftps:// or ftp://)",
-            Protocol::WebDav => "Server URL (https:// or http://)",
-            Protocol::Smb => "Server URL (smb://)",
-            Protocol::S3 => "S3 endpoint (optional for AWS)",
-        };
-        view = view.child(field(endpoint_label, &form.endpoint));
-        if unencrypted(&form.endpoint.read(cx).value()) {
-            view = view
-                .child(
-                    text("Not encrypted: anyone on the network can read the password and files.")
+        for definition in &form.descriptor.fields {
+            if definition.secret {
+                let label = form.secret_label(definition);
+                view = view.child(field(&label, &form.password));
+                continue;
+            }
+            let Some(state) = form.fields.get(&definition.id) else {
+                continue;
+            };
+            view = view.child(field(&definition.label, state));
+            if definition.id == "endpoint" && unencrypted(&state.read(cx).value()) {
+                view = view
+                    .child(
+                        text(
+                            "Not encrypted: anyone on the network can read the password and files.",
+                        )
                         .text_color(p.error)
                         .text_size(px(12.)),
-                )
-                .child(self.dialog_checkbox(
-                    "allow-cleartext",
-                    "Send the password without encryption",
-                    form.allow_cleartext,
-                    |this, checked, _, cx| {
-                        if let Some(Modal::RemoteConnections {
-                            form: Some(form), ..
-                        }) = &mut this.modal
-                        {
-                            form.allow_cleartext = checked;
-                        }
-                        cx.notify();
-                    },
-                    cx,
-                ));
-        }
-        if protocol == Protocol::Smb {
-            view = view.child(field("Share", &form.share));
-        } else if protocol == Protocol::S3 {
-            view = view.child(field("Bucket", &form.share)).child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field("Region", &form.region)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field("AWS profile (optional)", &form.aws_profile)),
-                    ),
-            );
-        }
-        view = view.child(field("Root folder (optional)", &form.root));
-        view = view.child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().child(field(
-                    if protocol == Protocol::S3 {
-                        "Access key ID"
-                    } else {
-                        "Username"
-                    },
-                    &form.user,
-                )))
-                .child(
-                    div().flex_1().min_w_0().child(field(
-                        if form
-                            .original
-                            .as_ref()
-                            .is_some_and(|old| old.credential_id.is_some())
-                        {
-                            "New credential (optional)"
-                        } else if protocol == Protocol::S3 {
-                            "Secret access key"
-                        } else {
-                            "Password"
+                    .child(self.dialog_checkbox(
+                        "allow-cleartext",
+                        "Send the password without encryption",
+                        form.allow_cleartext,
+                        |this, checked, _, cx| {
+                            if let Some(Modal::RemoteConnections {
+                                form: Some(form), ..
+                            }) = &mut this.modal
+                            {
+                                form.allow_cleartext = checked;
+                            }
+                            cx.notify();
                         },
-                        &form.password,
-                    )),
-                ),
-        );
+                        cx,
+                    ));
+            }
+        }
         let mut buttons = div().flex().items_center().justify_end().gap(px(8.));
         if let Some(original) = &form.original {
             let profile = original.clone();

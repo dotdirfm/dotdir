@@ -3405,6 +3405,7 @@ pub(crate) struct DotDir {
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,
+    pub remote_protocols: std::collections::BTreeMap<String, crate::native_package::RemoteProtocol>,
     pub node_ui: node_ui::State,
     pub vscode_extensions: Vec<extension_adapter::Extension>,
     keymaps: crate::keymaps::Keymaps,
@@ -3730,6 +3731,7 @@ impl DotDir {
             grammars: Default::default(),
             viewer_hints: Default::default(),
             config_catalog: Default::default(),
+            remote_protocols: Default::default(),
             node_ui: Default::default(),
             vscode_extensions: vec![],
             keymaps: Default::default(),
@@ -4351,13 +4353,13 @@ impl DotDir {
         self.filesystems.has_remote_provider()
     }
     pub(crate) fn refresh_remote_connections(&mut self) {
+        let directory = self.extensions_directory();
+        self.remote_protocols =
+            crate::native_package::remote_protocols(&directory, &self.settings.vscode.enabled);
         self.filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_services(
-                &self.extensions_directory(),
-                &self.settings.vscode.enabled,
-            ),
+            crate::native_package::remote_services(&directory, &self.settings.vscode.enabled),
         );
         self.refresh_provider_directories();
     }
@@ -9195,7 +9197,7 @@ Selected entries will be permanently removed from the archive."
                         })
                         .map(|()| None),
                     Location::Provider(provider) => remote_edit
-                        .context("Missing the original S3 ETag")
+                        .context("Missing the original remote ETag")
                         .and_then(|document| {
                             filesystems.save_remote_document(
                                 provider,

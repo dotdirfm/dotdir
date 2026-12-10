@@ -231,7 +231,26 @@ Enabled, signed native providers declare their services in the manifest. For
 protocol 1, a `panel` worker supplies `processPanel.columns` (the eleven process
 fields in wire order, each with a label and positive width fraction) and
 `visibleColumns`. A `filesystem` worker supplies `remoteProtocols`, mapping
-supported schemes to labels. Different workers can serve different schemes.
+supported schemes to connection descriptors:
+
+```json
+{
+  "remoteProtocols": {
+    "example": {
+      "label": "Example Storage",
+      "fields": [
+        {"id": "endpoint", "label": "Server URL", "required": true, "schemes": ["https"]},
+        {"id": "user", "label": "Username"},
+        {"id": "password", "label": "Password", "secret": true}
+      ]
+    }
+  }
+}
+```
+
+The desktop renders these fields in the connection editor and stores their
+values generically. At most one field can be marked `secret`; its value goes to
+the system credential store. Different workers can serve different schemes.
 For duplicate registrations the first enabled, eligible package in ID order
 wins. The host checks policy and verifies the executable before starting it.
 

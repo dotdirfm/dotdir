@@ -51,7 +51,7 @@ impl Document {
     pub(super) fn enable_editing(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.untitled.is_some() || self.path.editable() || self.remote_edit.is_some(),
-            "The S3 server did not provide a usable ETag for editing."
+            "The remote server did not provide a usable ETag for editing."
         );
         self.readonly = false;
         Ok(())

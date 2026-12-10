@@ -21,7 +21,7 @@ impl Backend {
     pub fn new(profile: &Profile, password: &str) -> Result<Self> {
         Ok(Self {
             read: dal::Backend::ftp(profile, password)?,
-            address: Url::parse(&profile.endpoint)?,
+            address: Url::parse(profile.endpoint())?,
             profile: profile.clone(),
             password: Zeroizing::new(password.to_owned()),
         })
@@ -50,14 +50,14 @@ impl Backend {
         } else {
             stream
         };
-        let (user, password) = if self.profile.user.is_empty() {
+        let (user, password) = if self.profile.user().is_empty() {
             ("anonymous", "anonymous@")
         } else {
-            (self.profile.user.as_str(), self.password.as_str())
+            (self.profile.user(), self.password.as_str())
         };
         stream.login(user, password).await?;
         stream
-            .cwd(&format!("/{}", self.profile.root.trim_matches('/')))
+            .cwd(&format!("/{}", self.profile.root().trim_matches('/')))
             .await?;
         stream.transfer_type(FileType::Binary).await?;
         Ok(stream)

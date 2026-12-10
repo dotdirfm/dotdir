@@ -1,7 +1,7 @@
 {
   "publisher": "dotdirfm",
   "name": "remote",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Remote Connections",
   "description": "Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.",
   "license": "MIT",
@@ -19,10 +19,119 @@
   },
   "contributes": {
     "remoteProtocols": {
-      "ftp": "FTP / FTPS",
-      "webdav": "WebDAV",
-      "smb": "SMB",
-      "s3": "S3"
+      "ftp": {
+        "label": "FTP / FTPS",
+        "fields": [
+          {
+            "id": "endpoint",
+            "label": "Server URL (ftps:// or ftp://)",
+            "required": true,
+            "schemes": ["ftps", "ftp"]
+          },
+          {
+            "id": "root",
+            "label": "Root folder (optional)"
+          },
+          {
+            "id": "user",
+            "label": "Username"
+          },
+          {
+            "id": "password",
+            "label": "Password",
+            "secret": true
+          }
+        ]
+      },
+      "webdav": {
+        "label": "WebDAV",
+        "fields": [
+          {
+            "id": "endpoint",
+            "label": "Server URL (https:// or http://)",
+            "required": true,
+            "schemes": ["https", "http"]
+          },
+          {
+            "id": "root",
+            "label": "Root folder (optional)"
+          },
+          {
+            "id": "user",
+            "label": "Username"
+          },
+          {
+            "id": "password",
+            "label": "Password",
+            "secret": true
+          }
+        ]
+      },
+      "smb": {
+        "label": "SMB",
+        "fields": [
+          {
+            "id": "endpoint",
+            "label": "Server URL (smb://)",
+            "required": true,
+            "schemes": ["smb"]
+          },
+          {
+            "id": "share",
+            "label": "Share",
+            "required": true
+          },
+          {
+            "id": "root",
+            "label": "Root folder (optional)"
+          },
+          {
+            "id": "user",
+            "label": "Username"
+          },
+          {
+            "id": "password",
+            "label": "Password",
+            "secret": true
+          }
+        ]
+      },
+      "s3": {
+        "label": "S3",
+        "fields": [
+          {
+            "id": "endpoint",
+            "label": "S3 endpoint (optional for AWS)",
+            "schemes": ["https", "http"]
+          },
+          {
+            "id": "share",
+            "label": "Bucket",
+            "required": true
+          },
+          {
+            "id": "region",
+            "label": "Region"
+          },
+          {
+            "id": "awsProfile",
+            "label": "AWS profile (optional)"
+          },
+          {
+            "id": "root",
+            "label": "Root folder (optional)"
+          },
+          {
+            "id": "user",
+            "label": "Access key ID"
+          },
+          {
+            "id": "password",
+            "label": "Secret access key",
+            "secret": true
+          }
+        ]
+      }
     }
   }
 }

@@ -15,11 +15,11 @@ pub(crate) struct Backend {
 
 impl Backend {
     pub fn new(profile: &Profile, password: &str) -> Result<Self> {
-        let mut root = Url::parse(&profile.endpoint)?;
+        let mut root = Url::parse(profile.endpoint())?;
         root.path_segments_mut()
             .map_err(|_| anyhow::anyhow!("Invalid WebDAV endpoint"))?
             .pop_if_empty()
-            .extend(profile.root.split('/').filter(|part| !part.is_empty()));
+            .extend(profile.root().split('/').filter(|part| !part.is_empty()));
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
@@ -29,7 +29,7 @@ impl Backend {
             read: dal::Backend::webdav(profile, password)?,
             client,
             root,
-            user: profile.user.clone(),
+            user: profile.user().to_owned(),
             password: Zeroizing::new(password.to_owned()),
         })
     }

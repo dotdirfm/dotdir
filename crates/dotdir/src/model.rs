@@ -1569,7 +1569,7 @@ mod tests {
     fn remote_navigation_drops_the_previous_listing_immediately() {
         let mut directory = numbered_directory(5);
         directory.navigate(Path::new("/pending").into());
-        let remote = Location::Provider(crate::filesystems::ProviderPath::root("s3"));
+        let remote = Location::Provider(crate::filesystems::ProviderPath::root("fixture"));
         directory.navigate(remote);
         let (display, retained) = directory.into_display(Instant::now());
         assert!(retained.is_none() && display.entries.is_empty());

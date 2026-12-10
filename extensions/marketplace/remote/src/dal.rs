@@ -15,10 +15,10 @@ impl Backend {
     #[cfg(feature = "ftp")]
     pub fn ftp(profile: &Profile, secret: &str) -> Result<Self> {
         let mut ftp = opendal::services::Ftp::default()
-            .endpoint(&profile.endpoint)
-            .root(&profile.root);
-        if !profile.user.is_empty() {
-            ftp = ftp.user(&profile.user).password(secret);
+            .endpoint(profile.endpoint())
+            .root(profile.root());
+        if !profile.user().is_empty() {
+            ftp = ftp.user(profile.user()).password(secret);
         }
         Ok(Self(Operator::new(ftp)?))
     }
@@ -26,10 +26,10 @@ impl Backend {
     #[cfg(feature = "webdav")]
     pub fn webdav(profile: &Profile, secret: &str) -> Result<Self> {
         let mut dav = opendal::services::Webdav::default()
-            .endpoint(&profile.endpoint)
-            .root(&profile.root);
-        if !profile.user.is_empty() {
-            dav = dav.username(&profile.user).password(secret);
+            .endpoint(profile.endpoint())
+            .root(profile.root());
+        if !profile.user().is_empty() {
+            dav = dav.username(profile.user()).password(secret);
         }
         Ok(Self(Operator::new(dav)?))
     }
@@ -37,18 +37,18 @@ impl Backend {
     #[cfg(feature = "s3")]
     pub fn s3(profile: &Profile, secret: &str) -> Result<Self> {
         let mut s3 = opendal::services::S3::default()
-            .bucket(&profile.share)
-            .root(&profile.root);
-        if !profile.endpoint.is_empty() {
-            s3 = s3.endpoint(&profile.endpoint);
+            .bucket(profile.share())
+            .root(profile.root());
+        if !profile.endpoint().is_empty() {
+            s3 = s3.endpoint(profile.endpoint());
         }
-        if !profile.region.is_empty() {
-            s3 = s3.region(&profile.region);
+        if !profile.field("region").is_empty() {
+            s3 = s3.region(profile.field("region"));
         }
-        if !profile.user.is_empty() {
-            s3 = s3.access_key_id(&profile.user).secret_access_key(secret);
-        } else if !profile.aws_profile.is_empty() {
-            s3 = s3.profile(&profile.aws_profile);
+        if !profile.user().is_empty() {
+            s3 = s3.access_key_id(profile.user()).secret_access_key(secret);
+        } else if !profile.field("awsProfile").is_empty() {
+            s3 = s3.profile(profile.field("awsProfile"));
         }
         Ok(Self(Operator::new(s3)?))
     }
