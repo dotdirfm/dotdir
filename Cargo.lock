@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2690,6 +2690,7 @@ dependencies = [
  "dotdir-lsp-client",
  "dotdir-provider-api",
  "dotdir-remote-api",
+ "dotdir-schema-store",
  "dotdir-sevenz",
  "dotdir-tar",
  "dotdir-vcs-api",
@@ -2773,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-archive-api"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -2795,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-component"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "dotdir-core",
  "serde_json",
@@ -2805,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-core"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "byteorder",
  "globset",
@@ -2832,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-api"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2845,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-extension-host"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "dotdir-extension-api",
@@ -2884,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-http"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "reqwest 0.13.5",
@@ -2912,11 +2913,12 @@ dependencies = [
 
 [[package]]
 name = "dotdir-json-language"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "dotdir-http",
  "dotdir-language-protocol",
+ "dotdir-schema-store",
  "globset",
  "jsonc-parser",
  "jsonschema 0.64.1",
@@ -2930,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-language-protocol"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2938,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-lsp-client"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -2968,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-provider-api"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3004,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote-api"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3028,6 +3030,21 @@ dependencies = [
  "dotdir-language-protocol",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "dotdir-schema-store"
+version = "2.16.0"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "dotdir-http",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -3089,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-toml"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -3138,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vcs-api"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3148,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vscode-protocol"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3159,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vscode-theme"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "jsonc-parser",
@@ -3182,10 +3199,11 @@ dependencies = [
 
 [[package]]
 name = "dotdir-yaml"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
+ "dotdir-schema-store",
  "globset",
  "jsonschema 0.64.1",
  "rlsp-yaml",
@@ -15932,7 +15950,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.15.2"
+version = "2.16.0"
 dependencies = [
  "anyhow",
  "serde-saphyr",

@@ -1346,8 +1346,12 @@ values as you type. Installed extensions can associate schemas with other files
 through `contributes.jsonValidation`, including extensionless files like
 `.prettierrc`. The JSON language service supports JSON and JSONC,
 including document `$schema` declarations and relative `$ref` references. In Restricted
-Mode it uses built-in and packaged schemas. Trusted workspaces can also load
-project schemas and fetch remote schemas over HTTPS.
+Mode it uses built-in, packaged and already cached schemas. Trusted workspaces
+can also load project schemas and fetch remote schemas over HTTPS. DotDir
+refreshes the Schema Store catalog in the background and caches it and fetched
+schemas, so JSON, YAML and TOML language services share one download cache.
+Schema Store associations do not override `$schema` or extension-contributed
+associations.
 
 Install **JSON and JSON5** from **F11 → .dir** for native JSON5 diagnostics,
 completion, hover, document symbols, semantic tokens and folding. Choose

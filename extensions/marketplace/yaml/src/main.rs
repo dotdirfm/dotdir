@@ -42,7 +42,16 @@ fn serve(root: Option<PathBuf>) -> Result<()> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let (service, socket) = LspService::new(rlsp_yaml::server::Backend::new);
+        let store = dotdir_schema_store::Store::default();
+        let (service, socket) = LspService::new(move |client| {
+            let backend = rlsp_yaml::server::Backend::new(client);
+            if let Some(value) = store.catalog_value()
+                && let Some(catalog) = rlsp_yaml::schema::parse_schemastore_catalog(&value)
+            {
+                backend.seed_schemastore_catalog(catalog);
+            }
+            backend
+        });
         Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
             .serve(service)
             .await;

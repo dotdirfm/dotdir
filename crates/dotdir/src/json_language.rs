@@ -242,6 +242,7 @@ pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bo
         schemas
     };
     let service = provider.service.clone();
+    let store = crate::schema_store::Store::default();
     Launch {
         protocol: crate::lsp::Protocol::Standard,
         name: provider.name.clone(),
@@ -251,7 +252,15 @@ pub fn launch(provider: &Provider, catalog: &Catalog, trusted: bool, profile: bo
                 &service.language_binary()?,
             ))
         }),
-        options: json!({"schemas":schemas,"extensionRoots":catalog.json.extension_roots,"trusted":trusted}),
+        options: json!({
+            "schemas": schemas,
+            "extensionRoots": catalog.json.extension_roots,
+            "trusted": trusted,
+            "schemaStore": {
+                "root": store.root().to_string_lossy(),
+                "catalog": store.catalog_path().to_string_lossy(),
+            },
+        }),
         uri_aliases: Default::default(),
     }
 }

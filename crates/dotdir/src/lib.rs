@@ -80,6 +80,7 @@ mod quick_actions;
 mod recommendations;
 mod remote_connections;
 mod remote_transfer;
+mod schema_store;
 mod semantic_theme;
 mod sorting;
 mod state_db;
@@ -170,6 +171,7 @@ pub fn run() {
         first.map(std::path::PathBuf::from)
     };
     policy::start();
+    schema_store::start_refresh();
     let app = gpui_kit::application().with_assets(DotDirAssets);
     app.on_open_urls(|urls| {
         for url in urls {

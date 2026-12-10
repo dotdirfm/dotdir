@@ -249,6 +249,15 @@ impl Service {
         } else {
             Default::default()
         };
+        let mut options = self.options.clone();
+        if self.id == "dotdirfm.toml" {
+            // Taplo caches catalog and schema downloads on disk when this is
+            // set. It shares DotDir's SchemaStore directory with the other
+            // language services.
+            let cache_path = crate::schema_store::Store::default().root().join("taplo");
+            let _ = std::fs::create_dir_all(&cache_path);
+            options["cachePath"] = json!(cache_path.to_string_lossy());
+        }
         Launch {
             protocol: crate::lsp::Protocol::Standard,
             name: self.title.clone(),
@@ -265,7 +274,7 @@ impl Service {
                 }
                 Ok(command)
             }),
-            options: self.options.clone(),
+            options,
             uri_aliases,
         }
     }
@@ -1046,6 +1055,19 @@ mod tests {
             key == dotdir_language_protocol::EXECUTABLE_ENV
                 && value == Some(std::ffi::OsStr::new("/opt/fixture"))
         }));
+    }
+
+    #[test]
+    fn toml_launch_shares_the_schema_store_cache() {
+        let mut service = Service::test(PathBuf::new());
+        service.id = "dotdirfm.toml".into();
+        let options = service.launch(None).options;
+        let cache = Path::new(options["cachePath"].as_str().expect("cachePath is set"));
+        assert_eq!(cache.file_name(), Some(std::ffi::OsStr::new("taplo")));
+        assert_eq!(
+            cache.parent().and_then(Path::file_name),
+            Some(std::ffi::OsStr::new("schema-store"))
+        );
     }
 
     #[test]

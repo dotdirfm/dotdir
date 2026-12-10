@@ -1,12 +1,13 @@
 [package]
 name = "dotdir-json-language"
-version = "1.1.1"
+version = "1.2.0"
 edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 dotdir-http = {path="../../../crates/dotdir-http"}
 dotdir-language-protocol = {path="../../../crates/dotdir-language-protocol"}
+dotdir-schema-store = { path = "../../../crates/dotdir-schema-store" }
 serde_json = { workspace = true, features = ["preserve_order"] }
 globset = "0.4"
 regex = "1"
