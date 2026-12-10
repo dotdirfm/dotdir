@@ -92,6 +92,8 @@ embed-resource = "3"
 
 [dev-dependencies]
 gpui-kit = { version = "=0.11.0", features = ["tree-sitter", "test-support"] }
+# Real archive implementations used only by unit tests; shipped archives are
+# signed marketplace workers.
 dotdir-zip = { path = "../../extensions/marketplace/zip" }
 dotdir-tar = { path = "../../extensions/marketplace/tar" }
 dotdir-sevenz = { path = "../../extensions/marketplace/sevenz" }

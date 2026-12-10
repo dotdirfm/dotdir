@@ -1,7 +1,7 @@
 use crate::{
     app::{DotDir, TabContent},
     archive::{Archive, SavedLocation},
-    archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    archive_formats::ARCHIVE_FORMATS,
     cursor_history::CursorPosition,
     extension_logs::{ERROR_LOG_NAME, ExtensionLogs},
     filesystems::ProviderPath,

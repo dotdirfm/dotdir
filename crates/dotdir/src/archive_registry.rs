@@ -1,5 +1,5 @@
 //! Installed archive workers share the same session and suffix routing as linked formats.
-use crate::{archive_extensions::BUNDLED, native_package};
+use crate::{archive_formats::ARCHIVE_FORMATS, native_package};
 use anyhow::{Context, Result, ensure};
 use dotdir_archive_api::{
     ArchiveFormat, ArchiveReader, FormatInfo, PasswordAccess, VirtualFile, worker,
@@ -195,8 +195,8 @@ pub(crate) fn refresh(directory: &Path, enabled: &[String]) -> Result<()> {
                 m["version"].as_str().context("Missing version")?,
             )?;
             let declaration = Declaration::parse(&id, &m)?;
-            let existing = BUNDLED
-                .linked()
+            let existing = ARCHIVE_FORMATS
+                .static_formats()
                 .map(|p| p.info())
                 .chain(next.active.values().map(|(p, _)| p.info));
             for info in existing {
@@ -271,7 +271,7 @@ fn signed_discovery_enable_disable_and_tamper() -> Result<()> {
         .as_ref(),
     )?;
     let enabled = ["dotdirfm.example".to_owned()];
-    let lookup = || BUNDLED.for_path(Path::new("example.TAR.DEMO"));
+    let lookup = || ARCHIVE_FORMATS.for_path(Path::new("example.TAR.DEMO"));
     refresh(directory, &enabled)?;
     assert_eq!(lookup().unwrap().info().id, "example");
     refresh(directory, &[])?;
@@ -303,11 +303,15 @@ fn installed_image_roundtrip() -> Result<()> {
     let suffix = if name == "sevenz" { "7z" } else { &name };
     let path = root.join(format!("fixture.{suffix}"));
     refresh(&dir, &[])?;
-    assert!(BUNDLED.for_path(&path).is_none());
+    assert!(ARCHIVE_FORMATS.for_path(&path).is_none());
     refresh(&dir, &[package.entry.id()])?;
-    let format = BUNDLED.for_path(&path).context("Not discovered")?;
+    let format = ARCHIVE_FORMATS.for_path(&path).context("Not discovered")?;
     if matches!(name.as_str(), "zip" | "tar" | "sevenz") {
-        assert!(BUNDLED.creators().any(|f| f.info().id == format.info().id));
+        assert!(
+            ARCHIVE_FORMATS
+                .creators()
+                .any(|f| f.info().id == format.info().id)
+        );
         let input = dotdir_archive_api::Input {
             path: "note.txt".into(),
             size: 16,
@@ -323,7 +327,8 @@ fn installed_image_roundtrip() -> Result<()> {
     }
     let mounted = Archive::mount_location(path.into(), format)?;
     let saved = SavedLocation::from(&mounted);
-    let Location::Archive { archive, .. } = saved.restore(&BUNDLED).context("Restore image")?
+    let Location::Archive { archive, .. } =
+        saved.restore(&ARCHIVE_FORMATS).context("Restore image")?
     else {
         unreachable!()
     };

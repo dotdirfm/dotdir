@@ -323,7 +323,7 @@ pub fn user_language(path: &Path, associations: &Value) -> Option<String> {
 
 use crate::{
     archive::Location,
-    archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    archive_formats::ARCHIVE_FORMATS,
     hex_file::{HexFile, OpenedFile},
     media::image_format,
     viewer_presentation::Presentation as ViewerPresentation,

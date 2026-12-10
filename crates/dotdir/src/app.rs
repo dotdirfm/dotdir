@@ -1,6 +1,6 @@
 use crate::{
     archive::{Archive, Location, SavedLocation},
-    archive_extensions::BUNDLED as ARCHIVE_FORMATS,
+    archive_formats::ARCHIVE_FORMATS,
     archive_passwords::{ArchivePasswords, PASSWORD_REQUIRED, PasswordRequest, UnlockCancelled},
     column_scroll::ColumnScroll,
     commands::{COMMANDS, CommandState, RunCommand},

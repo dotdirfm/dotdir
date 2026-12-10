@@ -1098,7 +1098,7 @@ mod tests {
         let json = serde_json::to_string(&SavedLocation::from(&location)).unwrap();
         let restored = serde_json::from_str::<SavedLocation>(&json)
             .unwrap()
-            .restore(&crate::archive_extensions::BUNDLED)
+            .restore(&crate::archive_formats::ARCHIVE_FORMATS)
             .unwrap();
         assert_eq!(restored, location);
         assert!(restored.local().is_none());
