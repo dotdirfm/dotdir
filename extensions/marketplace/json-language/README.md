@@ -13,12 +13,18 @@ Try opening `.vscode/settings.json` and starting a property name. Suggestions
 include settings contributed by installed extensions. Projects and extensions
 can also associate schemas with other filenames.
 
+Schema Store automatically associates schemas with known JSON files such as
+`package.json`, `tsconfig.json` and `composer.json`. DotDir refreshes the catalog in
+the background and caches catalog and schema documents under its cache
+directory. An explicit `$schema` or an extension-contributed association takes
+precedence over Schema Store.
+
 JSON Lines files (`.jsonl` and `.ndjson`) are validated one record per line.
 Each line has its own duplicate-key checks, schema validation and completion, so
 a key used in one record does not hide the same key in the next.
 
-In Restricted Mode, the service uses settings definitions and schemas supplied
-by installed extensions. Trust a project only if you know its authors. Trusted
-projects can also load local schemas and follow HTTPS references. A relative
-`$schema` path resolves next to the document, including local meta-schemas used
-to edit JSON Schema files.
+In Restricted Mode, the service uses settings definitions, schemas supplied by
+installed extensions, and already cached Schema Store schemas. Trust a project
+only if you know its authors. Trusted projects can also load local schemas and
+follow new HTTPS references. A relative `$schema` path resolves next to the
+document, including local meta-schemas used to edit JSON Schema files.

@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 dotdir-language-protocol = { path = "../../../crates/dotdir-language-protocol" }
+dotdir-schema-store = { path = "../../../crates/dotdir-schema-store" }
 globset = "0.4"
 jsonschema = { version = "0.64.1", default-features = false }
 rlsp-yaml = "0.14"

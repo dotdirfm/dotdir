@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 dotdir-http = {path="../../../crates/dotdir-http"}
 dotdir-language-protocol = {path="../../../crates/dotdir-language-protocol"}
+dotdir-schema-store = { path = "../../../crates/dotdir-schema-store" }
 serde_json = { workspace = true, features = ["preserve_order"] }
 globset = "0.4"
 regex = "1"

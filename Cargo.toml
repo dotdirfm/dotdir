@@ -2,6 +2,7 @@
 members = [
     "crates/dotdir",
     "crates/dotdir-http",
+    "crates/dotdir-schema-store",
     "extensions/marketplace/json",
     "extensions/marketplace/json-language",
     "crates/dotdir-archive-api",

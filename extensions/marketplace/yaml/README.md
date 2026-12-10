@@ -8,8 +8,9 @@ installs as a dependency. The server runs locally without Node.js.
 
 Schema Store associations provide completion, hover and diagnostics for common
 files such as GitHub workflows, Docker Compose files and Kubernetes manifests.
-Add your own associations with `yaml.schemas` in **F9** or a workspace settings
-file. A `# yaml-language-server: $schema=…` modeline also selects a schema for
+DotDir refreshes the catalog in the background and shares its cache with the
+JSON and TOML language services. Add your own associations with `yaml.schemas`
+in **F9** or a workspace settings file. A `# yaml-language-server: $schema=…` modeline also selects a schema for
 one document, including relative paths such as `./schema.json`. Local schema
 files are validated by a native companion server that also offers enum value
 completion and schema hover.

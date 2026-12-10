@@ -7,7 +7,8 @@ installs as a dependency. The server runs locally without Node.js.
 ## Features
 
 Schema Store associations provide completion, hover and diagnostics for known
-files such as `Cargo.toml`, `pyproject.toml` and `taplo.toml`. Add your own
+files such as `Cargo.toml`, `pyproject.toml` and `taplo.toml`. Schema downloads
+are cached in DotDir's shared Schema Store cache directory. Add your own
 associations with `toml.schema.associations` in **F9** or a workspace settings
 file. Formatting, document symbols, folding, semantic tokens and schema links
 are included.

@@ -81,6 +81,7 @@ tar = { version = "0.4.46", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 oxc_resolver = "11.25.0"
 dotdir-http = {path="../dotdir-http"}
+dotdir-schema-store = { path = "../dotdir-schema-store" }
 diffy = { version = "0.5.2", default-features = false }
 infer = { version = "0.19", default-features = false }
 

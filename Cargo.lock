@@ -2690,6 +2690,7 @@ dependencies = [
  "dotdir-lsp-client",
  "dotdir-provider-api",
  "dotdir-remote-api",
+ "dotdir-schema-store",
  "dotdir-sevenz",
  "dotdir-tar",
  "dotdir-vcs-api",
@@ -2917,6 +2918,7 @@ dependencies = [
  "anyhow",
  "dotdir-http",
  "dotdir-language-protocol",
+ "dotdir-schema-store",
  "globset",
  "jsonc-parser",
  "jsonschema 0.64.1",
@@ -3028,6 +3030,21 @@ dependencies = [
  "dotdir-language-protocol",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "dotdir-schema-store"
+version = "2.15.2"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "dotdir-http",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -3186,6 +3203,7 @@ version = "1.1.1"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
+ "dotdir-schema-store",
  "globset",
  "jsonschema 0.64.1",
  "rlsp-yaml",
