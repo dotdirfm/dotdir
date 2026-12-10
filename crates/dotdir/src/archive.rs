@@ -20,6 +20,7 @@ use std::{
 
 pub const PREVIEW_LIMIT: u64 = 16 * 1024 * 1024;
 pub const SEEKABLE_LIMIT: u64 = 64 * 1024 * 1024;
+const REMOTE_READ_BLOCK: u64 = 256 * 1024;
 const MAX_ARCHIVE_DEPTH: usize = 8;
 pub(crate) static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -424,7 +425,12 @@ impl Location {
             Self::Provider(path) => {
                 if filesystems.is_remote(path) {
                     let file = filesystems.open_remote(path, cancel)?;
-                    Ok(VirtualFile::streaming(file.reader, file.size))
+                    // Archive readers issue many small and repeated reads.
+                    // Cache aligned blocks so each remote range is fetched once.
+                    Ok(VirtualFile::streaming(
+                        BufferedRemoteReader::new(file.reader, file.size),
+                        file.size,
+                    ))
                 } else {
                     Ok(VirtualFile::memory(filesystems.read_file(
                         path,
@@ -573,6 +579,89 @@ struct CachedArchive {
     generation: u64,
     revision: ArchiveRevision,
     mounted: Weak<MountedArchive>,
+}
+
+/// Remote reads are protocol round trips. Keep one aligned block so archive
+/// readers can move around the same region without refetching it.
+struct BufferedRemoteReader<R> {
+    inner: R,
+    length: u64,
+    position: u64,
+    block_start: u64,
+    block: Vec<u8>,
+    eof: bool,
+}
+
+impl<R: Read + Seek> BufferedRemoteReader<R> {
+    fn new(inner: R, length: u64) -> Self {
+        Self {
+            inner,
+            length,
+            position: 0,
+            block_start: 0,
+            block: Vec::new(),
+            eof: false,
+        }
+    }
+
+    fn fill(&mut self, start: u64) -> io::Result<()> {
+        let length = (self.length - start).min(REMOTE_READ_BLOCK) as usize;
+        if start != self.block_start + self.block.len() as u64 {
+            self.inner.seek(SeekFrom::Start(start))?;
+        }
+        let mut block = vec![0; length];
+        let mut filled = 0;
+        while filled < length {
+            match self.inner.read(&mut block[filled..]) {
+                Ok(0) => break,
+                Ok(count) => filled += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        block.truncate(filled);
+        self.eof = filled == 0;
+        self.block_start = start;
+        self.block = block;
+        Ok(())
+    }
+}
+
+impl<R: Read + Seek> Read for BufferedRemoteReader<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if bytes.is_empty() || self.position >= self.length || self.eof {
+            return Ok(0);
+        }
+        let start = self.position / REMOTE_READ_BLOCK * REMOTE_READ_BLOCK;
+        if self.block_start != start || self.block.is_empty() {
+            self.fill(start)?;
+        }
+        if self.eof {
+            return Ok(0);
+        }
+        let offset = (self.position - self.block_start) as usize;
+        let available = self.block.get(offset..).unwrap_or_default();
+        let count = bytes
+            .len()
+            .min(available.len())
+            .min((self.length - self.position) as usize);
+        bytes[..count].copy_from_slice(&available[..count]);
+        self.position += count as u64;
+        Ok(count)
+    }
+}
+
+impl<R: Read + Seek> Seek for BufferedRemoteReader<R> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        self.position = match from {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
+            SeekFrom::End(offset) => self.length.checked_add_signed(offset),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid file offset"))?;
+        self.eof = false;
+        Ok(self.position)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

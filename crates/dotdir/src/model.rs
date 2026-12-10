@@ -1,5 +1,6 @@
 use crate::archive::{Location, SavedLocation};
 use crate::filesystems::Filesystems;
+use dotdir_core::copy::CancelToken;
 use dotdir_core::ops::{EntryInfo, EntryKind};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,6 +64,7 @@ pub struct Entry {
     pub modified: f64,
     pub hidden: bool,
     pub parent: bool,
+    pub loading: bool,
     pub mode: u32,
 }
 
@@ -84,6 +86,7 @@ fn parent_entry(path: &Location) -> Option<Entry> {
         modified: 0.,
         hidden: false,
         parent: true,
+        loading: false,
         mode: 0,
     })
 }
@@ -118,6 +121,7 @@ fn read_sorted(
             modified: e.mtime_ms,
             hidden: e.hidden,
             parent: false,
+            loading: false,
             mode: e.mode,
         }
     })
@@ -140,6 +144,19 @@ pub fn read_location_sorted(
     sort: SortOrder,
     rules: &Sorting,
 ) -> anyhow::Result<Vec<Entry>> {
+    read_location_sorted_cancellable(path, filesystems, hidden, sort, rules, &CancelToken::new())
+}
+pub fn read_location_sorted_cancellable(
+    path: &Location,
+    filesystems: &Filesystems,
+    hidden: bool,
+    sort: SortOrder,
+    rules: &Sorting,
+    cancel: &CancelToken,
+) -> anyhow::Result<Vec<Entry>> {
+    if cancel.is_cancelled() {
+        anyhow::bail!("Folder read cancelled");
+    }
     match path {
         Location::Local(path) => read_sorted(path, hidden, sort, rules),
         Location::Archive { archive, member } => {
@@ -157,6 +174,7 @@ pub fn read_location_sorted(
                         modified: member.modified,
                         hidden: is_hidden,
                         parent: false,
+                        loading: false,
                         mode: 0,
                     })
                 })
@@ -165,7 +183,7 @@ pub fn read_location_sorted(
         }
         Location::Provider(address) => {
             let items = filesystems
-                .read_directory(address)?
+                .read_directory_cancellable(address, cancel)?
                 .into_iter()
                 .filter_map(|item| {
                     let is_hidden = item.name.starts_with('.');
@@ -177,6 +195,7 @@ pub fn read_location_sorted(
                         modified: item.modified_ms as f64,
                         hidden: is_hidden,
                         parent: false,
+                        loading: false,
                         symlink: false,
                         mode: 0,
                     })
@@ -467,6 +486,7 @@ pub struct Directory {
     pub restore_name: Option<String>,
     pub restore_top: Option<String>,
     pub sort: SortOrder,
+    cancel: CancelToken,
 }
 impl Directory {
     pub fn new(id: u64, path: Location) -> Self {
@@ -489,6 +509,7 @@ impl Directory {
             restore_name: None,
             restore_top: None,
             sort: SortOrder::Name,
+            cancel: CancelToken::new(),
         }
     }
     pub fn is_restricted(&self, settings: &Settings) -> bool {
@@ -555,6 +576,8 @@ impl Directory {
         if self.path == path {
             return;
         }
+        self.cancel.cancel();
+        self.cancel = CancelToken::new();
         self.previous_listing = self.retain_listing(&path, Instant::now());
         let old = self.path.clone();
         self.restore_name = if old.parent().as_ref() == Some(&path) {
@@ -572,6 +595,50 @@ impl Directory {
         self.marked.clear();
         self.entries = Arc::new(vec![]);
         self.error = None;
+    }
+
+    pub(crate) fn begin_loading(&mut self) {
+        self.cancel.cancel();
+        self.cancel = CancelToken::new();
+        self.loading = true;
+        self.error = None;
+        if self.show_parent
+            && self.entries.is_empty()
+            && let Some(parent) = parent_entry(&self.path)
+        {
+            Arc::make_mut(&mut self.entries).insert(0, parent);
+        }
+    }
+
+    pub(crate) fn loading_cancel(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    /// Add a display-only row after the parent entry while a listing loads.
+    pub(crate) fn insert_loading_entry(&mut self) {
+        if !self.loading {
+            return;
+        }
+        let index = usize::from(self.entries.first().is_some_and(|entry| entry.parent));
+        if self.entries.len() > index {
+            return;
+        }
+        let path = self.path.clone();
+        Arc::make_mut(&mut self.entries).insert(
+            index,
+            Entry {
+                name: "Loading…".into(),
+                path,
+                directory: false,
+                symlink: false,
+                size: 0,
+                modified: 0.,
+                hidden: false,
+                parent: false,
+                loading: true,
+                mode: 0,
+            },
+        );
     }
 
     fn retain_listing(&self, next: &Location, now: Instant) -> Option<PreviousListing> {
@@ -803,7 +870,7 @@ impl DirectoryBrowser {
         let mut current = self.columns.remove(self.active);
         if !current.show_parent {
             current.show_parent = true;
-            if (!current.loading || !current.entries.is_empty())
+            if !current.entries.iter().any(|entry| entry.parent)
                 && let Some(parent) = parent_entry(&current.path)
             {
                 // Preserve the focused file and viewport when a child becomes
@@ -1468,6 +1535,7 @@ mod tests {
                     modified: 0.,
                     hidden: false,
                     parent: false,
+                    loading: false,
                     mode: 0o644,
                 })
                 .collect(),
@@ -1573,6 +1641,50 @@ mod tests {
         directory.navigate(remote);
         let (display, retained) = directory.into_display(Instant::now());
         assert!(retained.is_none() && display.entries.is_empty());
+    }
+
+    #[test]
+    fn loading_keeps_the_parent_entry_available_and_cancels_the_previous_read() {
+        let mut directory = Directory::new(1, Path::new("/one/two").into());
+        directory.begin_loading();
+        directory.begin_loading();
+        assert!(directory.loading);
+        assert_eq!(directory.entries.len(), 1);
+        assert!(directory.entries[0].parent);
+        assert_eq!(directory.entries[0].path, Path::new("/one").into());
+        assert_eq!(directory.cursor, 0);
+
+        directory.apply(0, Err(anyhow::anyhow!("Access denied")));
+        assert!(!directory.loading);
+        assert_eq!(directory.error.as_deref(), Some("Access denied"));
+        assert!(directory.entries[0].parent);
+
+        let mut directory = Directory::new(2, Path::new("/one/two").into());
+        directory.begin_loading();
+        let cancelled = directory.loading_cancel();
+        directory.begin_loading();
+        assert!(cancelled.is_cancelled());
+
+        let mut root = Directory::new(3, Path::new("/").into());
+        root.begin_loading();
+        assert!(root.entries.is_empty());
+    }
+
+    #[test]
+    fn the_loading_row_follows_the_parent_entry() {
+        let mut directory = Directory::new(1, Path::new("/one/two").into());
+        directory.begin_loading();
+        directory.insert_loading_entry();
+        assert_eq!(directory.entries.len(), 2);
+        assert!(directory.entries[0].parent);
+        assert!(directory.entries[1].loading);
+        assert_eq!(directory.cursor, 0);
+
+        let mut directory = numbered_directory(2);
+        directory.loading = true;
+        directory.insert_loading_entry();
+        assert_eq!(directory.entries.len(), 2);
+        assert!(directory.entries.iter().all(|entry| !entry.loading));
     }
 
     #[test]

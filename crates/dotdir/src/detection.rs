@@ -333,6 +333,7 @@ impl Hint {
         &self,
         path: &Location,
         file: &HexFile,
+        sample: &[u8],
         mode: ViewerPresentation,
         media: bool,
     ) -> anyhow::Result<Option<OpenedFile>> {
@@ -367,6 +368,24 @@ impl Hint {
                     || actual.is_some()
                     || self.mime.starts_with("video/"))
             {
+                if actual.is_some() && matches!(path, Location::Provider(_)) {
+                    anyhow::ensure!(
+                        len <= crate::archive::PREVIEW_LIMIT,
+                        "Image exceeds the preview limit"
+                    );
+                    let bytes = if sample.len() as u64 == len {
+                        sample.to_vec()
+                    } else {
+                        let mut bytes = sample.to_vec();
+                        bytes.extend(
+                            file.source
+                                .read(sample.len() as u64, len - sample.len() as u64)?,
+                        );
+                        anyhow::ensure!(bytes.len() as u64 == len, "Incomplete image read");
+                        bytes
+                    };
+                    return Ok(Some(OpenedFile::Media(bytes)));
+                }
                 return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Media)));
             }
             if let Some(format) =
@@ -475,5 +494,57 @@ mod tests {
             .as_deref(),
             Some("json")
         );
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+    use crate::{
+        archive::VirtualFile,
+        filesystems::ProviderPath,
+        hex_file::{ByteSource, HexFile},
+    };
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    struct Unreadable;
+
+    impl Read for Unreadable {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("the detection sample should be reused")
+        }
+    }
+
+    impl Seek for Unreadable {
+        fn seek(&mut self, _: SeekFrom) -> io::Result<u64> {
+            panic!("the detection sample should be reused")
+        }
+    }
+
+    #[test]
+    fn complete_remote_image_samples_are_not_read_again() {
+        let bytes = vec![b'\x89', b'P', b'N', b'G', 0, 0, 0, 0];
+        let file = HexFile {
+            source: ByteSource::Virtual(VirtualFile::streaming(Unreadable, bytes.len() as u64)),
+            stamp: None,
+        };
+        let path = Location::Provider(
+            ProviderPath::parse("ftp://server/image.png")
+                .unwrap()
+                .unwrap(),
+        );
+        let hint = Hint {
+            mime: "image/png",
+            extension: "png",
+            viewer: None,
+        };
+        let opened = hint
+            .open(&path, &file, &bytes, ViewerPresentation::Auto, true)
+            .unwrap()
+            .unwrap();
+        let OpenedFile::Media(media) = opened else {
+            panic!("expected the media viewer");
+        };
+        assert_eq!(media, bytes);
     }
 }

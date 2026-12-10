@@ -88,9 +88,8 @@ struct ZipReader(ZipArchive<VirtualFile>);
 
 impl ArchiveReader for ZipReader {
     fn visit_entries(&self, visit: &mut dyn FnMut(Entry) -> Result<()>) -> Result<()> {
-        let mut zip = self.0.clone();
-        for index in 0..zip.len() {
-            let file = zip.by_index_raw(index)?;
+        for index in 0..self.0.len() {
+            let file = self.0.by_index_data(index)?;
             let modified = file
                 .last_modified()
                 .and_then(|date| {
@@ -330,4 +329,94 @@ fn write_entry(
         writer.add_directory(name, options)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Seek, SeekFrom, Write};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Default)]
+    struct Counts {
+        reads: AtomicUsize,
+        seeks: AtomicUsize,
+    }
+
+    struct Counting {
+        inner: Cursor<Vec<u8>>,
+        counts: Arc<Counts>,
+    }
+
+    impl Read for Counting {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.counts.reads.fetch_add(1, Ordering::Relaxed);
+            self.inner.read(bytes)
+        }
+    }
+
+    impl Seek for Counting {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.counts.seeks.fetch_add(1, Ordering::Relaxed);
+            self.inner.seek(position)
+        }
+    }
+
+    fn zip_bytes(entries: usize) -> Vec<u8> {
+        let mut output = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut output);
+            for index in 0..entries {
+                writer
+                    .start_file(format!("entry-{index}.txt"), SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(b"contents").unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        output.into_inner()
+    }
+
+    fn index_cost(entries: usize) -> (usize, usize) {
+        let bytes = zip_bytes(entries);
+        let counts = Arc::new(Counts::default());
+        let length = bytes.len() as u64;
+        let source = VirtualFile::streaming(
+            io::BufReader::with_capacity(
+                256 * 1024,
+                Counting {
+                    inner: Cursor::new(bytes),
+                    counts: counts.clone(),
+                },
+            ),
+            length,
+        );
+        let reader = ZipReader(ZipArchive::new(source).unwrap());
+        let mut visited = 0;
+        reader
+            .visit_entries(&mut |_| {
+                visited += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(visited, entries);
+        (
+            counts.reads.load(Ordering::Relaxed),
+            counts.seeks.load(Ordering::Relaxed),
+        )
+    }
+
+    #[test]
+    fn indexing_does_not_read_each_local_header() {
+        let one = index_cost(1);
+        let many = index_cost(100);
+        println!("one={one:?} many={many:?}");
+        assert!(
+            many.0 <= one.0 + 10,
+            "indexing 100 entries cost {many:?} reads; one entry cost {one:?}"
+        );
+    }
 }

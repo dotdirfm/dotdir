@@ -243,6 +243,17 @@ fn quote_copy_destination(path: &str) -> String {
     format!("\"{}\"", path.replace('"', "\"\""))
 }
 
+fn first_existing_parent(path: &Path) -> Option<PathBuf> {
+    let mut parent = path.parent();
+    while let Some(folder) = parent {
+        if folder.is_dir() {
+            return Some(folder.to_owned());
+        }
+        parent = folder.parent();
+    }
+    None
+}
+
 fn parse_copy_destinations(value: &str) -> anyhow::Result<Vec<String>> {
     let mut rest = value.trim_start();
     let mut paths = Vec::new();
@@ -1679,6 +1690,24 @@ impl DotDir {
                     result,
                 ) => {
                     let active = self.directory(self.active).is_some_and(|d| d.id == id);
+                    if result.is_err()
+                        && self
+                            .directory_by_id(id)
+                            .is_some_and(|d| d.generation == generation)
+                        && let Some(path) = self
+                            .directory(self.active)
+                            .filter(|d| d.id == id)
+                            .and_then(|d| d.path.local())
+                            .filter(|path| {
+                                std::fs::metadata(path).is_err_and(|error| {
+                                    error.kind() == std::io::ErrorKind::NotFound
+                                })
+                            })
+                        && let Some(parent) = first_existing_parent(path)
+                    {
+                        self.navigate(self.active, parent.into(), window, cx);
+                        continue;
+                    }
                     let Some(directory) = self
                         .directory_by_id(id)
                         .filter(|d| d.generation == generation)
@@ -1865,7 +1894,19 @@ impl DotDir {
                         }
                         Ok(OpenedFile::Presentation(mode)) => {
                             self.status.clear();
-                            self.install_presentation(pane, path, target, mode, window, cx);
+                            self.install_presentation(pane, path, target, mode, None, window, cx);
+                        }
+                        Ok(OpenedFile::Media(bytes)) => {
+                            self.status.clear();
+                            self.install_presentation(
+                                pane,
+                                path,
+                                target,
+                                ViewerPresentation::Media,
+                                Some(bytes),
+                                window,
+                                cx,
+                            );
                         }
                         Ok(OpenedFile::Image(format, bytes)) => {
                             let id = self.id();
@@ -4306,10 +4347,11 @@ impl DotDir {
         };
         if let Some(d) = self.directory_by_id(id) {
             d.generation += 1;
-            d.loading = true;
+            d.begin_loading();
             let generation = d.generation;
             let path = d.path.clone();
             let sort = d.sort;
+            let cancel = d.loading_cancel();
             self.folder_sizes.invalidate_unwatched(|folder| {
                 folder == &path || folder.parent().as_ref() == Some(&path)
             });
@@ -4333,7 +4375,14 @@ impl DotDir {
                     canonical,
                     root,
                     settings_root,
-                    read_location_sorted(&path, &filesystems, hidden, sort, &rules),
+                    read_location_sorted_cancellable(
+                        &path,
+                        &filesystems,
+                        hidden,
+                        sort,
+                        &rules,
+                        &cancel,
+                    ),
                 ));
             });
         }
@@ -8102,6 +8151,7 @@ Selected entries will be permanently removed from the archive."
         path: Location,
         target: FileTab,
         mode: ViewerPresentation,
+        preloaded: Option<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -8180,6 +8230,7 @@ Selected entries will be permanently removed from the archive."
                         filter,
                         self.settings.show_hidden,
                         sort,
+                        preloaded,
                         window,
                         cx,
                     )
@@ -8395,7 +8446,7 @@ Selected entries will be permanently removed from the archive."
                         len == bytes.len() as u64,
                         &enabled,
                     ));
-                    detected.open(&path, file, mode, media)
+                    detected.open(&path, file, bytes, mode, media)
                 };
             let result = hex_file::open_with(
                 &path,
@@ -9790,10 +9841,20 @@ Selected entries will be permanently removed from the archive."
 mod tab_tests {
     use super::{
         ByteViewMode, PREVIEW_GRACE, Pane, SavedLocation, SavedPane, SavedTab, Tab, TabContent,
-        parse_copy_destinations, quote_copy_destination,
+        first_existing_parent, parse_copy_destinations, quote_copy_destination,
     };
     use std::path::PathBuf;
     use std::time::Instant;
+
+    #[test]
+    fn removed_directories_recover_to_the_nearest_existing_parent() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("one").join("two");
+        assert_eq!(
+            first_existing_parent(&missing),
+            Some(folder.path().to_owned())
+        );
+    }
 
     #[test]
     fn copy_destination_paths_allow_quoted_separators_and_quotes() {
