@@ -486,6 +486,16 @@ impl DotDir {
                         cx,
                     )?;
                 }
+                PromptKind::RemoteArchiveCache => {
+                    let megabytes = value
+                        .trim()
+                        .parse::<u64>()
+                        .map_err(|_| anyhow::anyhow!("Enter a whole number of megabytes, or 0"))?;
+                    self.update_shared_settings(
+                        |settings| settings.remote_archive_cache_mb = megabytes.min(512),
+                        cx,
+                    )?;
+                }
                 PromptKind::SaveAlias(path) => self.save_alias(value.trim(), path, cx)?,
                 PromptKind::Location => {
                     let location = self.resolve_directory(&value, true)?;
@@ -3125,6 +3135,7 @@ pub(crate) enum PromptKind {
     IconTheme,
     ColorTheme,
     ArchiveCache,
+    RemoteArchiveCache,
     Location,
     Mkdir(Location),
     Rename(PathBuf),
@@ -3799,6 +3810,7 @@ impl DotDir {
             filesystems: {
                 let mut filesystems = Filesystems::new(extension_logs.clone());
                 filesystems.archive_passwords = Arc::new(passwords);
+                filesystems.configure_remote_archive_cache(settings.remote_archive_cache_mb);
                 filesystems
             },
             password_requests: VecDeque::new(),
@@ -4026,6 +4038,8 @@ impl DotDir {
             .requires_host_reload(&shared.settings.vscode);
         let cache_changed = self.settings.archive_password_cache_minutes
             != shared.settings.archive_password_cache_minutes;
+        let remote_cache_changed =
+            self.settings.remote_archive_cache_mb != shared.settings.remote_archive_cache_mb;
         let revoked = self
             .settings
             .trusted_folders
@@ -4055,6 +4069,7 @@ impl DotDir {
         self.settings.icon_theme_id = shared.settings.icon_theme_id;
         self.settings.archive_password_cache_minutes =
             shared.settings.archive_password_cache_minutes;
+        self.settings.remote_archive_cache_mb = shared.settings.remote_archive_cache_mb;
         self.settings.confirm_run_programs = shared.settings.confirm_run_programs;
         self.settings.trusted_folders = shared.settings.trusted_folders;
         self.settings.trust_usage = shared.settings.trust_usage;
@@ -4114,6 +4129,10 @@ impl DotDir {
             self.filesystems
                 .archive_passwords
                 .set_minutes(self.settings.archive_password_cache_minutes);
+        }
+        if remote_cache_changed {
+            self.filesystems
+                .configure_remote_archive_cache(self.settings.remote_archive_cache_mb);
         }
         if self.extensions_revision != shared.extensions_revision || script_enablement_changed {
             self.extensions_revision = shared.extensions_revision;

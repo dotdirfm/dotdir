@@ -1465,6 +1465,12 @@ stream through DotDir without storing local copies. A streamed move
 removes each source file after the destination write completes. Empty
 WebDAV source folders can remain after a streamed move or a folder merge.
 
+Archives up to the configured size are copied into a disposable local cache
+when opened from a remote connection, so later files in the same archive open
+without another remote read. The cache is validated against remote modification
+metadata and bounded on disk. Change the limit in Settings under **Remote
+archive cache**, or set it to 0 to disable caching.
+
 For S3 text files up to 16 MiB, use **F4** to edit and **Save** to write
 back. Saving requires `s3:PutObject` and uses the ETag from the opened
 or last saved object. If the object has changed, your edits stay open
