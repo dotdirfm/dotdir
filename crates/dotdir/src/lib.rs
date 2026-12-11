@@ -78,6 +78,7 @@ mod project_settings;
 mod prompts;
 mod quick_actions;
 mod recommendations;
+mod remote_cache;
 mod remote_connections;
 mod remote_transfer;
 mod schema_store;

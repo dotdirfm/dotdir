@@ -250,6 +250,7 @@ pub struct Filesystems {
     native_library_schemes: HashSet<String>,
     extension_providers: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
     remote: Arc<HashMap<String, RemoteProvider>>,
+    remote_archive_cache_limit: Arc<Mutex<u64>>,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
     interactive: bool,
@@ -261,6 +262,7 @@ impl Filesystems {
             providers: Self::builtin_providers(logs),
             native_library_schemes: Default::default(),
             remote: Arc::new(HashMap::new()),
+            remote_archive_cache_limit: Arc::new(Mutex::new(0)),
             extension_providers: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
@@ -356,6 +358,28 @@ impl Filesystems {
             return Ok(());
         }
         self.provider(path).map(|_| ())
+    }
+
+    pub(crate) fn configure_remote_archive_cache(&mut self, megabytes: u64) {
+        *self.remote_archive_cache_limit.lock().unwrap() =
+            megabytes.min(512).saturating_mul(1024 * 1024);
+    }
+
+    pub(crate) fn remote_archive_cache_limit(&self) -> u64 {
+        *self.remote_archive_cache_limit.lock().unwrap()
+    }
+
+    pub(crate) fn remote_identity(&self, path: &ProviderPath) -> Option<String> {
+        let (mount, _) = self.remote.get(&path.scheme)?.mount(path).ok()?;
+        let profile = &mount.profile;
+        Some(format!(
+            "{}\0{}\0{}\0{}\0{}",
+            profile.protocol,
+            profile.endpoint(),
+            profile.share(),
+            profile.root(),
+            path
+        ))
     }
 
     pub fn read_directory(&self, path: &ProviderPath) -> Result<Vec<ProviderEntry>> {
@@ -1069,6 +1093,15 @@ mod tests {
 
     fn address(uri: &str) -> ProviderPath {
         ProviderPath::parse(uri).unwrap().unwrap()
+    }
+
+    #[test]
+    fn remote_archive_cache_limit_is_bounded() {
+        let mut filesystems = Filesystems::new(crate::extension_logs::ExtensionLogs::default());
+        filesystems.configure_remote_archive_cache(16);
+        assert_eq!(filesystems.remote_archive_cache_limit(), 16 * 1024 * 1024);
+        filesystems.configure_remote_archive_cache(2048);
+        assert_eq!(filesystems.remote_archive_cache_limit(), 512 * 1024 * 1024);
     }
 
     #[test]

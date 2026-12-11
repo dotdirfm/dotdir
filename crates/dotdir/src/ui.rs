@@ -726,6 +726,29 @@ impl DotDir {
                     );
                 }, cx));
         }
+        if matches("remote archive cache") {
+            let megabytes = self.settings.remote_archive_cache_mb;
+            let label = if megabytes == 0 {
+                "Remote archive cache · Off".into()
+            } else {
+                format!("Remote archive cache · {megabytes} MB")
+            };
+            content = content.child(self.button(
+                "remote-archive-cache",
+                label,
+                |this, window, cx| {
+                    this.prompt(
+                        PromptKind::RemoteArchiveCache,
+                        "Remote Archive Cache",
+                        "Enter the largest remote archive to keep locally in megabytes, or 0 to disable the cache.".into(),
+                        this.settings.remote_archive_cache_mb.to_string(),
+                        window,
+                        cx,
+                    );
+                },
+                cx,
+            ));
+        }
         if matches("files file panel wheel scroll mouse sensitivity") {
             let percent = self.settings.panel_wheel_sensitivity();
             content = content.child(self.button(
@@ -3910,6 +3933,7 @@ impl DotDir {
                         PromptKind::Mkdir(_) => Some("Folder name"),
                         PromptKind::Rename(_) | PromptKind::RenameSymbol { .. } => Some("New name"),
                         PromptKind::ArchiveCache => Some("Minutes"),
+                        PromptKind::RemoteArchiveCache => Some("Megabytes"),
                         _ => None,
                     };
                     if let Some(label) = label {

@@ -577,7 +577,8 @@ pub struct Archive {
 #[derive(Debug)]
 struct CachedArchive {
     generation: u64,
-    revision: ArchiveRevision,
+    revision: Option<ArchiveRevision>,
+    remote_source: bool,
     mounted: Weak<MountedArchive>,
 }
 
@@ -819,16 +820,45 @@ impl Archive {
             .map(ArchiveRevision::from);
         let generation = crate::archive_registry::generation();
         let mut cache = self.cache.lock().unwrap();
-        if let (Some(revision), Some(cached)) = (&revision, &*cache)
+        if let Some(cached) = &*cache
             && cached.generation == generation
-            && cached.revision == *revision
+            && if cached.remote_source {
+                true
+            } else {
+                revision
+                    .as_ref()
+                    .is_some_and(|revision| cached.revision.as_ref() == Some(revision))
+            }
             && let Some(mounted) = cached.mounted.upgrade()
         {
             retain_mount(&mounted);
             return Ok(mounted);
         }
         *cache = None;
-        let source = self.source.open_seekable(filesystems, cancel)?;
+        let remote_source = matches!(
+            &self.source,
+            Location::Provider(path) if filesystems.is_remote(path)
+        );
+        let source = match &self.source {
+            Location::Provider(path) if remote_source => {
+                match crate::remote_cache::open(
+                    filesystems,
+                    path,
+                    filesystems.remote_archive_cache_limit(),
+                    cancel,
+                ) {
+                    Ok(Some(source)) => source,
+                    Ok(None) => self.source.open_seekable(filesystems, cancel)?,
+                    Err(error) => {
+                        if cancel.is_cancelled() {
+                            return Err(error);
+                        }
+                        self.source.open_seekable(filesystems, cancel)?
+                    }
+                }
+            }
+            _ => self.source.open_seekable(filesystems, cancel)?,
+        };
         let memory_usage = source.memory_usage();
         let key = ArchiveKey {
             source: self.source.clone(),
@@ -851,12 +881,11 @@ impl Archive {
             key,
             source_protected,
         });
-        if let Some(revision) = revision
-            && !source_protected
-        {
+        if !source_protected && (revision.is_some() || remote_source) {
             *cache = Some(CachedArchive {
                 generation,
                 revision,
+                remote_source,
                 mounted: Arc::downgrade(&mounted),
             });
             retain_mount(&mounted);
@@ -944,7 +973,16 @@ impl Archive {
         dir: &Path,
         filesystems: &Filesystems,
     ) -> Result<Vec<(Location, Member)>> {
-        let entries = self.index(filesystems)?;
+        self.list_cancellable(dir, filesystems, &CancelToken::new())
+    }
+
+    pub fn list_cancellable(
+        self: &Arc<Self>,
+        dir: &Path,
+        filesystems: &Filesystems,
+        cancel: &CancelToken,
+    ) -> Result<Vec<(Location, Member)>> {
+        let entries = self.mounted(filesystems, cancel)?.index()?;
         if !dir.as_os_str().is_empty() {
             ensure!(
                 entries.get(dir).is_some_and(|entry| entry.directory),

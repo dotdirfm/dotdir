@@ -161,7 +161,7 @@ pub fn read_location_sorted_cancellable(
         Location::Local(path) => read_sorted(path, hidden, sort, rules),
         Location::Archive { archive, member } => {
             let items = archive
-                .list(member, filesystems)?
+                .list_cancellable(member, filesystems, cancel)?
                 .into_iter()
                 .filter_map(|(path, member)| {
                     let is_hidden = member.name.starts_with('.');
@@ -982,6 +982,9 @@ pub struct Settings {
     pub panel_split: f32,
     pub terminal_height: f32,
     pub archive_password_cache_minutes: u64,
+    /// Largest remote archive to copy into the disposable local cache, in MB.
+    /// Zero disables the cache.
+    pub remote_archive_cache_mb: u64,
     /// Ask before Enter opens a program, script, installer or link file.
     pub confirm_run_programs: bool,
     /// Folders whose code language servers and VS Code extensions may run,
@@ -1030,6 +1033,7 @@ impl Default for Settings {
             panel_split: 0.5,
             terminal_height: DEFAULT_TERMINAL_HEIGHT,
             archive_password_cache_minutes: crate::archive_passwords::DEFAULT_MINUTES,
+            remote_archive_cache_mb: 16,
             confirm_run_programs: true,
             trusted_folders: Vec::new(),
             trust_usage: BTreeMap::new(),
@@ -1190,6 +1194,7 @@ impl Settings {
         s.theme = crate::theme::builtin(&s.theme).id.into();
         s.font_size = s.font_size.clamp(10., 24.);
         s.panel_split = s.panel_split.clamp(0., 1.);
+        s.remote_archive_cache_mb = s.remote_archive_cache_mb.min(512);
         s.active_pane = s.active_pane.min(1);
         // Migrate the previous global brief/list toggle without losing its preference.
         s.presentations.get_or_insert(
@@ -1447,6 +1452,7 @@ mod tests {
         assert!(!nested.trusts(&child));
         assert!(!Settings::default().trusts(&trusted));
         assert!(Settings::default().confirm_run_programs);
+        assert_eq!(Settings::default().remote_archive_cache_mb, 16);
     }
 
     // macOS filesystems reject names that are not valid UTF-8.
