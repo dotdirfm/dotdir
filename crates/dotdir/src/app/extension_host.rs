@@ -533,6 +533,12 @@ impl DotDir {
         let trusted = doc.is_none_or(|doc| doc.restricted_folder.is_none())
             && resource.map_or(self.vscode_host.trusted, |p| self.settings.trusts(p));
         values.insert("isWorkspaceTrusted".into(), trusted.into());
+        let environment = dotdir_extension_api::services::context::ENVIRONMENT;
+        values.insert("isAgentManaged".into(), environment.is_agent_managed.into());
+        values.insert(
+            "isTelemetryEnabled".into(),
+            environment.is_telemetry_enabled.into(),
+        );
         let language = values
             .get("resourceLangId")
             .and_then(|v| v.as_str())

@@ -133,6 +133,19 @@ impl Plugin {
             .ok_or_else(|| anyhow::anyhow!("Missing guest memory"))?;
         let alloc = instance.get_typed_func::<u32, u32>(&mut store, "dotdir_input_v1")?;
         let run = instance.get_typed_func::<u32, u64>(&mut store, "dotdir_run_v1")?;
+        // Optional read-only environment handshake. No imports, WASI, or
+        // access to host memory. The guest copies what it needs before input.
+        if instance
+            .get_export(&mut store, "dotdir_environment_v1")
+            .is_some()
+        {
+            let init =
+                instance.get_typed_func::<(u32, u32), ()>(&mut store, "dotdir_environment_v1")?;
+            let env = include_bytes!("../../../extensions/sdk/environment.json");
+            let address = alloc.call(&mut store, env.len() as u32)?;
+            memory.write(&mut store, address as usize, env)?;
+            init.call(&mut store, (address, env.len() as u32))?;
+        }
         let address = alloc.call(&mut store, input.len() as u32)?;
         memory.write(&mut store, address as usize, input)?;
         let result = run.call(&mut store, flags)?;
@@ -156,6 +169,26 @@ mod tests {
         ))
         .unwrap()
     }
+    #[test]
+    fn guest_receives_environment_separately_from_request() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let runtime = Runtime::new(Some(dir.path()))?;
+        let code = wat::parse_str(
+            r#"(module (memory (export "memory") 1)
+          (global $n (mut i32) (i32.const 0))
+          (func (export "dotdir_input_v1") (param i32) (result i32) global.get $n)
+          (func (export "dotdir_environment_v1") (param i32 i32) local.get 1 global.set $n)
+          (func (export "dotdir_run_v1") (param i32) (result i64) global.get $n i64.extend_i32_u))"#,
+        )?;
+        let plugin = runtime.compile(&code)?;
+        let bytes = plugin.call(b"unrelated", 0, &plugin.token())?;
+        assert_eq!(
+            std::str::from_utf8(&bytes)?.trim(),
+            r#"{"isAgentManaged":false,"isTelemetryEnabled":false}"#
+        );
+        Ok(())
+    }
+
     #[test]
     fn isolated_parallel_calls_and_cache_reload() -> Result<()> {
         let dir = tempfile::tempdir()?;

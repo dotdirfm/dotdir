@@ -1,10 +1,10 @@
 # VS Code extension compatibility
 
-DotDir advertises **1.149.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
+DotDir advertises **1.150.0** in both Node hosts. Open VSX → Features → Extension Host compares the manifest's `engines.vscode` range with that target. A mismatch is advisory. A matching range cannot guarantee that every API an extension uses works.
 
 ## What the version means
 
-The public 1.148 and 1.149 declarations have the same SHA-256. The audit
+The 1.150 stable declarations added only `workspace.isAgentManaged` since 1.149. Both hosts report false for all user-opened workspaces, including trusted ones with AI extensions. The audit
 retains 1.105 as its historical comparison point. The advertised version
 identifies the API revision DotDir targets. It does not imply complete VS Code
 parity. Notebook execution, debugging and test runners remain deferred.
@@ -53,7 +53,7 @@ npm install --prefix target/vscode-audit --no-save --ignore-scripts typescript@4
 node scripts/audit-vscode.mjs
 ```
 
-Alternatively set `TYPESCRIPT_PATH` to an installed TypeScript compiler package. The first run downloads Microsoft's 1.105.0 and 1.149.0 public declarations. For offline use place the original files in `target/vscode-audit/{version}.d.ts`. Both downloads and cached files must match the pinned SHA-256 hashes.
+Alternatively set `TYPESCRIPT_PATH` to an installed TypeScript compiler package. The first run downloads Microsoft's 1.105.0 and 1.150.0 public declarations. For offline use place the original files in `target/vscode-audit/{version}.d.ts`. Both downloads and cached files must match the pinned SHA-256 hashes.
 
 Pass a local declaration file as the first argument to compare another release or Insiders against 1.105. This exploratory run skips the stable snapshot comparison. Rerun without arguments before updating the baseline. Proposed APIs are outside this audit.
 

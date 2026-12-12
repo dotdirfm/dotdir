@@ -464,6 +464,7 @@ const __window = Object.freeze({
 globalThis.dotdir = Object.freeze({
   window: __window,
   apiVersion: 1,
+  environment: Object.freeze(JSON.parse(globalThis.__hostEnvironment)),
   sleep(ms) {
     if (!Number.isInteger(ms) || ms < 0 || ms > 10000) throw new RangeError('Invalid delay');
     return new Promise(resolve => __timers.push({at: Date.now() + ms, resolve}));
@@ -753,6 +754,7 @@ impl Guest {
         let instance = NEXT_GUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0x1f_ffff;
         let contributions: Vec<Contribution> = context
             .with(|ctx| -> Result<Vec<Contribution>> {
+                ctx.globals().set("__hostEnvironment", serde_json::to_string(&dotdir_extension_api::services::context::ENVIRONMENT)?)?;
                 ctx.eval::<(), _>(BOOTSTRAP)
                     .map_err(|e| anyhow::anyhow!("JS bootstrap: {e:?}"))?;
                 ctx.eval::<(), _>(format!(
@@ -1822,6 +1824,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("1"));
+    }
+    #[test]
+    fn guest_environment_is_read_only() {
+        let (_temp, dir, cache) = fixture(
+            r#"
+            if (!Object.isFrozen(dotdir.environment) || dotdir.environment.isAgentManaged !== false ||
+                dotdir.environment.isTelemetryEnabled !== false) throw Error("unexpected environment");
+            dotdir.registerCommand('hello', 'Hello', () => ({}));"#,
+        );
+        ExtensionHost::new(cache).load(dir).recv().unwrap().unwrap();
     }
     #[test]
     fn cached_module_executes_and_source_changes_invalidate() {

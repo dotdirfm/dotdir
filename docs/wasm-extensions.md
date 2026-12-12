@@ -54,3 +54,13 @@ transport does not read client cancellations during a request.
 
 Use the native and guest test runs to compare behavior before porting other
 providers. Keep I/O, authorization, project state and transport in the host.
+
+## Environment
+
+Guests can optionally export `dotdir_environment_v1(offset: i32, len: i32)`
+with no return value. Before each request the worker allocates a buffer using
+`dotdir_input_v1`, writes the UTF-8 environment JSON and calls this function.
+Copy any needed values before returning. The next allocation may reuse the
+buffer. The callback runs under the same memory, fuel and cancellation limits
+as the request. The [SDK sample](../extensions/sdk/environment.json) shows
+the current values. Guests still have no imports.

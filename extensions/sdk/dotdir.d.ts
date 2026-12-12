@@ -20,6 +20,7 @@ interface DotDirStatus { update(text: string, tooltip?: string): Promise<unknown
 type DotDirResult = { message?: string; navigate?: string } | void
 declare const dotdir: {
   apiVersion: 1
+  readonly environment: {readonly isAgentManaged: boolean; readonly isTelemetryEnabled: boolean}
   sleep(ms: number): Promise<void>
   registerCommand(id: string, title: string, run: (context: DotDirContext, event: unknown) => DotDirResult | Promise<DotDirResult>): void
   documents: {

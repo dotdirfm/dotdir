@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { format as formatLog } from "node:util";
 import type * as vscode from "vscode";
+import environment from "../../../sdk/environment.json";
 import compatibilityVersion from "../vscode-version.txt";
 import { createParticipant, openConversation } from "./chat";
 import {
@@ -2030,7 +2031,7 @@ const api = {
     appHost: "desktop",
     uriScheme: "dotdir",
     uiKind: runtimeEnums.UIKind.Desktop,
-    isTelemetryEnabled: false,
+    isTelemetryEnabled: environment.isTelemetryEnabled,
     onDidChangeTelemetryEnabled: inactiveEvent,
     createTelemetryLogger: () => ({
       isUsageEnabled: false,
@@ -2238,6 +2239,9 @@ const api = {
     registerFileSystemProvider,
     findFiles,
     createFileSystemWatcher,
+    get isAgentManaged(): boolean {
+      return environment.isAgentManaged;
+    },
     get isTrusted(): boolean {
       return (languageSession?.request ?? commandConfiguration).isTrusted === true;
     },

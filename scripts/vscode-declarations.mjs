@@ -8,13 +8,14 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dir = path.join(root, 'target', 'vscode-audit');
 
 // Advance only after the review in docs/vscode-api-audit.md.
-export const reviewed = '1.149.0';
+export const reviewed = '1.150.0';
 assert.equal(
   fs.readFileSync(path.join(root, 'extensions/marketplace/vscode-adapter/vscode-version.txt'), 'utf8').trim(),
   reviewed,
   'Review host compatibility before changing the advertised version',
 );
 const pins = {
+  '1.150.0': '2ed839b15a70a248cea4f01e88310a9d819f8a58ad6a07a1b5b33c09d8310d59',
   '1.105.0': '58a555fc1e70f9c881159c59a18ae35fbbcc9a96123d63c321580f111ea13c29',
   '1.149.0': '1100202846278445e33f466d04d98378408da78cb9a4ec0c941ccecba75b769a',
 };
