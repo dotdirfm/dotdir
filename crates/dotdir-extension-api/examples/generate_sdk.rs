@@ -193,7 +193,12 @@ pub struct Metadata {
     }
     ts += "  }\n}\n";
     docs += "| storage | Command context state and secrets | storage | State | Session |\n\nUse documents.active() or snapshot(None) for the active editor. Rust binary reads and writes use base64. Only persistent QuickJS guests can subscribe to future changes.\n";
-    rs += "}\n";
+    let actions: Vec<_> = guest::SERVICES
+        .iter()
+        .filter(|s| s.supports(Mode::Native))
+        .map(|s| s.action)
+        .collect();
+    rs += &format!("pub(super) const COMMAND_ACTIONS: &[&str] = &{actions:?};\n}}\n");
     let mut fmt = Command::new("rustfmt")
         .args(["--edition", "2024"])
         .stdin(Stdio::piped())

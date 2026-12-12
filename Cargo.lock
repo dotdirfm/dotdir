@@ -3503,6 +3503,9 @@ name = "dotdir-wasm"
 version = "2.23.1"
 dependencies = [
  "anyhow",
+ "dotdir-provider-api",
+ "serde",
+ "serde_json",
  "tempfile",
  "wasmtime",
  "wat",

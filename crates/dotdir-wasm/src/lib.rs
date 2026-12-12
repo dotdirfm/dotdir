@@ -1,4 +1,4 @@
-//! Optional worker-side runtime for pure byte-to-byte extension calls.
+//! Optional worker-side runtime for pure byte-to-byte calls and sandboxed commands.
 //! Compile signed package *Wasm* only. Never accept native cache blobs from a guest.
 use anyhow::{Result, ensure};
 use std::sync::{
@@ -81,6 +81,15 @@ impl Drop for Slot<'_> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Step {
+    Service(serde_json::Value),
+    Result(serde_json::Value),
+}
+
+type Service<'a> = dyn FnMut(serde_json::Value) -> Result<serde_json::Value> + 'a;
+
 impl Plugin {
     pub fn token(&self) -> Cancellation {
         Cancellation {
@@ -92,6 +101,48 @@ impl Plugin {
     /// May run concurrently on worker threads. A trap cannot poison later calls.
     /// Drop the last Plugin to release the compiled module, independent of disk caching.
     pub fn call(&self, input: &[u8], flags: u32, token: &Cancellation) -> Result<Vec<u8>> {
+        self.execute(input, flags, token, None)
+    }
+
+    /// Run one command inside an authorized provider worker. Only the worker
+    /// controls the service channel. Pure parser calls never enter this path.
+    pub fn run_command<I: std::io::Read, O: std::io::Write>(
+        &self,
+        input: &serde_json::Value,
+        token: &Cancellation,
+        guest: &mut dotdir_provider_api::Guest<I, O>,
+    ) -> Result<serde_json::Value> {
+        let input = serde_json::to_vec(input)?;
+        let bytes = self.execute(
+            &input,
+            0,
+            token,
+            Some(&mut |event| guest.command_service(event)),
+        )?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    pub fn serve_command<I: std::io::Read, O: std::io::Write>(
+        &self,
+        guest: dotdir_provider_api::Guest<I, O>,
+        token: &Cancellation,
+    ) -> Result<()> {
+        guest.serve(|guest, command, context, event| {
+            self.run_command(
+                &serde_json::json!({ "command":command, "context":context, "event":event }),
+                token,
+                guest,
+            )
+        })
+    }
+
+    fn execute(
+        &self,
+        input: &[u8],
+        flags: u32,
+        token: &Cancellation,
+        mut service: Option<&mut Service<'_>>,
+    ) -> Result<Vec<u8>> {
         ensure!(input.len() <= 16 * MIB, "Guest input too large");
         ensure!(
             Engine::same(self.module.engine(), &token.engine),
@@ -148,13 +199,36 @@ impl Plugin {
         }
         let address = alloc.call(&mut store, input.len() as u32)?;
         memory.write(&mut store, address as usize, input)?;
-        let result = run.call(&mut store, flags)?;
-        let len = result as u32 as usize;
-        ensure!(len <= 4 * MIB, "Guest reply too large");
-        let mut bytes = vec![0; len];
-        memory.read(&store, (result >> 32) as usize, &mut bytes)?;
-        ensure!(!token.cancelled.load(Ordering::Acquire), "Guest cancelled");
-        Ok(bytes)
+        let mut result = run.call(&mut store, flags)?;
+        // A whole conversation shares one store, fuel budget and cancellation token.
+        let mut remaining = 32;
+        loop {
+            let len = result as u32 as usize;
+            ensure!(len <= 4 * MIB, "Guest reply too large");
+            let mut bytes = vec![0; len];
+            memory.read(&store, (result >> 32) as usize, &mut bytes)?;
+            ensure!(!token.cancelled.load(Ordering::Acquire), "Guest cancelled");
+            let Some(send) = service.as_mut() else {
+                return Ok(bytes);
+            };
+            match serde_json::from_slice::<Step>(&bytes)? {
+                Step::Result(value) => return Ok(serde_json::to_vec(&value)?),
+                Step::Service(event) => {
+                    ensure!(remaining > 0, "Too many guest service requests");
+                    remaining -= 1;
+                    // Verify the continuation before dispatching any side effects.
+                    let resume =
+                        instance.get_typed_func::<u32, u64>(&mut store, "dotdir_resume_v1")?;
+                    let reply = serde_json::to_vec(&send(event)?)?;
+                    ensure!(reply.len() <= 4 * MIB, "Service reply too large");
+                    ensure!(!token.cancelled.load(Ordering::Acquire), "Guest cancelled");
+                    let len = reply.len() as u32;
+                    let address = alloc.call(&mut store, len)?;
+                    memory.write(&mut store, address as usize, &reply)?;
+                    result = resume.call(&mut store, len)?;
+                }
+            }
+        }
     }
 }
 
