@@ -121,6 +121,14 @@ impl DotDir {
         });
         let context = self.guest_context(&extension, context);
         let rx = if let Some(worker) = self.native_commands.get(&extension) {
+            if self
+                .pending_extensions
+                .iter()
+                .any(|job| job.extension == extension)
+            {
+                self.status = "Command worker busy".into();
+                return;
+            }
             worker.invoke(command.clone(), context, event)
         } else if let Some(host) = &self.extension_host {
             host.invoke(extension.clone(), command.clone(), context, event)
@@ -180,12 +188,6 @@ impl DotDir {
         let mut waiting = std::collections::HashSet::new();
         for _ in 0..self.pending_extensions.len() {
             let pending = self.pending_extensions.pop_front().unwrap();
-            if pending
-                .target
-                .is_some_and(|id| self.tab_position(id).is_none())
-            {
-                continue;
-            }
             if waiting.contains(&pending.extension) {
                 self.pending_extensions.push_back(pending);
                 continue;
@@ -199,6 +201,16 @@ impl DotDir {
                 }
                 Err(e) => Err(e.into()),
             };
+            if self.native_commands.get(&pending.extension).is_some() {
+                self.guest_progress.remove(&pending.extension);
+                self.guest_endpoints.remove(&pending.extension);
+            }
+            if pending
+                .target
+                .is_some_and(|id| self.tab_position(id).is_none())
+            {
+                continue;
+            }
             let PendingExtension {
                 origin,
                 extension,

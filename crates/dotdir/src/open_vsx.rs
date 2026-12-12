@@ -126,6 +126,7 @@ pub(crate) struct Entry {
 }
 
 pub(crate) struct ManifestDetails {
+    pub services: Vec<(String, crate::open_vsx_features::GuestService)>,
     pub groups: Features,
     pub node: Option<Vec<String>>,
 }
@@ -182,6 +183,7 @@ impl Entry {
                 _ => None,
             });
         Ok(ManifestDetails {
+            services: crate::open_vsx_features::services(&manifest),
             groups: features(&manifest),
             node,
         })
