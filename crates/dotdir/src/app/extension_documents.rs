@@ -166,6 +166,11 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(worker) = self.native_commands.get(extension)
+            && !worker.claim(id)
+        {
+            return;
+        }
         let Some(peer) = self.guest_peer(extension) else {
             return;
         };
