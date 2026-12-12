@@ -16,7 +16,7 @@ dotdir-provider-api = { path = "../../../crates/dotdir-provider-api" }
 base64 = "0.22"
 
 anyhow.workspace = true
-dotdir-core = { path = "../../../crates/dotdir-core" }
+dotdir-core.workspace = true
 serde.workspace = true
 schemars = "1"
 url = "2"

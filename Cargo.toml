@@ -50,6 +50,7 @@ edition = "2024"
 version = "2.20.0"
 
 [workspace.dependencies]
+dotdir-core = { path = "crates/dotdir-core" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
