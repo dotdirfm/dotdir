@@ -223,7 +223,7 @@ const entries = await dotdir.files.readDirectory('file:///project');
 ### Native provider request streams
 
 The Git and Processes worker transports support a nested
-`dotdir_provider_api::storage(input, output, workspace, request)` call while
+`dotdir_provider_api::callback(input, output, workspace, request)` call while
 handling a request. Use the same buffered streams for the entire exchange.
 The desktop binds the verified provider ID. Supply the workspace root or None.
 This protocol is specific to synchronous framed workers. Other transports

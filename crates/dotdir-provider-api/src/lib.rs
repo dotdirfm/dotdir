@@ -28,7 +28,7 @@ pub struct Worker(std::process::Child, Option<Service>);
 
 /// Call the desktop from a synchronous provider handler. Pass the same
 /// buffered streams that read the request and write its eventual reply.
-pub fn storage(
+pub fn callback(
     mut input: impl Read,
     mut output: impl Write,
     workspace: Option<&str>,
@@ -124,7 +124,7 @@ fn nested_storage_call_preserves_outer_response() -> Result<()> {
     send(&mut reply, &Ok::<_, String>(42))?;
     let mut wire = Vec::new();
     assert_eq!(
-        storage(
+        callback(
             reply.as_slice(),
             &mut wire,
             Some("/project"),
@@ -304,5 +304,45 @@ mod lifecycle {
             );
         }
         Ok(())
+    }
+}
+
+mod guest;
+use serde_json::{Value, json};
+
+/// A command invocation owns its streams. Keep stdout exclusively for replies.
+pub struct Guest<I, O> {
+    input: I,
+    output: O,
+}
+impl<I: Read, O: Write> Guest<I, O> {
+    pub fn new(input: I, output: O) -> Self {
+        Self { input, output }
+    }
+    pub fn serve(
+        mut self,
+        run: impl FnOnce(&mut Self, &str, Value, Value) -> Result<Value>,
+    ) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Invocation {
+            protocol: u32,
+            command: String,
+            context: Value,
+            event: Value,
+        }
+        let request: Invocation = recv(&mut self.input)?;
+        ensure!(request.protocol == Self::VERSION, "Unsupported protocol");
+        let result = run(&mut self, &request.command, request.context, request.event)
+            .map_err(|e| e.to_string());
+        send(self.output, &result)
+    }
+    fn call(&mut self, request: Value) -> Result<Value> {
+        callback(&mut self.input, &mut self.output, None, request)
+    }
+    pub fn cancelled(&mut self, id: u64) -> Result<bool> {
+        Ok(serde_json::from_value(self.call(json!({"cancelled":id}))?)?)
+    }
+    pub fn storage(&mut self, request: Value) -> Result<Value> {
+        self.call(json!({"storage":request}))
     }
 }
