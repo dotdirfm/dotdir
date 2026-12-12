@@ -193,12 +193,28 @@ impl Server {
                     Pending::PrepareRename(reply, baseline),
                 );
             }
-            Event::FilesRenamed { old_uri, new_uri } => {
+            Event::FilesRenamed {
+                old_uri,
+                new_uri,
+                changed,
+            } => {
                 self.flush_pending_documents()?;
                 if self.standard_providers.is_some() {
+                    // Closed importers are edited on disk and have no didChange.
+                    // Invalidate them too so a subsequent move sees the new imports.
+                    let mut changes = vec![
+                        json!({"uri":old_uri,"type":3}),
+                        json!({"uri":new_uri,"type":1}),
+                    ];
+                    changes.extend(
+                        changed
+                            .iter()
+                            .filter(|uri| **uri != new_uri && **uri != old_uri)
+                            .map(|uri| json!({"uri":uri,"type":2})),
+                    );
                     self.notify(
                         "workspace/didChangeWatchedFiles",
-                        json!({"changes":[{"uri":old_uri,"type":3},{"uri":new_uri,"type":1}]}),
+                        json!({"changes":changes}),
                     )?;
                     return Ok(());
                 }

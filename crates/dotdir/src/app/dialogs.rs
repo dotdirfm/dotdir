@@ -89,6 +89,9 @@ impl DotDir {
         if matches!(&kind, PromptKind::Mkdir(_)) {
             self.mkdir_multiple = false;
         }
+        if matches!(&kind, PromptKind::Rename(_) | PromptKind::Transfer { .. }) {
+            self.update_imports = true;
+        }
         if matches!(&kind, PromptKind::Transfer { .. }) {
             self.modal_dropdown_open = None;
             self.copy_multiple = false;

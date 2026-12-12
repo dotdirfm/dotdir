@@ -111,6 +111,19 @@ impl DotDir {
             .child(popup)
     }
 
+    fn import_checkbox(&self, cx: &Context<Self>) -> Checkbox {
+        self.dialog_checkbox(
+            "update-imports",
+            "Update imports",
+            self.update_imports,
+            |this, checked, _, cx| {
+                this.update_imports = checked;
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
     pub(crate) fn dialog_checkbox(
         &self,
         id: &'static str,
@@ -389,6 +402,7 @@ impl DotDir {
                         .flex_col()
                         .flex_1()
                         .gap(px(7.))
+                        .when(local && moving, |s| s.child(self.import_checkbox(cx)))
                         .when(local && !moving, |s| {
                             s.child(self.dialog_checkbox(
                                 "copy-multiple",
@@ -1166,6 +1180,9 @@ impl DotDir {
                                 },
                             );
                     }
+                }
+                if matches!(kind, PromptKind::Rename(_)) {
+                    content = content.child(self.import_checkbox(cx));
                 }
                 if matches!(kind, PromptKind::Mkdir(_)) {
                     content = content.child(self.dialog_checkbox("mkdir-multiple","Process multiple names",self.mkdir_multiple,|this,checked,_,cx|{

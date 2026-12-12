@@ -1062,7 +1062,7 @@ impl RenameListeners {
         }
     }
 
-    pub fn notify(self, source: &Path, destination: &Path) {
+    pub fn notify(self, source: &Path, destination: &Path, changed: &[String]) {
         if let (Some(old_uri), Some(new_uri)) = (file_uri(source), file_uri(destination)) {
             self.dispatch(
                 "dotdir/didRenameFiles",
@@ -1073,6 +1073,7 @@ impl RenameListeners {
                 let _ = connection.send(Event::FilesRenamed {
                     old_uri: old_uri.clone(),
                     new_uri: new_uri.clone(),
+                    changed: changed.to_vec(),
                 });
             }
         }
@@ -2355,6 +2356,7 @@ enum Event {
     FilesRenamed {
         old_uri: String,
         new_uri: String,
+        changed: Vec<String>,
     },
     RestorePanel(Value),
     UriCallback(Value),

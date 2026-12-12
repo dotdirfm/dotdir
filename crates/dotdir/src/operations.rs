@@ -131,6 +131,11 @@ impl TransferManager {
                 OperationEvent::Settled(Err(anyhow::anyhow!("The operation stopped unexpectedly")))
             }
         };
+        // Dropping the preparation sender releases the worker immediately.
+        // Committed moves still retarget editors and notify file watchers.
+        if !op.update_imports && matches!(event, OperationEvent::PrepareLocalMove { .. }) {
+            return None;
+        }
         match &event {
             OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p.clone()),
             OperationEvent::Progress(CopyEvent::Error { message }) => {
@@ -146,6 +151,7 @@ impl TransferManager {
 }
 
 pub struct Operation {
+    update_imports: bool,
     pub id: u64,
     pub kind: OperationKind,
     pub token: CancelToken,
@@ -173,6 +179,11 @@ fn prepare_change(
     edits
 }
 impl Operation {
+    pub fn with_import_updates(mut self, enabled: bool) -> Self {
+        self.update_imports = enabled;
+        self
+    }
+
     #[cfg(target_os = "macos")]
     pub fn remove_quarantine(id: u64, paths: Vec<PathBuf>) -> Self {
         Self::spawn(
@@ -772,6 +783,7 @@ impl Operation {
             kind,
             token,
             events,
+            update_imports: true,
             progress: "Working…".into(),
             fraction: None,
         }
@@ -882,12 +894,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabling_imports_skips_preparation_but_keeps_move_notification() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("types.ts");
+        std::fs::write(&source, "").unwrap();
+        let mut manager = TransferManager::default();
+        manager
+            .start(|| {
+                Operation::rename(1, source.clone(), "renamed.ts".into()).with_import_updates(false)
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(std::time::Instant::now() < deadline);
+            match manager.poll() {
+                Some((
+                    _,
+                    OperationEvent::LocalMoveCommitted {
+                        destination, edits, ..
+                    },
+                )) => {
+                    assert!(edits.is_empty());
+                    assert!(destination.exists());
+                    break;
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+                _ => panic!("expected only a committed move"),
+            }
+        }
+    }
+
+    #[test]
     fn foreground_worker_rejects_overlap_and_stale_settlement() {
         let mut manager = TransferManager::default();
         let (tx, events) = mpsc::channel();
         manager
             .start(|| Operation {
                 id: 2,
+                update_imports: true,
                 kind: OperationKind::Copy,
                 token: CancelToken::new(),
                 events,

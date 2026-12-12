@@ -823,7 +823,7 @@ fn installed_svelte_updates_unsaved_and_closed_importers_after_moves() {
                 } => {
                     let mut listeners = RenameListeners::default();
                     servers.collect_rename_listeners(&source, &destination, &mut listeners);
-                    listeners.notify(&source, &destination);
+                    listeners.notify(&source, &destination, &[]);
                     check_edits(
                         destination.to_str().unwrap(),
                         if source == peer { 1 } else { 2 },

@@ -664,6 +664,7 @@ pub(crate) struct DotDir {
     pub operation: crate::operations::TransferManager,
     pub saving_file: Option<String>,
     pub copy_options: CopyOptions,
+    pub update_imports: bool,
     pub move_options: CopyOptions,
     pub copy_multiple: bool,
     pub mkdir_multiple: bool,
