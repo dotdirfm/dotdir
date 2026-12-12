@@ -453,6 +453,31 @@ mod tests {
             assert_eq!(id, "demo");
             assert!(ext[0].match_id(&id, &Default::default()).is_some());
         }
+        assert!(
+            c.hint(path, b"DEMO", true, &settings.enabled)
+                .viewer
+                .is_none()
+        );
+        let mut viewer = crate::native_package::inventory_fixture(include_str!(
+            "../../../extensions/marketplace/pdf/extension.yaml"
+        ))
+        .unwrap();
+        viewer["contributes"]["dotdirViewer"]["firstLine"] = json!("^DEMO");
+        let settings = crate::extension_adapter::Settings {
+            enabled: vec!["dotdirfm.pdf".into()],
+            ..Default::default()
+        };
+        let approved = [(
+            String::from("dotdirfm.pdf"),
+            ((vec![1], true), root, viewer),
+        )]
+        .into();
+        let (_, c, _, _) = crate::extension_adapter::discover_inventory(
+            dir.path(),
+            &settings,
+            (approved, Default::default()),
+            &crate::policy::current(),
+        );
         for data in [b"%PDF-1.7\n".as_slice(), b"DEMO\nbody"] {
             assert!(c.hint(path, data, true, &[]).viewer.is_none());
             assert_eq!(
@@ -460,7 +485,7 @@ mod tests {
                     .viewer
                     .unwrap()
                     .2,
-                "Example"
+                "PDF"
             );
         }
     }

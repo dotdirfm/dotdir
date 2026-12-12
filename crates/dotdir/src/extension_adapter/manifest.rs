@@ -305,19 +305,25 @@ pub(crate) fn discover_permitted(
     candidate: Option<(&str, &Path, Value)>,
     policy: &crate::policy::Snapshot,
 ) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
-    discover_inventory(
+    let (extensions, catalog, _, _) = discover_inventory(
         directory,
         settings,
         approved_packages(directory, candidate, policy),
         policy,
-    )
+    );
+    (extensions, catalog)
 }
 pub(crate) fn discover_inventory(
     directory: &Path,
     settings: &Settings,
     (mut packages, denied): crate::extension_inventory::Approved,
     policy: &crate::policy::Snapshot,
-) -> (Vec<Extension>, Arc<crate::configuration::Catalog>) {
+) -> (
+    Vec<Extension>,
+    Arc<crate::configuration::Catalog>,
+    crate::native_package::Services,
+    Vec<String>,
+) {
     let locale = Locale::detect(settings.locale.as_deref());
     let mut catalog = crate::configuration::Catalog::builtin();
     catalog.policy_blocks = denied;
@@ -343,15 +349,17 @@ pub(crate) fn discover_inventory(
         packages.remove(&id);
         catalog.policy_blocks.insert(id, error);
     }
-    catalog.native_languages =
-        crate::native_language::Registry::collect(directory, &packages, settings);
+    use crate::native_package::{Capability, Services};
+    let mut diagnostics = Vec::new();
+    let services = Services::from_packages(directory, &packages, &settings.enabled, |error| {
+        diagnostics.push(error)
+    });
+    catalog.native_languages = crate::native_language::Registry::collect(&services);
     if settings.enabled(adapter::ID) {
         catalog.vscode_adapter = packages.get(adapter::ID).map(|(_, root, _)| root.clone());
     }
-    for (id, (_, root, manifest)) in &packages {
-        if settings.enabled(id) && manifest["contributes"]["languageService"].is_object() {
-            catalog.json.offer(id, root, manifest);
-        }
+    for (service, manifest) in services.matching(Capability::Language) {
+        catalog.json.offer(&service.id, &service.root, manifest);
     }
     let mut declarations = crate::contributions::loose(directory, policy);
     for (id, (_, root, manifest)) in &packages {
@@ -389,17 +397,22 @@ pub(crate) fn discover_inventory(
                 .declarations
                 .push(crate::bundled::service_groups(id, contributions));
         }
-        if let Some(v) = contributions.get("dotdirViewer")
+        if services.provides(id, Capability::Viewer)
+            && let Some(v) = contributions.get("dotdirViewer")
             && let (Some(label), Some(exts)) = (v["label"].as_str(), v["extensions"].as_array())
         {
             for ext in exts.iter().filter_map(|x| x.as_str()) {
-                catalog.viewers.insert(
+                if let Some((old, _, _)) = catalog.viewers.insert(
                     ext.trim_start_matches('.').to_ascii_lowercase(),
                     (id.clone(), root.clone(), label.into()),
-                );
+                ) {
+                    diagnostics.push(format!("{old}: viewer for {ext} overridden by {id}"));
+                }
             }
         }
-        if let Some(rules) = contributions.get("dotdirVirtualDocuments") {
+        if (!manifest["dotdirNative"].is_object() || services.provides(id, Capability::Projection))
+            && let Some(rules) = contributions.get("dotdirVirtualDocuments")
+        {
             catalog
                 .projections
                 .insert(id.clone(), (root.clone(), rules.clone()));
@@ -413,6 +426,12 @@ pub(crate) fn discover_inventory(
             catalog.prompts.register(id, &entries);
         }
         let mut source = crate::contributions::Source::package(id, root, manifest);
+        if contributions.get("dotdirViewer").is_some() && !services.provides(id, Capability::Viewer)
+        {
+            if let Some(groups) = source.groups.to_mut().as_object_mut() {
+                groups.remove("dotdirViewer");
+            }
+        }
         source.restricted = TrustDeclaration::from_manifest(manifest).restricted_configurations;
         declarations.insert(id.clone(), source);
     }
@@ -515,7 +534,7 @@ pub(crate) fn discover_inventory(
             }
         }
     }
-    (extensions, catalog)
+    (extensions, catalog, services, diagnostics)
 }
 
 fn read_extension(

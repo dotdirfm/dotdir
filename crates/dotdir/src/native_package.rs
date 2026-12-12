@@ -691,13 +691,19 @@ pub(crate) struct Services {
 }
 impl Services {
     pub fn from_packages(
+        directory: &Path,
         packages: &crate::extension_inventory::Packages,
         enabled: &[String],
         mut diagnostic: impl FnMut(String),
     ) -> Self {
         let mut result = Self::default();
         for (id, (_, root, manifest)) in packages {
-            if !enabled.iter().any(|entry| entry.eq_ignore_ascii_case(id))
+            let active = if projected_service(manifest) {
+                !disabled(directory, id)
+            } else {
+                enabled.iter().any(|entry| entry.eq_ignore_ascii_case(id))
+            };
+            if !active
                 || !manifest["dotdirNative"].is_object()
                 || !manifest["dotdirManifestSha256"].is_string()
             {
@@ -752,6 +758,9 @@ impl Services {
             .filter(move |(_, roles, _)| roles.contains(role))
             .map(|(owner, _, manifest)| (owner, manifest))
     }
+    pub fn provides(&self, owner: &str, role: Capability) -> bool {
+        self.matching(role).any(|(service, _)| service.id == owner)
+    }
     pub fn process_service(&self) -> Option<(Service, ProcessLayout)> {
         self.matching(Capability::Panel)
             .find_map(|(service, m)| Some((service.clone(), process_layout(m).ok()?)))
@@ -780,7 +789,7 @@ impl Services {
             None,
             &crate::policy::current(),
         );
-        Self::from_packages(&packages, enabled, |e| eprintln!("{e}"))
+        Self::from_packages(directory, &packages, enabled, |e| eprintln!("{e}"))
     }
 }
 
@@ -1347,4 +1356,31 @@ fn projected_service_selection_uses_signed_capabilities() -> Result<()> {
     assert_eq!(installed_package(dir)?.entry.id(), "example.second");
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
+}
+
+#[test]
+fn shared_registration_scopes_services_and_reports_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut packages = crate::extension_inventory::Packages::new();
+    for id in ["demo.a", "demo.b"] {
+        packages.insert(id.to_owned(),((vec![1],true),dir.path().join(id),serde_json::json!({
+            "dotdirManifestSha256":"fixture","dotdirNative":{"protocol":1,"capabilities":["viewer","filesystem"]},
+            "contributes":{"remoteProtocols":{"fixture":{"label":"Example","fields":[{"id":"endpoint","label":"Endpoint"}]}},"dotdirViewer":{"extensions":["x"],"label":"Demo"}}
+        })));
+    }
+    let mut errors = vec![];
+    let active = Services::from_packages(
+        dir.path(),
+        &packages,
+        &["demo.a".into(), "demo.b".into()],
+        |e| errors.push(e),
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(active.provides("demo.a", Capability::Viewer));
+    assert_eq!(active.remotes["fixture"].1.id, "demo.a");
+    let next =
+        Services::from_packages(dir.path(), &packages, &["demo.b".into()], |e| panic!("{e}"));
+    assert!(!next.provides("demo.a", Capability::Viewer));
+    assert_eq!(next.remotes["fixture"].1.id, "demo.b");
+    assert_eq!(active.remotes["fixture"].1.id, "demo.a");
 }

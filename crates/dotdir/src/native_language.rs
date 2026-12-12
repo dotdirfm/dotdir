@@ -177,14 +177,12 @@ impl Service {
                 .as_array()
                 .is_some_and(|capabilities| {
                     capabilities.iter().any(|cap| cap == "projectedDocuments")
-                })
-                || contribution["projectedDocuments"] == true,
+                }),
             read_only_workspace: manifest["dotdirNative"]["capabilities"]
                 .as_array()
                 .is_some_and(|capabilities| {
                     capabilities.iter().any(|cap| cap == "readOnlyWorkspace")
-                })
-                || contribution["readOnlyWorkspace"] == true,
+                }),
             serve: contribution["serve"].as_str().unwrap_or("serve").to_owned(),
             project_info: contribution["projectInfo"]
                 .as_str()
@@ -521,32 +519,15 @@ impl Registry {
         Self { services }
     }
 
-    pub fn collect(
-        directory: &Path,
-        packages: &crate::extension_inventory::Packages,
-        settings: &Settings,
-    ) -> Self {
-        let mut services = vec![];
-        for (id, (_, root, manifest)) in packages {
-            for service in Service::from_manifest_all(id, root, manifest) {
-                let enabled = if service.projected {
-                    !crate::native_package::disabled(directory, id)
-                } else {
-                    settings.enabled(id)
-                };
-                let native = &manifest["dotdirNative"];
-                let supported = native["protocol"] == 1
-                    && (service.projected
-                        || native["capabilities"]
-                            .as_array()
-                            .is_some_and(|capabilities| {
-                                capabilities.iter().any(|cap| cap == "language")
-                            }));
-                if enabled && supported {
-                    services.push(service);
-                }
-            }
-        }
+    pub fn collect(registry: &crate::native_package::Services) -> Self {
+        use crate::native_package::Capability;
+        let services = [Capability::Language, Capability::ProjectedDocuments]
+            .into_iter()
+            .flat_map(|role| registry.matching(role))
+            .flat_map(|(service, manifest)| {
+                Service::from_manifest_all(&service.id, &service.root, manifest)
+            })
+            .collect();
         Self { services }
     }
 
@@ -819,9 +800,9 @@ mod tests {
 
     fn manifest() -> Value {
         json!({
-            "displayName": "Fixture Language",
+            "displayName": "Fixture Language","dotdirManifestSha256":"fixture",
             "version": "1.0.0",
-            "dotdirNative": {"protocol": 1, "capabilities": ["projectedDocuments"]},
+            "dotdirNative": {"protocol": 1, "capabilities": ["projectedDocuments","standardLibraries","readOnlyWorkspace"]},
             "contributes": {
                 "languages": [{"id": "fixture", "extensions": [".fx"]}],
                 "languageService": {
@@ -1001,6 +982,7 @@ mod tests {
         ))
         .unwrap();
         manifest["dotdirNative"] = manifest["native"].clone();
+        manifest["dotdirManifestSha256"] = "fixture".into();
         let mut packages = crate::extension_inventory::Packages::new();
         packages.insert(
             "dotdirfm.rust".into(),
@@ -1014,7 +996,12 @@ mod tests {
             enabled: vec!["dotdirfm.rust".into()],
             ..Default::default()
         };
-        let registry = Registry::collect(temp.path(), &packages, &settings);
+        let registry = Registry::collect(&crate::native_package::Services::from_packages(
+            temp.path(),
+            &packages,
+            &settings.enabled,
+            |e| panic!("{e}"),
+        ));
         let (service, language) = registry.language(Path::new("src/main.rs")).expect("Rust");
         assert_eq!(service.id, "dotdirfm.rust");
         assert_eq!(language, "rust");
@@ -1037,7 +1024,12 @@ mod tests {
                 manifest(),
             ),
         );
-        let registry = Registry::collect(temp.path(), &packages, &Settings::default());
+        let registry = Registry::collect(&crate::native_package::Services::from_packages(
+            temp.path(),
+            &packages,
+            &[],
+            |e| panic!("{e}"),
+        ));
         assert_eq!(
             registry.language(Path::new("file.fx")).map(|(_, id)| id),
             Some("fixture")
@@ -1046,9 +1038,14 @@ mod tests {
         assert_eq!(registry.library_services().count(), 1);
         crate::native_package::set_disabled(temp.path(), "example.fixture", true).unwrap();
         assert!(
-            Registry::collect(temp.path(), &packages, &Settings::default())
-                .by_id("fixture")
-                .is_none()
+            Registry::collect(&crate::native_package::Services::from_packages(
+                temp.path(),
+                &packages,
+                &[],
+                |e| panic!("{e}")
+            ))
+            .by_id("fixture")
+            .is_none()
         );
     }
 
