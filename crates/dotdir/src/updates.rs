@@ -124,6 +124,25 @@ impl State {
             rx,
         }
     }
+    pub fn forget_uninstalled(&mut self, id: &str) {
+        self.cache.available.remove(id);
+        self.cache.needs_node.remove(id);
+        self.cache.deferred.remove(id);
+        self.queue.retain(|job| job.entry.id() != id);
+        self.ready.retain(|item| item.job.entry.id() != id);
+        self.prompts.retain(|item| item.job.entry.id() != id);
+        self.staged.remove(id);
+        if self
+            .versions
+            .as_ref()
+            .is_some_and(|(target, _)| target == id)
+        {
+            self.versions = None;
+        }
+        self.remember = false;
+        self.revision += 1;
+    }
+
     pub fn enqueue(&mut self, job: Job) {
         let id = job.entry.id();
         if self.busy.as_ref() == Some(&id) {
@@ -468,6 +487,31 @@ mod tests {
         .unwrap();
         path
     }
+    #[test]
+    fn uninstall_drops_staged_updates_and_preserves_other_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "1.0.0");
+        let mut state = State::new(Cache::default());
+        let next = staged(dir.path(), "2.0.0");
+        let id = next.job.entry.id();
+        let path = next.stage.path().to_owned();
+        state.queue.push_back(next.job.clone());
+        state
+            .cache
+            .available
+            .insert(id.clone(), next.job.entry.clone());
+        state
+            .cache
+            .deferred
+            .insert("other.test".into(), "1.2.3".into());
+        state.staged.insert(id.clone(), next);
+        state.forget_uninstalled(&id);
+        assert!(state.queue.is_empty() && state.cache.available.is_empty());
+        assert!(!path.exists());
+        assert_eq!(state.cache.deferred["other.test"], "1.2.3");
+        assert_eq!(state.revision, 1);
+    }
+
     fn staged(dir: &Path, version: &str) -> Prepared {
         let stage = market::stage_install(dir).unwrap();
         let package = package(stage.path(), version);

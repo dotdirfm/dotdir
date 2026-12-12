@@ -95,19 +95,15 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 mod extension_install;
 pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
 
+mod operations;
+pub(crate) use operations::InstallSource;
+
 pub(crate) enum Event {
     Searched(u64, Result<SearchPage>),
     Selected(u64, Result<Box<Detail>>),
     Features(u64, Result<ManifestDetails>),
-    Installed(InstallSource, Result<Box<Installed>>, Vec<String>),
-    Uninstalled(String, Result<Vec<PathBuf>>),
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum InstallSource {
-    OpenVsx(String),
-    Uninstall(String, bool),
-    Vsix,
+    Installed(operations::Ticket, Result<Box<Installed>>, Vec<String>),
+    Uninstalled(operations::Ticket, Result<Vec<PathBuf>>),
 }
 
 #[derive(Clone, serde::Serialize, Deserialize)]
@@ -263,8 +259,7 @@ pub(crate) struct Market {
     pub video: Option<crate::marketplace::MarketVideo>,
     pub search_request: Option<u64>,
     pub detail_request: Option<u64>,
-    pub installing: Option<InstallSource>,
-    pub install_reply: Option<crate::extension_window::Reply>,
+    pub operations: operations::Operations,
     pub search_error: Option<String>,
     pub detail_error: Option<String>,
     pub install_error: Option<(String, String)>,
@@ -274,8 +269,11 @@ pub(crate) struct Market {
 }
 
 impl Market {
-    pub fn installing_open_vsx(&self, id: &str) -> bool {
-        matches!(&self.installing, Some(InstallSource::OpenVsx(current)) if current == id)
+    pub fn reset_catalog(&mut self) {
+        *self = Self {
+            operations: std::mem::take(&mut self.operations),
+            ..Self::default()
+        };
     }
 }
 

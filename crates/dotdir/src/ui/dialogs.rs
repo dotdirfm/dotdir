@@ -606,21 +606,22 @@ impl DotDir {
             .child(self.render_marketplace(cx));
         self.mnemonics.reserve("Extension Tools…");
         self.mnemonics.reserve("Install from File…");
-        let install_vsix = match self.market.installing.as_ref() {
-            None => self
-                .button(
-                    "install-vsix",
-                    "Install from File…",
-                    |this, window, cx| this.choose_vsix(window, cx),
-                    cx,
-                )
-                .into_any_element(),
-            Some(crate::open_vsx::InstallSource::Vsix) => text("Installing VSIX…")
+        let install_vsix = if !self.market.operations.busy() {
+            self.button(
+                "install-vsix",
+                "Install from File…",
+                |this, window, cx| this.choose_vsix(window, cx),
+                cx,
+            )
+            .into_any_element()
+        } else if self.market.operations.local_package() {
+            text("Installing VSIX…")
                 .text_color(p.muted)
-                .into_any_element(),
-            Some(_) => text("Another installation is running")
+                .into_any_element()
+        } else {
+            text("Another installation is running")
                 .text_color(p.muted)
-                .into_any_element(),
+                .into_any_element()
         };
         let content = content.when_some(self.market.vsix_result.as_ref(), |content, result| {
             content.child(match result {

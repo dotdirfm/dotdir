@@ -67,7 +67,7 @@ impl DotDir {
         cx.notify();
     }
     fn hosts_busy(&self) -> bool {
-        self.market.installing.is_some() || self.vscode_host.pending.is_some()
+        self.market.operations.busy() || self.vscode_host.pending.is_some()
     }
     pub(super) fn poll_updates(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let shared = self.workspace.updates();

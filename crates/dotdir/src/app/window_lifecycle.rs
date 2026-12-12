@@ -198,7 +198,7 @@ impl DotDir {
             );
             return;
         }
-        if self.market.installing.is_some() {
+        if self.market.operations.busy() {
             self.error(
                 "Wait for the extension installation to finish before closing this window.",
                 cx,
@@ -290,7 +290,7 @@ impl DotDir {
             running += this.busy_shell_count();
             busy |= this.operation.active().is_some()
                 || this.saving_file.is_some()
-                || this.market.installing.is_some()
+                || this.market.operations.busy()
                 || matches!(
                     this.modal,
                     Some(

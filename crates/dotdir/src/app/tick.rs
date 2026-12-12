@@ -323,9 +323,7 @@ impl DotDir {
             {
                 self.close_market_media(cx);
                 self.market_search_task = None;
-                let installing = self.market.installing.take();
-                self.market = open_vsx::Market::default();
-                self.market.installing = installing;
+                self.market.reset_catalog();
                 *self.workspace.updates().borrow_mut() =
                     crate::updates::State::new(Default::default());
             }
