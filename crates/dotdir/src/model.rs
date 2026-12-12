@@ -978,8 +978,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_theme_id: Option<String>,
     pub show_hidden: bool,
-    pub brief: bool,
-    pub presentations: Option<[Presentation; 2]>,
+    pub presentations: [Presentation; 2],
+    #[serde(skip)]
+    pub(crate) source_digest: Option<[u8; 32]>,
     /// Preferred read-only viewer for each file extension or extensionless filename.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub viewer_presentations: BTreeMap<String, crate::viewer_presentation::Presentation>,
@@ -1010,11 +1011,7 @@ pub struct Settings {
     #[serde(skip)]
     #[schemars(skip)]
     pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
-    #[serde(
-        rename = "pathAliases",
-        alias = "path_aliases",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
+    #[serde(rename = "pathAliases", skip_serializing_if = "BTreeMap::is_empty")]
     pub path_aliases: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub remote_connections: Vec<dotdir_remote::Profile>,
@@ -1032,8 +1029,8 @@ impl Default for Settings {
             icon_theme: None,
             icon_theme_id: None,
             show_hidden: true,
-            brief: true,
-            presentations: None,
+            presentations: [Presentation::Brief; 2],
+            source_digest: None,
             viewer_presentations: BTreeMap::new(),
             ui_font_family: None,
             font_size: 13.,
@@ -1190,46 +1187,51 @@ impl Settings {
     }
 
     pub fn presentation(&self, pane: usize) -> Presentation {
-        self.presentations
-            .map(|p| p[pane])
-            .unwrap_or(if self.brief {
-                Presentation::Brief
-            } else {
-                Presentation::Details
-            })
+        self.presentations[pane]
     }
-    pub fn load(path: &Path) -> Self {
-        let mut s = std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .unwrap_or_default();
-        // Retired palette IDs fall back to Midnight. Keep any selected extension theme.
-        s.theme = crate::theme::builtin(&s.theme).id.into();
-        s.font_size = s.font_size.clamp(10., 24.);
-        s.panel_split = s.panel_split.clamp(0., 1.);
-        s.remote_archive_cache_mb = s.remote_archive_cache_mb.min(512);
-        s.active_pane = s.active_pane.min(1);
-        // Migrate the previous global brief/list toggle without losing its preference.
-        s.presentations.get_or_insert(
-            [if s.brief {
-                Presentation::Brief
-            } else {
-                Presentation::Details
-            }; 2],
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        use sha2::Digest;
+        let bytes = match std::fs::read(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut settings: Self = serde_json::from_slice(&bytes)?;
+        settings.source_digest = Some(sha2::Sha256::digest(&bytes).into());
+        settings.normalize()?;
+        Ok(settings)
+    }
+    fn normalize(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.font_size.is_finite()
+                && self.panel_split.is_finite()
+                && self.terminal_height.is_finite(),
+            "Invalid window dimensions"
         );
-        s
+        self.theme = crate::theme::builtin(&self.theme).id.into();
+        self.font_size = self.font_size.clamp(10., 24.);
+        self.panel_split = self.panel_split.clamp(0., 1.);
+        self.remote_archive_cache_mb = self.remote_archive_cache_mb.min(512);
+        self.active_pane = self.active_pane.min(1);
+        Ok(())
     }
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        save_json(path, self)
+    pub fn save(&mut self, path: &Path) -> anyhow::Result<()> {
+        use sha2::Digest;
+        self.normalize()?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        publish_settings(path, &bytes, self.source_digest)?;
+        self.source_digest = Some(sha2::Sha256::digest(&bytes).into());
+        Ok(())
     }
 }
 
 /// Refuse linked settings targets and never consume a user-owned staging name.
-fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+fn publish_settings(path: &Path, bytes: &[u8], expected: Option<[u8; 32]>) -> anyhow::Result<()> {
     use dotdir_core::replacement::{Expected, replace_existing};
+    use sha2::Digest;
     use std::{
         fs,
-        io::{ErrorKind, Write},
+        io::{ErrorKind, Read, Write},
     };
     let parent = path
         .parent()
@@ -1237,9 +1239,7 @@ fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let write = |file: &mut fs::File| -> anyhow::Result<()> {
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer_pretty(&mut writer, value)?;
-        writer.flush()?;
+        file.write_all(bytes)?;
         Ok(())
     };
     match path.symlink_metadata() {
@@ -1247,12 +1247,22 @@ fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
             anyhow::ensure!(meta.is_file(), "Settings must be a regular file");
             let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
             file.try_lock()?;
+            let mut raw = Vec::new();
+            (&file).read_to_end(&mut raw)?;
+            anyhow::ensure!(
+                Some(sha2::Sha256::digest(&raw).into()) == expected,
+                "Settings changed or failed to load. Reopen settings before saving."
+            );
             replace_existing(path, &file, write, |_| {
                 Expected::Existing(&meta).check(path)?;
                 Ok(())
             })
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {
+            anyhow::ensure!(
+                expected.is_none(),
+                "Settings file was removed. Reload before saving."
+            );
             let mut staged = tempfile::NamedTempFile::new_in(parent)?;
             write(staged.as_file_mut())?;
             staged.as_file().sync_all()?;
@@ -1294,22 +1304,17 @@ mod tests {
         let path = dir.path().join("settings.json");
         let sentinel = path.with_extension("tmp");
         fs::write(&sentinel, "sentinel")?;
-        save_json(&path, &"before")?;
+        let mut settings = Settings::default();
+        settings.save(&path)?;
         let before = fs::read(&path)?;
-        struct Fail;
-        impl Serialize for Fail {
-            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
-                Err(serde::ser::Error::custom("injected"))
-            }
-        }
-        assert!(save_json(&path, &Fail).is_err());
+        settings.font_size = 24.;
         let file = fs::File::open(&path)?;
         file.lock()?;
-        assert!(save_json(&path, &"other writer").is_err());
+        assert!(settings.save(&path).is_err());
         drop(file);
         assert_eq!(fs::read(&path)?, before);
         fs::hard_link(&path, dir.path().join("link"))?;
-        assert!(save_json(&path, &"new").is_err());
+        assert!(settings.save(&path).is_err());
         fs::remove_file(dir.path().join("link"))?;
         #[cfg(unix)]
         {
@@ -1317,11 +1322,11 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
             let alias = dir.path().join("alias");
             symlink(&path, &alias)?;
-            assert!(save_json(&alias, &"new").is_err());
+            assert!(settings.save(&alias).is_err());
             fs::remove_file(alias)?;
         }
         assert_eq!(fs::read(&path)?, before);
-        save_json(&path, &"after")?;
+        settings.save(&path)?;
         assert_eq!(fs::read(&sentinel)?, b"sentinel");
         assert_eq!(fs::read_dir(dir.path())?.count(), 2);
         #[cfg(unix)]
@@ -1331,6 +1336,42 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn settings_reads_edits_and_reloads_share_validation() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        let mut missing = Settings::load(&path)?;
+        std::fs::write(&path, "{")?;
+        assert!(Settings::load(&path).is_err());
+        assert!(missing.save(&path).is_err());
+        assert_eq!(std::fs::read(&path)?, b"{");
+        std::fs::write(
+            &path,
+            r#"{"panel_split":2,"active_pane":4,"font_size":99,"theme":"unknown","remote_archive_cache_mb":1024,"trusted_folders":["/"]}"#,
+        )?;
+        let mut current = Settings::load(&path)?;
+        assert_eq!(
+            (
+                current.font_size,
+                current.panel_split,
+                current.active_pane,
+                current.remote_archive_cache_mb
+            ),
+            (24., 1., 1, 512)
+        );
+        assert!(current.trusted_folders.is_empty());
+        let mut stale = current.clone();
+        current.font_size = 4.;
+        current.save(&path)?;
+        assert_eq!(current.font_size, 10.);
+        assert!(stale.save(&path).is_err());
+        assert_eq!(Settings::load(&path)?.font_size, 10.);
+        current.font_size = f32::NAN;
+        assert!(current.save(&path).is_err());
+        assert_eq!(Settings::load(&path)?.font_size, 10.);
+        Ok(())
+    }
+
     #[test]
     fn trust_is_never_serialized() {
         let a = PathBuf::from("a");
@@ -1514,18 +1555,18 @@ mod tests {
     }
 
     #[test]
-    fn older_settings_default_to_an_even_split_and_new_settings_restore_the_split() {
+    fn settings_default_to_an_even_split_and_restore_the_split() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("settings.json");
         std::fs::write(&path, r#"{"theme":"ayu"}"#).unwrap();
-        let mut settings = Settings::load(&path);
+        let mut settings = Settings::load(&path).unwrap();
         assert_eq!(settings.theme, crate::theme::DEFAULT_THEME);
         assert_eq!(settings.panel_split, 0.5);
         settings.theme = "daylight".into();
         settings.panel_split = 0.625;
         settings.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).panel_split, 0.625);
-        assert_eq!(Settings::load(&path).theme, "daylight");
+        assert_eq!(Settings::load(&path).unwrap().panel_split, 0.625);
+        assert_eq!(Settings::load(&path).unwrap().theme, "daylight");
     }
 
     fn numbered_directory(count: usize) -> Directory {
@@ -1948,23 +1989,23 @@ mod tests {
         assert_eq!(d.focused().unwrap().path, child.into());
     }
     #[test]
-    fn pane_presentations_migrate_and_persist_independently() {
+    fn pane_presentations_persist_independently() {
         let temp = tempfile::tempdir().unwrap();
         let settings_path = temp.path().join("settings.json");
         std::fs::write(
             &settings_path,
             serde_json::to_vec(&serde_json::json!({
-                "brief": false, "left": [temp.path()], "right": [temp.path()]
+                "left": [temp.path()], "right": [temp.path()]
             }))
             .unwrap(),
         )
         .unwrap();
-        let mut settings = Settings::load(&settings_path);
-        assert_eq!(settings.presentation(0), Presentation::Details);
-        assert_eq!(settings.presentation(1), Presentation::Details);
-        settings.presentations = Some([Presentation::Icons, Presentation::Columns]);
+        let mut settings = Settings::load(&settings_path).unwrap();
+        assert_eq!(settings.presentation(0), Presentation::Brief);
+        assert_eq!(settings.presentation(1), Presentation::Brief);
+        settings.presentations = [Presentation::Icons, Presentation::Columns];
         settings.save(&settings_path).unwrap();
-        let restored = Settings::load(&settings_path);
+        let restored = Settings::load(&settings_path).unwrap();
         assert_eq!(restored.presentation(0), Presentation::Icons);
         assert_eq!(restored.presentation(1), Presentation::Columns);
     }

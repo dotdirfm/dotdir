@@ -15,7 +15,7 @@ impl DotDir {
             directory.reset_icon_scroll();
         }
         modes[pane] = presentation;
-        self.settings.presentations = Some(modes);
+        self.settings.presentations = modes;
         let old_ids = self
             .browser(pane)
             .map(|b| b.columns.iter().map(|d| d.id).collect())
