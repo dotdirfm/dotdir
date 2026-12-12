@@ -8,6 +8,11 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::filesystems::extension_fs::install_git_handler(Arc::new(
+            |folder, trusted, params| {
+                crate::extension_adapter::adapter::git_request(folder, trusted, params)
+            },
+        ));
         let shared = workspace.snapshot();
         let mut settings = shared.settings;
         session.apply_layout(&mut settings);

@@ -4,9 +4,24 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use dotdir_extension_api::services::FileRequest;
 use serde_json::Value;
 use std::sync::{
-    Weak,
+    OnceLock, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+
+pub type GitHandler = Arc<dyn Fn(Option<&Path>, bool, &Value) -> Result<Value> + Send + Sync>;
+
+static GIT_HANDLER: OnceLock<GitHandler> = OnceLock::new();
+
+pub(crate) fn install_git_handler(handler: GitHandler) {
+    let _ = GIT_HANDLER.set(handler);
+}
+
+fn git_request(folder: Option<&Path>, trusted: bool, params: &Value) -> Result<Value> {
+    let handler = GIT_HANDLER
+        .get()
+        .context("The VS Code Git provider is unavailable")?;
+    handler(folder, trusted, params)
+}
 
 type PendingCalls = HashMap<u64, mpsc::Sender<Value>>;
 struct Watch {
@@ -76,11 +91,7 @@ impl Endpoint {
                             return;
                         }
                         let (folder, trusted) = host.git_scope.lock().unwrap().clone();
-                        let result = crate::extension_adapter::adapter::git_request(
-                            folder.as_deref(),
-                            trusted,
-                            &request["params"],
-                        );
+                        let result = git_request(folder.as_deref(), trusted, &request["params"]);
                         let mut reply = json!({"op":"result","id":request["id"].take()});
                         match result {
                             Ok(value) => reply["value"] = value,
