@@ -173,12 +173,7 @@ impl DotDir {
                         );
                     }
                 } else {
-                    for (label, id, order) in [
-                        ("Name", "sort-name", SortOrder::Name),
-                        ("Extension", "sort-extension", SortOrder::Extension),
-                        ("Size", "sort-size", SortOrder::Size),
-                        ("Modified", "sort-date", SortOrder::Modified),
-                    ] {
+                    for (label, id, order) in crate::commands::panel::SORTS {
                         let owner = owner.clone();
                         m = m.item(
                             PopupMenuItem::new(label)

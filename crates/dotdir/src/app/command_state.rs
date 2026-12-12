@@ -13,25 +13,9 @@ impl DotDir {
             .iter()
             .filter(|command| command.available(&state))
             .filter(|c| {
-                !matches!(
-                    c.id,
-                    "up" | "down"
-                        | "left-panel-menu"
-                        | "right-panel-menu"
-                        | "left"
-                        | "right"
-                        | "first"
-                        | "last"
-                        | "mark-down"
-                        | "mark-up"
-                        | "mark-left"
-                        | "mark-right"
-                        | "mark-first"
-                        | "mark-last"
-                        | "mark-page-up"
-                        | "mark-page-down"
-                        | "escape"
-                )
+                !matches!(c.id, "left-panel-menu" | "right-panel-menu" | "escape")
+                    && crate::commands::panel::PanelCommand::parse(c.id)
+                        .is_none_or(|command| command.in_palette())
             })
             .map(|c| (c.id.to_string(), c.title(&state).to_string(), "", None))
             .chain(
