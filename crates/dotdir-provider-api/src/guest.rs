@@ -26,6 +26,12 @@ pub const IS_AGENT_MANAGED: bool = false;
 pub const IS_TELEMETRY_ENABLED: bool = false;
 impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
     pub(super) const VERSION: u32 = 1;
+    /// Requires debugging.
+    pub fn debug_session(&mut self, session: Value) -> Result<Option<String>> {
+        Ok(serde_json::from_value(self.call(
+            json!({"protocol":Self::VERSION,"event":{"action":"debugSession","session":session}}),
+        )?)?)
+    }
     /// Requires testing.
     pub fn publish_tests(&mut self, controller: Value) -> Result<bool> {
         Ok(serde_json::from_value(self.call(json!({"protocol":Self::VERSION,"event":{"action":"publishTests","controller":controller}}))?)?)
@@ -135,6 +141,7 @@ impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
         )?)?)
     }
     pub(super) const COMMAND_ACTIONS: &[&str] = &[
+        "debugSession",
         "publishTests",
         "snapshot",
         "edit",

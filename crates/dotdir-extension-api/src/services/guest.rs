@@ -26,7 +26,7 @@ pub enum Reply {
     Metadata,
     Directory,
     Unit,
-    OptionalUri,
+    OptionalString,
 }
 
 pub enum Call {
@@ -98,6 +98,16 @@ macro_rules! service {
 
 pub const SERVICES: &[Service] = &[
     service!(
+        "debug",
+        "debugSession",
+        Call::Host(Request::DebugSession { .. }),
+        Debugging,
+        Call,
+        OptionalString,
+        "session:session",
+        "session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number}>}): Promise<string | null>"
+    ),
+    service!(
         "tests",
         "publishTests",
         Call::Host(Request::PublishTests { .. }),
@@ -153,7 +163,7 @@ pub const SERVICES: &[Service] = &[
         Call::Host(Request::Watch { .. }),
         DocumentsRead,
         Subscription,
-        OptionalUri,
+        OptionalString,
         "id:u64 uri:?str enabled:bool",
         "onDidChange(uri: string | null, callback: (event: unknown) => void): {dispose(): void}"
     ),

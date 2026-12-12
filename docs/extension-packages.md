@@ -397,3 +397,18 @@ The desktop must trust the signing key. Keep private keys outside the package.
 See the [service reference](guest-services.md). Run
 `cargo run -p dotdir-extension-api --example generate_sdk` after contract changes.
 Add `-- --check` to verify the generated files without writing them.
+
+### Debug sessions
+
+A command with the `debugging` permission can publish a session in a trusted
+workspace. Use `dotdir.debug.session(snapshot)` in QuickJS,
+`guest.debug_session(snapshot)` in Rust, or the `debugSession` service
+with a `session` property in a Wasm worker. The extension owns the debugger.
+DotDir displays the session in **F1 → Debug → Show Sessions and Call Stack**.
+
+Each snapshot has a stable `id`, a `label`, and a `status` of `starting`,
+`running`, `stopped` or `ended`. Include recent `output` and, while stopped,
+`frames` with integer IDs, names, source paths and one-based lines. Poll
+while paused. Each response is either null or a pending `continue`, `next`,
+`stepIn`, `stepOut` or `disconnect` action. A native command keeps the
+worker alive for the session. Publish `ended` on exit.

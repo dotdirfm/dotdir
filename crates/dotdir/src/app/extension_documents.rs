@@ -199,6 +199,12 @@ impl DotDir {
             }
             Call::Host(request) => request,
         };
+        if let Request::DebugSession { session } = request {
+            if !self.guest_workspace_trusted() {
+                return Reply { peer, id }.error("Debugging requires a trusted workspace");
+            }
+            return self.receive_debug(Reply { peer, id }, session, false, cx);
+        }
         if let Request::PublishTests { controller } = request {
             return self.receive_tests(
                 Reply { peer, id },
@@ -394,6 +400,12 @@ impl DotDir {
         if let Request::PublishTests { controller } = request {
             return self.receive_tests(reply, None, controller, cx);
         }
+        if let Request::DebugSession { session } = request {
+            if self.trusted_peer_root(&reply.peer).is_none() {
+                return reply.error("Debugging requires a trusted workspace");
+            }
+            return self.receive_debug(reply, session, true, cx);
+        }
         if matches!(request, Request::Watch { .. }) {
             return reply.error("Document watch is not available on this host");
         }
@@ -530,7 +542,9 @@ impl DotDir {
             }
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
-            Request::Snapshot { .. } | Request::PublishTests { .. } => unreachable!(),
+            Request::DebugSession { .. }
+            | Request::Snapshot { .. }
+            | Request::PublishTests { .. } => unreachable!(),
             Request::SetSelection { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
@@ -774,7 +788,9 @@ impl DotDir {
                 self.opened_for_extension(id, reply, cx)
             }
             Request::Transcode { .. } => unreachable!(),
-            Request::Snapshot { .. } | Request::PublishTests { .. } => unreachable!(),
+            Request::DebugSession { .. }
+            | Request::Snapshot { .. }
+            | Request::PublishTests { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),
             Request::ContextKeys | Request::EvaluateWhen { .. } => unreachable!(),
             Request::Open {

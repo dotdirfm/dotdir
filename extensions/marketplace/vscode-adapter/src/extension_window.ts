@@ -1,3 +1,4 @@
+import { debugAction } from "./debug";
 import { testAction } from "./testing";
 import type * as vscode from "vscode";
 import { commandFileOperation, commandProviderRequest } from "./command_providers";
@@ -353,6 +354,7 @@ async function terminalProviderEvent(
 // Rust forwards these payloads as JSON. Keep the discriminant paired with
 // each handler's input so a change to a handler also updates both hosts.
 type Payloads = {
+  debugAction: Parameters<typeof debugAction>[0];
   testAction: Parameters<typeof testAction>[0];
   extensionState: Parameters<typeof receiveExtensionState>[0];
   fileOperation: Parameters<typeof commandFileOperation>[0];
@@ -398,6 +400,7 @@ function receiveWindow(event: WindowMessage) {
   if (event.kind === "extensionState") return receiveExtensionState(event);
   if (event.kind === "fileOperation") return commandFileOperation(event);
   if (event.kind === "editorRequest") return commandProviderRequest(event);
+  if (event.kind === "debugAction") return debugAction(event);
   if (event.kind === "testAction") return testAction(event);
   if (event.kind === "terminalProvider")
     return terminalProviderEvent(event).catch((err) => console.warn(err.message));
