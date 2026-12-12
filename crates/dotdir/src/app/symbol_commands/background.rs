@@ -185,47 +185,116 @@ fn resource(edit: ResourceEdit, open: &[Open], cancel: &AtomicBool) -> Result<(b
     Ok((applied, moved))
 }
 
-fn unchanged(before: &[Open], after: &[Open]) -> Result<()> {
-    ensure!(
-        before
+// Index aliases on the worker. Compare only the files and subtrees involved
+// in this step. Preserve the guard against a new editor appearing mid-write.
+struct Targets {
+    roots: HashSet<PathBuf>,
+    aliases: HashSet<PathBuf>,
+    known: HashSet<PathBuf>,
+}
+impl Targets {
+    fn new(work: &plan::Work, open: &[Open]) -> Result<Self> {
+        let mut roots = HashSet::new();
+        let mut add = |uri: &lsp_types::Uri| -> Result<()> {
+            let path = lsp::uri_to_path(uri).context("Expected local target")?;
+            roots.insert(
+                path.canonicalize()
+                    .unwrap_or_else(|_| local_entry_path(&path)),
+            );
+            roots.insert(path);
+            Ok(())
+        };
+        match work {
+            plan::Work::Text(files) => {
+                for f in files {
+                    add(&f.uri)?;
+                }
+            }
+            plan::Work::Resource(ResourceEdit::Rename { uri, new_uri, .. }) => {
+                add(uri)?;
+                add(new_uri)?;
+            }
+            plan::Work::Resource(
+                ResourceEdit::Delete { uri, .. } | ResourceEdit::Create { uri, .. },
+            ) => add(uri)?,
+        }
+        let known: HashSet<_> = open.iter().map(|o| o.version.path.clone()).collect();
+        let aliases = known
             .iter()
-            .map(|o| &o.version)
-            .eq(after.iter().map(|o| &o.version)),
-        "An editor changed during workspace edit preparation. Retry the edit."
-    );
-    Ok(())
+            .filter(|p| {
+                p.canonicalize()
+                    .is_ok_and(|c| c.ancestors().any(|a| roots.contains(a)))
+            })
+            .cloned()
+            .collect();
+        Ok(Self {
+            roots,
+            aliases,
+            known,
+        })
+    }
+    fn matches(&self, path: &Path) -> bool {
+        self.aliases.contains(path) || path.ancestors().any(|p| self.roots.contains(p))
+    }
+    fn unchanged(&self, before: &[Open], after: &[Open]) -> Result<()> {
+        let affected = |o: &&Open| self.matches(&o.version.path);
+        ensure!(
+            before
+                .iter()
+                .filter(affected)
+                .map(|o| &o.version)
+                .eq(after.iter().filter(affected).map(|o| &o.version))
+                && after.iter().all(|o| self.known.contains(&o.version.path)),
+            "An editor changed during workspace edit preparation. Retry the edit."
+        );
+        Ok(())
+    }
 }
 
 impl DotDir {
     fn open_for_edit(&self, cx: &App) -> Vec<Open> {
         let mut open = Vec::new();
         let mut collect = |view: &DotDir| {
+            // The store includes leased hidden documents. A document can also
+            // have multiple tabs, which must receive only one edit.
+            for doc in view.documents.values() {
+                let Some(path) = doc.path.local() else {
+                    continue;
+                };
+                let input = doc.input.read(cx);
+                open.push(Open {
+                    version: Version {
+                        window: view.window_id,
+                        document: Some(doc.id),
+                        revision: input.document_revision(),
+                        path: path.to_owned(),
+                        busy: doc.saving(),
+                        writable: !doc.readonly,
+                    },
+                    text: Some(input.text().clone()),
+                });
+            }
             for tab in view.panes.iter().flat_map(|p| &p.tabs) {
+                if matches!(tab.content, TabContent::Document(_)) {
+                    continue;
+                }
                 let Some((location, saving, dirty)) = view.file_changes(&tab.content, cx) else {
                     continue;
                 };
                 let Some(path) = location.local() else {
                     continue;
                 };
-                let mut version = Version {
-                    window: view.window_id,
-                    document: None,
-                    revision: 0,
-                    path: path.to_owned(),
-                    busy: saving || dirty,
-                    writable: false,
-                };
-                let mut text = None;
-                if let TabContent::Document(id) = tab.content {
-                    let doc = &view.documents[&id];
-                    let input = doc.input.read(cx);
-                    version.document = Some(id);
-                    version.revision = input.document_revision();
-                    version.busy = saving;
-                    version.writable = !doc.readonly;
-                    text = Some(input.text().clone());
-                }
-                open.push(Open { version, text });
+                open.push(Open {
+                    version: Version {
+                        window: view.window_id,
+                        document: None,
+                        revision: 0,
+                        path: path.to_owned(),
+                        busy: saving || dirty,
+                        writable: false,
+                    },
+                    text: None,
+                });
             }
         };
         collect(self);
@@ -300,7 +369,7 @@ impl DotDir {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<usize>, &mut Context<Self>) + 'static,
     ) {
-        let Some(cancel) = self.workspace.claim_edit() else {
+        let Some(cancel) = self.workspace.claim_edit(self.window_id) else {
             done(
                 self,
                 Err(anyhow::anyhow!("Another workspace edit is running")),
@@ -323,16 +392,21 @@ impl DotDir {
                     label = step.label();
                     let stop = cancel.clone();
                     let snapshot = open.clone();
-                    let prepared = pool
+                    let (targets, prepared) = pool
                         .spawn(async move {
                             await_slot(&LOCAL_SAVE_LOCK, &stop)?;
-                            Ok::<_, anyhow::Error>(match step.work {
-                                plan::Work::Text(files) => {
-                                    let (disk, updates) = prepare_text(files, &snapshot, &stop)?;
-                                    Prepared::Text(disk, updates)
-                                }
-                                plan::Work::Resource(edit) => Prepared::Resource(edit),
-                            })
+                            let targets = Targets::new(&step.work, &snapshot)?;
+                            Ok::<_, anyhow::Error>((
+                                targets,
+                                match step.work {
+                                    plan::Work::Text(files) => {
+                                        let (disk, updates) =
+                                            prepare_text(files, &snapshot, &stop)?;
+                                        Prepared::Text(disk, updates)
+                                    }
+                                    plan::Work::Resource(edit) => Prepared::Resource(edit),
+                                },
+                            ))
                         })
                         .await?;
                     this.update_in(cx, |view, _, cx| {
@@ -340,7 +414,7 @@ impl DotDir {
                             view.extension_generation == generation,
                             "Extension inventory changed"
                         );
-                        unchanged(&open, &view.open_for_edit(cx))
+                        targets.unchanged(&open, &view.open_for_edit(cx))
                     })??;
                     check(&cancel)?;
                     let stop = cancel.clone();
@@ -356,7 +430,7 @@ impl DotDir {
                             }
                             let mut applied = 0;
                             let result = this.update_in(cx, |view, w, cx| {
-                                unchanged(&open, &view.open_for_edit(cx))?;
+                                targets.unchanged(&open, &view.open_for_edit(cx))?;
                                 view.reconcile(updates, &mut applied, w, cx)
                             });
                             effects.text(label.clone(), disk, applied);
@@ -411,7 +485,7 @@ impl DotDir {
 #[cfg(test)]
 mod tests {
     use super::{
-        Open, Rope, Version, WorkspaceTextEdit, await_slot, prepare_text, publish, unchanged,
+        Open, Rope, Targets, Version, WorkspaceTextEdit, await_slot, prepare_text, publish,
     };
     use anyhow::Result;
     use gpui_kit::TestAppContext;
@@ -457,10 +531,18 @@ mod tests {
             updates.iter().map(|u| u.0).collect::<Vec<_>>(),
             [(1, 1), (2, 1)]
         );
+        let targets = Targets::new(&super::plan::Work::Text(vec![edit(&path)]), &open)?;
         let mut changed = open.clone();
         changed[1].version.revision += 1;
-        assert!(unchanged(&open, &changed).is_err());
-        assert!(unchanged(&open, &open[..1]).is_err());
+        assert!(targets.unchanged(&open, &changed).is_err());
+        assert!(targets.unchanged(&open, &open[..1]).is_err());
+        let mut unrelated = open.clone();
+        unrelated[1].version.path = dir.path().join("unrelated");
+        let targets = Targets::new(&super::plan::Work::Text(vec![edit(&path)]), &unrelated)?;
+        let mut changed = unrelated.clone();
+        changed[1].version.revision += 1;
+        targets.unchanged(&unrelated, &changed)?;
+        targets.unchanged(&unrelated, &changed[..1])?;
         assert_eq!(fs::read(path)?, b"disk");
         Ok(())
     }

@@ -367,18 +367,24 @@ struct State {
 // Shared across windows. A cancellation request cannot release the lease
 // until the worker has finished publication or rollback.
 #[derive(Default)]
-struct PendingEdit(std::sync::Weak<std::sync::atomic::AtomicBool>);
+struct PendingEdit {
+    owner: u64,
+    token: std::sync::Weak<std::sync::atomic::AtomicBool>,
+}
 impl PendingEdit {
-    fn claim(&mut self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
-        if self.0.upgrade().is_some() {
+    fn claim(&mut self, owner: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        if self.token.upgrade().is_some() {
             return None;
         }
         let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.0 = Arc::downgrade(&token);
+        self.owner = owner;
+        self.token = Arc::downgrade(&token);
         Some(token)
     }
-    fn cancel(&self) -> bool {
-        if let Some(token) = self.0.upgrade() {
+    fn cancel(&self, owner: u64) -> bool {
+        if self.owner == owner
+            && let Some(token) = self.token.upgrade()
+        {
             token.store(true, std::sync::atomic::Ordering::Release);
             return true;
         }
@@ -391,14 +397,16 @@ mod pending_edit_tests {
     #[test]
     fn cancellation_keeps_overlapping_edits_out_until_settled() {
         let mut pending = super::PendingEdit::default();
-        let lease = pending.claim().unwrap();
-        assert!(pending.claim().is_none());
-        assert!(pending.cancel());
+        let lease = pending.claim(1).unwrap();
+        assert!(pending.claim(1).is_none());
+        assert!(!pending.cancel(2));
+        assert!(!lease.load(std::sync::atomic::Ordering::Acquire));
+        assert!(pending.cancel(1));
         assert!(lease.load(std::sync::atomic::Ordering::Acquire));
-        assert!(pending.claim().is_none());
+        assert!(pending.claim(1).is_none());
         drop(lease);
-        assert!(!pending.cancel());
-        assert!(pending.claim().is_some());
+        assert!(!pending.cancel(1));
+        assert!(pending.claim(1).is_some());
     }
 }
 
@@ -416,11 +424,11 @@ impl Workspace {
     ) -> Option<bool> {
         self.0.borrow_mut().inventory.accept(snapshot)
     }
-    pub fn claim_edit(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
-        self.0.borrow_mut().edit.claim()
+    pub fn claim_edit(&self, owner: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.0.borrow_mut().edit.claim(owner)
     }
-    pub fn cancel_edit(&self) -> bool {
-        self.0.borrow().edit.cancel()
+    pub fn cancel_edit(&self, owner: u64) -> bool {
+        self.0.borrow().edit.cancel(owner)
     }
     pub fn panel_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> anyhow::Result<T> {
         f(&self.0.borrow().db)
