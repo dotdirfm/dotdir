@@ -7,10 +7,11 @@ impl DotDir {
         sources: Vec<Location>,
         from: &Location,
         destination: Option<Location>,
-        rename: bool,
+        single: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let rename = single && moving;
         let verb = if rename {
             "Rename or move"
         } else if moving {
@@ -23,16 +24,7 @@ impl DotDir {
         } else {
             format!("{verb} {} items", sources.len())
         };
-        let mode = if rename {
-            PathMode::File
-        } else {
-            PathMode::Directory
-        };
-        let key = if rename {
-            "transfer/rename"
-        } else {
-            "transfer"
-        };
+        let (mode, key, value) = transfer_defaults(single, moving, &sources, destination.as_ref());
         self.path_input = Some(PathInput::new(
             mode,
             key,
@@ -40,14 +32,6 @@ impl DotDir {
             destination.as_ref(),
             &self.workspace.path_history(key),
         ));
-        let value = if rename {
-            sources[0].label()
-        } else {
-            destination
-                .as_ref()
-                .map(Location::input_path)
-                .unwrap_or_default()
-        };
         let virtual_destination = destination.filter(|path| path.local().is_none());
         let kind = match sources.first() {
             _ if moving => OperationKind::Move,
@@ -65,7 +49,7 @@ impl DotDir {
             window,
             cx,
         );
-        if rename {
+        if single {
             self.dialog_input
                 .update(cx, |input, cx| input.select_all(window, cx));
         }
@@ -599,5 +583,45 @@ impl DotDir {
             _ => {}
         }
         self.focus_pane(self.active, window, cx);
+    }
+}
+
+fn transfer_defaults(
+    single: bool,
+    moving: bool,
+    sources: &[Location],
+    destination: Option<&Location>,
+) -> (PathMode, &'static str, String) {
+    if single && let [source] = sources {
+        let key = if moving {
+            "transfer/rename"
+        } else {
+            "transfer/copy"
+        };
+        (PathMode::File, key, source.label())
+    } else {
+        (
+            PathMode::Directory,
+            "transfer",
+            destination.map(Location::input_path).unwrap_or_default(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Location, PathBuf, PathMode, transfer_defaults};
+    #[test]
+    fn cursor_transfers_start_with_the_filename_only() {
+        let source = [Location::from(PathBuf::from("src").join("types.ts"))];
+        let other = Location::from(PathBuf::from("other"));
+        for moving in [false, true] {
+            let (mode, _, value) = transfer_defaults(true, moving, &source, Some(&other));
+            assert!(mode == PathMode::File);
+            assert_eq!(value, "types.ts");
+            let (mode, _, value) = transfer_defaults(false, moving, &source, Some(&other));
+            assert!(mode == PathMode::Directory);
+            assert_eq!(value, other.input_path());
+        }
     }
 }

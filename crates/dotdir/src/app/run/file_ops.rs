@@ -96,16 +96,17 @@ Selected entries will be permanently removed from the archive."
                 .or(upload_destination)
                 .or_else(|| opposite.local().map(Location::from));
             let from = directory.path.clone();
+            let single = matches!(id, "copy-cursor" | "rename-move");
             self.prompt_file_transfer(
                 matches!(id, "move" | "rename-move"),
                 sources,
                 &from,
-                if id == "rename-move" {
+                if single {
                     Some(from.clone())
                 } else {
                     destination
                 },
-                id == "rename-move",
+                single,
                 window,
                 cx,
             );
