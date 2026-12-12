@@ -2808,7 +2808,10 @@ dependencies = [
 name = "dotdir-core"
 version = "2.19.0"
 dependencies = [
+ "anyhow",
  "byteorder",
+ "chrono",
+ "encoding_rs",
  "globset",
  "libc",
  "log",

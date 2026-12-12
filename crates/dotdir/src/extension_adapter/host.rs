@@ -841,17 +841,7 @@ pub(crate) fn node_command(node: &Path) -> Command {
     command
 }
 
-pub(crate) fn background_command(path: &Path) -> Command {
-    #[allow(unused_mut)]
-    let mut command = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
+pub(crate) use dotdir_core::process::background_command;
 
 pub(crate) fn host_command(node: &Path, cache: &Path, script: &str) -> Command {
     let mut command = node_command(node);
