@@ -1,5 +1,9 @@
 //! Window-wide actions surround a replaceable group for the active panel.
 use super::*;
+pub(crate) use crate::toolbar_layout::Draft;
+use crate::toolbar_layout::{
+    Action, Display, Drag, EXTRA, GLOBAL, Settings, alternatives, compact_label,
+};
 use gpui_kit::{
     component::{
         Disableable, IconName,
@@ -10,26 +14,7 @@ use gpui_kit::{
     },
     prelude::FluentBuilder,
 };
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-enum Display {
-    #[default]
-    Icons,
-    IconsAndText,
-    LabelsBelow,
-    Text,
-    Hidden,
-}
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub(crate) struct Settings {
-    display: Display,
-    /// Ordered command IDs. "|" separates groups, "*" adds flexible space and "@panel" inserts the contextual group.
-    layouts: BTreeMap<String, Vec<String>>,
-}
 const MODES: [(Display, &str); 5] = [
     (Display::Icons, "Icons only"),
     (Display::IconsAndText, "Labels beside icons"),
@@ -191,39 +176,6 @@ impl DotDir {
     }
 }
 
-const GLOBAL: &str = "Everywhere";
-fn defaults(scope: &str) -> Vec<String> {
-    let layout = match scope {
-        GLOBAL => {
-            "navigate-back navigate-forward | @panel * find-in-files palette extensions terminal settings"
-        }
-        "Files" => {
-            "parent | new-file view edit | copy move rename mkdir trash | create-archive refresh"
-        }
-        "Archive" | "Remote" => {
-            "parent | new-file view edit | copy move rename mkdir trash | refresh"
-        }
-        "Processes" => "view refresh trash",
-        "Temporary" => "view edit | copy move trash",
-        "FileReferences" => "view edit | copy move",
-        "Editor" => {
-            "save undo redo | editor-find toggle-line-wrap | format-document code-actions definition references rename-symbol"
-        }
-        "Viewer" => "editor-find toggle-line-wrap toggle-line-numbers presentation",
-        "Bytes" => "presentation",
-        "Hex editor" => "save",
-        "Images" => {
-            "imageViewer.navigatePrev imageViewer.navigateNext | zoom-out zoom-fit zoom-actual zoom-in | presentation media-refresh"
-        }
-        "Video" => {
-            "imageViewer.navigatePrev media-play-pause imageViewer.navigateNext | presentation media-refresh"
-        }
-        "Source Control" => "git-refresh git-stage-all git-commit | git-repository git-history",
-        "Terminal" => "terminal-new terminal-clear panels",
-        _ => "close-tab",
-    };
-    layout.split_whitespace().map(str::to_owned).collect()
-}
 impl Settings {
     pub(crate) fn height(&self) -> Pixels {
         if self.display == Display::LabelsBelow {
@@ -231,70 +183,6 @@ impl Settings {
         } else {
             component::TITLE_BAR_HEIGHT
         }
-    }
-    pub fn visible(&self) -> bool {
-        self.display != Display::Hidden
-    }
-    fn layout(&self, scope: &str) -> Vec<String> {
-        self.layouts
-            .get(scope)
-            .cloned()
-            .unwrap_or_else(|| defaults(scope))
-    }
-    fn actions(&self, scope: &str) -> Vec<String> {
-        let mut all = self.layout(GLOBAL);
-        let index = all
-            .iter()
-            .position(|id| id == "@panel")
-            .unwrap_or(all.len());
-        all.retain(|id| id != "@panel");
-        let panel: Vec<_> = self
-            .layout(scope)
-            .into_iter()
-            .filter(|id| matches!(id.as_str(), "|" | "*") || !all.contains(id))
-            .collect();
-        all.splice(index..index, panel);
-        let mut seen = std::collections::HashSet::new();
-        all.retain(|id| matches!(id.as_str(), "|" | "*") || seen.insert(id.clone()));
-        all
-    }
-}
-const EXTRA: &[(&str, &str)] = &[
-    ("editor-find", "Find in Document"),
-    ("zoom-actual", "Actual Size"),
-    ("code-actions", "Code Actions"),
-    ("terminal-clear", "Clear Screen"),
-    ("undo", "Undo"),
-    ("redo", "Redo"),
-    ("terminal-new", "New Terminal"),
-    ("presentation", "Presentation"),
-    ("as-media", "Media"),
-    ("as-text", "Text"),
-    ("as-hex", "Hex"),
-    ("as-dump", "Dump"),
-    ("as-auto", "Automatic"),
-    ("zoom-in", "Zoom In"),
-    ("zoom-out", "Zoom Out"),
-    ("zoom-fit", "Fit"),
-    ("git-stage-all", "Stage All Saved Changes"),
-    ("git-refresh", "Refresh"),
-    ("git-repository", "Repository…"),
-    ("git-history", "History"),
-    ("git-commit", "Commit Staged"),
-    ("|", "Separator"),
-    ("*", "Flexible Space"),
-    ("@panel", "Panel Actions"),
-];
-fn alternatives(id: &str) -> &'static [&'static str] {
-    match id {
-        "new-file" => &["new-file", "mkdir", "create-archive"],
-        "view" => &["view", "quick-view", "view-hex", "view-dump"],
-        "edit" => &["edit", "quick-edit", "edit-hex"],
-        "copy" => &["copy", "copy-cursor", "copy-path"],
-        "move" => &["move", "rename-move"],
-        "trash" => &["trash", "delete-permanently"],
-        "presentation" => &["as-auto", "as-media", "as-text", "as-hex", "as-dump"],
-        _ => &[],
     }
 }
 const ICON_SIZE: f32 = 16.;
@@ -454,7 +342,7 @@ impl DotDir {
         if let Some(c) = COMMANDS.iter().find(|c| c.id == id) {
             return Some(c.title(state).into());
         }
-        if let Some((_, s)) = EXTRA.iter().find(|(k, _)| *k == id) {
+        if let Some((_, s, _)) = EXTRA.iter().find(|(k, _, _)| *k == id) {
             return Some((*s).into());
         }
         self.vscode_commands()
@@ -479,33 +367,42 @@ impl DotDir {
         if self.has_dialog() {
             return false;
         }
-        match id {
-            "editor-find" => matches!(scope, "Editor" | "Viewer"),
-            "undo" | "redo" => scope == "Editor",
-            "code-actions" => scope == "Editor" && state.language_server,
-            "terminal-clear" => scope == "Terminal" && !self.terminals.is_empty(),
-            "terminal-new" => true,
-            "as-media" => {
+        match Action::resolve(id) {
+            Action::EditorFind => matches!(scope, "Editor" | "Viewer"),
+            Action::Undo | Action::Redo => scope == "Editor",
+            Action::CodeActions => scope == "Editor" && state.language_server,
+            Action::TerminalClear => scope == "Terminal" && !self.terminals.is_empty(),
+            Action::TerminalNew => true,
+            Action::AsMedia => {
                 matches!(scope, "Viewer" | "Bytes" | "Images" | "Video")
                     && self
                         .active_file_path()
                         .is_some_and(|path| self.has_media_viewer(path))
             }
-            "presentation" | "as-auto" | "as-text" | "as-hex" | "as-dump" => {
+            Action::Presentation
+            | Action::AsAuto
+            | Action::AsText
+            | Action::AsHex
+            | Action::AsDump => {
                 matches!(scope, "Viewer" | "Bytes" | "Images" | "Video")
             }
-            "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-actual" => scope == "Images",
-            "git-stage-all" | "git-refresh" | "git-history" | "git-repository" | "git-commit" => {
-                self.git_toolbar_enabled(id)
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomFit | Action::ZoomActual => {
+                scope == "Images"
             }
-            "save" if scope == "Editor" => {
+            Action::GitStageAll
+            | Action::GitRefresh
+            | Action::GitHistory
+            | Action::GitRepository
+            | Action::GitCommit => self.git_toolbar_enabled(id),
+            Action::Command if id == "save" && scope == "Editor" => {
                 state.can_save
                     && self
                         .active_document()
                         .and_then(|i| self.documents.get(&i))
                         .is_some_and(Document::dirty)
             }
-            _ => COMMANDS
+            Action::Panel | Action::Space | Action::Separator => false,
+            Action::Command => COMMANDS
                 .iter()
                 .find(|c| c.id == id)
                 .map_or_else(|| self.command_available(id, w, cx), |c| c.available(state)),
@@ -515,31 +412,33 @@ impl DotDir {
         if self.has_dialog() {
             return;
         }
-        match id {
-            "editor-find" => {
+        match Action::resolve(id) {
+            Action::EditorFind => {
                 self.focus_active_content(w, cx);
                 w.dispatch_action(Box::new(component::input::Search), cx)
             }
-            "code-actions" => {
+            Action::CodeActions => {
                 self.focus_active_content(w, cx);
                 w.dispatch_action(Box::new(component::input::ToggleCodeActions), cx)
             }
-            "terminal-clear" => self.clear_terminal(cx),
-            "undo" | "redo" => {
+            Action::TerminalClear => self.clear_terminal(cx),
+            Action::Undo | Action::Redo => {
                 self.focus_active_content(w, cx);
-                if id == "undo" {
+                if Action::resolve(id) == Action::Undo {
                     w.dispatch_action(Box::new(Undo), cx)
                 } else {
                     w.dispatch_action(Box::new(Redo), cx)
                 }
             }
-            "terminal-new" => {
+            Action::TerminalNew => {
                 self.pick_terminal(w, cx);
             }
-            "git-stage-all" | "git-refresh" | "git-history" | "git-repository" | "git-commit" => {
-                self.git_toolbar_run(id, w, cx)
-            }
-            "as-media" | "as-auto" | "as-text" | "as-hex" | "as-dump" => {
+            Action::GitStageAll
+            | Action::GitRefresh
+            | Action::GitHistory
+            | Action::GitRepository
+            | Action::GitCommit => self.git_toolbar_run(id, w, cx),
+            Action::AsMedia | Action::AsAuto | Action::AsText | Action::AsHex | Action::AsDump => {
                 let pane = &self.panes[self.active];
                 if let (Some(tab), Some(path)) =
                     (pane.tabs.get(pane.active), self.active_file_path().cloned())
@@ -547,11 +446,11 @@ impl DotDir {
                     self.select_viewer_presentation(
                         tab.id(),
                         &path,
-                        match id {
-                            "as-media" => ViewerPresentation::Media,
-                            "as-text" => ViewerPresentation::Text,
-                            "as-hex" => ViewerPresentation::Hex,
-                            "as-dump" => ViewerPresentation::Dump,
+                        match Action::resolve(id) {
+                            Action::AsMedia => ViewerPresentation::Media,
+                            Action::AsText => ViewerPresentation::Text,
+                            Action::AsHex => ViewerPresentation::Hex,
+                            Action::AsDump => ViewerPresentation::Dump,
                             _ => ViewerPresentation::Auto,
                         },
                         w,
@@ -559,7 +458,7 @@ impl DotDir {
                     );
                 }
             }
-            "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-actual" => {
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomFit | Action::ZoomActual => {
                 let pane = &self.panes[self.active];
                 if let Some(TabContent::Media { view, .. }) =
                     pane.tabs.get(pane.active).map(|t| &t.content)
@@ -567,7 +466,8 @@ impl DotDir {
                     view.update(cx, |v, cx| v.command(id, w, cx));
                 }
             }
-            _ => self.run(id, w, cx),
+            Action::Command => self.run(id, w, cx),
+            Action::Panel | Action::Space | Action::Separator | Action::Presentation => return,
         }
         cx.notify();
     }
@@ -614,45 +514,6 @@ fn menu(mut menu: PopupMenu, items: &[Item], owner: &WeakEntity<DotDir>) -> Popu
         );
     }
     menu.scrollable(true)
-}
-fn compact_label(id: &str, title: &str) -> String {
-    match id {
-        "git-stage-all" => "Stage All",
-        "editor-find" => "Find",
-        "navigate-back" => "Back",
-        "navigate-forward" => "Forward",
-        "parent" => "Up",
-        "new-file" => "New",
-        "mkdir" => "Folder",
-        "rename" => "Rename",
-        "view" => "View",
-        "edit" => "Edit",
-        "copy" if title == "Extract Archive" => "Extract",
-        "copy" => "Copy",
-        "move" => "Move",
-        "trash" if title == "Remove references" => "Remove",
-        "trash" if title.contains("Terminate") => "Terminate",
-        "trash" if title.starts_with("Delete") => "Delete",
-        "trash" => "Trash",
-        "create-archive" => "Archive",
-        "find-in-files" => "Search",
-        "palette" => "Commands",
-        "settings" => "Settings",
-        "terminal" => "Terminal",
-        "extensions" => "Extensions",
-        "format-document" => "Format",
-        "toggle-line-wrap" => "Wrap",
-        "toggle-line-numbers" => "Lines",
-        "imageViewer.navigatePrev" => "Previous",
-        "imageViewer.navigateNext" => "Next",
-        "media-refresh" => "Refresh",
-        "media-play-pause" => "Play / Pause",
-        "definition" => "Definition",
-        "references" => "References",
-        "save" => "Save",
-        _ => title,
-    }
-    .into()
 }
 impl DotDir {
     const UPDATE_WIDTH: f32 = 36.;
@@ -1033,47 +894,6 @@ impl DotDir {
     }
 }
 
-pub(crate) struct Draft {
-    settings: Settings,
-    scope: &'static str,
-    global: bool,
-}
-impl Draft {
-    fn target(&self) -> &'static str {
-        if self.global { GLOBAL } else { self.scope }
-    }
-    fn insert(&mut self, drag: &Drag, mut index: usize) {
-        let scope = self.target();
-        let mut list = self.settings.layout(scope);
-        if let Some(from) = drag.from {
-            if list.get(from) != Some(&drag.id) {
-                return;
-            }
-            list.remove(from);
-            if from < index {
-                index -= 1
-            }
-        } else if !matches!(drag.id.as_str(), "|" | "*") && list.contains(&drag.id) {
-            return;
-        }
-        list.insert(index.min(list.len()), drag.id.clone());
-        self.settings.layouts.insert(scope.into(), list);
-    }
-    fn remove(&mut self, index: usize) {
-        let scope = self.target();
-        let mut list = self.settings.layout(scope);
-        if index < list.len() && list[index] != "@panel" {
-            list.remove(index);
-            self.settings.layouts.insert(scope.into(), list);
-        }
-    }
-}
-#[derive(Clone)]
-struct Drag {
-    id: String,
-    from: Option<usize>,
-    label: String,
-}
 impl Render for Drag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -1132,8 +952,8 @@ impl DotDir {
             .chain(
                 EXTRA
                     .iter()
-                    .filter(|(k, _)| *k != "@panel")
-                    .map(|(k, v)| (k.to_string(), v.to_string())),
+                    .filter(|(k, _, _)| *k != "@panel")
+                    .map(|(k, v, _)| (k.to_string(), v.to_string())),
             )
             .chain(
                 self.vscode_commands()
@@ -1328,7 +1148,7 @@ impl DotDir {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMANDS, Display, Draft, Drag, EXTRA, GLOBAL, Settings, alternatives, defaults};
+    use super::{COMMANDS, Display, EXTRA, Settings, alternatives};
 
     #[test]
     fn stacked_labels_round_trip_and_reserve_height() {
@@ -1372,38 +1192,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn customization_preserves_panel_slot_and_round_trips() {
-        let mut d = Draft {
-            settings: Settings::default(),
-            scope: "Files",
-            global: true,
-        };
-        let slot = defaults(GLOBAL).iter().position(|s| s == "@panel").unwrap();
-        d.remove(slot);
-        assert_eq!(d.settings.layout(GLOBAL)[slot], "@panel");
-        let drag = |id: &str, from| Drag {
-            id: id.into(),
-            label: id.into(),
-            from,
-        };
-        d.insert(&drag("copy", None), 0);
-        d.global = false;
-        d.insert(&drag("parent", Some(0)), usize::MAX);
-        d.insert(&drag("ext.custom", None), 0);
-        d.insert(&drag("ext.custom", None), 0);
-        d.settings.display = Display::Hidden;
-
-        let saved: Settings =
-            serde_json::from_value(serde_json::to_value(&d.settings).unwrap()).unwrap();
-        assert!(!saved.visible());
-        let files = saved.actions("Files");
-        assert_eq!(files[0], "copy");
-        assert_eq!(files.iter().filter(|s| *s == "copy").count(), 1);
-        assert_eq!(files.iter().filter(|s| *s == "ext.custom").count(), 1);
-        assert_eq!(saved.layout("Files").last().unwrap(), "parent");
-        assert!(!saved.actions("Editor").contains(&"ext.custom".into()));
     }
 }

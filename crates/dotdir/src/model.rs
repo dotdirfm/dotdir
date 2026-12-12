@@ -968,7 +968,7 @@ pub struct TrustState {
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct Settings {
-    pub toolbar: crate::app::toolbar::Settings,
+    pub toolbar: crate::toolbar_layout::Settings,
     pub theme: String,
     pub keymap: Option<String>,
     pub vim_mode: bool,
