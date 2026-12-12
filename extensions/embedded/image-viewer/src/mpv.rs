@@ -1,5 +1,5 @@
-use crate::archive::VirtualFile;
 use anyhow::{Context, Result, bail, ensure};
+use dotdir_archive_api::VirtualFile;
 use libloading::Library;
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
@@ -50,7 +50,10 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(file: VirtualFile) -> Result<(Self, async_channel::Receiver<()>)> {
+    pub fn new(
+        file: VirtualFile,
+        profile: std::path::PathBuf,
+    ) -> Result<(Self, async_channel::Receiver<()>)> {
         let (commands, pending) = mpsc::channel();
         let (signal, changes) = async_channel::bounded(1);
         let update = Arc::new(Mutex::new(Update::default()));
@@ -58,8 +61,8 @@ impl Player {
         std::thread::Builder::new()
             .name("dotdir-libmpv".into())
             .spawn(move || {
-                let result =
-                    Engine::new(file).and_then(|engine| engine.run(pending, &worker, &signal));
+                let result = Engine::new(file, &profile)
+                    .and_then(|engine| engine.run(pending, &worker, &signal));
                 if let Err(error) = result {
                     worker.lock().unwrap().state.error = Some(format!("{error:#}"));
                     let _ = signal.try_send(());
@@ -151,8 +154,8 @@ struct Api {
 }
 
 impl Api {
-    fn load() -> Result<Self> {
-        let library = load_library()?;
+    fn load(profile: &std::path::Path) -> Result<Self> {
+        let library = load_library(profile)?;
         macro_rules! symbol {
             ($name:literal) => {
                 *library
@@ -193,7 +196,7 @@ impl Api {
     }
 }
 
-fn load_library() -> Result<Library> {
+fn load_library(_profile: &std::path::Path) -> Result<Library> {
     if let Some(path) = std::env::var_os("DOTDIR_LIBMPV") {
         let path = std::path::PathBuf::from(path);
         ensure!(
@@ -204,9 +207,8 @@ fn load_library() -> Result<Library> {
     }
     #[cfg(windows)]
     {
-        let profile = crate::profile::config();
         let executable = std::env::current_exe()?;
-        for directory in std::iter::once(profile.as_path()).chain(executable.parent()) {
+        for directory in std::iter::once(_profile).chain(executable.parent()) {
             let path = directory.join("libmpv-2.dll");
             if path.is_file() {
                 return load_at(&path)
@@ -215,7 +217,7 @@ fn load_library() -> Result<Library> {
         }
         bail!("Install libmpv-2.dll in the DotDir profile or set DOTDIR_LIBMPV to its path")
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     {
         // SAFETY: libmpv.so.2 is resolved by the system dynamic linker.
         unsafe { Library::new("libmpv.so.2") }
@@ -238,7 +240,7 @@ fn load_at(path: &std::path::Path) -> Result<Library> {
         )?
         .into())
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     unsafe {
         Ok(Library::new(path)?)
     }
@@ -253,8 +255,8 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(file: VirtualFile) -> Result<Self> {
-        let api = Api::load()?;
+    fn new(file: VirtualFile, profile: &std::path::Path) -> Result<Self> {
+        let api = Api::load(profile)?;
         // SAFETY: this worker owns the core and performs all render calls. The
         // source and redraw flag have stable addresses and outlive the callbacks.
         unsafe {
@@ -601,6 +603,42 @@ unsafe extern "C" fn close_stream(cookie: Handle) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn streams_own_independent_seekable_cursors() {
+        let mut source = VirtualFile::memory(vec![9, 8, 7]);
+        let mut open = || {
+            let mut info = MaybeUninit::uninit();
+            // SAFETY: the source outlives each stream and open initializes info on success.
+            unsafe {
+                assert_eq!(
+                    open_stream(
+                        std::ptr::from_mut(&mut source).cast(),
+                        SOURCE.as_ptr().cast_mut(),
+                        info.as_mut_ptr()
+                    ),
+                    0
+                );
+                info.assume_init().cookie
+            }
+        };
+        let first = open();
+        let second = open();
+        let mut buf = [0u8; 3];
+        // SAFETY: operations are serial, the buffer has three bytes and each cookie is closed once.
+        unsafe {
+            assert_eq!(stream_size(first), 3);
+            assert_eq!(seek_stream(first, -1), IO_ERROR);
+            assert_eq!(seek_stream(first, 2), 2);
+            assert_eq!(read_stream(first, buf.as_mut_ptr().cast(), 3), 1);
+            assert_eq!(buf[0], 7);
+            assert_eq!(read_stream(first, buf.as_mut_ptr().cast(), 3), 0);
+            close_stream(first);
+            assert_eq!(read_stream(second, buf.as_mut_ptr().cast(), 3), 3);
+            assert_eq!(buf, [9, 8, 7]);
+            close_stream(second);
+        }
+    }
+
     fn wait(mut ready: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(8);
         while !ready() {
@@ -618,7 +656,8 @@ mod tests {
             bytes.extend(std::iter::repeat_n(160, 32 * 32));
             bytes.extend(std::iter::repeat_n(128, 2 * 16 * 16));
         }
-        let (player, _updates) = Player::new(VirtualFile::memory(bytes)).unwrap();
+        let (player, _updates) =
+            Player::new(VirtualFile::memory(bytes), std::env::temp_dir()).unwrap();
         player.send(Control::Visible(true));
         wait(|| {
             let (state, frame) = player.take_update();
@@ -627,7 +666,9 @@ mod tests {
                 && frame.is_some_and(|frame| {
                     frame.len() == WIDTH as usize * HEIGHT as usize * 4
                         && frame
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .any(|pixel| pixel[0] > 50 && pixel[3] == 255)
                 })
         });

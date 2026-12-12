@@ -198,13 +198,11 @@ in the opposite pane. See `examples/virtual-panel` for a working provider.
 
 `dotdir.registerViewer(id, title, {renderer: "media", patterns, priority})` adds
 a declarative file viewer. Patterns match basenames without case sensitivity;
-the highest priority wins. The host validates and owns the renderer, navigation,
-file watching and playback. Viewer registrations are not commands and do not
-expose filesystem, process or media objects to JavaScript. The initial renderer
-is `media`; see `extensions/embedded/image-viewer` for the port of the old image/video
-extension. The bundled viewer registers its file types in Rust and uses the
-same gallery and playback path as a third-party media viewer contribution.
-This typed boundary can also be used by a future WASM transport.
+the highest priority wins. The desktop owns navigation, file watching and
+platform surfaces. The linked [media provider](media-viewer-development.md)
+owns raster decoding and the libmpv worker. Both embedded and third-party
+registrations use this path. JavaScript receives no file handles or native
+player objects.
 
 `dotdir.documents` exposes editor documents to a command. `active()` and
 `read(uri)` return a snapshot with text, language, revision, dirty state and

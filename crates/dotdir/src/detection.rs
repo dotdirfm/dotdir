@@ -42,8 +42,8 @@ impl Hint {
             _ => None,
         }
     }
-    pub fn image(&self) -> Option<gpui_kit::ImageFormat> {
-        crate::media::image_extension(self.extension)
+    pub fn image(&self) -> Option<dotdir_image_viewer::StillFormat> {
+        dotdir_image_viewer::image_extension(self.extension)
     }
 }
 fn signature(b: &[u8]) -> Option<(&'static str, &'static str)> {
@@ -368,7 +368,9 @@ impl Hint {
                     || actual.is_some()
                     || self.mime.starts_with("video/"))
             {
-                if actual.is_some() && matches!(path, Location::Provider(_)) {
+                if let Some(format) = actual
+                    && matches!(path, Location::Provider(_))
+                {
                     anyhow::ensure!(
                         len <= crate::archive::PREVIEW_LIMIT,
                         "Image exceeds the preview limit"
@@ -384,7 +386,7 @@ impl Hint {
                         anyhow::ensure!(bytes.len() as u64 == len, "Incomplete image read");
                         bytes
                     };
-                    return Ok(Some(OpenedFile::Media(bytes)));
+                    return Ok(Some(OpenedFile::Media(format, bytes)));
                 }
                 return Ok(Some(OpenedFile::Presentation(ViewerPresentation::Media)));
             }
@@ -395,7 +397,7 @@ impl Hint {
                     len <= crate::archive::PREVIEW_LIMIT,
                     "Image exceeds the preview limit"
                 );
-                return Ok(Some(OpenedFile::Image(format, file.source.read(0, len)?)));
+                return Ok(Some(OpenedFile::Media(format, file.source.read(0, len)?)));
             }
         }
         Ok(None)
@@ -542,7 +544,7 @@ mod media_tests {
             .open(&path, &file, &bytes, ViewerPresentation::Auto, true)
             .unwrap()
             .unwrap();
-        let OpenedFile::Media(media) = opened else {
+        let OpenedFile::Media(_, media) = opened else {
             panic!("expected the media viewer");
         };
         assert_eq!(media, bytes);

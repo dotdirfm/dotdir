@@ -74,35 +74,17 @@ impl DotDir {
                 self.status.clear();
                 self.install_presentation(pane, path, target, mode, None, window, cx);
             }
-            Ok(OpenedFile::Media(bytes)) => {
+            Ok(OpenedFile::Media(format, bytes)) => {
                 self.status.clear();
                 self.install_presentation(
                     pane,
                     path,
                     target,
                     ViewerPresentation::Media,
-                    Some(bytes),
+                    Some((format, bytes)),
                     window,
                     cx,
                 );
-            }
-            Ok(OpenedFile::Image(format, bytes)) => {
-                let id = self.id();
-                self.install_content(
-                    pane,
-                    TabContent::Image {
-                        id,
-                        path,
-                        viewer: None,
-                        image: Some(Arc::new(Image::from_bytes(format, bytes))),
-                    },
-                    target,
-                    window,
-                    cx,
-                );
-                if tab.is_none() {
-                    self.status.clear();
-                }
             }
             Ok(OpenedFile::Hex(file)) => {
                 let buffer = self
