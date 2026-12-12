@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-language-protocol"
-version = "2.19.0"
+version = "2.20.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-lsp-client"
-version = "2.19.0"
+version = "2.20.0"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",

@@ -46,7 +46,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "2.19.0"
+version = "2.20.0"
 
 [workspace.dependencies]
 anyhow = "1"
