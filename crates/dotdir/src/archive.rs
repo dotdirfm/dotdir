@@ -24,16 +24,24 @@ const REMOTE_READ_BLOCK: u64 = 256 * 1024;
 const MAX_ARCHIVE_DEPTH: usize = 8;
 pub(crate) static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-pub struct ArchiveFormats(&'static [&'static dyn ArchiveFormat], bool);
+pub type InstalledArchiveFormats = fn() -> Vec<&'static dyn ArchiveFormat>;
+
+pub struct ArchiveFormats(
+    &'static [&'static dyn ArchiveFormat],
+    Option<InstalledArchiveFormats>,
+);
 
 impl ArchiveFormats {
     #[cfg(test)]
     pub const fn new(formats: &'static [&'static dyn ArchiveFormat]) -> Self {
-        Self(formats, false)
+        Self(formats, None)
     }
 
-    pub const fn with_installed(formats: &'static [&'static dyn ArchiveFormat]) -> Self {
-        Self(formats, true)
+    pub const fn with_installed(
+        formats: &'static [&'static dyn ArchiveFormat],
+        installed: InstalledArchiveFormats,
+    ) -> Self {
+        Self(formats, Some(installed))
     }
     pub fn static_formats(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
         // The isolated installation smoke test must see only marketplace workers.
@@ -44,7 +52,7 @@ impl ArchiveFormats {
         self.0.iter().copied()
     }
     fn available(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
-        let installed = self.1.then(crate::archive_registry::formats);
+        let installed = self.1.map(|installed| installed());
         self.static_formats().chain(installed.into_iter().flatten())
     }
     pub fn iter(&self) -> impl Iterator<Item = &'static FormatInfo> + '_ {
