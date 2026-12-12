@@ -16,6 +16,7 @@ impl DotDir {
                         && document.version != before
                         && document.reconcile_saved_text(cx)
                     {
+                        document.publish_text(cx);
                         cx.notify();
                     }
                 });

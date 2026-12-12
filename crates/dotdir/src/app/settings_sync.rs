@@ -122,6 +122,8 @@ impl DotDir {
         }
         if self.extensions_revision != shared.extensions_revision || rediscover {
             self.extensions_revision = shared.extensions_revision;
+            self.language_servers.native_pool =
+                Some((self.workspace.native_pool(), shared.extensions_revision));
             self.extension_errors.clear();
             self.load_extensions(cx);
             self.refresh_market_installed();

@@ -45,11 +45,40 @@ impl LanguageServers {
             id: provider.id.into(),
             partition,
         };
+        let launch = launch();
+        if let Some((pool, inventory)) = &self.native_pool
+            && launch.protocol == Protocol::Standard
+        {
+            self.sessions.expire(Instant::now());
+            let options =
+                serde_json::to_string(&(&launch.name, &launch.options, &launch.uri_aliases))
+                    .ok()?;
+            let session = pool.acquire(
+                key.clone(),
+                project.clone(),
+                *inventory,
+                options,
+                |session, notify| {
+                    Connection::start(
+                        session,
+                        provider.id.into(),
+                        launch,
+                        project.clone(),
+                        None,
+                        self.logs.clone(),
+                        notify,
+                    )
+                },
+            );
+            let buffer = session.open(id, uri, text, language, projection, self.notify.clone())?;
+            self.sessions.track(key, project, session);
+            return Some(buffer);
+        }
         let connection = self.sessions.connect(key, project, |session, project| {
             Connection::start(
                 session,
                 provider.id.into(),
-                launch(),
+                launch,
                 project.clone(),
                 None,
                 self.logs.clone(),

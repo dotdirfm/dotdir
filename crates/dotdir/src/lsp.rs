@@ -36,6 +36,8 @@ mod components;
 mod events;
 mod responses;
 mod sessions;
+mod shared;
+pub(crate) use shared::NativePool;
 
 mod documents;
 mod external_projection;
@@ -339,6 +341,7 @@ pub(crate) struct Launch {
 }
 
 pub struct LanguageServers {
+    pub(crate) native_pool: Option<(NativePool, u64)>,
     pub(crate) projections: HashMap<String, Arc<dyn dotdir_core::projection::Provider>>,
     config: PathBuf,
     logs: ExtensionLogs,
@@ -361,6 +364,7 @@ impl LanguageServers {
         notify: impl Fn(Notice) + Send + Sync + 'static,
     ) -> Self {
         Self {
+            native_pool: None,
             config,
             logs,
             projections: HashMap::new(),
@@ -401,10 +405,7 @@ impl LanguageServers {
                     || destination.starts_with(&connection.root))
             {
                 let key = (connection.extension.clone(), connection.root.clone());
-                let selected = listeners.0.entry(key).or_insert_with(|| connection.clone());
-                if connection.documents.get() > selected.documents.get() {
-                    *selected = connection.clone();
-                }
+                listeners.0.entry(key).or_insert_with(|| connection.clone());
             }
         }
     }
@@ -1018,9 +1019,30 @@ struct RenameReply {
 pub struct RenameListeners(
     HashMap<(String, PathBuf), Rc<Connection>>,
     command_files::Participants,
+    HashMap<(String, PathBuf), u8>,
 );
 
 impl RenameListeners {
+    /// Prefer the live owner of the source, then an unsaved importer. A
+    /// session with many unrelated documents has no special authority.
+    pub fn prefer_owner(&mut self, buffer: &Buffer, source: bool, dirty: bool) {
+        let connection = &buffer.connection;
+        let key = (connection.extension.clone(), connection.root.clone());
+        let rank = u8::from(source) * 2 + u8::from(dirty);
+        if rank == 0
+            || !connection.running()
+            || !connection.commands.read().unwrap().listens_for_rename
+        {
+            return;
+        }
+        if let Some(selected) = self.0.get_mut(&key)
+            && rank > self.2.get(&key).copied().unwrap_or_default()
+        {
+            *selected = connection.clone();
+            self.2.insert(key, rank);
+        }
+    }
+
     pub fn prepare(self, source: &Path, destination: &Path, ready: mpsc::Sender<MovePreparation>) {
         let (Some(old_uri), Some(new_uri)) = (file_uri(source), file_uri(destination)) else {
             return;
@@ -1264,6 +1286,23 @@ impl Drop for Services {
 }
 
 pub struct Buffer {
+    state: Rc<BufferState>,
+    detached: Cell<bool>,
+    diagnostics: RefCell<Option<DiagnosticSet>>,
+    view_revision: Cell<i32>,
+    route: Option<shared::Route>,
+    code_actions: RefCell<Option<ListedActions>>,
+    action_generation: Cell<u64>,
+    pub indent: Cell<gpui_kit::base::input::TabSize>,
+    next_action_request: Cell<u64>,
+}
+impl std::ops::Deref for Buffer {
+    type Target = BufferState;
+    fn deref(&self) -> &BufferState {
+        &self.state
+    }
+}
+pub struct BufferState {
     projection_epoch: Option<Arc<AtomicU64>>,
     pub ready: Cell<bool>,
     pub report: RefCell<Vec<Diagnostic>>,
@@ -1275,11 +1314,6 @@ pub struct Buffer {
     pub providers: RefCell<EditorProviders>,
     text: RefCell<Rope>,
     revision: Cell<i32>,
-    diagnostics: RefCell<Option<DiagnosticSet>>,
-    code_actions: RefCell<Option<ListedActions>>,
-    action_generation: Cell<u64>,
-    pub indent: Cell<gpui_kit::base::input::TabSize>,
-    next_action_request: Cell<u64>,
 }
 
 struct ListedActions {
@@ -1330,24 +1364,35 @@ impl Buffer {
         })?;
         connection.documents.set(connection.documents.get() + 1);
         connection.idle_until.set(None);
-        Ok(Rc::new(Self {
-            projection_epoch,
-            language: language.into(),
-            id,
-            uri,
-            connection,
-            ready: Cell::new(false),
-            report: RefCell::default(),
-            closed: Cell::new(false),
-            providers: RefCell::default(),
-            text: RefCell::new(text),
-            revision: Cell::new(1),
-            diagnostics: RefCell::new(None),
+        Ok(Rc::new(Self::view(
+            Rc::new(BufferState {
+                projection_epoch,
+                language: language.into(),
+                id,
+                uri,
+                connection,
+                ready: Cell::new(false),
+                report: RefCell::default(),
+                closed: Cell::new(false),
+                providers: RefCell::default(),
+                text: RefCell::new(text),
+                revision: Cell::new(1),
+            }),
+            None,
+        )))
+    }
+    fn view(state: Rc<BufferState>, route: Option<shared::Route>) -> Self {
+        Self {
+            view_revision: Cell::new(state.revision.get()),
+            diagnostics: RefCell::default(),
+            state,
+            route,
+            detached: Cell::new(false),
             code_actions: RefCell::new(None),
             action_generation: Cell::new(0),
             indent: Default::default(),
             next_action_request: Cell::new(0),
-        }))
+        }
     }
 
     pub fn source_location(&self, uri: &lsp_types::Uri) -> Option<Location> {
@@ -1368,6 +1413,9 @@ impl Buffer {
     }
 
     pub fn close(&self) {
+        if self.detached.replace(true) || self.route.as_ref().is_some_and(|r| !r.release()) {
+            return;
+        }
         if !self.closed.replace(true) {
             if let Some(epoch) = &self.projection_epoch {
                 epoch.fetch_add(1, Ordering::Relaxed);
@@ -1450,6 +1498,13 @@ impl Buffer {
     }
 
     pub fn change_with_history(&self, text: Rope, history: Option<&'static str>) {
+        if self.detached.get() {
+            return;
+        }
+        if self.view_revision.replace(self.revision()) != self.revision() {
+            self.diagnostics.borrow_mut().take();
+            self.invalidate_code_actions();
+        }
         let mut previous = self.text.borrow_mut();
         // Editor snapshots share rope chunks. Comparing their identity avoids
         // rescanning the document when a query and the change event see the same edit.
@@ -1458,12 +1513,13 @@ impl Buffer {
                 .chunks()
                 .zip(text.chunks())
                 .all(|(old, new)| std::ptr::eq(old, new));
-        if !same_snapshot {
+        if !same_snapshot && (self.route.is_none() || *previous != text) {
             if let Some(epoch) = &self.projection_epoch {
                 epoch.fetch_add(1, Ordering::Relaxed);
             }
             let revision = self.revision.get() + 1;
             self.revision.set(revision);
+            self.view_revision.set(revision);
             self.report.borrow_mut().clear();
             self.diagnostics.borrow_mut().take();
             self.invalidate_code_actions();
@@ -1498,7 +1554,8 @@ impl Buffer {
     pub fn command_available(&self, command: &str) -> bool {
         if self.command_registration().is_some() {
             let p = self.providers.borrow();
-            return !self.closed.get()
+            return !self.detached.get()
+                && !self.closed.get()
                 && match command {
                     "dotdir.colorPresentation" => p.document_colors,
                     "dotdir.hierarchy.incoming-calls" | "dotdir.hierarchy.outgoing-calls" => {
@@ -1559,7 +1616,10 @@ impl Buffer {
         method: &str,
         params: Value,
     ) -> Result<async_channel::Receiver<Result<Value>>> {
-        ensure!(!self.closed.get(), "Editor is closed");
+        ensure!(
+            !self.detached.get() && !self.closed.get(),
+            "Editor is closed"
+        );
         let (reply, receiver) = async_channel::bounded(1);
         self.connection.send(Event::Query {
             id: self.id,
@@ -1590,9 +1650,9 @@ impl Buffer {
                 .await
                 .context("Language server disconnected")??;
             ensure!(
-                buffer
-                    .upgrade()
-                    .is_some_and(|b| { accepts_result(b.revision(), revision, b.closed.get()) }),
+                buffer.upgrade().is_some_and(|b| {
+                    accepts_result(b.revision(), revision, b.detached.get() || b.closed.get())
+                }),
                 "Language server result is for a previous revision"
             );
             Ok(value)

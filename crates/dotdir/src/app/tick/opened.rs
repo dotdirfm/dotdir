@@ -153,6 +153,7 @@ impl DotDir {
                         cx,
                     )
                 };
+                self.join_text(id, window, cx);
                 self.enable_language_server(id, cx);
                 self.install_content(pane, TabContent::Document(id), target, window, cx);
                 if tab.is_none()
