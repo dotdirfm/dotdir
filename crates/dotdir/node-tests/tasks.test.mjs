@@ -1,17 +1,16 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { read } from '../../../scripts/adapter-fixture.mjs';
 const terminal = read('extension_window')
   .split(/const terminalOpened\s*=/)[1]
   .split('function terminalEnvironment')[0];
-import { EventEmitter } from '../../../extensions/marketplace/vscode-adapter/src/events.ts';
+import { EventEmitter, commandLog, runOwned } from '../../../extensions/marketplace/vscode-adapter/src/events.ts';
 test('task resolution, fast exit, cancellation, disposal and trust', async () => {
   const api = { workspace: { isTrusted: true } },
     messages = [];
   const { tasks, Task, ShellExecution, ProcessExecution, updateTerminals } = Function(
     'api',
-    'windowEvent', 'commandLog', 'EventEmitter',
+    'windowEvent', 'commandLog', 'EventEmitter', 'runOwned',
     `
 
  class Disposable{constructor(dispose){this.dispose=dispose}}
@@ -21,7 +20,7 @@ test('task resolution, fast exit, cancellation, disposal and trust', async () =>
  const terminalOpened=${terminal}
  ${read('extension_tasks')}
  return {tasks,Task,ShellExecution,ProcessExecution,updateTerminals}`,
-  )(api, (m) => messages.push(m), new AsyncLocalStorage(), EventEmitter);
+  )(api, (m) => messages.push(m), commandLog, EventEmitter, runOwned);
   const task = (e) => new Task({ type: 'demo' }, 2, 'build', 'fixture', e);
   const sub = tasks.registerTaskProvider('demo', {
     provideTasks: () => [task(new ProcessExecution('tool', ['a b']))],

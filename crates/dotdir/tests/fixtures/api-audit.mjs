@@ -1200,6 +1200,72 @@
       assert.equal(events.filter(e=>e.action==='ptyWrite').length,3);
     }finally{for(const s of subs)s.dispose();windowEvent=saved}
   }
+  {
+    const data = { safe: 'fixture' };
+    const wrapped = new v.TelemetryTrustedValue(data);
+    assert.equal(wrapped.value, data);
+    assert.equal(v.env.isTelemetryEnabled, false);
+    const calls = [];
+    const logger = v.env.createTelemetryLogger({
+      sendEventData() { calls.push('event'); },
+      sendErrorData() { calls.push('error'); },
+      flush() { calls.push('flush'); }
+    });
+    const listener = v.env.onDidChangeTelemetryEnabled(() => calls.push('enabled'));
+    logger.logUsage('ignored', { wrapped });
+    logger.logError(new Error('ignored'));
+    logger.dispose();
+    listener.dispose();
+    assert.deepEqual(calls, []);
+    for (const name of ['TelemetryTrustedValue','env.createTelemetryLogger','env.isTelemetryEnabled'])
+      verified.add(name);
+  }
+  {
+    const previous = sendProgress, events = [];
+    try {
+      sendProgress = request => events.push(request);
+      const result = await v.window.withScmProgress(async progress => {
+        assert.equal(commandLog.getStore(), 'audit.fixture');
+        progress.report(15);
+        progress.report(40);
+        return 42;
+      });
+      assert.equal(result, 42);
+      assert.deepEqual(events.map(e => e.kind), ['begin','report','report','end']);
+      assert.deepEqual(events.slice(1,3).map(e => e.percent), [15,55]);
+      assert.equal(events[0].notification, false);
+      const failure = new Error('test failure');
+      await assert.rejects(v.window.withScmProgress(async () => { throw failure; }), e => e === failure);
+      assert.deepEqual(events.slice(4).map(e => e.kind), ['begin','end']);
+      assert.equal(progressTasks.size, 0);
+    } finally { sendProgress = previous; }
+    verified.add('window.withScmProgress');
+  }
+  for (const scope of ['workspace', 'tasks']) {
+    const filter = {type:'legacy-audit'};
+    let cancelled = false;
+    const sub = v[scope].registerTaskProvider(filter.type, {
+      provideTasks(token) {
+        assert.equal(commandLog.getStore(), 'audit.fixture');
+        return new Promise(resolve => token.onCancellationRequested(() => {
+          cancelled = true;
+          resolve([{}]);
+        }));
+      }
+    });
+    const pending = v.tasks.fetchTasks(filter);
+    sub.dispose();
+    sub.dispose();
+    assert.deepEqual(await pending, []);
+    assert.equal(cancelled, true);
+    assert.deepEqual(await v.tasks.fetchTasks(filter), []);
+    const broken = v[scope].registerTaskProvider(filter.type, {
+      provideTasks() { throw Error('discovery failed'); }
+    });
+    await assert.rejects(v.tasks.fetchTasks(filter), /discovery failed/);
+    broken.dispose();
+    verified.add(scope + '.registerTaskProvider');
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,

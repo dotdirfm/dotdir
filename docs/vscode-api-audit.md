@@ -141,3 +141,16 @@ Long lines can leave too little room for an action. Providers supply the documen
 list once per revision or refresh. Only visible, unfolded rows are resolved.
 Commands retain their original arguments in the provider host. Set
 `editor.codeLens` to false to hide the actions.
+
+## Legacy task and progress calls
+
+Both hosts route `workspace.registerTaskProvider` through the same provider
+registry as `tasks.registerTaskProvider`. Disposal cancels outstanding requests
+and drops late replies. `window.withScmProgress` forwards numeric increments to
+source control progress and falls back to window progress when the caller
+doesn't own a matching repository.
+
+`TelemetryTrustedValue` wraps its argument in a read-only `value` property.
+Telemetry stays disabled. The logger never invokes a supplied sender, including
+on disposal. `env.onDidChangeTelemetryEnabled` accepts subscriptions and
+deliberately emits no events because the policy is fixed.

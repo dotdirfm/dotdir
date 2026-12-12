@@ -1018,6 +1018,12 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
         registerMcpServerDefinitionProvider: scoped(registerDefinitions),
       }),
       authentication: extensionAuthentication(id),
+      workspace: Object.assign(Object.create(api.workspace), {
+        registerTaskProvider: scoped(tasks.registerTaskProvider),
+      }),
+      tasks: Object.assign(Object.create(tasks), {
+        registerTaskProvider: scoped(tasks.registerTaskProvider),
+      }),
       scm: Object.create(scm, { createSourceControl: { value: scoped(createSourceControl) } }),
       window: Object.assign(
         Object.defineProperties({}, Object.getOwnPropertyDescriptors(api.window)),
@@ -1030,6 +1036,7 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
           createStatusBarItem: scoped(createStatusBarItem),
           setStatusBarMessage: scoped(setStatusBarMessage),
           withProgress: scoped(api.window.withProgress),
+          withScmProgress: scoped(api.window.withScmProgress),
           showInformationMessage: scoped(api.window.showInformationMessage),
           showWarningMessage: scoped(api.window.showWarningMessage),
           showErrorMessage: scoped(api.window.showErrorMessage),
@@ -1813,7 +1820,21 @@ const {
   quickIcon,
 });
 
+function withScmProgress<T>(task: (progress: vscode.Progress<number>) => Thenable<T>): Thenable<T> {
+  return api.window.withProgress({ location: progressLocations.SourceControl }, (progress) =>
+    task({ report: (increment) => progress.report({ increment }) }),
+  );
+}
+
+class TelemetryTrustedValue<T> {
+  readonly value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
 const api = {
+  TelemetryTrustedValue,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   // Extensions subscribe during activation even when no debugger is available.
   debug: {
@@ -2133,6 +2154,7 @@ const api = {
     onDidCloseTerminal: terminalClosed.event,
     onDidChangeActiveTerminal: terminalActivated.event,
     withProgress,
+    withScmProgress,
     showInformationMessage: (
       ...args: [string, ...(string | vscode.MessageItem | vscode.MessageOptions)[]]
     ) => showMessage("info", ...args),
@@ -2205,6 +2227,7 @@ const api = {
     },
   },
   workspace: {
+    registerTaskProvider: tasks.registerTaskProvider,
     get textDocuments() {
       return knownTextDocuments(current?.editor ? [current.editor.document] : []);
     },
