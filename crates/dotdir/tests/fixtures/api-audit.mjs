@@ -1454,6 +1454,77 @@
       windowEvent=saved;settings.isTrusted=trust;
     }
   }
+  {
+    const saved=windowEvent, snapshots=[], registrations=[], events=[];
+    const settings=languageSession?.request ?? commandConfiguration;
+    const trust=settings.isTrusted, w=v.workspace, fs=w.fs, read=fs.readFile, write=fs.writeFile;
+    const uri=v.Uri.file('/fixture.ddbook'), initial=Buffer.from('["old","2+2"]');
+    let bytes=initial, pending=false, cancelled=false;
+    const action=(book,action,index=1)=>receiveWindow({kind:'notebookAction',action,index,version:book.version,notebook:book.uri.toString()});
+    try{
+      fs.readFile=async()=>Buffer.from(bytes);
+      fs.writeFile=async(_,value)=>{bytes=Buffer.from(value)};
+      windowEvent=event=>{
+        if(event.action!=='notebook')return saved(event);
+        snapshots.push(event.notebook);
+        receiveWindow({kind:'documentResponse',id:event.id,value:null});
+      };
+      for(const name of ['onDidOpenNotebookDocument','onDidChangeNotebookDocument','onWillSaveNotebookDocument','onDidSaveNotebookDocument','onDidCloseNotebookDocument'])
+        registrations.push(w[name](()=>events.push(name)));
+      registrations.push(w.registerNotebookSerializer('ddbook',{
+        deserializeNotebook(content){
+          const [a,b]=JSON.parse(Buffer.from(content).toString());
+          const note=new v.NotebookCellData(v.NotebookCellKind.Markup,a,'markdown');
+          note.metadata={id:123};
+          note.outputs=[new v.NotebookCellOutput([new v.NotebookCellOutputItem(Uint8Array.of(0,255),'image/png')])];
+          const data=new v.NotebookData([note,new v.NotebookCellData(v.NotebookCellKind.Code,b,'js')]);
+          data.metadata={author:'tester'};return data;
+        },
+        serializeNotebook(data){return Buffer.from(JSON.stringify(data))}
+      }));
+      registrations.push(v.notebooks.createNotebookController('calc','ddbook','Calculate',async([cell],doc,controller)=>{
+        const run=controller.createNotebookCellExecution(cell);
+        run.start(1);
+        if(pending){run.token.onCancellationRequested(()=>{cancelled=true});return}
+        await run.replaceOutput(new v.NotebookCellOutput([v.NotebookCellOutputItem.text('4')],{result:true}));
+        run.end(true,2);
+      }));
+      settings.isTrusted=false;
+      await assert.rejects(w.openNotebookDocument(uri),/trusted/);
+      settings.isTrusted=true;
+      const book=await w.openNotebookDocument(uri);
+      assert.equal(book.cellCount,2);assert.ok(w.notebookDocuments.includes(book));
+      const ed=await v.window.showNotebookDocument(book);
+      assert.equal(v.window.activeNotebookEditor,ed);assert.ok(v.window.visibleNotebookEditors.includes(ed));
+      const edit=new v.WorkspaceEdit();
+      edit.replace(book.cellAt(0).document.uri,new v.Range(0,0,0,3),'new');
+      assert.ok(await w.applyEdit(edit));
+      const meta=new v.WorkspaceEdit();
+      meta.set(book.uri,[v.NotebookEdit.updateCellMetadata(1,{id:456})]);
+      assert.ok(await w.applyEdit(meta));assert.ok(book.isDirty);
+      await action(book,'run');
+      assert.equal(snapshots.at(-1).cells[1].output,'4');
+      pending=true;await action(book,'run');
+      assert.ok(snapshots.at(-1).cells[1].running);
+      await action(book,'cancel');assert.ok(cancelled);assert.ok(!snapshots.at(-1).cells[1].running);
+      bytes=Buffer.from('externally changed');
+      assert.equal(await book.save(),false);assert.equal(bytes.toString(),'externally changed');
+      bytes=initial;assert.ok(await book.save());assert.ok(!book.isDirty);
+      const data=JSON.parse(bytes.toString());
+      assert.equal(data.metadata.author,'tester');
+      assert.equal(data.cells[0].value,'new');assert.equal(data.cells[0].metadata.id,123);
+      assert.deepEqual(Object.values(data.cells[0].outputs[0].items[0].data),[0,255]);
+      assert.equal(data.cells[1].metadata.id,456);assert.equal(data.cells[1].outputs[0].metadata.result,true);
+      await action(book,'close');
+      assert.ok(book.isClosed);assert.ok(snapshots.at(-1).closed);assert.ok(!w.notebookDocuments.includes(book));
+      assert.equal(events.at(-1),'onDidCloseNotebookDocument');
+      for(const key of new Set(events))verified.add('workspace.'+key);
+      for(const key of ['NotebookCellData','NotebookCellKind','NotebookCellOutput','NotebookCellOutputItem','NotebookData','NotebookEdit','notebooks.createNotebookController','workspace.registerNotebookSerializer','workspace.openNotebookDocument','workspace.notebookDocuments','window.activeNotebookEditor','window.visibleNotebookEditors','window.showNotebookDocument'])verified.add(key);
+    }finally{
+      for(const reg of registrations)reg.dispose();
+      fs.readFile=read;fs.writeFile=write;windowEvent=saved;settings.isTrusted=trust;
+    }
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,

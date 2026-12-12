@@ -883,6 +883,13 @@ pub const COMMANDS: &[Command] = &[
         availability: Availability::Entry,
     },
     Command {
+        id: "notebook-cells",
+        title: "Notebooks: Show Cells and Outputs",
+        key: "",
+        context: "DotDir",
+        availability: Availability::Always,
+    },
+    Command {
         id: "debug-sessions",
         title: "Debug: Show Sessions and Call Stack",
         key: "",

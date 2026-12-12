@@ -261,6 +261,7 @@ impl DotDir {
             terminal_cursor_since: Instant::now(),
             line_state: Default::default(),
             extension_generation: 0,
+            notebooks: Default::default(),
             debug_sessions: Default::default(),
             test_explorer: Default::default(),
             guest_progress: Default::default(),

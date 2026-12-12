@@ -14,6 +14,7 @@ pub enum Permission {
     Status,
     Progress,
     Notifications,
+    Notebooks,
     Debugging,
     Testing,
     Terminal,
@@ -33,6 +34,7 @@ impl Permission {
                     self,
                     Self::FilesystemWrite
                         | Self::DocumentsWrite
+                        | Self::Notebooks
                         | Self::Debugging
                         | Self::Testing
                         | Self::Terminal

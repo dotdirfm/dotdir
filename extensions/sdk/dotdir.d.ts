@@ -23,6 +23,10 @@ declare const dotdir: {
   readonly environment: {readonly isAgentManaged: boolean; readonly isTelemetryEnabled: boolean}
   sleep(ms: number): Promise<void>
   registerCommand(id: string, title: string, run: (context: DotDirContext, event: unknown) => DotDirResult | Promise<DotDirResult>): void
+  notebooks: {
+    /** Requires notebooks. */
+    publish(notebook: {id:string; label:string; version:number; show?:boolean; closed?:boolean; dirty?:boolean; cells?:Array<{language:string; text:string; executable?:boolean; running?:boolean; output?:string}>}): Promise<{action:string; version:number; index?:number; text?:string} | null>
+  }
   debug: {
     /** Requires debugging. */
     session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number}>}): Promise<string | null>

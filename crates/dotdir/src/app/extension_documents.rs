@@ -199,6 +199,9 @@ impl DotDir {
             }
             Call::Host(request) => request,
         };
+        if let Request::Notebook { notebook } = request {
+            return self.receive_notebook(Reply { peer, id }, notebook, false, window, cx);
+        }
         if let Request::DebugSession { session } = request {
             if !self.guest_workspace_trusted() {
                 return Reply { peer, id }.error("Debugging requires a trusted workspace");
@@ -406,6 +409,9 @@ impl DotDir {
             }
             return self.receive_debug(reply, session, true, cx);
         }
+        if let Request::Notebook { notebook } = request {
+            return self.receive_notebook(reply, notebook, true, window, cx);
+        }
         if matches!(request, Request::Watch { .. }) {
             return reply.error("Document watch is not available on this host");
         }
@@ -542,7 +548,8 @@ impl DotDir {
             }
             Request::Folders { .. } => unreachable!(),
             Request::WorkspaceText { .. } => unreachable!(),
-            Request::DebugSession { .. }
+            Request::Notebook { .. }
+            | Request::DebugSession { .. }
             | Request::Snapshot { .. }
             | Request::PublishTests { .. } => unreachable!(),
             Request::SetSelection { .. } => unreachable!(),
@@ -788,7 +795,8 @@ impl DotDir {
                 self.opened_for_extension(id, reply, cx)
             }
             Request::Transcode { .. } => unreachable!(),
-            Request::DebugSession { .. }
+            Request::Notebook { .. }
+            | Request::DebugSession { .. }
             | Request::Snapshot { .. }
             | Request::PublishTests { .. } => unreachable!(),
             Request::Watch { .. } => unreachable!(),

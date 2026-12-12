@@ -199,3 +199,18 @@ disconnecting. The initial implementation requires a registered descriptor
 factory. It does not interpret arbitrary executable declarations from a
 workspace or handle reverse requests such as `runInTerminal`. There is no
 variables tree or interactive debug console input yet.
+
+## Notebooks
+
+In a trusted workspace an extension can register a serializer and call
+`openNotebookDocument` and `showNotebookDocument`. Use **F1 → Notebooks → Show Cells and Outputs**
+to revisit the notebook, edit a cell, run or cancel a code cell, save and close.
+The desktop receives a bounded text preview. The provider keeps the original
+output bytes and metadata, excludes fields marked transient and checks the
+source bytes again before saving. An external change prevents the save.
+This check cannot exclude another writer racing the final filesystem call.
+
+The first matching controller is selected by default. This view has no Save As
+for untitled notebooks, rich renderer surface or kernel picker. Mixed file and
+cell edit transactions are rejected. The two-host probe covers a two-cell
+notebook, binary output, execution, cancellation, stale saves and disposal.

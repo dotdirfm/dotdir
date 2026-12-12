@@ -1,3 +1,4 @@
+import { applyNotebookEdit } from "./notebooks";
 import { basename, posix } from "node:path";
 import type * as vscode from "vscode";
 import { commandProviders } from "./command_providers";
@@ -194,8 +195,6 @@ class SemanticTokensBuilder {
     return new SemanticTokens(data, resultId);
   }
 }
-
-const emptyEvent = () => new Disposable(() => {});
 
 const providerKinds = new Map([
   ["textDocument/hover", ["Hover", "provideHover"]],
@@ -823,6 +822,8 @@ class LanguageSession {
     });
     Object.assign(api.workspace, {
       applyEdit: (edit: WorkspaceEdit) => {
+        const notebook = applyNotebookEdit(edit);
+        if (notebook !== undefined) return Promise.resolve(notebook);
         const owner = messageContext.getStore()?.rename ?? this.commandRequest;
         if (!owner)
           return applyBackgroundText(edit).catch((error) => {
@@ -839,11 +840,6 @@ class LanguageSession {
           ),
         );
       },
-      notebookDocuments: [],
-      onDidOpenNotebookDocument: emptyEvent,
-      onDidCloseNotebookDocument: emptyEvent,
-      onDidChangeNotebookDocument: emptyEvent,
-      onDidSaveNotebookDocument: emptyEvent,
       onDidOpenTextDocument: this.open.event,
       onDidChangeTextDocument: this.change.event,
       onDidCloseTextDocument: this.close.event,
