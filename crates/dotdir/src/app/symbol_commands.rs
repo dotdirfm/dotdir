@@ -577,6 +577,13 @@ impl DotDir {
             }
             for doc in view.documents.values() {
                 for buffer in &doc.services.buffers {
+                    if kind.is_none() {
+                        listeners.prefer_owner(
+                            buffer,
+                            doc.path.local().is_some_and(|p| p.starts_with(source)),
+                            doc.dirty(),
+                        );
+                    }
                     buffer.change(doc.input.read(cx).text().clone());
                 }
             }
@@ -741,6 +748,9 @@ impl DotDir {
                 continue;
             };
             doc.clear_language_server(None, cx);
+            if let Location::Local(old) = &doc.path {
+                self.workspace.relocate_model(old, &path);
+            }
             doc.path = Location::Local(path);
             doc.last_disk_revision = None;
             for editor in std::iter::once(&doc.input).chain(doc.inactive_editor()) {

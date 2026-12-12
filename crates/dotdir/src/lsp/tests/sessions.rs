@@ -258,3 +258,113 @@ fn uses_manifest_workspace_markers_and_isolates_detached_files() {
         })
     );
 }
+
+#[test]
+fn shared_native_leases_route_by_window_and_close_on_last_view() {
+    let pool = NativePool::default();
+    let project = Project {
+        root: "work".into(),
+        trusted: true,
+        detached: None,
+    };
+    let provider = Provider::Native {
+        id: "fixture".into(),
+        partition: None,
+    };
+    let (connection, events) = peer(42);
+    let mut dispatch = None;
+    let a = pool.acquire(
+        provider.clone(),
+        project.clone(),
+        1,
+        "{}".into(),
+        |_, notify| {
+            dispatch = Some(notify);
+            connection.clone()
+        },
+    );
+    let b = pool.acquire(provider.clone(), project.clone(), 1, "{}".into(), |_, _| {
+        panic!("duplicate launch")
+    });
+    assert!(Rc::ptr_eq(&a, &b));
+    for (trusted, options, revision, partition) in [
+        (false, "{}", 1, None),
+        (true, "{x}", 1, None),
+        (true, "{}", 2, None),
+        (true, "{}", 1, Some("other".to_string())),
+    ] {
+        let c = pool.acquire(
+            Provider::Native {
+                id: "fixture".into(),
+                partition,
+            },
+            Project {
+                trusted,
+                ..project.clone()
+            },
+            revision,
+            options.into(),
+            |id, _| peer(id).0,
+        );
+        assert!(!Rc::ptr_eq(&a, &c));
+    }
+    let (tx, rx) = mpsc::channel();
+    let listener = move |window| -> Notify {
+        let tx = tx.clone();
+        Arc::new(move |n| match n {
+            Notice::Ready { document, .. } | Notice::Diagnostics { document, .. } => {
+                tx.send((window, document)).unwrap()
+            }
+            _ => panic!(),
+        })
+    };
+    let open = |session: &shared::Session, id, window, text: &str| {
+        session.open(
+            id,
+            "file:///a.ts".into(),
+            Rope::from(text),
+            "typescript",
+            None,
+            listener(window),
+        )
+    };
+    let first = open(&a, 12, 1, "original").unwrap();
+    let second = open(&b, 23, 2, "original").unwrap();
+    assert!(open(&b, 45, 2, "recovered").is_none());
+    let Event::Open { id, .. } = events.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(events.try_recv().is_err());
+    let dispatch = dispatch.unwrap();
+    dispatch(Notice::Ready {
+        session: 42,
+        document: id,
+    });
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [(1, 12), (2, 23)]);
+    first.change(Rope::from("new"));
+    second.change(Rope::from("new"));
+    assert_eq!(second.revision(), 2);
+    assert!(matches!(
+        events.try_recv(),
+        Ok(Event::Change { revision: 2, .. })
+    ));
+    let mut one = Sessions::default();
+    let mut two = Sessions::default();
+    one.track(provider.clone(), project.clone(), a);
+    two.track(provider, project, b);
+    first.close();
+    one.reset();
+    drop(first);
+    assert!(connection.running() && events.try_recv().is_err());
+    dispatch(Notice::Diagnostics {
+        session: 42,
+        document: id,
+        revision: 2,
+        items: vec![],
+    });
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [(2, 23)]);
+    drop(second);
+    assert!(matches!(events.try_recv(),Ok(Event::Close(wire)) if wire==id));
+    two.reset();
+    assert!(!connection.running());
+}

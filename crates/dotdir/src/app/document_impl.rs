@@ -45,6 +45,7 @@ impl Document {
             });
         }
         self.save.set_saved(hash);
+        self.publish_text(cx);
         self.clear_diagnostic_decorations(cx);
     }
 
@@ -226,6 +227,7 @@ mod tests {
     ) -> Document {
         let input = cx.new(|cx| EditorState::new(window, cx).default_value(text.to_string()));
         Document {
+            shared_text: None,
             gutter: Gutter::default(),
             gutter_provider: Default::default(),
             draft_cache: Default::default(),
@@ -351,6 +353,57 @@ mod tests {
                 assert!(doc.untitled.is_none());
                 assert_eq!(doc.saved(), ContentHash::new(b"text"));
                 assert!(!doc.dirty());
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn shared_edits_keep_selection_propagate_save_and_preserve_collisions(cx: &mut TestAppContext) {
+        let handle = cx.add_window(|window, cx| Harness {
+            document: document(
+                window,
+                cx,
+                Location::Local("/tmp/view".into()),
+                None,
+                "test",
+            ),
+        });
+        handle
+            .update(cx, |harness, window, cx| {
+                let a = &mut harness.document;
+                let mut b = document(window, cx, a.path.clone(), None, "test");
+                crate::app::shared_text::pair(a, &mut b, cx);
+                b.input
+                    .update(cx, |input, cx| input.set_selected_range(1..3, cx));
+                let edit = |doc: &mut Document,
+                            value: &'static str,
+                            window: &mut Window,
+                            cx: &mut Context<Harness>| {
+                    doc.input.update(cx, |e, cx| e.set_value(value, window, cx));
+                    doc.version += 1;
+                    doc.publish_text(cx);
+                };
+                edit(a, "hello", window, cx);
+                assert!(b.receive_text(window, cx));
+                assert_eq!(b.input.read(cx).text().to_string(), "hello");
+                assert_eq!(b.input.read(cx).selected_range(), 1..3);
+                assert!(b.dirty());
+                assert!(b.claim_save());
+                b.complete_save(
+                    b.path.clone(),
+                    b.version,
+                    ContentHash::new(b"hello"),
+                    None,
+                    cx,
+                );
+                b.publish_text(cx);
+                assert!(a.receive_text(window, cx));
+                assert!(!a.dirty() && !b.dirty());
+                edit(a, "left", window, cx);
+                edit(&mut b, "right", window, cx);
+                assert!(b.shared_text.is_none() && b.reload_error.is_some());
+                assert_eq!(b.input.read(cx).text().to_string(), "right");
+                assert_eq!(a.input.read(cx).text().to_string(), "left");
             })
             .unwrap();
     }

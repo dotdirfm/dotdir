@@ -23,6 +23,7 @@ impl DotDir {
                 Ok((hash, remote_edit)) => {
                     retargeted = d.path != target;
                     if retargeted {
+                        d.shared_text = None;
                         self.language_servers.virtual_text(&d.path, None);
                         d.clear_language_server(None, cx);
                     }
@@ -30,6 +31,7 @@ impl DotDir {
                         buffer.save();
                     }
                     d.complete_save(target, version, hash, remote_edit, cx);
+                    d.publish_text(cx);
                     self.status = format!("Saved {}", d.path.display());
                     if d.path.archive_member().is_some()
                         && let Some(host) = d.path.host_path().map(Path::to_path_buf)
@@ -68,6 +70,9 @@ impl DotDir {
                 }
             }
         }
+        if !saved && let Some(d) = self.documents.get_mut(&id) {
+            d.receive_text(window, cx);
+        }
         self.finish_extension_save(id, saved, cx);
         if self.modal.is_none() {
             self.release_unused_documents(cx);
@@ -81,6 +86,7 @@ impl DotDir {
             }
         }
         if retargeted {
+            self.join_text(id, window, cx);
             if !self.refresh_detected_language(id, cx) {
                 self.configure_document(id, cx);
             }

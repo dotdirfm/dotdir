@@ -1068,6 +1068,7 @@ impl DotDir {
                         window,
                         cx,
                     );
+                    this.join_text(id, window, cx);
                     this.extension_documents.hidden.insert(id, Vec::new());
                     id
                 };

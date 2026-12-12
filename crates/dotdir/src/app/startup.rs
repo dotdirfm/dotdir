@@ -26,7 +26,7 @@ impl DotDir {
         let lsp_tx = tx.clone();
         let settings_path = workspace.settings_path();
         let extension_logs = workspace.logs();
-        let language_servers = LanguageServers::new(
+        let mut language_servers = LanguageServers::new(
             settings_path
                 .parent()
                 .unwrap_or(Path::new("."))
@@ -36,13 +36,16 @@ impl DotDir {
                 let _ = lsp_tx.send(Message::Lsp(notice));
             },
         );
+        language_servers.native_pool = Some((workspace.native_pool(), shared.extensions_revision));
         let watch_tx = tx.clone();
-        let watcher = FsWatcher::new(Arc::new(move |id, _, _| {
-            if let Ok(id) = id.parse() {
-                let _ = watch_tx.send(Message::Watch(id));
-            }
-        }))
-        .ok();
+        let watcher = workspace.watch_window(
+            session.id,
+            Arc::new(move |id, _, _| {
+                if let Ok(id) = id.parse() {
+                    let _ = watch_tx.send(Message::Watch(id));
+                }
+            }),
+        );
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let command_line = cx.new(|cx| {

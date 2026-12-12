@@ -16,6 +16,7 @@ pub(super) enum Provider {
 #[derive(Default)]
 pub(super) struct Sessions {
     next: u64,
+    shared: HashMap<u64, Rc<super::shared::Session>>,
     local: HashMap<(Provider, Project), Rc<Connection>>,
     active: HashMap<String, Project>,
     mounted: HashMap<(Location, String), Rc<Connection>>,
@@ -48,6 +49,16 @@ impl Sessions {
             })
     }
 
+    pub fn track(
+        &mut self,
+        provider: Provider,
+        project: Project,
+        session: Rc<super::shared::Session>,
+    ) {
+        self.local
+            .insert((provider, project), session.connection.clone());
+        self.shared.insert(session.connection.id, session);
+    }
     pub fn connect(
         &mut self,
         provider: Provider,
@@ -120,6 +131,7 @@ impl Sessions {
                 connection.retain_until_idle(now)
             }
         });
+        self.shared.retain(|_, s| s.connection.running());
         self.mounted
             .retain(|_, connection| connection.retain_until_idle(now));
     }
@@ -148,9 +160,12 @@ impl Sessions {
     }
 
     pub fn restart(&mut self, id: u64) {
+        let shared = self.shared.remove(&id).is_some();
         let keep = |connection: &Rc<Connection>| {
             if connection.id == id {
-                connection.stop();
+                if !shared {
+                    connection.stop();
+                }
                 return false;
             }
             true
@@ -161,8 +176,11 @@ impl Sessions {
 
     pub fn reset(&mut self) {
         for connection in self.all() {
-            connection.stop();
+            if !self.shared.contains_key(&connection.id) {
+                connection.stop();
+            }
         }
+        self.shared.clear();
         self.active.clear();
         self.local.clear();
         self.mounted.clear();

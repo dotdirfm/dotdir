@@ -1,3 +1,4 @@
+pub(crate) mod watchers;
 mod writer;
 use crate::{
     app::{DotDir, TabContent},
@@ -347,6 +348,9 @@ impl ThemePreview {
 }
 
 struct State {
+    native_pool: crate::lsp::NativePool,
+    texts: BTreeMap<PathBuf, WeakEntity<crate::app::shared_text::Model>>,
+    watches: Option<Rc<watchers::DirectoryWatches>>,
     writer: Option<writer::Writer>,
     edit: PendingEdit,
     inventory: crate::extension_inventory::Profile,
@@ -413,6 +417,42 @@ mod pending_edit_tests {
 }
 
 impl Workspace {
+    pub fn watch_window(
+        &self,
+        id: u64,
+        callback: dotdir_core::watch::EventCallback,
+    ) -> Option<watchers::WindowWatches> {
+        Some(self.0.borrow().watches.as_ref()?.subscribe(id, callback))
+    }
+
+    pub fn local_model(
+        &self,
+        path: PathBuf,
+        cx: &mut App,
+        initial: crate::app::shared_text::Model,
+    ) -> Entity<crate::app::shared_text::Model> {
+        let mut state = self.0.borrow_mut();
+        state.texts.retain(|_, weak| weak.upgrade().is_some());
+        if let Some(model) = state.texts.get(&path).and_then(|w| w.upgrade()) {
+            return model;
+        }
+        let model = cx.new(|_| initial);
+        state.texts.insert(path, model.downgrade());
+        model
+    }
+
+    pub fn native_pool(&self) -> crate::lsp::NativePool {
+        self.0.borrow().native_pool.clone()
+    }
+    pub fn relocate_model(&self, old: &std::path::Path, new: &std::path::Path) {
+        let mut state = self.0.borrow_mut();
+        if let Some(model) = state.texts.remove(old)
+            && state.texts.get(new).and_then(|w| w.upgrade()).is_none()
+        {
+            state.texts.insert(new.to_owned(), model);
+        }
+    }
+
     pub fn discover_extensions(&self, dir: PathBuf) -> Arc<crate::extension_inventory::Discovery> {
         let mut state = self.0.borrow_mut();
         let State {
@@ -491,6 +531,9 @@ impl Workspace {
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         Self(Rc::new(RefCell::new(State {
+            native_pool: Default::default(),
+            texts: Default::default(),
+            watches: watchers::DirectoryWatches::new(),
             updates: Rc::new(RefCell::new(crate::updates::State::new(
                 if crate::open_vsx::managed_sources() {
                     Default::default()

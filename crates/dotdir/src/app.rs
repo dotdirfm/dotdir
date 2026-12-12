@@ -34,10 +34,7 @@ use crate::{
 };
 use anyhow::Context as _;
 use dotdir_archive_api::{ArchiveFormat, OptionKind, OptionValue, Password};
-use dotdir_core::{
-    copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyOptions},
-    watch::FsWatcher,
-};
+use dotdir_core::copy::{self, CancelToken, ConflictPolicy, ConflictResolution, CopyOptions};
 use dotdir_extension_host::{
     ExtensionHost, LoadedExtension, PanelNode, ServiceCall, ServiceHandler,
 };
@@ -119,6 +116,7 @@ mod saving;
 pub(crate) mod semantic_highlights;
 pub(crate) mod settings_page;
 mod settings_sync;
+pub(crate) mod shared_text;
 mod shell_prompt;
 pub(crate) mod source_control;
 mod source_navigation;
@@ -323,6 +321,7 @@ impl crate::document::LiveDocument for Document {
 }
 
 pub(crate) struct Document {
+    shared_text: Option<shared_text::Link>,
     gutter: vcs_gutter::Gutter,
     gutter_provider: vcs_gutter::Discovery,
     draft_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<str>)>>,
@@ -729,7 +728,7 @@ pub(crate) struct DotDir {
     pub find: references::text_search::Form,
     pub status: String,
     pub tx: WindowSender,
-    pub watcher: Option<FsWatcher>,
+    pub watcher: Option<workspace::watchers::WindowWatches>,
     pub pending_watch: HashMap<u64, Instant>,
     pub next_id: u64,
     pending_extensions: std::collections::VecDeque<PendingExtension>,

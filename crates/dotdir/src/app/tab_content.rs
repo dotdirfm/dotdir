@@ -50,6 +50,7 @@ impl DotDir {
                     doc.version += 1;
                     doc.edited = true;
                     doc.reload_error = None;
+                    doc.publish_text(cx);
                     doc.clear_diagnostic_decorations(cx);
                     if let Some(view) = &doc.inactive_view {
                         let text = input.read(cx).value();
@@ -92,6 +93,7 @@ impl DotDir {
         let mut gutter = vcs_gutter::Gutter::default();
         gutter.attach(&input, cx);
         self.documents.register(Document {
+            shared_text: None,
             gutter_provider: Default::default(),
             gutter,
             draft_cache: Default::default(),
