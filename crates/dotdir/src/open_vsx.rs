@@ -1282,6 +1282,18 @@ mod tests {
         assert!(!prefer_release(&universal, Some(&native)));
         assert!(prefer_release(&entry("1.1.0", "universal"), Some(&native)));
         assert!(!prefer_release(&entry("2.0.0", "foreign"), None));
+        assert!(prefer_release(
+            &entry("1.0.0+build.7", host),
+            Some(&universal)
+        ));
+        assert!(prefer_release(
+            &entry("1.2.3-beta.10", "universal"),
+            Some(&entry("1.2.3-beta.2", host))
+        ));
+        assert!(!prefer_release(
+            &entry("not-a-version", host),
+            Some(&universal)
+        ));
     }
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};

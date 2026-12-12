@@ -1392,7 +1392,7 @@ fn shared_registration_scopes_services_and_reports_conflicts() {
     let dir = tempfile::tempdir().unwrap();
     let mut packages = crate::extension_inventory::Packages::new();
     for id in ["demo.a", "demo.b"] {
-        packages.insert(id.to_owned(),((vec![1],true),dir.path().join(id),serde_json::json!({
+        packages.insert(id.to_owned(),(crate::extension_inventory::version_key("1.0.0"),dir.path().join(id),serde_json::json!({
             "dotdirManifestSha256":"fixture","dotdirNative":{"protocol":1,"capabilities":["viewer","filesystem"]},
             "contributes":{"remoteProtocols":{"fixture":{"label":"Example","fields":[{"id":"endpoint","label":"Endpoint"}]}},"dotdirViewer":{"extensions":["x"],"label":"Demo"}}
         })));
