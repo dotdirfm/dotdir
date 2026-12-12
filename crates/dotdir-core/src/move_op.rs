@@ -250,6 +250,9 @@ pub fn move_to(
             }
         }
 
+        // The conflict dialog and rename listeners can both run arbitrary
+        // work. The original source path may now name a different entry.
+        CopiedSources::check(source, &meta).map_err(FsError::from_io)?;
         let result = rename_entry(source, &actual_dest, &meta, approval);
         match result {
             Ok(()) => {
@@ -668,6 +671,49 @@ mod tests {
         assert_eq!((result.files_moved, result.bytes_moved), (1, 5));
         assert!(!src.exists() && !out.join("tree/old").exists());
         assert_eq!(fs::read(out.join("tree/nested/file")).unwrap(), b"12345");
+    }
+
+    #[test]
+    fn source_replaced_while_waiting_does_not_overwrite_destination() {
+        for during_prompt in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("item");
+            let aside = tmp.path().join("original");
+            let out = tmp.path().join("out");
+            fs::create_dir(&out).unwrap();
+            fs::write(&src, "selected").unwrap();
+            fs::write(out.join("item"), "old").unwrap();
+            let swap = || {
+                fs::rename(&src, &aside).unwrap();
+                fs::write(&src, "replacement").unwrap();
+            };
+            let result = move_to(
+                std::slice::from_ref(&src),
+                &out,
+                None,
+                &CopyOptions {
+                    conflict_policy: ConflictPolicy::Ask,
+                    ..Default::default()
+                },
+                &CancelToken::new(),
+                &|event| {
+                    if !during_prompt && matches!(event, CopyEvent::PreparingMove { .. }) {
+                        swap();
+                    }
+                    assert!(!matches!(event, CopyEvent::Moved { .. }));
+                },
+                &|_, _| {
+                    if during_prompt {
+                        swap();
+                    }
+                    ConflictResolution::Overwrite
+                },
+            );
+            assert!(result.unwrap_err().to_string().contains("Source changed"));
+            assert_eq!(fs::read(&aside).unwrap(), b"selected");
+            assert_eq!(fs::read(&src).unwrap(), b"replacement");
+            assert_eq!(fs::read(out.join("item")).unwrap(), b"old");
+        }
     }
 
     #[test]
