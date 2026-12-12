@@ -32,6 +32,9 @@ pub(crate) fn sign_fixture(
         "id":format!("{}.{}",m["publisher"].as_str().unwrap(),m["name"].as_str().unwrap()),
         "name":m["displayName"].as_str().unwrap_or("Fixture"),"version":m["version"],
         "runtime":"native","native":m["dotdirNative"],"contributes":m["contributes"]});
+    if let Some(perms) = m.get("dotdirPermissions") {
+        source["permissions"] = perms.clone();
+    }
     if let Some(main) = m.get("main") {
         source["main"] = main.clone();
     }
@@ -47,6 +50,7 @@ const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
     providers: Providers,
+    manifest_digest: serde_json::Value,
     permissions: dotdir_extension_api::access::Permissions,
     pub binary: PathBuf,
     pub digest: String,
@@ -203,6 +207,9 @@ fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
             Filesystem => {
                 protocols(m)?;
             }
+            Commands => {
+                crate::app::native_commands::contributions(m)?;
+            }
             Panel => {
                 process_layout(m)?;
             }
@@ -319,6 +326,7 @@ fn verify_with_id(
         "provider executable does not match the signed package"
     );
     Ok(Verified {
+        manifest_digest: m["dotdirManifestSha256"].clone(),
         permissions: serde_json::from_value(
             m.get("dotdirPermissions")
                 .cloned()
@@ -651,7 +659,11 @@ pub(crate) fn provider_launch(
     root: &Path,
     id: &str,
     role: Capability,
-) -> Result<(PathBuf, dotdir_extension_api::access::Permissions)> {
+) -> Result<(
+    PathBuf,
+    dotdir_extension_api::access::Permissions,
+    serde_json::Value,
+)> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -666,10 +678,15 @@ pub(crate) fn provider_launch(
         "Wrong native service launcher"
     );
     let grants = verified.permissions.clone();
-    Ok((
-        cache_binary(&crate::profile::config().join("extensions"), verified)?,
-        grants,
-    ))
+    let digest = verified.manifest_digest.clone();
+    let directory = crate::profile::config().join("extensions");
+    #[cfg(test)]
+    let directory = if FIXTURE_KEY.with(|key| key.borrow().is_some()) {
+        parent.parent().context("Fixture profile")?.to_owned()
+    } else {
+        directory
+    };
+    Ok((cache_binary(&directory, verified)?, grants, digest))
 }
 /// Registrations come from one policy-filtered, signature-verified refresh.
 #[derive(Default)]

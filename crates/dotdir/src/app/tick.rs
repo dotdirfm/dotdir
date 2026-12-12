@@ -200,12 +200,12 @@ impl DotDir {
                         Err(e) => self.report_extension_error(e.to_string()),
                     }
                 }
-                Message::QuickJsService {
+                Message::GuestService {
                     generation: _,
                     extension,
                     id,
                     request,
-                } => self.handle_quickjs_service(&extension, id, request, window, cx),
+                } => self.handle_guest_service(&extension, id, request, window, cx),
                 Message::ExtensionActivation(generation, event) => {
                     if !self
                         .activation_scan

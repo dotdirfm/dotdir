@@ -92,6 +92,7 @@ def build(inputs, destination, key, public, name="typescript"):
         "version": version,
         "description": manifest.get("description"),
         "runtime": "native",
+        "permissions": m.get("permissions", []),
         "native": manifest["dotdirNative"],
         "dependencies": manifest.get("dotdirDependencies", {}),
         "contributes": manifest.get("contributes", {}),

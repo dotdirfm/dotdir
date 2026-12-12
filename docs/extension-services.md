@@ -279,3 +279,29 @@ dotdir.registerCommand('demo.check', 'Check project', async () => {
   }
 })
 ```
+
+## Signed native commands
+
+Add `commands` to `native.capabilities` and declare commands in the signed
+manifest. Registration happens at discovery and requires no process startup.
+
+```yaml
+permissions: [documentsRead, status, progress]
+contributes:
+  guestCommands:
+    - id: demo.summary
+      title: Summarize active file
+```
+
+DotDir starts one worker for an invocation with `--dotdir-v1` and
+`DOTDIR_SERVICE=commands`. Read a length-prefixed JSON object containing
+`protocol` (1), `command`, `context` and `event` using `dotdir_provider_api::recv`.
+Write a Rust `Result` containing the command reply or an error string with
+`send`. One guest can run one command at a time. Commands have 60 seconds
+to finish and each host call has a 10-second deadline. Keep stdout for frames.
+
+During execution the worker can request document or window services using
+the same versioned event envelope as QuickJS. Nested calls use the zero-length
+frame marker and a request object. The desktop supplies the owner and storage
+scope. Poll cancellation by progress ID. A command worker cannot subscribe to
+future document changes. Dispose status handles and end progress before exit.

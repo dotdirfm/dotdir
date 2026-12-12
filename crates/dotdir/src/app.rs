@@ -93,6 +93,7 @@ mod language_interactions;
 mod language_setup;
 mod layout;
 mod messages;
+pub(crate) mod native_commands;
 pub(crate) use inbox::WindowSender;
 mod modal_actions;
 mod named_folders;
@@ -686,9 +687,10 @@ pub(crate) struct DotDir {
     pub(crate) line_state: command_line::State,
     extension_generation: u64,
     guest_lifetime: Arc<()>,
+    native_commands: native_commands::Commands,
     guest_progress: HashMap<String, crate::extension_progress::Host>,
     extension_host: Option<ExtensionHost>,
-    quickjs_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,
+    guest_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,
     grammars: crate::textmate::Grammars,
     viewer_hints: HashMap<Location, crate::detection::Hint>,
     pub config_catalog: Arc<crate::configuration::Catalog>,

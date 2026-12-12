@@ -218,13 +218,14 @@ fn connection(path: &Path) -> Result<rusqlite::Connection> {
 pub fn worker(root: &Path, owner: &str, role: &str) -> Result<dotdir_provider_api::Worker> {
     let owner = owner.to_owned();
     let capability = serde_json::from_value(role.into())?;
-    let (binary, permissions) = crate::native_package::provider_launch(root, &owner, capability)?;
+    let (binary, permissions, _) =
+        crate::native_package::provider_launch(root, &owner, capability)?;
     let worker = dotdir_provider_api::Worker::start(&binary, role)?;
     if !permissions.contains(&dotdir_extension_api::access::Permission::Storage) {
         return Ok(worker);
     }
     let policy = crate::policy::current();
-    Ok(worker.with_storage(move |workspace, data| {
+    Ok(worker.with_callback(move |workspace, data| {
         ensure!(
             Arc::ptr_eq(&policy, &crate::policy::current()),
             "Extension policy changed"

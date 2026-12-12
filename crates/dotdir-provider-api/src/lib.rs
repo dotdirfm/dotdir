@@ -83,7 +83,7 @@ impl Worker {
             None,
         ))
     }
-    pub fn with_storage(
+    pub fn with_callback(
         mut self,
         service: impl Fn(Option<&str>, serde_json::Value) -> Result<serde_json::Value>
         + Send
