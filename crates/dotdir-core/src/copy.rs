@@ -740,9 +740,16 @@ pub(crate) fn existing(path: &Path) -> Result<Option<fs::Metadata>, FsError> {
 }
 
 struct CopyEntry {
+    observed: fs::Metadata,
     source: PathBuf,
     name: OsString,
     kind: CopyEntryKind,
+}
+
+impl CopyEntry {
+    fn check(&self) -> Result<(), FsError> {
+        crate::replacement::check_source(&self.source, &self.observed).map_err(FsError::from_io)
+    }
 }
 
 enum CopyEntryKind {
@@ -845,7 +852,12 @@ impl CopyPlan<'_> {
                 )));
             }
         };
-        Ok(Some(CopyEntry { source, name, kind }))
+        Ok(Some(CopyEntry {
+            source,
+            name,
+            kind,
+            observed: meta,
+        }))
     }
 }
 
@@ -1078,6 +1090,7 @@ impl CopyJob<'_> {
 
     fn copy(&mut self, entry: &CopyEntry, dest: &Path) -> Result<(), FsError> {
         check_cancelled(self.token)?;
+        entry.check()?;
         let meta = existing(dest)?;
         let original = dest;
         let is_dir = matches!(entry.kind, CopyEntryKind::Directory(_));
@@ -1098,6 +1111,7 @@ impl CopyJob<'_> {
         } else {
             (dest.to_owned(), WriteMode::Replace)
         };
+        entry.check()?;
         let expected = if dest == original {
             meta.as_ref()
         } else {
@@ -1136,6 +1150,7 @@ impl CopyJob<'_> {
                 for child in children {
                     self.copy(child, &dest.join(&child.name))?;
                 }
+                entry.check()?;
                 if self.options.copy_xattrs {
                     copy_xattrs(&entry.source, &dest)?;
                 }
@@ -1150,7 +1165,7 @@ impl CopyJob<'_> {
                 if !matches!(mode, WriteMode::Replace) {
                     return Err(invalid("Append and Resume require regular files"));
                 }
-                self.publish(&dest, current.as_ref(), |staged| {
+                self.publish(entry, &dest, current.as_ref(), |staged| {
                     create_link(&entry.source, target, staged)?;
                     if self.options.copy_xattrs {
                         copy_xattrs(&entry.source, staged)?;
@@ -1164,29 +1179,31 @@ impl CopyJob<'_> {
                 self.report(entry, 0);
                 let progress = |delta| self.report(entry, delta);
                 match mode {
-                    WriteMode::Replace => self.publish(&dest, current.as_ref(), |staged| {
-                        copy_single_file(
-                            &entry.source,
-                            staged,
-                            self.options,
-                            self.token,
-                            &progress,
-                        )?;
-                        if !self.options.copy_permissions {
-                            if let Some(previous) =
-                                current.as_ref().filter(|metadata| metadata.is_file())
-                            {
-                                fs::set_permissions(staged, previous.permissions())
-                                    .map_err(FsError::from_io)?;
+                    WriteMode::Replace => {
+                        self.publish(entry, &dest, current.as_ref(), |staged| {
+                            copy_single_file(
+                                &entry.source,
+                                staged,
+                                self.options,
+                                self.token,
+                                &progress,
+                            )?;
+                            if !self.options.copy_permissions {
+                                if let Some(previous) =
+                                    current.as_ref().filter(|metadata| metadata.is_file())
+                                {
+                                    fs::set_permissions(staged, previous.permissions())
+                                        .map_err(FsError::from_io)?;
+                                }
                             }
-                        }
-                        Ok(())
-                    })?,
+                            Ok(())
+                        })?
+                    }
                     WriteMode::Append | WriteMode::Resume => {
                         if !current.as_ref().is_some_and(fs::Metadata::is_file) {
                             return Err(invalid("Append and Resume require regular files"));
                         }
-                        self.publish(&dest, current.as_ref(), |staged| {
+                        self.publish(entry, &dest, current.as_ref(), |staged| {
                             let mut input =
                                 fs::File::open(&entry.source).map_err(FsError::from_io)?;
                             let mut prior = open_copy_target(&dest)?;
@@ -1250,6 +1267,7 @@ impl CopyJob<'_> {
 
     fn publish(
         &self,
+        entry: &CopyEntry,
         dest: &Path,
         previous: Option<&fs::Metadata>,
         write: impl FnOnce(&Path) -> Result<(), FsError>,
@@ -1260,8 +1278,10 @@ impl CopyJob<'_> {
             .tempdir_in(parent)
             .map_err(FsError::from_io)?;
         let path = stage.path().join("data");
+        entry.check()?;
         write(&path)?;
         check_cancelled(self.token)?;
+        entry.check()?;
         crate::replacement::Expected::from(previous)
             .publish(&path, dest)
             .map_err(FsError::from_io)

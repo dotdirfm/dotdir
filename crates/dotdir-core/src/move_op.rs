@@ -7,7 +7,7 @@ use crate::copy::{
     self, CancelToken, ConflictPolicy, ConflictResolution, CopyEvent, CopyOptions, CopyProgress,
 };
 use crate::error::FsError;
-use crate::replacement::Expected;
+use crate::replacement::{Expected, check_source};
 use log::debug;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -131,6 +131,12 @@ pub fn move_to(
             std::io::ErrorKind::Interrupted,
         )));
     }
+    // Freeze the whole selection before pre-walk and any user callbacks.
+    let selected = sources
+        .iter()
+        .map(|p| p.symlink_metadata())
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(FsError::from_io)?;
     fs::create_dir_all(dest_dir).map_err(FsError::from_io)?;
     let counts: Vec<_> = sources
         .iter()
@@ -152,7 +158,7 @@ pub fn move_to(
     let mut read_only_override = None;
 
     let mut first_destination = None;
-    for (source, count) in sources.iter().zip(counts) {
+    for ((source, meta), count) in sources.iter().zip(selected).zip(counts) {
         if token.is_cancelled() {
             break;
         }
@@ -161,7 +167,7 @@ pub fn move_to(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        let meta = fs::symlink_metadata(source).map_err(FsError::from_io)?;
+        check_source(source, &meta).map_err(FsError::from_io)?;
         let dest_path = dest_dir.join(
             target_name
                 .or(source.file_name())
@@ -265,7 +271,7 @@ pub fn move_to(
         tree.validate(&actual_dest)?;
         // The conflict dialog and rename listeners can both run arbitrary
         // work. The original source path may now name a different entry.
-        CopiedSources::check(source, &meta).map_err(FsError::from_io)?;
+        check_source(source, &meta).map_err(FsError::from_io)?;
         let result = tree.rename_entry(source, &actual_dest, &meta, approval);
         match result {
             Ok(()) => {
@@ -367,24 +373,9 @@ pub fn move_to(
 struct CopiedSources(Vec<(PathBuf, fs::Metadata)>);
 
 impl CopiedSources {
-    fn check(path: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
-        Expected::Existing(meta)
-            .check(path)
-            .map(|_| ())
-            .map_err(|e| {
-                std::io::Error::new(
-                    e.kind(),
-                    format!(
-                        "Source changed or became inaccessible during move: {}",
-                        path.display()
-                    ),
-                )
-            })
-    }
-
     fn validate(&self) -> std::io::Result<()> {
         for (path, meta) in &self.0 {
-            Self::check(path, meta)?;
+            check_source(path, meta)?;
         }
         Ok(())
     }
@@ -429,7 +420,7 @@ impl CopiedSources {
                         *removed = 1;
                     }
                 }
-                Self::check(path, meta)?;
+                check_source(path, meta)?;
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::FileTypeExt;

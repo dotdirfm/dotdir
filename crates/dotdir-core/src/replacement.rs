@@ -176,6 +176,19 @@ fn same_revision(previous: &fs::Metadata, current: &fs::Metadata) -> bool {
         && previous.created().ok() == current.created().ok()
 }
 
+/// Recheck the selected entry itself (including a dangling symlink).
+/// A name can refer to a different file after a prompt or progress callback.
+pub fn check_source(path: &Path, observed: &fs::Metadata) -> io::Result<()> {
+    let current = path.symlink_metadata()?;
+    if !same_revision(observed, &current) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Source changed: {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
 /// A conflict decision authorizes one observed entry, or creation only.
 /// Inspect the entry itself so dangling links also occupy their names.
 #[derive(Clone, Copy)]
