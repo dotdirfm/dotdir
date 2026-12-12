@@ -4,6 +4,7 @@ impl DotDir {
     pub(super) fn handle_saved_message(
         &mut self,
         id: u64,
+        ticket: crate::document::SaveTicket,
         target: Location,
         version: u64,
         hash: ContentHash,
@@ -11,6 +12,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.documents.pending_save(id, ticket).is_none() {
+            return;
+        }
         self.saving_file = None;
         let saved = result.is_ok();
         let saved_settings = result.is_ok() && self.is_settings_file(&target);
@@ -66,6 +70,9 @@ impl DotDir {
             }
         }
         self.finish_extension_save(id, saved, cx);
+        if self.modal.is_none() {
+            self.release_unused_documents(cx);
+        }
         if saved_settings {
             match self.workspace.reload_settings_file() {
                 Ok(()) => {

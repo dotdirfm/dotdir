@@ -301,6 +301,12 @@ struct InactiveEditor {
     diagnostics: DiagnosticDecorations,
 }
 
+impl crate::document::SavingDocument for Document {
+    fn save_state(&self) -> &crate::document::SaveState {
+        &self.save
+    }
+}
+
 impl crate::document::LiveDocument for Document {
     fn id(&self) -> u64 {
         self.id

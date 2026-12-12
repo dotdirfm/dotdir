@@ -92,6 +92,7 @@ pub(crate) enum Message {
     },
     Saved {
         id: u64,
+        ticket: crate::document::SaveTicket,
         target: Location,
         version: u64,
         hash: ContentHash,

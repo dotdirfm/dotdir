@@ -4,12 +4,17 @@
 //! UI effects (status, dialogs, focus, language notifications) stay in the app.
 
 use super::ContentHash;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Identifies one write or participant chain, even for retries of the same version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveTicket(u64);
 
 #[derive(Debug, Clone, Copy)]
 pub struct SaveState {
     saved: ContentHash,
     saved_version: u64,
-    saving: bool,
+    pending: Option<SaveTicket>,
 }
 
 impl SaveState {
@@ -17,7 +22,7 @@ impl SaveState {
         Self {
             saved,
             saved_version: version,
-            saving: false,
+            pending: None,
         }
     }
 
@@ -28,7 +33,11 @@ impl SaveState {
     }
 
     pub fn saving(&self) -> bool {
-        self.saving
+        self.pending.is_some()
+    }
+
+    pub fn ticket(&self) -> Option<SaveTicket> {
+        self.pending
     }
 
     pub fn dirty(&self, version: u64, readonly: bool) -> bool {
@@ -37,33 +46,34 @@ impl SaveState {
 
     /// Claim the single in-flight write for this document.
     pub fn claim(&mut self) -> bool {
-        if self.saving {
+        if self.saving() {
             return false;
         }
-        self.saving = true;
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.pending = Some(SaveTicket(NEXT.fetch_add(1, Ordering::Relaxed)));
         true
     }
 
     /// Drop the claim before the write starts, such as when save participants
     /// hand off to the writer.
     pub fn release(&mut self) {
-        self.saving = false;
+        self.pending = None;
     }
 
     /// Record a successful write. `version` is the document version captured
     /// when the bytes were read, not the current version.
     pub fn commit(&mut self, version: u64, saved: ContentHash) {
-        self.saving = false;
+        self.pending = None;
         self.saved = saved;
         self.saved_version = version;
     }
 
     pub fn cancel(&mut self) {
-        self.saving = false;
+        self.pending = None;
     }
 
     pub fn fail(&mut self) {
-        self.saving = false;
+        self.pending = None;
     }
 
     /// Adopt the current version when the live text still matches the bytes

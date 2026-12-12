@@ -111,6 +111,7 @@ impl DotDir {
             if !d.claim_save() {
                 return;
             }
+            let ticket = d.save.ticket().expect("claimed document save");
             let version = d.version;
             self.saving_file = Some(path.display());
             let draft_root = d.settings_draft_root.clone().filter(|_| path == d.path);
@@ -148,6 +149,7 @@ impl DotDir {
                 };
                 let _ = tx.send(Message::Saved {
                     id,
+                    ticket,
                     target: path,
                     version,
                     hash,

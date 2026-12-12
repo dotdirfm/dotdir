@@ -10,6 +10,10 @@ pub trait LiveDocument {
     fn saving(&self) -> bool;
 }
 
+pub trait SavingDocument: LiveDocument {
+    fn save_state(&self) -> &super::SaveState;
+}
+
 pub struct DocumentStore<D> {
     live: HashMap<u64, D>,
 }
@@ -47,6 +51,14 @@ impl<D> DocumentStore<D> {
     }
     pub fn iter(&self) -> hash_map::Iter<'_, u64, D> {
         self.live.iter()
+    }
+}
+impl<D: SavingDocument> DocumentStore<D> {
+    /// Late callbacks may not settle another save or update its window state.
+    pub fn pending_save(&mut self, id: u64, ticket: super::SaveTicket) -> Option<&mut D> {
+        self.live
+            .get_mut(&id)
+            .filter(|d| d.save_state().ticket() == Some(ticket))
     }
 }
 impl<D: LiveDocument> DocumentStore<D> {
@@ -110,14 +122,25 @@ mod tests {
             }
         }
 
+        impl SavingDocument for Pending {
+            fn save_state(&self) -> &SaveState {
+                &self.1
+            }
+        }
         let mut store = DocumentStore::default();
         let mut save = SaveState::new(ContentHash::new(b"on disk"), 1);
         assert!(save.claim());
         store.register(Pending(9, save));
         assert!(store.release_unused(&HashSet::new(), |_| false).is_empty());
 
-        // The last pending save ends; the window may release the document.
-        store.get_mut(&9).unwrap().1.cancel();
+        let first = store[&9].1.ticket().unwrap();
+        store.pending_save(9, first).unwrap().1.cancel();
+        assert!(store.get_mut(&9).unwrap().1.claim());
+        let retry = store[&9].1.ticket().unwrap();
+        assert!(store.pending_save(9, first).is_none());
+        assert!(store.release_unused(&HashSet::new(), |_| false).is_empty());
+        store.pending_save(9, retry).unwrap().1.fail();
+        assert!(store.pending_save(9, retry).is_none());
         assert_eq!(store.release_unused(&HashSet::new(), |_| false)[0].id(), 9);
     }
 }

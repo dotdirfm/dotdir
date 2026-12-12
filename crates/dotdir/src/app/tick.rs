@@ -147,11 +147,14 @@ impl DotDir {
                 ),
                 Message::Saved {
                     id,
+                    ticket,
                     target,
                     version,
                     hash,
                     result,
-                } => self.handle_saved_message(id, target, version, hash, result, window, cx),
+                } => {
+                    self.handle_saved_message(id, ticket, target, version, hash, result, window, cx)
+                }
                 Message::HexSaved(result) => self.handle_hex_saved_message(result, window, cx),
                 Message::Extension(generation, result) => {
                     if generation != self.extension_generation
