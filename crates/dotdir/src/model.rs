@@ -1002,12 +1002,12 @@ pub struct Settings {
     pub confirm_run_programs: bool,
     /// Folders whose code language servers and VS Code extensions may run,
     /// for example build scripts. Subfolders are trusted too. Loaded from the
-    /// profile state database; legacy settings.json keys are migrated on open.
-    #[serde(default, skip_serializing)]
+    /// profile state database. Settings files never grant trust.
+    #[serde(skip)]
     #[schemars(skip)]
     pub trusted_folders: Vec<PathBuf>,
     /// Last use and optional definition navigation policy for each explicit folder grant.
-    #[serde(default, skip_serializing)]
+    #[serde(skip)]
     #[schemars(skip)]
     pub trust_usage: BTreeMap<PathBuf, TrustUsage>,
     #[serde(
@@ -1224,60 +1224,43 @@ impl Settings {
     }
 }
 
-/// Trust grants from a settings file written before trust moved to the state database.
-/// Missing, malformed or unrelated files return `None` so a later launch can retry.
-pub fn legacy_trust(path: &Path) -> Option<TrustState> {
-    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let object = value.as_object()?;
-    if !object.contains_key("trusted_folders") && !object.contains_key("trust_usage") {
-        return None;
-    }
-    Some(TrustState {
-        trusted_folders: object
-            .get("trusted_folders")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .ok()?
-            .unwrap_or_default(),
-        trust_usage: object
-            .get("trust_usage")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .ok()?
-            .unwrap_or_default(),
-    })
-}
-
-/// Removes migrated trust keys while preserving the rest of settings.json.
-pub fn strip_legacy_trust(path: &Path) -> anyhow::Result<bool> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
+/// Refuse linked settings targets and never consume a user-owned staging name.
+fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+    use dotdir_core::replacement::{Expected, replace_existing};
+    use std::{
+        fs,
+        io::{ErrorKind, Write},
     };
-    let mut json: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let Some(object) = json.as_object_mut() else {
-        return Ok(false);
+    let parent = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let write = |file: &mut fs::File| -> anyhow::Result<()> {
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, value)?;
+        writer.flush()?;
+        Ok(())
     };
-    let folders = object.remove("trusted_folders").is_some();
-    let usage = object.remove("trust_usage").is_some();
-    if !folders && !usage {
-        return Ok(false);
+    match path.symlink_metadata() {
+        Ok(meta) => {
+            anyhow::ensure!(meta.is_file(), "Settings must be a regular file");
+            let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+            file.try_lock()?;
+            replace_existing(path, &file, write, |_| {
+                Expected::Existing(&meta).check(path)?;
+                Ok(())
+            })
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+            write(staged.as_file_mut())?;
+            staged.as_file().sync_all()?;
+            Expected::Missing.publish(&staged.into_temp_path(), path)?;
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
     }
-    save_json(path, &json)?;
-    Ok(true)
-}
-
-pub(crate) fn save_json(path: &Path, value: &impl Serialize) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
-    std::fs::rename(temp, path)?;
-    Ok(())
 }
 
 pub fn human_size(size: u64) -> String {
@@ -1305,49 +1288,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trust_moves_out_of_settings_without_losing_unrelated_keys() {
-        let dir = tempfile::tempdir().unwrap();
+    fn settings_publication_preserves_unrelated_files_and_failed_writes() -> anyhow::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("settings.json");
-        let a = dir.path().join("a");
-        let b = dir.path().join("b");
-        let mut legacy = TrustState::default();
-        legacy.trusted_folders = vec![a.clone(), b.clone()];
-        legacy.trust_usage.insert(
-            a.clone(),
-            TrustUsage {
-                last_used: 11,
-                follow_definitions: true,
-                added_from: None,
-            },
-        );
-        legacy.trust_usage.insert(
-            b.clone(),
-            TrustUsage {
-                last_used: 12,
-                follow_definitions: false,
-                added_from: Some(a.clone()),
-            },
-        );
-        let mut json = serde_json::to_value(&legacy).unwrap();
-        json.as_object_mut()
-            .unwrap()
-            .insert("other".into(), 42.into());
-        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-
-        let imported = legacy_trust(&path).unwrap();
-        assert_eq!(imported.trusted_folders, vec![a.clone(), b.clone()]);
-        assert!(imported.trust_usage[&a].follow_definitions);
-        assert_eq!(
-            imported.trust_usage[&b].added_from.as_deref(),
-            Some(a.as_path())
-        );
-        assert!(strip_legacy_trust(&path).unwrap());
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(json["other"], 42);
-        assert!(json.get("trusted_folders").is_none());
-        assert!(json.get("trust_usage").is_none());
-
+        let sentinel = path.with_extension("tmp");
+        fs::write(&sentinel, "sentinel")?;
+        save_json(&path, &"before")?;
+        let before = fs::read(&path)?;
+        struct Fail;
+        impl Serialize for Fail {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("injected"))
+            }
+        }
+        assert!(save_json(&path, &Fail).is_err());
+        let file = fs::File::open(&path)?;
+        file.lock()?;
+        assert!(save_json(&path, &"other writer").is_err());
+        drop(file);
+        assert_eq!(fs::read(&path)?, before);
+        fs::hard_link(&path, dir.path().join("link"))?;
+        assert!(save_json(&path, &"new").is_err());
+        fs::remove_file(dir.path().join("link"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
+            let alias = dir.path().join("alias");
+            symlink(&path, &alias)?;
+            assert!(save_json(&alias, &"new").is_err());
+            fs::remove_file(alias)?;
+        }
+        assert_eq!(fs::read(&path)?, before);
+        save_json(&path, &"after")?;
+        assert_eq!(fs::read(&sentinel)?, b"sentinel");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o640);
+        }
+        Ok(())
+    }
+    #[test]
+    fn trust_is_never_serialized() {
+        let a = PathBuf::from("a");
+        let b = PathBuf::from("b");
         let mut settings = Settings::default();
         settings.trusted_folders.push(a);
         settings.trust_usage.insert(
