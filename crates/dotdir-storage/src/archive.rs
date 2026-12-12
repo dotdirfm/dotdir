@@ -44,11 +44,6 @@ impl ArchiveFormats {
         Self(formats, Some(installed))
     }
     pub fn static_formats(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {
-        // The isolated installation smoke test must see only marketplace workers.
-        #[cfg(test)]
-        if std::env::var_os("DOTDIR_TEST_IMAGE").is_some() {
-            return [].iter().copied();
-        }
         self.0.iter().copied()
     }
     fn available(&self) -> impl Iterator<Item = &'static dyn ArchiveFormat> + '_ {

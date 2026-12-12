@@ -21,7 +21,7 @@ def build(key, out, targets, *, source=ROOT):
         tool = stage / ("stage.exe" if sys.platform == "win32" else "stage")
         subprocess.run(["rustc", "--edition=2024", source / "scripts/stage-vscode-adapter.rs",
                         "-o", tool], check=True)
-        subprocess.run([tool, stage], check=True)
+        subprocess.run([tool, stage], cwd=source, check=True)
         portable = (stage / "extension.yaml").read_bytes()
         declaration = yaml.safe_load(portable)
         program = stage / "adapter.mjs"
@@ -37,7 +37,7 @@ def build(key, out, targets, *, source=ROOT):
                 raise ValueError("Expected an Ed25519 signature")
             print(write_archive(out, target, raw,
                                 {"adapter.mjs": program,
-                                 "README.md": source / "extensions/embedded/vscode-adapter/README.md"},
+                                 "README.md": source / "extensions/marketplace/vscode-adapter/README.md"},
                                 sig))
 
 

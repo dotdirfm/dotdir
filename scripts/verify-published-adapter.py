@@ -52,7 +52,7 @@ def verify(data, signature, folder):
 
 def main():
     manifest = yaml.safe_load(
-        (ROOT / "extensions/embedded/vscode-adapter/extension.yaml").read_bytes()
+        (ROOT / "extensions/marketplace/vscode-adapter/extension.yaml").read_bytes()
     )
     version = manifest["version"]
     tag = "extension-vscode-adapter-v" + version
@@ -87,7 +87,7 @@ def main():
             ],
             check=True,
         )
-        subprocess.run([tool, folder], check=True)
+        subprocess.run([tool, folder], cwd=ROOT, check=True)
         expected = (folder / "adapter.mjs").read_bytes()
         for target in sorted(TARGETS):
             name = f'{manifest["id"]}-{version}-{target}'

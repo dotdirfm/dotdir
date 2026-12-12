@@ -25,7 +25,7 @@ Run `python3 scripts/test-vscode-adapter.py` with Node 24, OpenSSL and PyYAML. I
 
 Release a compatible desktop first. Dispatch the Package Marketplace extension workflow on main with provider `vscode-adapter`. Signing requires the stable desktop and new adapter to share a protocol. Once mirrored, run `python3 scripts/verify-published-adapter.py` from the release checkout. It checks registry advertisements, both download suffixes, GitHub artifacts, signed digests and the exact program bytes for each platform.
 
-To exercise the real publisher key, set `DOTDIR_PUBLIC_ADAPTER` to the downloaded package for your platform and run `cargo test --locked -p dotdir --bin dotdir install_published_adapter -- --ignored`. This uses a temporary profile. Disabling the optional adapter restores the bundled copy. Existing VSIX extensions retain their individual enablement and policy settings.
+To exercise the real publisher key, set `DOTDIR_PUBLIC_ADAPTER` to the downloaded package for your platform and run `cargo test --locked -p dotdir --lib install_published_adapter -- --ignored`. This uses a temporary profile. Disabling the marketplace adapter stops VSIX execution until you enable a compatible adapter. Existing VSIX extensions retain their individual enablement and policy settings.
 
 ## Run locally
 

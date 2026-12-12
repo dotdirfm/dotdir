@@ -7,11 +7,10 @@ and can be disabled or removed independently.
 Extensions that run JavaScript need a compatible Node.js runtime. DotDir can
 offer to download one when a suitable installation is missing.
 
-DotDir 2.13 includes this version of the compatibility layer. The standalone
-1.0.1 package requires DotDir 2.13 or a later release supporting protocol 3.
-Install the signed package to receive adapter updates independently.
-Disable it to return to the bundled copy.
-Your installed extensions keep their own entries in F11.
+The standalone 1.0.1 package requires DotDir 2.13 or a later release supporting
+protocol 3. Install and enable the signed package to receive adapter updates
+independently. On versions without a bundled adapter, disabling this package
+stops VSIX execution. Your installed extensions keep their own entries in F11.
 
 Some VS Code features are unavailable. Check **Features** on an extension's
 page and review Workspace Trust if a command or language server is inactive.
