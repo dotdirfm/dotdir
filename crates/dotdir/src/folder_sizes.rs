@@ -64,6 +64,7 @@ impl FolderSizes {
             changed: false,
         });
         std::thread::spawn(move || {
+            let _awake = crate::power::file_operation();
             if cancel.is_cancelled() {
                 return;
             }

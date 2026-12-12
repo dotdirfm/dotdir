@@ -83,6 +83,7 @@ mod panel_menu;
 mod panels;
 mod path_input;
 mod policy;
+mod power;
 mod process_client;
 mod profile;
 mod project_settings;

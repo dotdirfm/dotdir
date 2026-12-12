@@ -828,6 +828,7 @@ impl Operation {
                     }
                 }
             };
+            let _awake = crate::power::file_operation();
             let result = work(&cancel, &emit, &conflict, &tx);
             let _ = tx.send(OperationEvent::Settled(result));
         });
