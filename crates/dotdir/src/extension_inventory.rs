@@ -92,7 +92,7 @@ pub(crate) fn approved_packages(
     }
     // A rejected newer version must not poison an approved installed version.
     denied.retain(|id, _| {
-        !packages.contains_key(id) && !matches!(id.as_str(), "vscode.git" | "vscode.git-base")
+        !packages.contains_key(id) && !crate::extension_adapter::adapter::provides_dependency(id)
     });
     let mut dependency_blocks = BTreeMap::new();
     // Required dependencies propagate denial. Extension pack members are optional
@@ -123,9 +123,8 @@ pub(crate) fn approved_packages(
 }
 
 pub(crate) fn candidate_matches(id: &str, manifest: &Value) -> bool {
-    dotdir_extension_host::discovery::importer("package.json")
-        .and_then(|a| a.identify(manifest))
-        .is_ok_and(|identity| identity.id() == id)
+    dotdir_extension_api::package::identity(manifest)
+        .is_ok_and(|entry| dotdir_extension_api::package_id(&entry.publisher, &entry.name) == id)
 }
 
 pub(crate) fn version_key(version: &str) -> (Vec<u32>, bool) {

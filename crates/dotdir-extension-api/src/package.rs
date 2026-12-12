@@ -34,19 +34,10 @@ pub fn dependencies(manifest: &serde_json::Value) -> Result<BTreeMap<String, Opt
             );
         }
     }
-    if let Some(items) = manifest.get("dotdirDependencies") {
-        for (id, range) in items
-            .as_object()
-            .context("Expected a dotdirDependencies object")?
-        {
-            let range = range
-                .as_str()
-                .context("Expected a dependency version range")?;
-
-            node_semver::Range::parse(range)?;
-            dependencies.insert(normalize(id)?, Some(range.to_owned()));
-        }
-    }
+    ensure!(
+        manifest.get("dotdirDependencies").is_none(),
+        "Use extension.yaml for versioned dependencies"
+    );
     Ok(dependencies)
 }
 
@@ -77,11 +68,6 @@ pub fn runtimes(value: &Value) -> Vec<Runtime> {
     }
     if let Some(main) = value["browser"].as_str() {
         result.push(Runtime::Browser { main: main.into() });
-    }
-    if let Some(native) = value.get("dotdirNative") {
-        result.push(Runtime::Native {
-            declaration: native.clone(),
-        });
     }
     result
 }

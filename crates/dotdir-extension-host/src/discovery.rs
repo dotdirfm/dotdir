@@ -57,7 +57,7 @@ pub fn inventory_bytes(raw: &[u8]) -> Result<Value> {
     dotdir_extension_api::ExtensionManifest::dotdir(m.clone())?;
     let (publisher, name) = m["id"].as_str().unwrap().split_once('.').unwrap();
     let mut v = serde_json::json!({"publisher":publisher,"name":name,"displayName":m["name"],"version":m["version"],
-        "description":m["description"],"engines":{"vscode":"^1.90.0"},
+        "description":m["description"],
         "dotdirManifestSha256":format!("{:x}",Sha256::digest(raw)),
         "contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
     for (from, to) in [
@@ -74,15 +74,23 @@ pub fn inventory_bytes(raw: &[u8]) -> Result<Value> {
     Ok(v)
 }
 
-pub fn inventory(root: &Path) -> Result<Value> {
-    read(root, importer("package.json")?)
+/// Select by the manifest on disk. A VSIX importer never receives the
+/// normalized inventory view of a DotDir manifest.
+pub fn installed(root: &Path) -> Result<dotdir_extension_api::ExtensionManifest> {
+    let source = if root.join("package.json").try_exists()? {
+        importer("package.json")?
+    } else {
+        importer("extension.yaml")?
+    };
+    let raw = read(root, source)?;
+    if source.filename == "package.json" {
+        check_manifest(root, &raw)?;
+    }
+    source.import(raw)
 }
 
-pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
-    if importer.filename == "package.json"
-        && !root.join("package.json").try_exists()?
-        && root.ends_with("extension")
-    {
+pub fn inventory(root: &Path) -> Result<Value> {
+    if !root.join("package.json").try_exists()? && root.ends_with("extension") {
         let path = portable_path(root)?;
         let meta = path.symlink_metadata()?;
         ensure!(
@@ -91,6 +99,9 @@ pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
         );
         return inventory_bytes(&fs::read(path)?);
     }
+    read(root, importer("package.json")?)
+}
+pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
     let portable = importer.filename == "extension.yaml";
     let path = if portable {
         portable_path(root)?
@@ -127,6 +138,7 @@ pub fn check_manifest(root: &Path, manifest: &Value) -> Result<()> {
             "dotdirManifestSha256",
             "dotdirQuickJs",
             "dotdirPermissions",
+            "dotdirDependencies",
             "dotdirNative",
             "dotdirAdapter",
         ] {

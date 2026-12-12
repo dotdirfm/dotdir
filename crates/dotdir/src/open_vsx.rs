@@ -1025,10 +1025,8 @@ fn read_installed(root: &Path) -> Result<Installed> {
 // Preserve the original manifest for localization and services still consuming
 // VS Code data. Inventory and activation must agree on the very same bytes.
 fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_json::Value)> {
-    use dotdir_extension_api::Identity;
     use dotdir_extension_host::discovery;
-    let importer = discovery::importer("package.json")?;
-    let manifest = discovery::read(root, importer)?;
+    let manifest = discovery::inventory(root)?;
     if verify_identity {
         discovery::check_manifest(root, &manifest)?;
         ensure!(
@@ -1042,9 +1040,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             crate::native_package::check_inventory(root, &manifest)?;
         }
     }
-    let Identity::Package(identity) = importer.identify(&manifest)? else {
-        anyhow::bail!("Expected a package identity")
-    };
+    let identity = dotdir_extension_api::package::identity(&manifest)?;
     if verify_identity {
         crate::bundled::check_external(&dotdir_extension_api::package_id(
             &identity.publisher,

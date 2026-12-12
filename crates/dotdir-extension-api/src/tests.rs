@@ -36,8 +36,8 @@ fn marketplace_native_provider_retains_dependencies_without_node() {
 
 #[test]
 fn round_trip_keeps_engine_ranges_and_unknown_contributions() {
-    let m=package::import(json!({"publisher":"Example","name":"Language","version":"3","main":"host.js","browser":"web.js","engines":{"node":">=22"},"extensionDependencies":["Other.Tools"],"dotdirDependencies":{"other.tools":"^1.0.0"},"contributes":{"future":{"x":42}}})).unwrap();
-    assert_eq!(m.dependencies["other.tools"].as_deref(), Some("^1.0.0"));
+    let m=package::import(json!({"publisher":"Example","name":"Language","version":"3","main":"host.js","browser":"web.js","engines":{"node":">=22"},"extensionDependencies":["Other.Tools"],"contributes":{"future":{"x":42}}})).unwrap();
+    assert_eq!(m.dependencies["other.tools"], None);
     assert!(
         matches!(&m.runtimes[..],[Runtime::Node{engine:Some(e),..},Runtime::Browser{..}] if e==">=22")
     );

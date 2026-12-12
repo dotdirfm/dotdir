@@ -110,7 +110,7 @@ with tempfile.TemporaryDirectory() as tmp:
     runpy.run_path(str(root / "scripts/package-vscode-adapter.py"))["build"](
         private, source, ["universal"], source=source)
     upgrade, = source.glob("*.dotdirext")
-    for probe in ("signed_offline_adapter_roundtrip", "node_workspace_file_operations_and_vfs_roundtrip",
+    for probe in ("signed_offline_adapter_roundtrip", "both_node_hosts_read_contributed_defaults_and_scoped_overrides", "node_workspace_file_operations_and_vfs_roundtrip",
                   "language_host_serves_files_while_a_command_awaits_workspace_fs"):
         run_desktop_probe(
             probe,

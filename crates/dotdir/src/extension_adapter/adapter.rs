@@ -6,6 +6,9 @@ use std::fs;
 use std::{io::Write, path::Path};
 
 pub(crate) const ID: &str = "dotdirfm.vscode-adapter";
+pub(crate) fn provides_dependency(id: &str) -> bool {
+    matches!(id, "vscode.git" | "vscode.git-base")
+}
 // Adapter feature compatibility is independent of the shared service envelope.
 // Version 2 requires editor registration routing and per-document editing rules.
 const ADAPTER_PROTOCOL: u64 = 3;
