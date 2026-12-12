@@ -269,6 +269,16 @@ pub const SERVICES: &[Service] = &[
     ),
     service!(
         "window",
+        "openTerminal",
+        Call::Window(GuestWindow::OpenTerminal { .. }),
+        Terminal,
+        Call,
+        Unit,
+        "name:str placement:placement",
+        "openTerminal(name: string, placement?: {location:'panel'} | {location:'editor'; column?: number; preserveFocus?: boolean}): Promise<null>"
+    ),
+    service!(
+        "window",
         "status",
         Call::Window(GuestWindow::Status { .. }),
         Status,

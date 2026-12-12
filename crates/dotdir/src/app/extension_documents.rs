@@ -1343,6 +1343,7 @@ impl DotDir {
                 for (index, tab) in pane.tabs.iter().enumerate() {
                     let active = index == pane.active;
                     let label = match &tab.content {
+                        TabContent::Terminal { id, .. } => self.terminal_bridge.editor_title(*id),
                         TabContent::Webview(view) => view.panel.title.clone(),
                         TabContent::Custom(view) => view.path.label(),
                         TabContent::GitDiff(page) => page.title(),
@@ -1363,6 +1364,9 @@ impl DotDir {
                         },
                     };
                     let mut item = json!({"id":tab.id(),"active":active,"preview":tab.preview,"dirty":false,"label":label});
+                    if let TabContent::Terminal { .. } = &tab.content {
+                        item["terminal"] = json!(true);
+                    }
                     if let TabContent::Webview(view) = &tab.content {
                         item["webviewType"] = json!(view.panel.view_type);
                     }

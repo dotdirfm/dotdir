@@ -90,6 +90,10 @@ fn controls_keep_the_wire_spelling_and_reject_unknown_operations() {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum GuestWindow {
+    OpenTerminal {
+        name: String,
+        placement: TerminalPlacement,
+    },
     Status {
         handle: u64,
         text: Option<String>,
@@ -126,6 +130,9 @@ impl GuestWindow {
                         .is_none_or(|s| s.len() <= 256 && !s.contains(['\n', '\r']))
                     && tooltip.len() <= 4096
             }
+            Self::OpenTerminal { name, .. } => {
+                !name.trim().is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+            }
             Self::Notify { message, .. } => !message.trim().is_empty() && message.len() <= 8192,
             Self::Progress { request } => match request {
                 Progress::Begin {
@@ -152,4 +159,66 @@ impl GuestWindow {
         anyhow::ensure!(valid, "Invalid window request");
         Ok(())
     }
+}
+
+/// Placement is resolved by the desktop so requests follow the current pane.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "location", rename_all = "camelCase", deny_unknown_fields)]
+pub enum TerminalPlacement {
+    #[default]
+    Panel,
+    Editor {
+        column: Option<i32>,
+        #[serde(default, rename = "preserveFocus")]
+        preserve_focus: bool,
+    },
+}
+
+impl TerminalPlacement {
+    pub fn editor_pane(self, active: usize) -> Option<usize> {
+        let Self::Editor { column, .. } = self else {
+            return None;
+        };
+        Some(match column {
+            Some(1) => 0,
+            Some(2..=9) => 1,
+            Some(-2) => 1 - active,
+            _ => active,
+        })
+    }
+}
+
+#[test]
+fn terminal_placement_resolves_two_panes_and_preserves_focus() {
+    use serde_json::json;
+    assert_eq!(TerminalPlacement::Panel.editor_pane(1), None);
+    for (column, active, expected) in [
+        (1, 1, 0),
+        (2, 0, 1),
+        (9, 0, 1),
+        (-1, 1, 1),
+        (-2, 1, 0),
+        (-2, 0, 1),
+    ] {
+        let value = json!({"location":"editor","column":column,"preserveFocus":true});
+        let placement = serde_json::from_value::<TerminalPlacement>(value.clone()).unwrap();
+        assert_eq!(placement.editor_pane(active), Some(expected));
+        assert_eq!(serde_json::to_value(placement).unwrap(), value);
+    }
+}
+
+#[test]
+fn guest_terminal_rejects_control_codes_and_custom_launch_options() {
+    use serde_json::json;
+    let mut request =
+        json!({"action":"openTerminal","name":"\u{001b}[0m","placement":{"location":"editor"}});
+    assert!(
+        serde_json::from_value::<GuestWindow>(request.clone())
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+    request["name"] = json!("Shell");
+    request["shell"] = json!("/tmp/untrusted");
+    assert!(serde_json::from_value::<GuestWindow>(request).is_err());
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::extension_window::Peer;
-use dotdir_extension_api::services::ui::TerminalAction;
+use dotdir_extension_api::services::ui::{TerminalAction, TerminalPlacement};
 use serde_json::Value;
 
 struct CachedPrompt {
@@ -16,8 +16,18 @@ pub(crate) struct Bridge {
     prompt_cache: std::cell::RefCell<Option<CachedPrompt>>,
     providers: Providers,
     owners: HashMap<u64, (Peer, u64)>,
+    pub(super) editors: HashMap<u64, Terminal>,
     environments: Vec<(Peer, String, Vec<(String, u64, String)>)>,
     sent: Vec<(Peer, Value)>,
+}
+
+impl Bridge {
+    pub(super) fn editor_title(&self, id: u64) -> String {
+        self.editors
+            .get(&id)
+            .map(|t| t.title.lock().unwrap().clone())
+            .unwrap_or_else(|| "Terminal".into())
+    }
 }
 
 impl DotDir {
@@ -166,6 +176,56 @@ impl DotDir {
         }
     }
 
+    pub(crate) fn editor_terminal_title(&self, id: u64) -> String {
+        self.terminal_bridge.editor_title(id)
+    }
+    pub(crate) fn editor_terminal(&self, id: u64) -> Option<&Terminal> {
+        self.terminal_bridge.editors.get(&id)
+    }
+    pub(crate) fn editor_terminal_mut(&mut self, id: u64) -> Option<&mut Terminal> {
+        self.terminal_bridge.editors.get_mut(&id)
+    }
+
+    pub(super) fn place_terminal(
+        &mut self,
+        t: Terminal,
+        placement: TerminalPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match placement {
+            TerminalPlacement::Editor { preserve_focus, .. } => {
+                let id = t.id;
+                let pane = placement.editor_pane(self.active).unwrap();
+                self.terminal_bridge.editors.insert(id, t);
+                self.panes[pane].tabs.push(Tab::new(TabContent::Terminal {
+                    id,
+                    focus: cx.focus_handle(),
+                }));
+                self.show_editor_terminal(id, preserve_focus, window, cx);
+            }
+            TerminalPlacement::Panel => self.terminals.insert(t, true),
+        }
+    }
+
+    fn show_editor_terminal(
+        &mut self,
+        id: u64,
+        preserve: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pane, index)) = self.tab_position(id) else {
+            return;
+        };
+        self.panels_visible = true;
+        if !preserve {
+            self.set_tab(pane, index, window, cx);
+        } else if pane != self.active {
+            self.panes[pane].select(index);
+        }
+    }
+
     pub(crate) fn terminal_event(
         &mut self,
         peer: Peer,
@@ -221,23 +281,60 @@ impl DotDir {
             let cwd = data["cwd"].as_str().map_or(root.clone(), |s| root.join(s));
             let id = self.id();
             let result = (|| -> anyhow::Result<_> {
+                let mut placement = data
+                    .get("placement")
+                    .cloned()
+                    .map(serde_json::from_value::<TerminalPlacement>)
+                    .transpose()?
+                    .unwrap_or_default();
+                if let Some(parent) = data.get("parent") {
+                    let parent_id = parent["id"]
+                        .as_u64()
+                        .or_else(|| {
+                            let request = parent["request"].as_u64()?;
+                            self.terminal_bridge
+                                .owners
+                                .iter()
+                                .find_map(|(&id, (p, r))| {
+                                    (*r == request && p.ptr_eq(&peer)).then_some(id)
+                                })
+                        })
+                        .context("Unknown parent terminal")?;
+                    if self.terminal_bridge.editors.contains_key(&parent_id) {
+                        let (pane, _) = self
+                            .tab_position(parent_id)
+                            .context("Parent terminal closed")?;
+                        placement = TerminalPlacement::Editor {
+                            column: Some((2 - pane) as i32),
+                            preserve_focus: false,
+                        };
+                    } else {
+                        anyhow::ensure!(
+                            self.terminals.position(parent_id).is_some(),
+                            "Parent terminal closed"
+                        );
+                    }
+                }
                 let cwd = cwd.canonicalize()?;
                 anyhow::ensure!(
                     self.settings.trust_source(&cwd).is_some(),
                     "Trust the terminal directory first"
                 );
                 if data["pty"] == true {
-                    return Ok(Terminal::virtual_tab(
-                        id,
-                        &cwd,
-                        data["name"].as_str().unwrap_or("Extension"),
+                    return Ok((
+                        placement,
+                        Terminal::virtual_tab(
+                            id,
+                            &cwd,
+                            data["name"].as_str().unwrap_or("Extension"),
+                        ),
                     ));
                 }
-                self.spawn_shell(id, &cwd, &data)
+                Ok((placement, self.spawn_shell(id, &cwd, &data)?))
             })();
             match result {
-                Ok(t) => {
-                    self.terminals.insert(t, true);
+                Ok((placement, t)) => {
+                    self.place_terminal(t, placement, window, cx);
                     self.terminal_bridge
                         .owners
                         .insert(id, (peer.clone(), request));
@@ -247,43 +344,57 @@ impl DotDir {
                     self.error(e, cx);
                 }
             }
-        } else if let Some(i) = self.terminals.iter().position(|t| {
-            Some(t.id) == data["id"].as_u64()
-                || self
-                    .terminal_bridge
-                    .owners
-                    .get(&t.id)
-                    .is_some_and(|(p, r)| p.ptr_eq(&peer) && Some(*r) == request)
+        } else if let Some(id) = data["id"].as_u64().or_else(|| {
+            self.terminal_bridge
+                .owners
+                .iter()
+                .find_map(|(&id, (p, r))| (p.ptr_eq(&peer) && Some(*r) == request).then_some(id))
         }) {
+            let index = self.terminals.position(id);
+            let selected = index == Some(self.terminals.selected());
+            let Some(t) = (match index {
+                Some(i) => Some(&mut self.terminals[i]),
+                None => self.terminal_bridge.editors.get_mut(&id),
+            }) else {
+                return;
+            };
             if matches!(action, PtyWrite | PtyName | PtyExit)
                 && !self
                     .terminal_bridge
                     .owners
-                    .get(&self.terminals[i].id)
+                    .get(&id)
                     .is_some_and(|(p, r)| p.ptr_eq(&peer) && Some(*r) == request)
             {
                 return;
             }
             match action {
-                PtyWrite => {
-                    self.terminals[i].virtual_output(data["text"].as_str().unwrap_or_default())
-                }
+                PtyWrite => t.virtual_output(data["text"].as_str().unwrap_or_default()),
                 PtyName => {
                     if let Some(name) = data["name"].as_str() {
-                        *self.terminals[i].title.lock().unwrap() = name.into()
+                        *t.title.lock().unwrap() = name.into()
                     }
                 }
-                PtyExit => {
-                    self.terminals[i].virtual_finish(data["code"].as_u64().unwrap_or(1) as u32)
-                }
+                PtyExit => t.virtual_finish(data["code"].as_u64().unwrap_or(1) as u32),
                 Show => {
-                    self.terminals.select(i);
-                    self.terminal_visible = true;
-                    if data["preserveFocus"] != true {
-                        self.terminal_focus.focus(window, cx);
+                    if let Some(i) = index {
+                        self.terminals.select(i);
+                        self.terminal_visible = true;
+                        if data["preserveFocus"] != true {
+                            self.terminal_focus.focus(window, cx);
+                        }
+                    } else {
+                        self.show_editor_terminal(id, data["preserveFocus"] == true, window, cx);
                     }
                 }
-                Hide if i == self.terminals.selected() => {
+                Hide if index.is_none() => {
+                    if let Some((pane, slot)) = self.tab_position(id)
+                        && self.panes[pane].active == slot
+                        && self.panes[pane].tabs.len() > 1
+                    {
+                        self.set_tab(pane, if slot == 0 { 1 } else { slot - 1 }, window, cx);
+                    }
+                }
+                Hide if selected => {
                     self.terminal_visible = false;
                     self.panels_visible = true;
                     self.focus_pane(self.active, window, cx);
@@ -294,16 +405,22 @@ impl DotDir {
                         if data["shouldExecute"] != false && !bytes.ends_with('\r') {
                             bytes.push('\r');
                         }
-                        if let Err(e) = self.terminals[i].send(bytes.as_bytes()) {
+                        if let Err(e) = t.send(bytes.as_bytes()) {
                             self.error(e, cx);
                         }
                     }
                 }
-                Dispose => self.remove_terminal(i, window, cx),
+                Dispose => {
+                    if let Some(i) = index {
+                        self.remove_terminal(i, window, cx);
+                    } else if let Some((pane, _)) = self.tab_position(id) {
+                        self.close_editor_terminal(pane, id, window, cx);
+                    }
+                }
                 _ => {}
             }
         }
-        self.publish_terminals();
+        self.publish_terminals(window, cx);
         if let Some(request) = failed
             && let Some(endpoint) = peer.upgrade()
         {
@@ -319,7 +436,7 @@ impl DotDir {
         }
         cx.notify();
     }
-    pub(crate) fn publish_terminals(&mut self) {
+    pub(crate) fn publish_terminals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.terminal_bridge.providers;
         if state.screen.as_ref().is_some_and(|(id, _)| {
             !self.terminal_visible || !self.terminals.iter().any(|t| t.id == *id)
@@ -331,9 +448,31 @@ impl DotDir {
                 provider_send(peer, json!({"kind":"terminalProvider","action":"lines"}))
             }
         }
+        // The tab owns the session. A tab can be removed through more than one UI path.
         self.terminal_bridge
-            .owners
-            .retain(|id, _| self.terminals.iter().any(|t| t.id == *id));
+            .editors
+            .retain(|id, _| Pane::position(&self.panes, *id).is_some());
+        let editor = self.panes[self.active]
+            .tabs
+            .get(self.panes[self.active].active)
+            .and_then(|tab| match &tab.content {
+                TabContent::Terminal { id, .. }
+                    if self.panels_visible && !self.terminal_focus.is_focused(window) =>
+                {
+                    Some(*id)
+                }
+                _ => None,
+            });
+        let active_id = editor.or_else(|| {
+            self.terminals
+                .active()
+                .filter(|_| self.terminal_visible)
+                .map(|t| t.id)
+        });
+        self.terminal_bridge.owners.retain(|id, _| {
+            self.terminal_bridge.editors.contains_key(id)
+                || self.terminals.iter().any(|t| t.id == *id)
+        });
         self.terminal_bridge
             .environments
             .retain(|(p, _, _)| p.strong_count() > 0);
@@ -343,9 +482,14 @@ impl DotDir {
         let virtuals: HashMap<_, _> = self
             .terminals
             .iter()
+            .chain(self.terminal_bridge.editors.values())
             .filter_map(|t| t.virtual_info().map(|v| (t.id, v)))
             .collect();
-        for t in self.terminals.iter_mut() {
+        for t in self
+            .terminals
+            .iter_mut()
+            .chain(self.terminal_bridge.editors.values_mut())
+        {
             if virtuals.contains_key(&t.id)
                 && !self
                     .terminal_bridge
@@ -359,11 +503,13 @@ impl DotDir {
         let streams: HashMap<_, _> = self
             .terminals
             .iter()
+            .chain(self.terminal_bridge.editors.values())
             .map(|t| (t.id, t.shell_events()))
             .collect();
         let finished: HashMap<_, _> = self
             .terminals
             .iter_mut()
+            .chain(self.terminal_bridge.editors.values_mut())
             .filter_map(|t| t.exit_code().map(|code| (t.id, code)))
             .collect();
         for (peer, catalog) in self.command_router.editor_peers() {
@@ -373,17 +519,18 @@ impl DotDir {
             let allowed = catalog
                 .trusted_root()
                 .is_some_and(|root| self.settings.trust_source(root).is_some());
-            let items:Vec<_>=self.terminals.iter().filter(|t|allowed && !finished.contains_key(&t.id)).map(|t|{
+            let items:Vec<_>=self.terminals.iter().chain(self.terminal_bridge.editors.values()).filter(|t|allowed && !finished.contains_key(&t.id)).map(|t|{
                 let request=self.terminal_bridge.owners.get(&t.id).filter(|(p,_)|p.ptr_eq(peer)).map(|(_,r)|r);
                 let visible=request.is_some()||catalog.trusted_root().is_some_and(|root|t.origin.starts_with(root));
                 let (cwd,events)=&streams[&t.id];
                 let io=request.and_then(|_|virtuals.get(&t.id));
-                json!({"dimensions":io.map(|v|&v.0),"input":io.map(|v|&v.1),"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":self.terminal_visible && self.terminals.active().is_some_and(|a|a.id==t.id)})
+                json!({"dimensions":io.map(|v|&v.0),"input":io.map(|v|&v.1),"interacted":t.interacted,"cwd":visible.then_some(cwd),"events":visible.then_some(events),"id":t.id,"request":request,"name":t.title.lock().unwrap().clone(),"pid":t.pid(),"active":active_id == Some(t.id)})
             }).collect();
             let active = items.iter().find(|v| v["active"] == true).map(|v| &v["id"]);
             let ended: Vec<_> = self
                 .terminals
                 .iter()
+                .chain(self.terminal_bridge.editors.values())
                 .filter_map(|t| {
                     let code = finished.get(&t.id)?;
                     let (owner, request) = self.terminal_bridge.owners.get(&t.id)?;
@@ -416,6 +563,40 @@ impl DotDir {
                 self.terminal_bridge.sent.push((peer.clone(), snapshot));
             }
             (endpoint.0)(event);
+        }
+        // Send the final output and exit code before releasing the tab and its owner.
+        for id in finished.into_keys() {
+            if self.terminal_bridge.editors.contains_key(&id)
+                && let Some((pane, _)) = self.tab_position(id)
+            {
+                self.close_editor_terminal(pane, id, window, cx);
+            }
+        }
+    }
+
+    fn close_editor_terminal(
+        &mut self,
+        pane: usize,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_bridge.editors.remove(&id);
+        self.terminal_bridge.owners.remove(&id);
+        let panel = &mut self.panes[pane];
+        let Some(index) = panel.tabs.iter().position(|tab| tab.id() == id) else {
+            return;
+        };
+        if matches!(&panel.tabs[index].content, TabContent::Terminal{focus,..} if focus.is_focused(window))
+        {
+            self.close_tab(pane, id, window, cx);
+        } else {
+            // A background exit must not steal focus from an editor or dialog.
+            let fallback = self.pane_location(pane);
+            self.panes[pane].remove_tab(index);
+            self.ensure_directory_tab(pane, fallback);
+            self.persist(cx);
+            cx.notify();
         }
     }
 }

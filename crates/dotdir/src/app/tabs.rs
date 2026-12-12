@@ -79,7 +79,7 @@ impl DotDir {
     ) {
         if matches!(
             self.panes[source].tabs[index].content,
-            TabContent::Webview(_) | TabContent::Marketplace(_)
+            TabContent::Terminal { .. } | TabContent::Webview(_) | TabContent::Marketplace(_)
         ) {
             self.set_tab(source, index, window, cx);
             return;
@@ -188,7 +188,7 @@ impl DotDir {
     ) -> (Tab, Option<Location>) {
         let id = self.id();
         let (content, load) = match &self.panes[pane].tabs[index].content {
-            TabContent::Webview(_) | TabContent::Custom(_) => {
+            TabContent::Terminal { .. } | TabContent::Webview(_) | TabContent::Custom(_) => {
                 unreachable!("custom views are duplicated by their provider")
             }
             TabContent::GitDiff(page) => (

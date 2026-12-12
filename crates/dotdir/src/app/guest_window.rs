@@ -40,6 +40,28 @@ impl DotDir {
                     self.guest_progress.remove(owner);
                 }
             }
+            GuestWindow::OpenTerminal { name, placement } => {
+                let Some(root) = self
+                    .vscode_host
+                    .workspace()
+                    .filter(|_| self.guest_workspace_trusted())
+                    .map(Path::to_owned)
+                else {
+                    return reply.error("A terminal needs a trusted workspace");
+                };
+                let id = self.id();
+                // Only the configured shell and trusted root, never guest-supplied arguments.
+                let terminal =
+                    match self.spawn_shell(id, &root, &json!({"name":name, "request":id})) {
+                        Ok(t) => t,
+                        Err(error) => return reply.error(error),
+                    };
+                self.place_terminal(terminal, placement, window, cx);
+                if placement == dotdir_extension_api::services::ui::TerminalPlacement::Panel {
+                    self.terminal_visible = true;
+                    self.terminal_focus.focus(window, cx);
+                }
+            }
             GuestWindow::Notify { message, severity } => {
                 let severity = match severity {
                     Level::Info => Severity::Info,

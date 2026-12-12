@@ -407,6 +407,8 @@ async function pickPaths(
   return save ? uris[0] : uris;
 }
 
+class TabInputTerminal {}
+
 class TabInputText {
   declare uri: vscode.Uri;
 
@@ -475,6 +477,7 @@ type PaneItem = {
   uri?: string;
   viewType?: string;
   webviewType?: string;
+  terminal?: boolean;
   active: boolean;
   dirty: boolean;
   preview: boolean;
@@ -568,16 +571,23 @@ function updateEditors({ panes, active }: { panes: PaneItem[][]; active: number 
         item.uri,
         item.viewType,
         item.webviewType,
+        item.terminal,
         item.active,
         item.dirty,
         item.preview,
       ]);
       if (!old) tabs.opened.push(tab);
       else if (old.flags !== flags) tabs.changed.push(tab);
-      if (item.webviewType) {
+      if (item.terminal) {
+        if (!(tab.input instanceof TabInputTerminal)) tab.input = new TabInputTerminal();
+      } else if (item.webviewType) {
         if (!(tab.input instanceof TabInputWebview) || tab.input.viewType !== item.webviewType)
           tab.input = new TabInputWebview(item.webviewType);
-      } else if (tab.input?.uri?.toString() !== item.uri || tab.input?.viewType !== item.viewType) {
+      } else if (
+        tab.input instanceof TabInputTerminal ||
+        tab.input?.uri?.toString() !== item.uri ||
+        tab.input?.viewType !== item.viewType
+      ) {
         const uri = item.uri && Uri.parse(item.uri);
         tab.input = !uri
           ? undefined
@@ -742,6 +752,7 @@ function setDecorations(
 export {
   TabInputCustom,
   TabInputNotebook,
+  TabInputTerminal,
   TabInputText,
   TabInputTextDiff,
   TabInputWebview,

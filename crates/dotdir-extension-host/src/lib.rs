@@ -421,6 +421,9 @@ globalThis.__cancelProgress = id => {
   if (token) token.cancelled = true;
 };
 const __window = Object.freeze({
+  openTerminal(name, placement = {location:'panel'}) {
+    return __windowCall({action:'openTerminal', name, placement});
+  },
   async status(text, tooltip = '') {
     const handle = ++__nextWindowId;
     let disposed = false;
@@ -1359,6 +1362,7 @@ mod tests {
         let (_temp, dir, cache) = fixture(
             r#"
           dotdir.registerCommand('demo','Demo',async () => {
+            await dotdir.window.openTerminal('Build',{location:'editor',column:-2,preserveFocus:true});
             const item=await dotdir.window.status('start');
             await item.update('ready','hint');
             await dotdir.window.notify('hello');
@@ -1385,13 +1389,25 @@ mod tests {
             Value::Null,
         );
         for action in [
-            "status", "status", "notify", "begin", "report", "end", "dispose",
+            "openTerminal",
+            "status",
+            "status",
+            "notify",
+            "begin",
+            "report",
+            "end",
+            "dispose",
         ] {
             let call = rx.recv_timeout(Duration::from_secs(3)).unwrap();
             let e = &call.request["event"];
             let _: dotdir_extension_api::services::ui::GuestWindow =
                 dotdir_extension_api::services::decode(call.request.clone()).unwrap();
             match action {
+                "openTerminal" => {
+                    assert_eq!(e["name"], "Build");
+                    assert_eq!(e["placement"]["column"], -2);
+                    assert_eq!(e["placement"]["preserveFocus"], true);
+                }
                 "dispose" => assert!(e["text"].is_null()),
                 "report" => {
                     assert_eq!(e["request"]["percent"], 25);
