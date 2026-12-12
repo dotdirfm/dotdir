@@ -1,3 +1,4 @@
+pub(crate) mod resources;
 pub(crate) mod watchers;
 mod writer;
 use crate::{
@@ -348,11 +349,8 @@ impl ThemePreview {
 }
 
 struct State {
-    native_pool: crate::lsp::NativePool,
-    texts: BTreeMap<PathBuf, WeakEntity<crate::app::shared_text::Model>>,
-    watches: Option<Rc<watchers::DirectoryWatches>>,
+    resources: Rc<resources::Resources>,
     writer: Option<writer::Writer>,
-    edit: PendingEdit,
     inventory: crate::extension_inventory::Profile,
     settings_path: PathBuf,
     updates: Rc<RefCell<crate::updates::State>>,
@@ -370,87 +368,9 @@ struct State {
     icon_request: u64,
 }
 
-// Shared across windows. A cancellation request cannot release the lease
-// until the worker has finished publication or rollback.
-#[derive(Default)]
-struct PendingEdit {
-    owner: u64,
-    token: std::sync::Weak<std::sync::atomic::AtomicBool>,
-}
-impl PendingEdit {
-    fn claim(&mut self, owner: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
-        if self.token.upgrade().is_some() {
-            return None;
-        }
-        let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.owner = owner;
-        self.token = Arc::downgrade(&token);
-        Some(token)
-    }
-    fn cancel(&self, owner: u64) -> bool {
-        if self.owner == owner
-            && let Some(token) = self.token.upgrade()
-        {
-            token.store(true, std::sync::atomic::Ordering::Release);
-            return true;
-        }
-        false
-    }
-}
-
-#[cfg(test)]
-mod pending_edit_tests {
-    #[test]
-    fn cancellation_keeps_overlapping_edits_out_until_settled() {
-        let mut pending = super::PendingEdit::default();
-        let lease = pending.claim(1).unwrap();
-        assert!(pending.claim(1).is_none());
-        assert!(!pending.cancel(2));
-        assert!(!lease.load(std::sync::atomic::Ordering::Acquire));
-        assert!(pending.cancel(1));
-        assert!(lease.load(std::sync::atomic::Ordering::Acquire));
-        assert!(pending.claim(1).is_none());
-        drop(lease);
-        assert!(!pending.cancel(1));
-        assert!(pending.claim(1).is_some());
-    }
-}
-
 impl Workspace {
-    pub fn watch_window(
-        &self,
-        id: u64,
-        callback: dotdir_core::watch::EventCallback,
-    ) -> Option<watchers::WindowWatches> {
-        Some(self.0.borrow().watches.as_ref()?.subscribe(id, callback))
-    }
-
-    pub fn local_model(
-        &self,
-        path: PathBuf,
-        cx: &mut App,
-        initial: crate::app::shared_text::Model,
-    ) -> Entity<crate::app::shared_text::Model> {
-        let mut state = self.0.borrow_mut();
-        state.texts.retain(|_, weak| weak.upgrade().is_some());
-        if let Some(model) = state.texts.get(&path).and_then(|w| w.upgrade()) {
-            return model;
-        }
-        let model = cx.new(|_| initial);
-        state.texts.insert(path, model.downgrade());
-        model
-    }
-
-    pub fn native_pool(&self) -> crate::lsp::NativePool {
-        self.0.borrow().native_pool.clone()
-    }
-    pub fn relocate_model(&self, old: &std::path::Path, new: &std::path::Path) {
-        let mut state = self.0.borrow_mut();
-        if let Some(model) = state.texts.remove(old)
-            && state.texts.get(new).and_then(|w| w.upgrade()).is_none()
-        {
-            state.texts.insert(new.to_owned(), model);
-        }
+    pub fn resources(&self) -> Rc<resources::Resources> {
+        self.0.borrow().resources.clone()
     }
 
     pub fn discover_extensions(&self, dir: PathBuf) -> Arc<crate::extension_inventory::Discovery> {
@@ -465,12 +385,6 @@ impl Workspace {
         snapshot: &Arc<crate::extension_inventory::Snapshot>,
     ) -> Option<bool> {
         self.0.borrow_mut().inventory.accept(snapshot)
-    }
-    pub fn claim_edit(&self, owner: u64) -> Option<Arc<std::sync::atomic::AtomicBool>> {
-        self.0.borrow_mut().edit.claim(owner)
-    }
-    pub fn cancel_edit(&self, owner: u64) -> bool {
-        self.0.borrow().edit.cancel(owner)
     }
     pub fn panel_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> anyhow::Result<T> {
         f(&self.0.borrow().db)
@@ -531,9 +445,7 @@ impl Workspace {
         };
         let next_id = sessions.last_key_value().map_or(1, |(id, _)| id + 1);
         Self(Rc::new(RefCell::new(State {
-            native_pool: Default::default(),
-            texts: Default::default(),
-            watches: watchers::DirectoryWatches::new(),
+            resources: Rc::new(resources::Resources::new()),
             updates: Rc::new(RefCell::new(crate::updates::State::new(
                 if crate::open_vsx::managed_sources() {
                     Default::default()
@@ -554,7 +466,6 @@ impl Workspace {
             },
             db,
             fetches: Default::default(),
-            edit: Default::default(),
             inventory: Default::default(),
             settings_path,
             shared: SharedState {

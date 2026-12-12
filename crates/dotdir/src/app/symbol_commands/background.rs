@@ -369,7 +369,7 @@ impl DotDir {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<usize>, &mut Context<Self>) + 'static,
     ) {
-        let Some(cancel) = self.workspace.claim_edit(self.window_id) else {
+        let Some(cancel) = self.workspace.resources().claim_edit(self.window_id) else {
             done(
                 self,
                 Err(anyhow::anyhow!("Another workspace edit is running")),

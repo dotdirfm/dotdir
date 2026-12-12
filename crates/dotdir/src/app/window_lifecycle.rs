@@ -264,7 +264,7 @@ impl DotDir {
     }
     pub(super) fn persist_exit(&self, cx: &App) -> anyhow::Result<()> {
         anyhow::ensure!(
-            !self.workspace.cancel_edit(self.window_id),
+            !self.workspace.resources().cancel_edit(self.window_id),
             "Workspace edit still finishing. Try closing again when it completes."
         );
         anyhow::ensure!(
@@ -410,7 +410,7 @@ impl DotDir {
 
     pub(super) fn remember_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.placement = WindowPlacement::capture(window, cx);
-        self.session_changed_at = Some(Instant::now());
+        self.checkpoints.placement_changed(Instant::now());
     }
 
     pub(super) fn window_session(&self, cx: &App) -> WindowSession {

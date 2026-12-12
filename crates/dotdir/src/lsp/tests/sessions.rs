@@ -368,3 +368,22 @@ fn shared_native_leases_route_by_window_and_close_on_last_view() {
     two.reset();
     assert!(!connection.running());
 }
+
+#[test]
+fn separate_native_partitions_receive_rename_once_each() {
+    let (mut a, events_a) = peer(11);
+    let (mut b, events_b) = peer(12);
+    for c in [&mut a, &mut b] {
+        Rc::get_mut(c).unwrap().protocol = Protocol::Standard;
+    }
+    let mut listeners = RenameListeners::default();
+    listeners.include(&a);
+    listeners.include(&a);
+    listeners.include(&b);
+    let root = tempfile::tempdir().unwrap();
+    listeners.notify(&root.path().join("before"), &root.path().join("after"), &[]);
+    for events in [events_a, events_b] {
+        assert!(matches!(events.try_recv(), Ok(Event::FilesRenamed { .. })));
+        assert!(events.try_recv().is_err());
+    }
+}

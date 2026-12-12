@@ -93,6 +93,7 @@ mod messages;
 pub(crate) mod native_commands;
 mod service_availability;
 pub(crate) use inbox::WindowSender;
+mod checkpoints;
 mod modal_actions;
 mod named_folders;
 pub(crate) mod native_git;
@@ -116,7 +117,7 @@ mod saving;
 pub(crate) mod semantic_highlights;
 pub(crate) mod settings_page;
 mod settings_sync;
-pub(crate) mod shared_text;
+mod shared_text;
 mod shell_prompt;
 pub(crate) mod source_control;
 mod source_navigation;
@@ -577,15 +578,6 @@ impl ErrorMessage {
     }
 }
 
-#[derive(PartialEq)]
-struct PanelPosition {
-    directory: u64,
-    cursor: usize,
-    first: usize,
-    columns: usize,
-    scroll_x: f32,
-}
-
 struct ActivationScan {
     document: Option<(u64, bool)>,
     trusted_location: bool,
@@ -612,14 +604,11 @@ pub(crate) struct DotDir {
     pub(crate) file_tab_hover: Option<crate::panels::TabHover>,
     pub panel_scrolls: HashMap<u64, ColumnScroll>,
     redraw_deadline: Option<Instant>,
-    pub(crate) split_unsaved: bool,
+    pub(crate) checkpoints: checkpoints::Schedule,
     pub(crate) workspace: Workspace,
     window_id: u64,
     window_handle: AnyWindowHandle,
     placement: WindowPlacement,
-    draft_due: Option<Instant>,
-    session_changed_at: Option<Instant>,
-    last_panel_positions: [Option<PanelPosition>; 2],
     shared_revision: u64,
     appearance_revision: u64,
     extension_policy: std::sync::Arc<crate::policy::Snapshot>,
