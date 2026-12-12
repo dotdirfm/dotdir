@@ -1,0 +1,290 @@
+//! Signed command workers share the guest endpoint with QuickJS. Each
+//! invocation owns one framed process and may make nested service requests.
+use crate::native_package::{Capability, Service, Services};
+use anyhow::{Context, Result, ensure};
+use dotdir_extension_api::access::Permission;
+use dotdir_extension_host::{
+    Contribution, ExtensionReply, LoadedExtension, Manifest, ServiceCall, ServiceHandler,
+};
+use dotdir_provider_api::{Cancellation, Worker};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+
+pub(crate) fn contributions(m: &Value) -> Result<Vec<Contribution>> {
+    let list: Vec<Contribution> =
+        serde_json::from_value(m["contributes"]["guestCommands"].clone())?;
+    ensure!(
+        !list.is_empty() && list.len() <= 256,
+        "Invalid guest commands"
+    );
+    let mut ids = BTreeSet::new();
+    for c in &list {
+        ensure!(
+            !c.id.trim().is_empty()
+                && c.id.len() <= 128
+                && !c.title.trim().is_empty()
+                && c.title.len() <= 256
+                && !c.panel
+                && c.viewer.is_none()
+                && ids.insert(&c.id),
+            "Invalid or duplicate command"
+        );
+    }
+    Ok(list)
+}
+
+#[derive(Default)]
+pub(super) struct Commands(BTreeMap<String, Arc<Instance>>);
+impl Drop for Commands {
+    fn drop(&mut self) {
+        for instance in self.0.values() {
+            instance.stop.cancel();
+        }
+    }
+}
+impl Commands {
+    pub fn register(
+        &mut self,
+        services: &Services,
+        handler: ServiceHandler,
+    ) -> Result<Vec<LoadedExtension>> {
+        let mut loaded = vec![];
+        for (service, m) in services.matching(Capability::Commands) {
+            let permissions = serde_json::from_value(
+                m.get("dotdirPermissions")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            )?;
+            let manifest = Manifest {
+                id: service.id.clone(),
+                name: m["displayName"].as_str().unwrap_or(&service.id).into(),
+                version: m["version"].as_str().unwrap_or_default().into(),
+                api_version: 1,
+                main: String::new(),
+                permissions,
+            };
+            let contributions = contributions(m)?;
+            self.0.insert(
+                service.id.clone(),
+                Arc::new(Instance {
+                    service: service.clone(),
+                    manifest: manifest.clone(),
+                    digest: m["dotdirManifestSha256"].clone(),
+                    commands: contributions.iter().map(|c| c.id.clone()).collect(),
+                    handler: handler.clone(),
+                    stop: Default::default(),
+                    next: AtomicU64::new(1),
+                    session: Default::default(),
+                    responses: Default::default(),
+                    cancelled: Default::default(),
+                }),
+            );
+            loaded.push(LoadedExtension {
+                manifest,
+                contributions,
+                command_line: Default::default(),
+                cache_hit: false,
+            });
+        }
+        Ok(loaded)
+    }
+    pub fn get(&self, owner: &str) -> Option<&Arc<Instance>> {
+        self.0.get(owner)
+    }
+}
+
+pub(super) struct Instance {
+    service: Service,
+    manifest: Manifest,
+    digest: Value,
+    commands: BTreeSet<String>,
+    handler: ServiceHandler,
+    stop: Cancellation,
+    next: AtomicU64,
+    session: Mutex<()>,
+    responses: Mutex<BTreeMap<u64, mpsc::Sender<Value>>>,
+    cancelled: Mutex<BTreeSet<u64>>,
+}
+impl Instance {
+    pub fn respond(&self, frame: Value) {
+        let Some(id) = frame["id"].as_u64() else {
+            return;
+        };
+        if frame["kind"] == "cancelProgress" {
+            self.cancelled.lock().unwrap().insert(id);
+        } else if let Some(tx) = self.responses.lock().unwrap().remove(&id) {
+            let _ = tx.send(frame);
+        }
+    }
+    fn call(&self, workspace: Option<&str>, request: Value) -> Result<Value> {
+        ensure!(
+            !self.stop.cancelled() && !crate::policy::current().restricts_packages(),
+            "Extension retired"
+        );
+        if let Some(id) = request["cancelled"].as_u64() {
+            return Ok(json!(self.cancelled.lock().unwrap().contains(&id)));
+        }
+        if let Some(storage) = request.get("storage") {
+            Permission::Storage.authorize(&self.manifest.permissions, true, false)?;
+            return crate::extension_storage::native(&self.service.id, workspace, storage.clone());
+        }
+        ensure!(
+            request["event"]["action"] != "watch",
+            "A one-shot command cannot subscribe to changes"
+        );
+        let (tx, rx) = mpsc::channel();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.responses.lock().unwrap().insert(id, tx);
+        (self.handler)(ServiceCall {
+            extension: self.service.id.clone(),
+            id,
+            request,
+        });
+        let response = rx.recv_timeout(Duration::from_secs(10));
+        self.responses.lock().unwrap().remove(&id);
+        let mut frame = response.context("Guest service did not respond")?;
+        if let Some(e) = frame["error"].as_str() {
+            anyhow::bail!("{e}")
+        }
+        Ok(frame["value"].take())
+    }
+    pub fn invoke(
+        self: &Arc<Self>,
+        command: String,
+        mut context: Value,
+        event: Value,
+    ) -> mpsc::Receiver<Result<ExtensionReply>> {
+        let (tx, rx) = mpsc::channel();
+        let this = self.clone();
+        #[cfg(test)]
+        let key = crate::native_package::FIXTURE_KEY.with(|k| k.borrow().clone());
+        std::thread::spawn(move || {
+            #[cfg(test)]
+            crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = key);
+            let result = (|| {
+                let _guard = this
+                    .session
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("Command worker busy"))?;
+                ensure!(
+                    this.commands.contains(&command) && !this.stop.cancelled(),
+                    "Unavailable native command"
+                );
+                let (binary, permissions, digest) = crate::native_package::provider_launch(
+                    &this.service.root,
+                    &this.service.id,
+                    Capability::Commands,
+                )?;
+                ensure!(
+                    permissions == this.manifest.permissions && digest == this.digest,
+                    "Command registration changed"
+                );
+                let workspace = context
+                    .as_object_mut()
+                    .and_then(|o| o.remove("__workspace"));
+                let callback = this.clone();
+                this.cancelled.lock().unwrap().clear();
+                let mut worker =
+                    Worker::start(&binary, "commands")?.with_callback(move |_, request| {
+                        callback.call(workspace.as_ref().and_then(Value::as_str), request)
+                    });
+                let reply: Result<ExtensionReply, String> = worker.request(
+                    &json!({"protocol":1,"command":command,"context":context,"event":event}),
+                    Duration::from_secs(60),
+                    &this.stop,
+                )?;
+                let reply = reply.map_err(anyhow::Error::msg)?;
+                ensure!(
+                    reply.listing.is_none() && reply.panel.is_none() && reply.refresh.is_empty(),
+                    "Unexpected native command result"
+                );
+                Ok(reply)
+            })();
+            let _ = tx.send(result);
+        });
+        rx
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn signed_command_invokes_services_and_detects_replacement() -> Result<()> {
+    use crate::native_package::{FIXTURE_KEY, hash, sign_fixture};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use std::fs;
+    let profile = tempfile::tempdir()?;
+    let dir = profile.path().canonicalize()?.join("extensions");
+    let root = dir.join("test").join("extension");
+    let platform = crate::open_vsx::target_platform().unwrap();
+    let bin = root.join("bin").join(platform);
+    fs::create_dir_all(&bin)?;
+    let executable = bin.join("dotdir-worker");
+    fs::write(
+        &executable,
+        r#"#!/usr/bin/env python3
+import sys,struct,json,os
+def read():
+    return json.loads(sys.stdin.buffer.read(struct.unpack('<I',sys.stdin.buffer.read(4))[0]))
+def send(data):
+    raw=json.dumps(data).encode()
+    sys.stdout.buffer.write(struct.pack('<I',len(raw))+raw)
+    sys.stdout.buffer.flush()
+def callback(data):
+    sys.stdout.buffer.write(bytes(4))
+    send(dict(request=data))
+    return read()
+assert os.environ['DOTDIR_SERVICE']=='commands'
+command=read()
+assert command['command']=='demo' and '__workspace' not in command['context']
+assert 'Err' in callback(dict(storage=dict(action='keys')))
+for action in ['snapshot','status','progress']:
+    assert callback(dict(protocol=1,event=dict(action=action))) == dict(Ok=True)
+assert callback(dict(cancelled=7))==dict(Ok=True)
+send(dict(Ok=dict(message='finished')))
+"#,
+    )?;
+    let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+    let m = json!({"name":"worker","publisher":"demo","version":"1.0.0","dotdirPermissions":["documentsRead","status","progress"],"dotdirNative":{"protocol":1,"capabilities":["commands"],"platforms":{(platform):hash(&executable)?}},"contributes":{"guestCommands":[{"id":"demo","title":"Demo"}]}});
+    sign_fixture(&root, &m, &pair)?;
+    let mut commands = Commands::default();
+    let (tx, rx) = mpsc::channel();
+    let registered = commands.register(
+        &Services::discover(&dir, &["demo.worker".into()]),
+        Arc::new(move |call| tx.send(call).unwrap()),
+    )?;
+    assert_eq!(registered.len(), 1);
+    let worker = commands.get("demo.worker").unwrap().clone();
+    let run = || worker.invoke("demo".into(), json!({"__workspace":"/demo"}), Value::Null);
+    let result = run();
+    for action in ["snapshot", "status", "progress"] {
+        let request = rx.recv_timeout(Duration::from_secs(8))?;
+        assert_eq!(request.extension, "demo.worker");
+        assert_eq!(request.request["event"]["action"], action);
+        if action == "progress" {
+            worker.respond(json!({"kind":"cancelProgress","id":7}));
+        }
+        worker.respond(json!({"id":request.id,"value":true}));
+    }
+    assert_eq!(
+        result
+            .recv_timeout(Duration::from_secs(3))??
+            .message
+            .as_deref(),
+        Some("finished")
+    );
+    fs::write(executable, "changed")?;
+    assert!(run().recv_timeout(Duration::from_secs(3))?.is_err());
+    drop(commands);
+    assert!(worker.stop.cancelled());
+    FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
+    Ok(())
+}

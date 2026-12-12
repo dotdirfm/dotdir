@@ -280,7 +280,7 @@ fn io_error(error: std::io::Error) -> String {
 }
 
 impl DotDir {
-    pub(super) fn quickjs_filesystem_request(
+    pub(super) fn guest_filesystem_request(
         &mut self,
         peer: crate::extension_window::Peer,
         id: u64,

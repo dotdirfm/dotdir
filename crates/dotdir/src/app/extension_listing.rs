@@ -108,9 +108,6 @@ impl DotDir {
         target: Option<u64>,
         notify: bool,
     ) {
-        let Some(host) = &self.extension_host else {
-            return;
-        };
         let opening = event.is_null();
         let target = if opening {
             self.guest_tabs(&extension, &command).first().copied()
@@ -123,7 +120,13 @@ impl DotDir {
             (pane.tabs[pane.active].id(), self.pane_location(self.active))
         });
         let context = self.guest_context(&extension, context);
-        let rx = host.invoke(extension.clone(), command.clone(), context, event);
+        let rx = if let Some(worker) = self.native_commands.get(&extension) {
+            worker.invoke(command.clone(), context, event)
+        } else if let Some(host) = &self.extension_host {
+            host.invoke(extension.clone(), command.clone(), context, event)
+        } else {
+            return;
+        };
         self.pending_extensions.push_back(PendingExtension {
             origin,
             extension,

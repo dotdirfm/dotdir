@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "camelCase")]
 pub enum Capability {
     Archive,
+    Commands,
     TreeSitter,
     Filesystem,
     Panel,
@@ -74,6 +75,7 @@ impl Providers {
         let mut required = BTreeSet::new();
         for (field, role) in [
             ("archiveFormat", Archive),
+            ("guestCommands", Commands),
             ("treeSitterGrammars", TreeSitter),
             ("remoteProtocols", Filesystem),
             ("processPanel", Panel),

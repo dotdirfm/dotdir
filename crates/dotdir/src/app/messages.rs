@@ -104,7 +104,7 @@ pub(crate) enum Message {
 
     Inventory(u64, Box<crate::extension_inventory::Snapshot>),
     Extension(u64, anyhow::Result<LoadedExtension>),
-    QuickJsService {
+    GuestService {
         generation: u64,
         extension: String,
         id: u64,
@@ -132,7 +132,7 @@ impl Message {
         match self {
             Self::Inventory(generation, _)
             | Self::Extension(generation, _)
-            | Self::QuickJsService { generation, .. }
+            | Self::GuestService { generation, .. }
             | Self::ExtensionReply { generation, .. } => *generation == current,
             _ => true,
         }
@@ -141,7 +141,7 @@ impl Message {
 
 #[test]
 fn queued_guest_work_cannot_cross_host_replacement() {
-    let calls = [1, 2].map(|generation| Message::QuickJsService {
+    let calls = [1, 2].map(|generation| Message::GuestService {
         generation,
         extension: "demo.tools".into(),
         id: 1,

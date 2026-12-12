@@ -155,10 +155,10 @@ impl DotDir {
             .map(|doc| doc.id)
     }
 
-    /// Route in-process QuickJS requests through the same document dispatch as
+    /// Route command guest requests through the same document dispatch as
     /// the extension window. The guest gets a real endpoint, so replies, leases
     /// and visibility follow the existing host rules.
-    pub(super) fn handle_quickjs_service(
+    pub(super) fn handle_guest_service(
         &mut self,
         extension: &str,
         id: u64,
@@ -166,7 +166,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(peer) = self.quickjs_peer(extension) else {
+        let Some(peer) = self.guest_peer(extension) else {
             return;
         };
         let Some(guest) = self.extensions.iter().find(|e| e.manifest.id == extension) else {
@@ -239,23 +239,30 @@ impl DotDir {
                 | Request::Rename { .. }
                 | Request::Copy { .. }
         ) {
-            self.quickjs_filesystem_request(peer, id, request, cx);
+            self.guest_filesystem_request(peer, id, request, cx);
             return;
         }
         self.extension_document_request(peer, id, request, window, cx)
     }
 
-    fn quickjs_peer(&mut self, extension: &str) -> Option<Peer> {
-        if let Some(endpoint) = self.quickjs_endpoints.get(extension) {
+    fn guest_peer(&mut self, extension: &str) -> Option<Peer> {
+        if let Some(endpoint) = self.guest_endpoints.get(extension) {
             return Some(std::sync::Arc::downgrade(endpoint));
         }
-        let host = self.extension_host.clone()?;
-        let owner = extension.to_owned();
-        let endpoint = crate::extension_window::endpoint(move |frame| {
-            host.respond(owner.clone(), frame);
-        });
+        let endpoint = if let Some(worker) = self.native_commands.get(extension) {
+            let weak = Arc::downgrade(worker);
+            crate::extension_window::endpoint(move |frame| {
+                if let Some(worker) = weak.upgrade() {
+                    worker.respond(frame)
+                }
+            })
+        } else {
+            let host = self.extension_host.clone()?;
+            let owner = extension.to_owned();
+            crate::extension_window::endpoint(move |frame| host.respond(owner.clone(), frame))
+        };
         endpoint.authorize(false, false, None, [extension.to_owned()]);
-        self.quickjs_endpoints
+        self.guest_endpoints
             .insert(extension.to_owned(), endpoint.clone());
         Some(std::sync::Arc::downgrade(&endpoint))
     }

@@ -3,6 +3,7 @@ use super::*;
 impl DotDir {
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
+        self.native_commands = Default::default();
         self.guest_lifetime = Arc::new(());
         self.guest_progress.clear();
         self.extension_generation += 1;
@@ -11,7 +12,7 @@ impl DotDir {
         self.extensions.clear();
         self.pending_extensions.clear();
         self.extension_host = None;
-        self.quickjs_endpoints.clear();
+        self.guest_endpoints.clear();
         self.extension_documents.watches.clear();
         let directory = self.extensions_directory();
         if initial {
@@ -88,6 +89,22 @@ impl DotDir {
             self.reset_vscode_host();
             return;
         }
+        let tx = self.tx.clone();
+        let handler: ServiceHandler = Arc::new(move |call: ServiceCall| {
+            let _ = tx.send(Message::GuestService {
+                generation,
+                extension: call.extension,
+                id: call.id,
+                request: call.request,
+            });
+        });
+        match self
+            .native_commands
+            .register(&self.native_services, handler.clone())
+        {
+            Ok(loaded) => self.extensions.extend(loaded),
+            Err(error) => self.report_extension_error(error.to_string()),
+        }
         for declaration in self.config_catalog.declarations.clone() {
             if let Err(error) = self.register_declarations(declaration) {
                 self.report_extension_error(error.to_string());
@@ -122,6 +139,11 @@ impl DotDir {
                     && let Err(error) = crate::bundled::check_external(id)
                 {
                     self.report_extension_error(error.to_string());
+                    continue;
+                }
+                if let Some(id) = manifest["id"].as_str()
+                    && self.native_commands.get(id).is_some()
+                {
                     continue;
                 }
                 if let Some(id) = manifest["id"].as_str()
@@ -168,7 +190,6 @@ impl DotDir {
             let rx = self
                 .extension_host
                 .get_or_insert_with(|| {
-                    let tx = self.tx.clone();
                     let lease = Arc::downgrade(&self.guest_lifetime);
                     ExtensionHost::with_services(
                         crate::profile::cache().join("quickjs"),
@@ -180,14 +201,7 @@ impl DotDir {
                             );
                             crate::extension_storage::native(owner, workspace, request)
                         })),
-                        Some(Arc::new(move |call: ServiceCall| {
-                            let _ = tx.send(Message::QuickJsService {
-                                generation,
-                                extension: call.extension,
-                                id: call.id,
-                                request: call.request,
-                            });
-                        }) as ServiceHandler),
+                        Some(handler.clone()),
                     )
                 })
                 .load_for(path, expected);
