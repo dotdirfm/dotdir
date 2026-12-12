@@ -295,3 +295,16 @@ service at a time in F11. If multiple services qualify, DotDir asks you to
 disable the others. Each package keeps its own preference, and the TypeScript
 package retains its existing disable marker and unsigned-replacement
 protection.
+
+### Native provider roles
+
+List each service once in `native.capabilities` (protocol 1). The list must
+match the contributed services exactly. One signed executable may implement
+multiple roles, for example `[panel, viewer]`. Each launcher verifies the role
+against the installed package before starting its protocol. A role describes
+what the package provides. Host access is authorized separately.
+
+Archive and filesystem providers stream data. Language providers use LSP.
+Tree-sitter loads a library and requires a dedicated package. The projected
+document server also requires a dedicated entry point and both projection
+options described above.

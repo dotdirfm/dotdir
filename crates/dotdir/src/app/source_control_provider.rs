@@ -53,7 +53,11 @@ pub(in crate::app) fn invoke(
     root: &Path,
     request: &Request,
 ) -> anyhow::Result<Response> {
-    let exe = crate::native_package::provider_binary(&provider.package, &provider.id)?;
+    let exe = crate::native_package::provider_binary(
+        &provider.package,
+        &provider.id,
+        crate::native_package::Capability::SourceControl,
+    )?;
     let bytes = serde_json::to_vec(request)?;
     let output = dotdir_vcs_api::run(
         crate::extension_adapter::background_command(&exe)

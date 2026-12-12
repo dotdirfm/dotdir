@@ -1,6 +1,8 @@
 //! Native code is authorized by a product signature, independently of the registry.
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub(crate) use dotdir_extension_api::providers::Capability;
+use dotdir_extension_api::providers::Providers;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -44,7 +46,7 @@ pub(crate) fn sign_fixture(
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
-    kind: &'static str,
+    providers: Providers,
     pub binary: PathBuf,
     pub digest: String,
 }
@@ -81,7 +83,7 @@ pub(crate) fn projected_service(m: &serde_json::Value) -> bool {
 fn verify_projected(root: &Path, id: &str, version: &str) -> Result<Verified> {
     let v = verify_provider(root, version, id)?;
     ensure!(
-        v.kind == "projectedDocuments",
+        v.providers.contains(Capability::ProjectedDocuments),
         "Expected a projected language service"
     );
     Ok(v)
@@ -100,7 +102,8 @@ pub(crate) fn valid_projection_inventory(root: &Path, m: &serde_json::Value) -> 
     if !projected_service(m) {
         return !id.eq_ignore_ascii_case("dotdirfm.typescript");
     }
-    matches!(service_kind(&id, m), Ok("projectedDocuments")) && check_inventory(root, m).is_ok()
+    providers(&id, m).is_ok_and(|set| set.contains(Capability::ProjectedDocuments))
+        && check_inventory(root, m).is_ok()
 }
 fn verify_provider(root: &Path, version: &str, id: &str) -> Result<Verified> {
     verify_with_id(
@@ -139,6 +142,12 @@ pub(crate) fn check_inventory(root: &Path, observed: &serde_json::Value) -> Resu
     let target = crate::open_vsx::target_platform().context("Unsupported provider platform")?;
     let signed = signed_manifest(root, &publisher_key()?)?;
     ensure!(&signed == observed, "Provider changed during discovery");
+    let id = format!(
+        "{}.{}",
+        signed["publisher"].as_str().context("Missing publisher")?,
+        signed["name"].as_str().context("Missing name")?
+    );
+    providers(&id, &signed)?;
     ensure!(
         signed["dotdirNative"]["platforms"][target].is_string(),
         "No provider binary for {target}"
@@ -171,129 +180,101 @@ pub(crate) fn repository_declaration(
 
 pub(crate) fn is_schema_service(id: &str, root: &Path, m: &serde_json::Value) -> bool {
     m["contributes"]["languageService"]["protocol"] == "jsonSchemaV1"
-        && matches!(service_kind(id, m), Ok("language"))
+        && providers(id, m).is_ok_and(|set| set.contains(Capability::Language))
         && check_inventory(root, m).is_ok()
 }
-fn service_kind(id: &str, m: &serde_json::Value) -> Result<&'static str> {
-    let grammar = m["contributes"]["treeSitterGrammars"].is_array();
-    let native = &m["dotdirNative"];
-    let projected = projected_service(m);
-    let language = (m["contributes"].get("languageService").is_some()
-        || m["contributes"].get("languageServices").is_some())
-        && !projected;
-    let viewer = m["contributes"]["dotdirViewer"].is_object();
-    let source_control = repository_declaration(&m["contributes"])?.is_some();
-    let processes = m["contributes"].get("processPanel").is_some();
-    let remote = m["contributes"].get("remoteProtocols").is_some();
-
-    let archive = m["contributes"]["archiveFormat"].is_object();
-    ensure!(
-        [
-            archive,
-            grammar,
-            remote,
-            processes,
-            source_control,
-            language,
-            viewer,
-            m["contributes"].get("dotdirVirtualDocuments").is_some(),
-            projected
-        ]
-        .into_iter()
-        .filter(|v| *v)
-        .count()
-            == 1,
-        "Expected one native service"
-    );
-    let capability = if archive {
-        crate::archive_registry::validate(id, m)?;
-        "archive"
-    } else if grammar {
-        ensure!(
-            m["contributes"]["treeSitterGrammars"]
-                .as_array()
-                .is_some_and(|a| !a.is_empty()),
-            "Missing Tree-sitter contribution"
-        );
-        "treeSitter"
-    } else if remote {
-        protocols(m)?;
-        "filesystem"
-    } else if processes {
-        process_layout(m)?;
-        "panel"
-    } else if source_control {
-        ensure!(!viewer, "Ambiguous Source Control contribution");
-        "sourceControl"
-    } else if viewer {
-        "viewer"
-    } else if language {
-        if m["contributes"].get("languageServices").is_some() {
-            crate::native_language::validate_all(m)?;
-        } else {
-            let service = &m["contributes"]["languageService"];
-            match service["protocol"].as_str() {
-                Some("jsonSchemaV1") => crate::json_language::validate(service)?,
-                Some("lspV1") => crate::native_language::validate(service)?,
-                _ => anyhow::bail!("Invalid native language service protocol"),
+fn providers(id: &str, m: &serde_json::Value) -> Result<Providers> {
+    use Capability::*;
+    let providers = Providers::parse(&m["dotdirNative"], &m["contributes"])?;
+    for role in providers.iter() {
+        match role {
+            Archive => {
+                crate::archive_registry::validate(id, m)?;
+            }
+            TreeSitter => {
+                ensure!(
+                    m["contributes"]["treeSitterGrammars"]
+                        .as_array()
+                        .is_some_and(|a| !a.is_empty()),
+                    "Missing Tree-sitter contribution"
+                );
+            }
+            Filesystem => {
+                protocols(m)?;
+            }
+            Panel => {
+                process_layout(m)?;
+            }
+            SourceControl => {
+                ensure!(
+                    repository_declaration(&m["contributes"])?.is_some(),
+                    "Invalid source control declaration"
+                );
+            }
+            Viewer => {
+                let viewer = &m["contributes"]["dotdirViewer"];
+                ensure!(
+                    viewer["label"].is_string()
+                        && viewer["extensions"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v.is_string())),
+                    "Invalid viewer contribution"
+                );
+            }
+            Language => {
+                if m["contributes"].get("languageServices").is_some() {
+                    crate::native_language::validate_all(m)?;
+                } else {
+                    let service = &m["contributes"]["languageService"];
+                    match service["protocol"].as_str() {
+                        Some("jsonSchemaV1") => crate::json_language::validate(service)?,
+                        Some("lspV1") => crate::native_language::validate(service)?,
+                        _ => anyhow::bail!("Invalid native language service protocol"),
+                    }
+                }
+            }
+            ProjectedDocuments => {
+                ensure!(
+                    ["main", "browser", "dotdirQuickJs", "dotdirAdapter"]
+                        .iter()
+                        .all(|k| m.get(*k).is_none())
+                        && m.get("contributes").is_none_or(|v| {
+                            v.as_object().is_some_and(|o| {
+                                o.keys().all(|key| {
+                                    matches!(
+                                        key.as_str(),
+                                        "languages"
+                                            | "languageService"
+                                            | "languageServices"
+                                            | "configuration"
+                                    )
+                                })
+                            })
+                        }),
+                    "Invalid projected language service"
+                );
+                if m["contributes"].get("languageService").is_some() {
+                    crate::native_language::validate(&m["contributes"]["languageService"])?;
+                }
+                if m["contributes"].get("languageServices").is_some() {
+                    crate::native_language::validate_all(m)?;
+                }
+            }
+            Projection => {
+                let rules = m["contributes"]["dotdirVirtualDocuments"]
+                    .as_array()
+                    .context("Missing projection rules")?;
+                ensure!(
+                    rules.iter().any(|r| r["native"] == true)
+                        && rules.iter().all(|r| r["version"] == 1),
+                    "Unsupported native projection version"
+                );
             }
         }
-        "language"
-    } else if projected {
-        ensure!(
-            ["standardLibraries", "readOnlyWorkspace"]
-                .iter()
-                .all(|cap| native["capabilities"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|v| v == *cap))
-                && ["main", "browser", "dotdirQuickJs", "dotdirAdapter"]
-                    .iter()
-                    .all(|k| m.get(*k).is_none())
-                && m.get("contributes").is_none_or(|v| {
-                    v.as_object().is_some_and(|o| {
-                        o.keys().all(|key| {
-                            matches!(
-                                key.as_str(),
-                                "languages"
-                                    | "languageService"
-                                    | "languageServices"
-                                    | "configuration"
-                            )
-                        })
-                    })
-                }),
-            "Invalid projected language service"
-        );
-        if m["contributes"].get("languageService").is_some() {
-            crate::native_language::validate(&m["contributes"]["languageService"])?;
-        }
-        if m["contributes"].get("languageServices").is_some() {
-            crate::native_language::validate_all(m)?;
-        }
-        "projectedDocuments"
-    } else {
-        "projection"
-    };
-    if capability == "projection" {
-        let rules = m["contributes"]["dotdirVirtualDocuments"]
-            .as_array()
-            .context("Missing projection rules")?;
-        ensure!(
-            rules.iter().any(|r| r["native"] == true) && rules.iter().all(|r| r["version"] == 1),
-            "Unsupported native projection version"
-        );
     }
-    ensure!(
-        native["protocol"] == 1
-            && native["capabilities"]
-                .as_array()
-                .is_some_and(|c| c.iter().any(|x| x == capability)),
-        "Incompatible native provider protocol"
-    );
-    Ok(capability)
+    Ok(providers)
 }
+
 fn verify_with_id(
     id: &str,
     root: &Path,
@@ -312,8 +293,8 @@ fn verify_with_id(
         "Signed provider package identity mismatch"
     );
     node_semver::Version::parse(version)?;
-    let kind = service_kind(id, &m)?;
-    let grammar = kind == "treeSitter";
+    let providers = providers(id, &m)?;
+    let grammar = providers.contains(Capability::TreeSitter);
     let native = &m["dotdirNative"];
     let expected = native["platforms"][target]
         .as_str()
@@ -339,7 +320,7 @@ fn verify_with_id(
     Ok(Verified {
         binary,
         digest,
-        kind,
+        providers,
     })
 }
 
@@ -377,7 +358,11 @@ mod tests {
             })
             .unwrap();
             manifest["dotdirNative"] = manifest["native"].clone();
-            assert_eq!(service_kind(id, &manifest).unwrap(), "language");
+            assert!(
+                providers(id, &manifest)
+                    .unwrap()
+                    .contains(Capability::Language)
+            );
             let services =
                 crate::native_language::Service::from_manifest_all(id, Path::new("."), &manifest);
             assert_eq!(services.len(), if name == "yaml" { 2 } else { 1 }, "{name}");
@@ -403,9 +388,10 @@ mod tests {
                 ]
             }
         });
-        assert_eq!(
-            service_kind("dotdirfm.json", &manifest).unwrap(),
-            "language"
+        assert!(
+            providers("dotdirfm.json", &manifest)
+                .unwrap()
+                .contains(Capability::Language)
         );
         let services = crate::native_language::Service::from_manifest_all(
             "dotdirfm.json",
@@ -417,7 +403,7 @@ mod tests {
         assert_eq!(services[1].key, "dotdirfm.json#serve-json5");
         manifest["contributes"]["languageServices"][0]["protocol"] =
             serde_json::json!("jsonSchemaV1");
-        assert!(service_kind("dotdirfm.json", &manifest).is_err());
+        assert!(providers("dotdirfm.json", &manifest).is_err());
     }
 
     #[test]
@@ -427,9 +413,10 @@ mod tests {
         ))
         .unwrap();
         manifest["dotdirNative"] = manifest["native"].clone();
-        assert_eq!(
-            service_kind("dotdirfm.rust", &manifest).unwrap(),
-            "language"
+        assert!(
+            providers("dotdirfm.rust", &manifest)
+                .unwrap()
+                .contains(Capability::Language)
         );
         assert!(!is_schema_service(
             "dotdirfm.rust",
@@ -459,9 +446,10 @@ mod tests {
         ))
         .unwrap();
         manifest["dotdirNative"] = manifest["native"].clone();
-        assert_eq!(
-            service_kind("dotdirfm.typescript", &manifest).unwrap(),
-            "projectedDocuments"
+        assert!(
+            providers("dotdirfm.typescript", &manifest)
+                .unwrap()
+                .contains(Capability::ProjectedDocuments)
         );
         let service = crate::native_language::Service::from_manifest(
             "dotdirfm.typescript",
@@ -520,6 +508,15 @@ mod tests {
         )?;
         sign(&alternate)?;
         verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        alternate["contributes"]["dotdirViewer"] =
+            serde_json::json!({"label":"Process log","extensions":["log"]});
+        sign(&alternate)?;
+        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
+        alternate["dotdirNative"]["capabilities"] = serde_json::json!(["viewer", "panel"]);
+        sign(&alternate)?;
+        let mixed = verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        assert!(mixed.providers.contains(Capability::Viewer));
+        assert!(mixed.providers.contains(Capability::Panel));
         alternate["contributes"]["processPanel"]["columns"] = serde_json::json!([]);
         sign(&alternate)?;
         assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
@@ -633,18 +630,15 @@ pub fn resolve(dir: &Path) -> Result<PathBuf> {
     let verified = verify_projected(&package.root, &package.entry.id(), &package.entry.version)?;
     cache_binary(dir, verified)
 }
-pub fn provider_binary(root: &Path, id: &str) -> Result<PathBuf> {
-    installed_binary(root, id, false)
-}
 pub(crate) fn language_binary(root: &Path, id: &str) -> Result<PathBuf> {
-    installed_binary(root, id, true)
+    provider_binary(root, id, Capability::Language)
 }
 pub(crate) fn projected_binary(root: &Path, id: &str, version: &str) -> Result<PathBuf> {
     let verified = verify_projected(root, id, version)?;
     let directory = root.parent().context("Missing extensions directory")?;
     cache_binary(directory, verified)
 }
-fn installed_binary(root: &Path, id: &str, language: bool) -> Result<PathBuf> {
+pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result<PathBuf> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -655,7 +649,7 @@ fn installed_binary(root: &Path, id: &str, language: bool) -> Result<PathBuf> {
     crate::open_vsx::verify_install(&package, &crate::policy::current())?;
     let verified = verify_provider(root, &package.entry.version, id)?;
     ensure!(
-        verified.kind != "projectedDocuments" && (verified.kind == "language") == language,
+        verified.providers.contains(role),
         "Wrong native service launcher"
     );
     cache_binary(&crate::profile::config().join("extensions"), verified)
@@ -665,7 +659,7 @@ fn installed_binary(root: &Path, id: &str, language: bool) -> Result<PathBuf> {
 pub(crate) fn services<'a>(
     directory: &Path,
     enabled: &'a [String],
-    capability: &'a str,
+    capability: Capability,
 ) -> impl Iterator<Item = (String, PathBuf, serde_json::Value)> + 'a {
     crate::open_vsx::installed(directory)
         .into_iter()
@@ -674,16 +668,9 @@ pub(crate) fn services<'a>(
                 return None;
             }
             let inventory = dotdir_extension_host::discovery::inventory(&p.root).ok()?;
-            if !inventory["dotdirNative"]["capabilities"]
-                .as_array()?
-                .iter()
-                .any(|c| c == capability)
-            {
-                return None;
-            }
             crate::open_vsx::verify_install(&p, &crate::policy::current()).ok()?;
             let m = signed_manifest(&p.root, &publisher_key().ok()?).ok()?;
-            if service_kind(&id, &m).ok()? != capability
+            if !providers(&id, &m).ok()?.contains(capability)
                 || m != inventory
                 || format!("{}.{}", m["publisher"].as_str()?, m["name"].as_str()?) != id
             {
@@ -700,10 +687,10 @@ pub(crate) struct Service {
 }
 impl Service {
     pub fn language_binary(&self) -> Result<PathBuf> {
-        installed_binary(&self.root, &self.id, true)
+        language_binary(&self.root, &self.id)
     }
     pub fn binary(&self) -> Result<PathBuf> {
-        provider_binary(&self.root, &self.id)
+        provider_binary(&self.root, &self.id, Capability::Panel)
     }
 }
 
@@ -786,7 +773,7 @@ pub(crate) fn remote_protocols(
     enabled: &[String],
 ) -> std::collections::BTreeMap<String, RemoteProtocol> {
     let mut protocols_by_scheme = std::collections::BTreeMap::new();
-    for (_, _, m) in services(dir, enabled, "filesystem") {
+    for (_, _, m) in services(dir, enabled, Capability::Filesystem) {
         if let Ok(protocols) = protocols(&m) {
             for (scheme, protocol) in protocols {
                 protocols_by_scheme.entry(scheme).or_insert(protocol);
@@ -801,7 +788,7 @@ pub(crate) fn remote_services(
     enabled: &[String],
 ) -> std::collections::BTreeMap<String, Service> {
     let mut providers = std::collections::BTreeMap::new();
-    for (id, root, m) in services(dir, enabled, "filesystem") {
+    for (id, root, m) in services(dir, enabled, Capability::Filesystem) {
         if let Ok(protocols) = protocols(&m) {
             for scheme in protocols.into_keys() {
                 providers.entry(scheme).or_insert_with(|| Service {
@@ -822,7 +809,7 @@ pub(crate) fn remote_packages(
         .into_iter()
         .map(|(scheme, service)| {
             let Service { id, root } = service;
-            let binary = Arc::new(move || provider_binary(&root, &id));
+            let binary = Arc::new(move || provider_binary(&root, &id, Capability::Filesystem));
             (scheme, crate::filesystems::RemotePackage { binary })
         })
         .collect()
@@ -850,7 +837,7 @@ fn process_layout(m: &serde_json::Value) -> Result<ProcessLayout> {
     Ok(ProcessLayout { columns, visible })
 }
 pub(crate) fn process_service(dir: &Path, enabled: &[String]) -> Option<(Service, ProcessLayout)> {
-    services(dir, enabled, "panel")
+    services(dir, enabled, Capability::Panel)
         .find_map(|(id, root, m)| Some((Service { id, root }, process_layout(&m).ok()?)))
 }
 
@@ -1051,7 +1038,15 @@ fn signed_service_packages() -> Result<()> {
         let package = crate::open_vsx::install_from_vsix(&archive, &dir)?;
         assert_eq!(package.entry.id(), id);
         assert!(package.requires_enablement);
-        let binary = provider_binary(&package.root, &id)?;
+        let binary = provider_binary(
+            &package.root,
+            &id,
+            match name {
+                "processes" => Capability::Panel,
+                "remote" => Capability::Filesystem,
+                _ => Capability::SourceControl,
+            },
+        )?;
         ensure!(binary.is_file(), "Missing verified binary");
         if name == "processes" {
             use dotdir_provider_api::processes::*;
