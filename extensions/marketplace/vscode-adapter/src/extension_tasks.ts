@@ -1,6 +1,6 @@
 import { basename, relative, sep } from "node:path";
 import type * as vscode from "vscode";
-import { Disposable, EventEmitter } from "./events";
+import { Disposable, EventEmitter, commandLog, runOwned } from "./events";
 import { createTerminal, terminalClosed, terminalOpened } from "./extension_window";
 import { api, languageSession } from "./vscode_host";
 import { CancellationTokenSource, showQuickPick } from "./vscode_prompts";
@@ -172,7 +172,12 @@ class TaskGroup {
   static Clean = new TaskGroup("clean", "Clean");
   static Rebuild = new TaskGroup("rebuild", "Rebuild");
 }
-const taskProviders = new Map(),
+interface TaskRegistration {
+  type: string;
+  owner?: string;
+  pending: Set<CancellationTokenSource>;
+}
+const taskProviders = new Map<TaskRegistration, vscode.TaskProvider>(),
   runningTasks = new Map(),
   taskOwners = new WeakMap();
 const taskEvents = Object.fromEntries(
@@ -184,11 +189,16 @@ const taskEvents = Object.fromEntries(
 function taskTrust() {
   if (!api.workspace.isTrusted) throw new Error("Tasks require a trusted workspace");
 }
-async function withTaskToken<T>(fn: (token: vscode.CancellationToken) => T) {
+async function withTaskToken<T>(
+  entry: TaskRegistration,
+  fn: (token: vscode.CancellationToken) => T,
+) {
   const source = new CancellationTokenSource();
+  entry.pending.add(source);
   try {
-    return await fn(source.token);
+    return await runOwned(entry.owner, () => fn(source.token));
   } finally {
+    entry.pending.delete(source);
     source.dispose();
   }
 }
@@ -228,11 +238,12 @@ const tasks = {
     return [...runningTasks.values()];
   },
   registerTaskProvider(type: string, provider: vscode.TaskProvider) {
-    const entry = { type, provider };
+    const entry: TaskRegistration = { type, owner: commandLog.getStore(), pending: new Set() };
     taskProviders.set(entry, provider);
     languageSession?.publishCommands();
     return new Disposable(() => {
-      taskProviders.delete(entry);
+      if (!taskProviders.delete(entry)) return;
+      for (const token of entry.pending) token.cancel();
       languageSession?.publishCommands();
     });
   },
@@ -241,7 +252,7 @@ const tasks = {
     const result = [];
     for (const [entry, provider] of taskProviders) {
       if (filter.type && filter.type !== entry.type) continue;
-      const items = await withTaskToken((token: vscode.CancellationToken) =>
+      const items = await withTaskToken(entry, (token: vscode.CancellationToken) =>
         provider.provideTasks(token),
       );
       if (!taskProviders.has(entry)) continue;
@@ -263,8 +274,8 @@ const tasks = {
           !provider.resolveTask
         )
           continue;
-        const resolved = await withTaskToken((token: vscode.CancellationToken) =>
-          provider.resolveTask(task, token),
+        const resolved = await withTaskToken(entry, (token: vscode.CancellationToken) =>
+          provider.resolveTask!(task, token),
         );
         if (resolved?.execution && taskProviders.has(entry)) {
           task = resolved;

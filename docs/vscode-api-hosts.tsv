@@ -156,7 +156,7 @@ TaskGroup	unverified	unverified
 TaskPanelKind	unverified	unverified
 TaskRevealKind	unverified	unverified
 TaskScope	unverified	unverified
-TelemetryTrustedValue	missing	missing
+TelemetryTrustedValue	working (probe)	working (probe)
 TerminalExitReason	unverified	unverified
 TerminalLink	working (probe)	working (probe)
 TerminalLocation	missing	missing
@@ -226,10 +226,10 @@ env.appName	unverified	unverified
 env.appRoot	working (probe)	working (probe)
 env.asExternalUri	working (probe)	working (probe)
 env.clipboard	unverified	unverified
-env.createTelemetryLogger	unverified	unverified
+env.createTelemetryLogger	working (probe)	working (probe)
 env.isAppPortable	working (probe)	working (probe)
 env.isNewAppInstall	working (probe)	working (probe)
-env.isTelemetryEnabled	unverified	unverified
+env.isTelemetryEnabled	working (probe)	working (probe)
 env.language	unverified	unverified
 env.logLevel	working (probe)	working (probe)
 env.machineId	working (probe)	working (probe)
@@ -313,7 +313,7 @@ tasks.onDidEndTask	unverified	unverified
 tasks.onDidEndTaskProcess	unverified	unverified
 tasks.onDidStartTask	unverified	unverified
 tasks.onDidStartTaskProcess	unverified	unverified
-tasks.registerTaskProvider	unverified	unverified
+tasks.registerTaskProvider	working (probe)	working (probe)
 tasks.taskExecutions	unverified	unverified
 tests	missing	unverified
 tests.createTestController	missing	unverified
@@ -375,7 +375,7 @@ window.terminals	unverified	unverified
 window.visibleNotebookEditors	missing	missing
 window.visibleTextEditors	unverified	unverified
 window.withProgress	unverified	unverified
-window.withScmProgress	missing	missing
+window.withScmProgress	working (probe)	working (probe)
 workspace	unverified	unverified
 workspace.applyEdit	unverified	unverified
 workspace.asRelativePath	unverified	unverified
@@ -413,7 +413,7 @@ workspace.openNotebookDocument	missing	missing
 workspace.openTextDocument	unverified	unverified
 workspace.registerFileSystemProvider	unverified	unverified
 workspace.registerNotebookSerializer	missing	missing
-workspace.registerTaskProvider	missing	missing
+workspace.registerTaskProvider	working (probe)	working (probe)
 workspace.registerTextDocumentContentProvider	unverified	unverified
 workspace.registerTimelineProvider	working (probe)	working (probe)
 workspace.registerWorkspaceTimelineProvider	working (probe)	working (probe)
