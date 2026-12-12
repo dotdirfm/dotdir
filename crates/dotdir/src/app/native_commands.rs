@@ -15,7 +15,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) fn contributions(m: &Value) -> Result<Vec<Contribution>> {
@@ -101,6 +101,29 @@ impl Commands {
     }
 }
 
+struct PendingCall {
+    reply: mpsc::Sender<Value>,
+    deadline: Instant,
+    invocation: Cancellation,
+    claimed: bool,
+}
+impl PendingCall {
+    fn claim(&mut self, now: Instant) -> bool {
+        if self.claimed || now >= self.deadline || self.invocation.cancelled() {
+            return false;
+        }
+        self.claimed = true;
+        true
+    }
+    fn timeout(&self) -> &'static str {
+        if self.claimed {
+            "Guest service timed out after dispatch. The outcome is unknown."
+        } else {
+            "Guest service expired before dispatch"
+        }
+    }
+}
+
 pub(super) struct Instance {
     service: Service,
     manifest: Manifest,
@@ -110,10 +133,21 @@ pub(super) struct Instance {
     stop: Cancellation,
     next: AtomicU64,
     session: Mutex<()>,
-    responses: Mutex<BTreeMap<u64, mpsc::Sender<Value>>>,
+    responses: Mutex<BTreeMap<u64, PendingCall>>,
     cancelled: Mutex<BTreeSet<u64>>,
 }
 impl Instance {
+    // Generation and extension identity select this instance. Claiming under
+    // the same lock as expiry makes the transition to dispatch unambiguous.
+    pub fn claim(&self, id: u64) -> bool {
+        !self.stop.cancelled()
+            && self
+                .responses
+                .lock()
+                .unwrap()
+                .get_mut(&id)
+                .is_some_and(|call| call.claim(Instant::now()))
+    }
     pub fn respond(&self, frame: Value) {
         let Some(id) = frame["id"].as_u64() else {
             return;
@@ -121,12 +155,21 @@ impl Instance {
         if frame["kind"] == "cancelProgress" {
             self.cancelled.lock().unwrap().insert(id);
         } else if let Some(tx) = self.responses.lock().unwrap().remove(&id) {
-            let _ = tx.send(frame);
+            let _ = tx.reply.send(frame);
         }
     }
-    fn call(&self, workspace: Option<&str>, request: Value) -> Result<Value> {
+    fn call(
+        &self,
+        workspace: Option<&str>,
+        request: Value,
+        invocation: &Cancellation,
+        until: Instant,
+    ) -> Result<Value> {
         ensure!(
-            !self.stop.cancelled() && !crate::policy::current().restricts_packages(),
+            !self.stop.cancelled()
+                && !invocation.cancelled()
+                && Instant::now() < until
+                && !crate::policy::current().restricts_packages(),
             "Extension retired"
         );
         if let Some(id) = request["cancelled"].as_u64() {
@@ -142,15 +185,31 @@ impl Instance {
         );
         let (tx, rx) = mpsc::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.responses.lock().unwrap().insert(id, tx);
+        let deadline = until.min(Instant::now() + Duration::from_secs(10));
+        self.responses.lock().unwrap().insert(
+            id,
+            PendingCall {
+                reply: tx,
+                deadline,
+                invocation: invocation.clone(),
+                claimed: false,
+            },
+        );
         (self.handler)(ServiceCall {
             extension: self.service.id.clone(),
             id,
             request,
         });
-        let response = rx.recv_timeout(Duration::from_secs(10));
-        self.responses.lock().unwrap().remove(&id);
-        let mut frame = response.context("Guest service did not respond")?;
+        let mut frame = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(frame) => frame,
+            Err(_) => {
+                if let Some(call) = self.responses.lock().unwrap().remove(&id) {
+                    anyhow::bail!(call.timeout())
+                }
+                // respond won the lock just as recv_timeout returned.
+                rx.try_recv().context("Guest service outcome is unknown")?
+            }
+        };
         if let Some(e) = frame["error"].as_str() {
             anyhow::bail!("{e}")
         }
@@ -192,16 +251,26 @@ impl Instance {
                     .and_then(|o| o.remove("__workspace"));
                 let callback = this.clone();
                 this.cancelled.lock().unwrap().clear();
+                let timeout = Duration::from_secs(60);
+                let until = Instant::now() + timeout;
+                let invocation = Cancellation::default();
+                let token = invocation.clone();
                 let mut worker =
                     Worker::start(&binary, "commands")?.with_callback(move |_, request| {
-                        callback.call(workspace.as_ref().and_then(Value::as_str), request)
+                        callback.call(
+                            workspace.as_ref().and_then(Value::as_str),
+                            request,
+                            &token,
+                            until,
+                        )
                     });
-                let reply: Result<ExtensionReply, String> = worker.request(
+                let result = worker.request::<Result<ExtensionReply, String>>(
                     &json!({"protocol":1,"command":command,"context":context,"event":event}),
-                    Duration::from_secs(60),
+                    timeout,
                     &this.stop,
-                )?;
-                let reply = reply.map_err(anyhow::Error::msg)?;
+                );
+                invocation.cancel();
+                let reply = result?.map_err(anyhow::Error::msg)?;
                 ensure!(
                     reply.listing.is_none() && reply.panel.is_none() && reply.refresh.is_empty(),
                     "Unexpected native command result"
@@ -268,6 +337,8 @@ send(dict(Ok=dict(message='finished')))
     for action in ["snapshot", "status", "progress"] {
         let request = rx.recv_timeout(Duration::from_secs(8))?;
         assert_eq!(request.extension, "demo.worker");
+        assert!(worker.claim(request.id));
+        assert!(!worker.claim(request.id));
         assert_eq!(request.request["event"]["action"], action);
         if action == "progress" {
             worker.respond(json!({"kind":"cancelProgress","id":7}));
@@ -390,4 +461,26 @@ fn command_sdk_conformance() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn queued_service_deadlines_and_claims_are_per_invocation() {
+    let now = Instant::now();
+    let pending = || PendingCall {
+        reply: mpsc::channel().0,
+        invocation: Cancellation::default(),
+        claimed: false,
+        deadline: now + Duration::from_secs(10),
+    };
+    let mut late = pending();
+    let mut cancelled = pending();
+    let mut next = pending();
+    assert!(!late.claim(late.deadline));
+    assert!(late.timeout().contains("before dispatch"));
+    cancelled.invocation.cancel();
+    assert!(!cancelled.claim(now));
+    assert!(next.claim(now));
+    assert!(!next.claim(now));
+    next.invocation.cancel();
+    assert!(next.timeout().contains("outcome is unknown"));
 }
