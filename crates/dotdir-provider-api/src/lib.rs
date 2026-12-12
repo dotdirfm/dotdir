@@ -339,6 +339,18 @@ impl<I: Read, O: Write> Guest<I, O> {
     fn call(&mut self, request: Value) -> Result<Value> {
         callback(&mut self.input, &mut self.output, None, request)
     }
+    /// Forward one untrusted command event. The worker supplies the envelope.
+    /// The desktop still validates the payload, caller, policy, trust and grants.
+    pub fn command_service(&mut self, event: Value) -> Result<Value> {
+        ensure!(
+            event["action"]
+                .as_str()
+                .is_some_and(|action| Self::COMMAND_ACTIONS.contains(&action)),
+            "Unsupported command service"
+        );
+        self.call(json!({"protocol":Self::VERSION,"event":event}))
+    }
+
     pub fn cancelled(&mut self, id: u64) -> Result<bool> {
         Ok(serde_json::from_value(self.call(json!({"cancelled":id}))?)?)
     }

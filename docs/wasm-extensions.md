@@ -64,3 +64,26 @@ Copy any needed values before returning. The next allocation may reuse the
 buffer. The callback runs under the same memory, fuel and cancellation limits
 as the request. The [SDK sample](../extensions/sdk/environment.json) shows
 the current values. Guests still have no imports.
+
+## Command workers
+
+A signed Rust command worker can embed an import-free Wasm module and run
+`plugin.serve_command(Guest::new(stdin.lock(), stdout.lock()), &plugin.token())`.
+The worker supplies the command, context and event in one JSON object. The
+desktop checks [service permissions](guest-services.md), policy and live
+workspace trust on each call. Module code cannot select an owner, workspace,
+protocol version or storage envelope.
+
+The command returns UTF-8 JSON in the same packed offset/length format as
+a parser. Return `{"result":{"message":"Done"}}` to finish or, for example,
+`{"service":{"action":"openTerminal","name":"Build","placement":{"location":"editor","column":-2}}}`
+to open a terminal beside the active pane. The latter requires the
+`terminal` permission and a trusted workspace. The module must export
+`dotdir_resume_v1(length: i32) -> i64`. The worker writes the JSON service
+reply via `dotdir_input_v1` and resumes the same instance. A service error
+ends the invocation. There are at most 32 callbacks, each with a 4 MiB
+request and reply limit. The fuel budget and cancellation token span all
+callbacks. Subscriptions require a persistent host.
+
+Only command workers opt into this exchange. Ordinary `Plugin::call`
+returns bytes unchanged, even if they look like a service request.

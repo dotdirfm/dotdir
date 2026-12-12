@@ -130,4 +130,26 @@ impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
             json!({"protocol":Self::VERSION,"event":{"action":"progress","request":request}}),
         )?)?)
     }
+    pub(super) const COMMAND_ACTIONS: &[&str] = &[
+        "snapshot",
+        "edit",
+        "setSelection",
+        "save",
+        "contextKeys",
+        "evaluateWhen",
+        "readText",
+        "readFile",
+        "writeText",
+        "writeFile",
+        "stat",
+        "readDirectory",
+        "createDirectory",
+        "delete",
+        "rename",
+        "copy",
+        "openTerminal",
+        "status",
+        "notify",
+        "progress",
+    ];
 }
