@@ -1,12 +1,13 @@
 //! See the parent `tests` module for shared helpers.
 use super::*;
 
-#[test]
-fn closing_the_last_buffer_starts_a_cancelable_shutdown_deadline() {
+use crate::lsp::sessions::{Provider, Sessions};
+
+fn peer(id: u64) -> (Rc<Connection>, mpsc::Receiver<Event>) {
     let (events, receiver) = mpsc::channel();
     let connection = Rc::new(Connection {
         protocol: Protocol::ExtensionHost,
-        id: 1,
+        id,
         root: PathBuf::new(),
         extension: "fixture".into(),
         name: "fixture".into(),
@@ -17,6 +18,125 @@ fn closing_the_last_buffer_starts_a_cancelable_shutdown_deadline() {
         commands: Default::default(),
         virtual_workspace: None,
     });
+    (connection, receiver)
+}
+
+#[test]
+fn active_workspace_protects_only_its_extension_and_trust_scope() {
+    let mut sessions = Sessions::default();
+    let project = Project {
+        root: "workspace".into(),
+        trusted: true,
+        detached: None,
+    };
+    let ext = Provider::Extension("fixture".into());
+    let open = |id, _: &Project| peer(id).0;
+    let active = sessions.connect(ext.clone(), project.clone(), open);
+    sessions.activate("fixture", project.clone());
+    let native = sessions.connect(
+        Provider::Native {
+            id: "fixture".into(),
+            partition: None,
+        },
+        project.clone(),
+        open,
+    );
+    let restricted = sessions.connect(
+        ext.clone(),
+        Project {
+            trusted: false,
+            ..project.clone()
+        },
+        open,
+    );
+    let deadline = Instant::now();
+    for c in [&active, &native, &restricted] {
+        c.idle_until.set(Some(deadline));
+    }
+    sessions.expire(deadline);
+    assert!(!native.running() && !restricted.running());
+    sessions.retire_unused(active.id);
+    assert!(active.running());
+    sessions.leave_workspace();
+    sessions.expire(active.idle_until.get().unwrap());
+    assert!(!active.running());
+    let replacement = sessions.connect(ext, project, open);
+    assert_ne!(replacement.id, active.id);
+    sessions.reset();
+    assert!(!replacement.running());
+    assert!(sessions.allocate_id() > replacement.id);
+}
+
+#[test]
+fn virtual_providers_share_edits_but_own_their_transports() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut servers = LanguageServers::new(temp.path().into(), ExtensionLogs::default(), |_| {});
+    let root = crate::archive::Archive::mount_location(
+        temp.path().join("project.zip").into(),
+        &dotdir_zip::ZIP,
+    )
+    .unwrap();
+    let path = root.resolve_archive_member("index.ts").unwrap();
+    let mut peers = Vec::new();
+    for provider in ["primary", "companion"] {
+        let session = servers
+            .sessions
+            .connect_virtual(root.clone(), provider, |id, root| {
+                let (mut connection, receiver) = peer(id);
+                Rc::get_mut(&mut connection).unwrap().virtual_workspace =
+                    Some(Arc::new(Workspace::new(
+                        root.clone(),
+                        temp.path(),
+                        id,
+                        Filesystems::new(Default::default()),
+                        servers.virtual_files.clone(),
+                    )?));
+                peers.push((connection.clone(), receiver));
+                Ok(connection)
+            })
+            .unwrap();
+        let same = servers
+            .sessions
+            .connect_virtual(root.clone(), provider, |_, _| {
+                panic!("restarted a live provider")
+            })
+            .unwrap();
+        assert!(Rc::ptr_eq(&session, &same));
+    }
+    assert_ne!(peers[0].0.id, peers[1].0.id);
+    servers.virtual_text(&path, Some(Rope::from("edited")));
+    servers.virtual_text(&path, None);
+    for (_, receiver) in &peers {
+        assert!(matches!(receiver.try_recv(), Ok(Event::VirtualChanged(_))));
+        assert!(matches!(receiver.try_recv(), Ok(Event::VirtualChanged(_))));
+    }
+    let remote = Location::Provider(
+        crate::filesystems::ProviderPath::parse("webdav://one/main.ts")
+            .unwrap()
+            .unwrap(),
+    );
+    let remote = servers
+        .sessions
+        .connect_virtual(remote, "primary", |id, _| Ok(peer(id).0))
+        .unwrap();
+    servers.disconnect_remote();
+    assert!(!remote.running());
+    assert_eq!(servers.sessions.mounted_at(&root).count(), 2);
+    servers.restart_session(peers[0].0.id);
+    assert!(!peers[0].0.running() && peers[1].0.running());
+    peers[1].0.stop();
+    let new = servers
+        .sessions
+        .connect_virtual(root, "companion", |id, _| Ok(peer(id).0))
+        .unwrap();
+    assert_ne!(peers[1].0.id, new.id);
+    drop(servers);
+    assert!(!new.running());
+}
+
+#[test]
+fn closing_the_last_buffer_starts_a_cancelable_shutdown_deadline() {
+    let (connection, receiver) = peer(1);
     let open = |id| {
         Buffer::open(
             id,

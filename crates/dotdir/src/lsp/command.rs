@@ -112,8 +112,7 @@ impl LanguageServers {
         text: Rope,
         language: &str,
     ) -> Result<Rc<Buffer>> {
-        self.next_session += 1;
-        let session = self.next_session;
+        let session = self.sessions.allocate_id();
         let route = Route {
             peer,
             handle: registration.handle,

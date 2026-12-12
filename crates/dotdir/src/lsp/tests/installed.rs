@@ -171,7 +171,7 @@ fn installed_rust_analyzer_serves_a_cargo_project() {
     let buffer = servers
         .attach_extension(1, &file, Rope::from(source), language, extension, &settings)
         .expect("rust-analyzer VS Code client");
-    assert_eq!(servers.sessions.len(), 1);
+    assert_eq!(servers.sessions.local().count(), 1);
     assert_eq!(buffer.extension_id(), "rust-lang.rust-analyzer");
     let other = servers
         .attach_extension(

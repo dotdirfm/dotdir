@@ -2,7 +2,7 @@
 //!
 //! Ownership:
 //! - `LanguageServers` selects a connection for a language/project partition
-//!   and expires idle connections. The application owns the live editor buffer,
+//!   via the session registry, which owns reuse and retirement. The application owns the live editor buffer,
 //!   unsaved text and undo history.
 //! - `Connection` owns one language server's stdio transport, tracked
 //!   documents, pending requests and idle-shutdown deadline. Responses are
@@ -24,7 +24,7 @@
 //! - Closing the last buffer starts a cancelable shutdown deadline; reopening
 //!   cancels it.
 //!
-//! Protocol, session and provider tests live in `tests.rs`; see #386.
+//! Protocol, session and provider tests live in `tests/`; see #386.
 
 #[cfg(test)]
 mod astro;
@@ -35,6 +35,7 @@ pub(crate) mod command_files;
 mod components;
 mod events;
 mod responses;
+mod sessions;
 
 mod documents;
 mod external_projection;
@@ -342,11 +343,8 @@ pub struct LanguageServers {
     config: PathBuf,
     logs: ExtensionLogs,
     pub(crate) workspace_markers: WorkspaceMarkers,
-    sessions: HashMap<(String, Project), Rc<Connection>>,
-    active_workspaces: HashMap<String, Project>,
-    virtual_sessions: HashMap<Location, Rc<Connection>>,
+    sessions: sessions::Sessions,
     virtual_files: OpenFiles,
-    next_session: u64,
     notify: Notify,
 }
 
@@ -367,11 +365,8 @@ impl LanguageServers {
             logs,
             projections: HashMap::new(),
             workspace_markers: WorkspaceMarkers::bundled(),
-            sessions: HashMap::new(),
-            active_workspaces: HashMap::new(),
-            virtual_sessions: HashMap::new(),
+            sessions: sessions::Sessions::default(),
             virtual_files: OpenFiles::default(),
-            next_session: 0,
             notify: Arc::new(notify),
         }
     }
@@ -392,7 +387,7 @@ impl LanguageServers {
         kind: Option<FileChange>,
         listeners: &mut RenameListeners,
     ) {
-        for connection in self.sessions.values() {
+        for (_, connection) in self.sessions.local() {
             if connection.running.load(Ordering::Relaxed)
                 && {
                     let state = connection.commands.read().unwrap();
@@ -421,7 +416,8 @@ impl LanguageServers {
     ) -> Result<()> {
         let connection = self
             .sessions
-            .values()
+            .local()
+            .map(|(_, c)| c)
             .find(|c| c.id == session && c.running.load(Ordering::Relaxed))
             .context("The originating extension session has closed")?;
         for file in files {
@@ -441,72 +437,45 @@ impl LanguageServers {
     }
 
     pub fn expire_idle(&mut self, now: Instant) {
-        self.sessions.retain(|(id, project), connection| {
-            if self.active_workspaces.get(id) == Some(project) {
-                connection.running.load(Ordering::Relaxed)
-            } else {
-                connection.retain_until_idle(now)
-            }
-        });
-        self.virtual_sessions
-            .retain(|_, connection| connection.retain_until_idle(now));
+        self.sessions.expire(now);
     }
 
     pub fn retire_unused(&mut self, session: u64) {
-        self.sessions.retain(|(id, project), connection| {
-            if connection.id != session
-                || connection.documents.get() != 0
-                || self.active_workspaces.get(id) == Some(project)
-            {
-                return true;
-            }
-            connection.stop();
-            false
-        });
+        self.sessions.retire_unused(session);
     }
 
     pub fn has_language_documents(&self) -> bool {
         self.sessions
-            .values()
-            .chain(self.virtual_sessions.values())
-            .any(|c| c.documents.get() > 0 && c.running.load(Ordering::Relaxed))
+            .all()
+            .any(|c| c.documents.get() > 0 && c.running())
     }
+
     pub fn forget_extension_sessions(&mut self) {
-        // Pending editor requests can outlive a session reset, including trust revocation.
-        for connection in self.sessions.values().chain(self.virtual_sessions.values()) {
-            connection.stop();
-        }
-        self.active_workspaces.clear();
-        self.sessions.clear();
-        self.virtual_sessions.clear();
+        self.sessions.reset();
     }
 
     pub fn virtual_text(&mut self, path: &Location, text: Option<Rope>) {
         let Some(root) = virtual_workspace::root(path) else {
             return;
         };
+        let removed = text.is_none();
         let mut files = self.virtual_files.write().unwrap();
-        let changed = match text {
-            Some(text) => {
-                files.insert(path.clone(), text);
-                true
-            }
-            None => files.remove(path).is_some(),
-        };
+        if let Some(text) = text {
+            files.insert(path.clone(), text);
+        } else if files.remove(path).is_none() {
+            return;
+        }
         drop(files);
-        if changed
-            && let Some(connection) = self.virtual_sessions.get(&root)
-            && let Some(file) = connection
-                .virtual_workspace
-                .as_ref()
-                .and_then(|workspace| workspace.file_path(path))
-        {
-            if let Location::Provider(p) = path
-                && let Some(remote) = connection
-                    .virtual_workspace
-                    .as_ref()
-                    .and_then(|w| w.remote.as_ref())
-                && !self.virtual_files.read().unwrap().contains_key(path)
+        for connection in self.sessions.mounted_at(&root) {
+            let Some(workspace) = connection.virtual_workspace.as_ref() else {
+                continue;
+            };
+            let Some(file) = workspace.file_path(path) else {
+                continue;
+            };
+            if removed
+                && let Location::Provider(p) = path
+                && let Some(remote) = &workspace.remote
             {
                 remote.invalidate(p.clone());
             }
@@ -524,46 +493,43 @@ impl LanguageServers {
         filesystems: Filesystems,
     ) -> Result<Rc<Buffer>> {
         let root = virtual_workspace::root(path).context("Expected a virtual workspace")?;
-        self.expire_idle(Instant::now());
-        self.virtual_files
-            .write()
-            .unwrap()
-            .insert(path.clone(), text.clone());
-        let connection = if let Some(active) = self.virtual_sessions.get(&root).cloned() {
-            active
-        } else {
-            self.next_session += 1;
-            let workspace = Arc::new(Workspace::new(
-                root.clone(),
-                &self.config,
-                self.next_session,
-                filesystems,
-                self.virtual_files.clone(),
-            )?);
-            let project = Project {
-                trusted: false,
-                root: workspace.root.clone(),
-                detached: None,
-            };
-            let launch = service.launch(Some(workspace.root.clone()));
-            let connection = Connection::start(
-                self.next_session,
-                service.key.clone(),
-                launch,
-                project,
-                Some(workspace),
-                self.logs.clone(),
-                self.notify.clone(),
-            );
-            self.virtual_sessions.insert(root, connection.clone());
-            connection
-        };
+        let connection = self
+            .sessions
+            .connect_virtual(root, &service.key, |session, root| {
+                let workspace = Arc::new(Workspace::new(
+                    root.clone(),
+                    &self.config,
+                    session,
+                    filesystems,
+                    self.virtual_files.clone(),
+                )?);
+                let project = Project {
+                    trusted: false,
+                    root: workspace.root.clone(),
+                    detached: None,
+                };
+                let launch = service.launch(Some(workspace.root.clone()));
+                let connection = Connection::start(
+                    session,
+                    service.key.clone(),
+                    launch,
+                    project,
+                    Some(workspace),
+                    self.logs.clone(),
+                    self.notify.clone(),
+                );
+                Ok(connection)
+            })?;
         let file = connection
             .virtual_workspace
             .as_ref()
             .and_then(|workspace| workspace.file_path(path))
             .and_then(|path| file_uri(&path))
             .context("Invalid virtual document URI")?;
+        self.virtual_files
+            .write()
+            .unwrap()
+            .insert(path.clone(), text.clone());
         Buffer::open(id, file, text, language, connection)
     }
 
@@ -762,8 +728,8 @@ impl LanguageServers {
         let project =
             Project::for_extension(path, extension, self.workspace_markers.files(language))?;
         Some(
-            self.active_workspaces
-                .get(&extension.id)
+            self.sessions
+                .active(&extension.id)
                 .filter(|workspace| project.detached.is_some() && workspace.contains(path))
                 .cloned()
                 .unwrap_or(project),
@@ -804,15 +770,7 @@ impl LanguageServers {
     }
 
     pub fn leave_workspace(&mut self) {
-        for (id, project) in self.active_workspaces.drain() {
-            if let Some(connection) = self.sessions.get(&(id, project))
-                && connection.documents.get() == 0
-            {
-                connection
-                    .idle_until
-                    .set(Some(Instant::now() + SESSION_IDLE_TIMEOUT));
-            }
-        }
+        self.sessions.leave_workspace();
     }
 
     pub fn restore_panel(
@@ -829,7 +787,7 @@ impl LanguageServers {
             detached: None,
         };
         let connection = self.extension_connection(extension, project.clone(), settings);
-        self.active_workspaces.insert(extension.id.clone(), project);
+        self.sessions.activate(&extension.id, project);
         connection.send(Event::RestorePanel(data))
     }
     pub fn uri_callback(
@@ -846,7 +804,7 @@ impl LanguageServers {
             detached: None,
         };
         let connection = self.extension_connection(extension, project.clone(), settings);
-        self.active_workspaces.insert(extension.id.clone(), project);
+        self.sessions.activate(&extension.id, project);
         connection.send(Event::UriCallback(
             json!({"extension":extension.id,"uri":uri}),
         ))
@@ -870,24 +828,25 @@ impl LanguageServers {
         // A document can open before a downward glob search finds its workspace.
         let detached = self
             .sessions
-            .iter()
-            .filter_map(|((id, old), conn)| {
-                (id == &extension.id
+            .local()
+            .filter_map(|(old, conn)| {
+                (conn.protocol == Protocol::ExtensionHost
+                    && conn.extension == extension.id
                     && conn.documents.get() > 0
                     && old.detached.as_ref().is_some_and(|p| project.contains(p)))
                 .then_some(conn.id)
             })
             .collect();
-        self.active_workspaces.insert(extension.id.clone(), project);
+        self.sessions.activate(&extension.id, project);
         let _ = connection.send(Event::Activate);
         detached
     }
 
     pub fn configuration_roots(&self) -> impl Iterator<Item = &PathBuf> {
         self.sessions
-            .iter()
-            .filter(|((_, p), conn)| p.detached.is_none() && conn.virtual_workspace.is_none())
-            .map(|((_, p), _)| &p.root)
+            .local()
+            .filter(|(p, _)| p.detached.is_none())
+            .map(|(p, _)| &p.root)
     }
 
     pub fn configure_native_languages(
@@ -896,7 +855,7 @@ impl LanguageServers {
         settings: &extension_adapter::Settings,
         registry: &crate::native_language::Registry,
     ) {
-        for ((_, project), connection) in &self.sessions {
+        for (project, connection) in self.sessions.local() {
             if project.trusted
                 && let Some(service) = registry.get(&connection.extension)
             {
@@ -910,31 +869,18 @@ impl LanguageServers {
     }
 
     pub fn disconnect_remote(&mut self) {
-        self.virtual_sessions.retain(|root, c| {
-            if matches!(root, Location::Provider(_)) {
-                c.stop();
-                false
-            } else {
-                true
-            }
-        });
+        self.sessions.disconnect_remote();
         self.virtual_files
             .write()
             .unwrap()
             .retain(|p, _| !matches!(p, Location::Provider(_)));
     }
     pub fn restart_session(&mut self, id: u64) {
-        for connection in self.sessions.values().chain(self.virtual_sessions.values()) {
-            if connection.id == id {
-                connection.stop();
-            }
-        }
-        self.virtual_sessions.retain(|_, c| c.id != id);
-        self.sessions.retain(|_, c| c.id != id);
+        self.sessions.restart(id);
     }
 
     pub fn extension_session_trust(&self, session: u64) -> Option<bool> {
-        self.sessions.iter().find_map(|((_, project), conn)| {
+        self.sessions.local().find_map(|(project, conn)| {
             (conn.id == session && conn.protocol == Protocol::ExtensionHost)
                 .then_some(project.trusted)
         })
@@ -943,7 +889,8 @@ impl LanguageServers {
     pub fn user_configuration_changed(&self, values: &crate::configuration::Values) {
         for conn in self
             .sessions
-            .values()
+            .local()
+            .map(|(_, c)| c)
             .filter(|c| c.protocol == Protocol::ExtensionHost)
         {
             let _ = conn.send(Event::UserConfiguration(json!(values)));
@@ -951,7 +898,7 @@ impl LanguageServers {
     }
 
     pub fn configuration_changed(&self, root: &Path, values: &crate::configuration::Values) {
-        for ((_, p), conn) in &self.sessions {
+        for (p, conn) in self.sessions.local() {
             if p.detached.is_none() && conn.virtual_workspace.is_none() && p.root == root {
                 let _ = conn.send(Event::WorkspaceConfiguration(json!(values)));
             }
@@ -964,36 +911,30 @@ impl LanguageServers {
         project: Project,
         settings: &extension_adapter::Settings,
     ) -> Rc<Connection> {
-        let key = (extension.id.clone(), project);
-        self.expire_idle(Instant::now());
-        // A dead process cannot serve new buffers; launch a fresh session
-        // instead of routing requests into a closed transport.
-        let active = self.sessions.get(&key).cloned().filter(|c| c.running());
-        if let Some(active) = active {
-            active
-        } else {
-            let mut launch = extension.language_launch(settings, &self.config, key.1.trusted);
-            launch.options["isTrusted"] = json!(key.1.trusted);
-            let root = &key.1.root;
-            if key.1.detached.is_none() {
-                launch.options["workspaceOverrides"] = json!(settings.initial_layer(root));
-                launch.options["workspaceFallback"] = json!(settings.workspaces.get(root));
-            }
-            launch.options["excludedWorkspaceKeys"] =
-                json!(extension.catalog.excluded_workspace_keys(key.1.trusted));
-            self.next_session += 1;
-            let connection = Connection::start(
-                self.next_session,
-                key.0.clone(),
-                launch,
-                key.1.clone(),
-                None,
-                self.logs.clone(),
-                self.notify.clone(),
-            );
-            self.sessions.insert(key, connection.clone());
-            connection
-        }
+        self.sessions.connect(
+            sessions::Provider::Extension(extension.id.clone()),
+            project,
+            |session, project| {
+                let mut launch = extension.language_launch(settings, &self.config, project.trusted);
+                launch.options["isTrusted"] = json!(project.trusted);
+                let root = &project.root;
+                if project.detached.is_none() {
+                    launch.options["workspaceOverrides"] = json!(settings.initial_layer(root));
+                    launch.options["workspaceFallback"] = json!(settings.workspaces.get(root));
+                }
+                launch.options["excludedWorkspaceKeys"] =
+                    json!(extension.catalog.excluded_workspace_keys(project.trusted));
+                Connection::start(
+                    session,
+                    extension.id.clone(),
+                    launch,
+                    project.clone(),
+                    None,
+                    self.logs.clone(),
+                    self.notify.clone(),
+                )
+            },
+        )
     }
 }
 

@@ -24,7 +24,6 @@ impl LanguageServers {
             return None;
         }
         let uri = file_uri(path)?;
-        self.expire_idle(Instant::now());
         // A profile schema has different initialization options from project JSON.
         let projection = provider
             .projected
@@ -42,26 +41,21 @@ impl LanguageServers {
         } else {
             partition.map(str::to_owned)
         };
-        let key = (partition.unwrap_or_else(|| provider.id.to_owned()), project);
-        // Reuse a live server; a stopped one is replaced so new buffers do not
-        // inherit a closed transport.
-        let connection = match self.sessions.get(&key) {
-            Some(connection) if connection.running() => connection.clone(),
-            _ => {
-                self.next_session += 1;
-                let connection = Connection::start(
-                    self.next_session,
-                    provider.id.into(),
-                    launch(),
-                    key.1.clone(),
-                    None,
-                    self.logs.clone(),
-                    self.notify.clone(),
-                );
-                self.sessions.insert(key, connection.clone());
-                connection
-            }
+        let key = sessions::Provider::Native {
+            id: provider.id.into(),
+            partition,
         };
+        let connection = self.sessions.connect(key, project, |session, project| {
+            Connection::start(
+                session,
+                provider.id.into(),
+                launch(),
+                project.clone(),
+                None,
+                self.logs.clone(),
+                self.notify.clone(),
+            )
+        });
         Buffer::open_with_provider(id, uri, text, language, connection.clone(), projection).ok()
     }
 }
