@@ -516,36 +516,29 @@ dependencies and contribution groups. An importer reads data without starting
 the extension. The desktop still verifies packages and applies policy to each
 original extension ID. An adapter cannot lend its own permissions to a guest.
 
-Today, bundled declarations and QuickJS guests use `extension.yaml`. Marketplace
-packages can carry native providers in the same `package.json` layout used by
-VSIX. The filename alone says nothing about whether Node is needed. For example,
-Astro contributes grammars, depends on TypeScript and ships a native provider.
+DotDir packages use `extension.yaml` for both bundled and downloadable
+contributions. VSIX guests retain `package.json`. The desktop keeps inventory,
+policy enforcement, the supported API version and Node process supervision.
+It does not ship a fallback VS Code JavaScript host. The manifest embedded in
+the adapter test fixture is test-only. Both host modes request a verified
+snapshot of the enabled `dotdirfm.vscode-adapter` package (protocol 3).
+A clean profile can use native features without installing Node. Running a
+VSIX with a JavaScript entry point requires the adapter and compatible Node.
 
-The proposed [common package format](https://github.com/dotdirfm/dotdir/issues/316)
-would let the same extension ship with DotDir or be installed independently.
-For example, this is a proposed declarative source manifest.
+Disabling or removing the adapter prevents new host launches without erasing
+guest packages or enablement. To recover offline, install a previously verified
+compatible signed adapter archive and enable it again. Keep the matching Node
+runtime available. Restart running hosts after rollback. Test the signed
+upgrade, offline recovery, rejection and removal with
+`python3 -B scripts/test-vscode-adapter.py` using an ephemeral key.
 
-```json
-{
-  "id": "example.night",
-  "name": "Night",
-  "version": "1.0.0",
-  "api_version": 1,
-  "contributes": {
-    "themes": [
-      { "label": "Night", "uiTheme": "vs-dark", "path": "./themes/night.json" }
-    ]
-  }
-}
-```
-
-A packager would put the manifest and relative assets in a `.dotdirext` archive.
-Code-bearing packages would additionally declare a runtime. The packager would
-generate platform hashes and signatures for native executables. The installer
-records origin separately and verifies the selected package. Only the host can
-bind a contribution to code linked into the desktop. Existing signed packages
-must be verified against their original bytes before translation. This proposal
-does not change the public archive format yet.
+On Apple Silicon the minified 1.0.1 program measured 307,960 bytes. A stripped
+Rust probe grew from 342,240 to 655,968 bytes when embedding that payload.
+Reproduce by compiling `fn main(){std::hint::black_box(b"");}` using
+`rustc -O -C strip=symbols`, then substituting
+`include_bytes!("/absolute/path/to/dist/adapter.mjs")` for the empty byte
+string. This isolates payload and alignment cost. It does not measure a full
+installer or attribute any host supervision code to the savings.
 
 Color theme parsing (JSON, JSONC, TextMate includes and semantic token rules)
 lives in `dotdir-vscode-theme`; the desktop maps the parsed data to GPUI
