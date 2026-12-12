@@ -6,6 +6,6 @@ license = "MIT"
 
 [dependencies]
 astro2tsx = { path = "vendor/astro2tsx" }
-dotdir-core = { path = "../../../crates/dotdir-core" }
+dotdir-core.workspace = true
 serde_json.workspace = true
 dotdir-component = { path = "../../../crates/dotdir-component" }

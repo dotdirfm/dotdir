@@ -6,7 +6,7 @@ license = "MIT"
 
 [dependencies]
 dotdir-component = { path = "../../../crates/dotdir-component" }
-dotdir-core = { path = "../../../crates/dotdir-core" }
+dotdir-core.workspace = true
 tree-sitter = "0.26"
 tree-sitter-typescript = "0.23"
 tree-sitter-svelte-ng = "1.0.2"

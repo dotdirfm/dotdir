@@ -37,8 +37,11 @@ lifetime rules independently of the UI.
   Session snapshots and request routing are better candidates for independent
   tests. Keep UI side effects at the points that apply their results.
 
-- `dotdir-core` is the original filesystem engine, copied from the current
-  reference working tree. It contains copy/move/delete/search/watch/rename logic.
+- `dotdir-core` owns local copy, move, delete, rename, staged replacement and
+  filesystem watching. Desktop, storage, API and extension crates inherit one
+  path from the root workspace dependencies. Change shared behavior and
+  regression tests here. See the [original import and maintenance
+  policy](source-reference.md) for its provenance.
 - `dotdir` owns panes, directory tab identities, focus, dialogs and documents.
   Filesystem reads, search, transfer and save operations run on worker threads.
   Generation numbers reject stale directory and document-open results.

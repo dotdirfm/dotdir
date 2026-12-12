@@ -10,7 +10,7 @@ test-support = []
 anyhow.workspace = true
 base64 = "0.22"
 dotdir-archive-api = { path = "../dotdir-archive-api" }
-dotdir-core = { path = "../dotdir-core" }
+dotdir-core.workspace = true
 dotdir-extension-api = { path = "../dotdir-extension-api" }
 dotdir-remote = { package = "dotdir-remote-api", path = "../dotdir-remote-api" }
 percent-encoding = "2"
