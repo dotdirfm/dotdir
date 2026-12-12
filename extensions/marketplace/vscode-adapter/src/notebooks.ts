@@ -1,3 +1,9 @@
+import {
+  closeRenderers,
+  createRendererMessaging,
+  rendererFor,
+  renderCell,
+} from "./notebook_renderers";
 import type * as vscode from "vscode";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -50,7 +56,59 @@ function text(output: NotebookCellOutput) {
     : output.items.map((i) => `[${i.mime}, ${i.data.length} bytes]`).join(" ");
 }
 
+type StatusProvider = {
+  type: string;
+  provider: vscode.NotebookCellStatusBarItemProvider;
+  owner?: string;
+};
+const statusProviders = new Set<StatusProvider>();
 class Cell {
+  status: { text: string; action?: string }[] = [];
+  commands = new Map<string, () => Promise<unknown>>();
+  statusRequest?: CancellationTokenSource;
+  async updateStatus() {
+    this.statusRequest?.cancel();
+    this.statusRequest?.dispose();
+    const request = (this.statusRequest = new CancellationTokenSource());
+    const items: { text: string; action?: string; priority: number; alignment: number }[] = [];
+    const commands = new Map<string, () => Promise<unknown>>();
+    for (const entry of statusProviders) {
+      if (entry.type !== this.notebook.notebookType || request.token.isCancellationRequested)
+        continue;
+      try {
+        const result = await runOwned(entry.owner, () =>
+          entry.provider.provideCellStatusBarItems(
+            this as unknown as vscode.NotebookCell,
+            request.token,
+          ),
+        );
+        if (!result) continue;
+        for (const i of Array.isArray(result) ? result : [result]) {
+          const text = i.text.replace(/\p{Cc}/gu, " ").slice(0, 125);
+          if (!text || items.length >= 12) continue;
+          const cmd = i.command;
+          const action = cmd ? randomUUID() : undefined;
+          if (action && cmd)
+            commands.set(action, async () =>
+              runOwned(entry.owner, () =>
+                typeof cmd === "string"
+                  ? api.commands.executeCommand(cmd)
+                  : api.commands.executeCommand(cmd.command, ...(cmd.arguments ?? [])),
+              ),
+            );
+          items.push({ text, action, alignment: i.alignment, priority: i.priority ?? 0 });
+        }
+      } catch (e) {
+        if (!request.token.isCancellationRequested) console.warn(e);
+      }
+    }
+    if (request.token.isCancellationRequested || this.notebook.isClosed || this.document.isClosed)
+      return;
+    this.status = items
+      .sort((a, b) => a.alignment - b.alignment || b.priority - a.priority)
+      .map(({ text, action }) => ({ text, action }));
+    this.commands = commands;
+  }
   readonly document: TextDocument;
   readonly notebook: Book;
   kind: vscode.NotebookCellKind;
@@ -144,9 +202,22 @@ class Book {
     if (!transient) this.isDirty = true;
     changed.fire({ notebook: this, cellChanges, contentChanges, metadata });
     this.refresh();
+    if (this.editor && statusProviders.size) void this.refreshStatus();
+  }
+  private statusGeneration = 0;
+  async refreshStatus() {
+    const generation = ++this.statusGeneration;
+    // Publish once per refresh, even if a provider returns items for every cell.
+    // A slow provider must not block editing or execution.
+    for (let i = 0; i < this.cells.length; i += 16) {
+      await Promise.all(this.cells.slice(i, i + 16).map((cell) => cell.updateStatus()));
+      if (this.isClosed || this.statusGeneration !== generation) return;
+    }
+    this.refresh();
   }
   async publish(show = false) {
     const controller = this.controller;
+    let remaining = 4096;
     const notebook = {
       id: this.uri.toString(),
       version: this.version,
@@ -156,17 +227,23 @@ class Book {
       show,
       cells: this.isClosed
         ? []
-        : this.cells.map((c) => ({
-            text: c.document.getText(),
-            language: c.document.languageId,
-            output: c.outputs.map(text).join("\n").slice(-16000),
-            running: !!c.execution,
-            executable:
-              c.kind === 2 &&
-              !!controller &&
-              (!controller.supportedLanguages ||
-                controller.supportedLanguages.includes(c.document.languageId)),
-          })),
+        : this.cells.map((c) => {
+            const status = c.status.slice(0, remaining);
+            remaining -= status.length;
+            return {
+              text: c.document.getText(),
+              language: c.document.languageId,
+              output: c.outputs.map(text).join("\n").slice(-16000),
+              running: !!c.execution,
+              status,
+              renderable: !!rendererFor(c.outputs),
+              executable:
+                c.kind === 2 &&
+                !!controller &&
+                (!controller.supportedLanguages ||
+                  controller.supportedLanguages.includes(c.document.languageId)),
+            };
+          }),
     };
     await runOwned(this.serializer.owner, () =>
       windowRequest({ kind: "document", action: "notebook", notebook }),
@@ -218,13 +295,18 @@ class Book {
     if (this.isDirty || this.isClosed || this.saving || this.cells.some((c) => c.execution))
       return false;
     this.isClosed = true;
-    for (const cell of this.cells) cell.document.isClosed = true;
+    for (const cell of this.cells) {
+      cell.statusRequest?.cancel();
+      cell.statusRequest?.dispose();
+      cell.document.isClosed = true;
+    }
     documents.delete(this.uri.toString());
     this.select(undefined);
     if (active === this.editor) {
       active = undefined;
       activeChanged.fire(undefined);
     }
+    if (this.editor) closeRenderers(this.editor);
     this.editor = undefined;
     visibleChanged.fire(visible());
     bookClosed.fire(this);
@@ -239,7 +321,7 @@ class Book {
     this.refresh();
   }
 }
-class Editor {
+export class Editor {
   readonly notebook: Book;
   readonly viewColumn?: number;
   private ranges: NotebookRange[];
@@ -330,6 +412,7 @@ async function showNotebookDocument(book: Book, options?: vscode.NotebookDocumen
   await book.publish(true);
   if (!book.editor) {
     book.editor = editor;
+    if (statusProviders.size) void book.refreshStatus();
     visibleChanged.fire(visible());
   }
   if (!options?.preserveFocus && active !== editor) {
@@ -464,6 +547,13 @@ export async function notebookAction(e: {
     return;
   }
   const cell = book.cellAt(e.index ?? -1);
+  if (e.action === "render" && book.editor) return renderCell(book.editor, cell.outputs);
+  if (e.action.startsWith("status:")) {
+    const run = cell.commands.get(e.action.slice(7));
+    if (!run) throw Error("Stale status command");
+    await run();
+    return;
+  }
   if (e.action === "edit" && typeof e.text === "string") cell.edit(e.text);
   const c = book.controller;
   if (c && e.action === "cancel") {
@@ -581,6 +671,24 @@ export const notebookWorkspace = {
   onDidSaveNotebookDocument: saved.event,
 };
 export const notebooks = {
+  createRendererMessaging,
+  registerNotebookCellStatusBarItemProvider(
+    type: string,
+    provider: vscode.NotebookCellStatusBarItemProvider,
+  ) {
+    const entry = { type, provider, owner: commandLog.getStore() };
+    statusProviders.add(entry);
+    const refresh = () => {
+      for (const b of documents.values())
+        if (b.editor && b.notebookType === type) void b.refreshStatus();
+    };
+    const sub = provider.onDidChangeCellStatusBarItems?.(refresh);
+    refresh();
+    return new Disposable(() => {
+      sub?.dispose();
+      if (statusProviders.delete(entry)) refresh();
+    });
+  },
   createNotebookController(id: string, type: string, label: string, handler: Handler = () => {}) {
     if (controllers.has(id)) throw Error(`Notebook controller already registered: ${id}`);
     const c = new Controller(id, type, label, handler);
