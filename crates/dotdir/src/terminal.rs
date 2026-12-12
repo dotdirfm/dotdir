@@ -6,7 +6,7 @@ pub(crate) mod template;
 mod variables;
 pub(crate) use file::prompt_path;
 mod progress;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) use progress::Jobs;
 pub(crate) use progress::Progress;
 pub(crate) mod session;

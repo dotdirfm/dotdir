@@ -31,7 +31,7 @@ impl IndexMut<usize> for TerminalTabs {
     }
 }
 impl TerminalTabs {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", test))]
     pub(crate) fn jobs(tabs: &[Terminal]) -> super::Jobs {
         let mut jobs = super::Jobs::default();
         for tab in tabs {
