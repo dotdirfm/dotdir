@@ -112,6 +112,10 @@ impl<I: std::io::Read, O: std::io::Write> super::Guest<I, O> {
     pub fn copy(&mut self, source: &str, target: &str, overwrite: bool) -> Result<()> {
         Ok(serde_json::from_value(self.call(json!({"protocol":Self::VERSION,"event":{"action":"copy","source":source,"target":target,"overwrite":overwrite}}))?)?)
     }
+    /// Requires terminal.
+    pub fn open_terminal(&mut self, name: &str, placement: Value) -> Result<()> {
+        Ok(serde_json::from_value(self.call(json!({"protocol":Self::VERSION,"event":{"action":"openTerminal","name":name,"placement":placement}}))?)?)
+    }
     /// Requires status.
     pub fn status(&mut self, handle: u64, text: Option<&str>, tooltip: &str) -> Result<()> {
         Ok(serde_json::from_value(self.call(json!({"protocol":Self::VERSION,"event":{"action":"status","handle":handle,"text":text,"tooltip":tooltip}}))?)?)

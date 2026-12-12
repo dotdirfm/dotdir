@@ -154,3 +154,22 @@ doesn't own a matching repository.
 Telemetry stays disabled. The logger never invokes a supplied sender, including
 on disposal. `env.onDidChangeTelemetryEnabled` accepts subscriptions and
 deliberately emits no events because the policy is fixed.
+
+## Terminal placement
+
+In a trusted workspace, `TerminalLocation.Panel` uses the bottom terminal strip.
+`TerminalLocation.Editor` opens a terminal tab in the current pane.
+`ViewColumn.One` uses the left pane, Two through Nine use the right pane,
+and Beside uses the opposite pane. With `preserveFocus`, the opposite pane
+can display the terminal without taking focus. A terminal in the current
+pane opens in the background when preserving focus.
+
+Splitting an editor terminal opens an independent session opposite its parent.
+The bottom strip has no side-by-side layout, so a split there adds another
+strip tab. Only editor terminals appear in `window.tabGroups`, with stable
+`TabInputTerminal` objects. Closing a tab disposes its session. Shell exit
+removes its tab after reporting the exit code to the owner.
+
+QuickJS and Rust commands with the `terminal` permission can open the user's
+configured shell at the trusted workspace root with the same placement rules.
+This command does not allow choosing an executable or sending shell input.

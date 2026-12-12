@@ -147,7 +147,7 @@ SyntaxTokenType	working (probe)	working (probe)
 TabInputCustom	unverified	unverified
 TabInputNotebook	unverified	unverified
 TabInputNotebookDiff	missing	missing
-TabInputTerminal	missing	missing
+TabInputTerminal	working (probe)	working (probe)
 TabInputText	unverified	unverified
 TabInputTextDiff	unverified	unverified
 TabInputWebview	unverified	unverified
@@ -159,7 +159,7 @@ TaskScope	unverified	unverified
 TelemetryTrustedValue	working (probe)	working (probe)
 TerminalExitReason	unverified	unverified
 TerminalLink	working (probe)	working (probe)
-TerminalLocation	missing	missing
+TerminalLocation	working (probe)	working (probe)
 TerminalProfile	working (probe)	working (probe)
 TerminalShellExecutionCommandLineConfidence	working (probe)	working (probe)
 TestCoverageCount	missing	missing

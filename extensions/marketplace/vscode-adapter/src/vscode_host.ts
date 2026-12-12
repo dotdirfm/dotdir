@@ -47,6 +47,7 @@ import {
 import {
   TabInputCustom,
   TabInputNotebook,
+  TabInputTerminal,
   TabInputText,
   TabInputTextDiff,
   TabInputWebview,
@@ -1938,6 +1939,7 @@ const api = {
   TypeHierarchyItem: class extends HierarchyItem {},
   ...runtimeEnums,
   ...providerTypes,
+  TabInputTerminal,
   TabInputText,
   TabInputTextDiff,
   TabInputCustom,
@@ -2124,6 +2126,7 @@ const api = {
     Nine: 9,
   },
   EnvironmentVariableMutatorType: { Replace: 1, Append: 2, Prepend: 3 },
+  TerminalLocation: enumValues(["Panel", "Editor"], 1),
   TerminalShellExecutionCommandLineConfidence: enumValues(["Low", "Medium", "High"]),
   TerminalProfile,
   TerminalLink,

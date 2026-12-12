@@ -792,10 +792,29 @@ function createTerminal(
   const cwd = options.cwd;
   if (cwd instanceof Uri && cwd.scheme !== "file")
     throw new Error("A terminal needs a local directory");
+  const location = options.location;
+  let placement, parent;
+  if (typeof location === "object" && location && "parentTerminal" in location) {
+    const handle = location.parentTerminal as unknown as TerminalHandle;
+    if (
+      !terminalList.includes(handle) &&
+      (handle.request == null || pendingTerminals.get(handle.request) !== handle)
+    )
+      throw Error("Unknown parent terminal");
+    parent = { id: handle.id, request: handle.request };
+  } else if (location === 2 || (location && typeof location === "object")) {
+    placement = {
+      location: "editor",
+      column: typeof location === "object" ? location.viewColumn : -1,
+      preserveFocus: typeof location === "object" && !!location.preserveFocus,
+    };
+  }
   const request = ++nextTerminal;
   const terminal = terminalHandle(options, request);
   terminalEvent("create", {
     request,
+    placement,
+    parent,
     pty: !!options.pty,
     name: options.name,
     shell: options.shellPath,

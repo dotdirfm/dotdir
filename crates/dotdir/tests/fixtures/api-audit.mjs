@@ -1266,6 +1266,48 @@
     broken.dispose();
     verified.add(scope + '.registerTaskProvider');
   }
+  {
+    const saved = windowEvent, events = [];
+    windowEvent = event => events.push(event);
+    try {
+      assert.equal(v.TerminalLocation.Panel, 1);
+      assert.equal(v.TerminalLocation.Editor, 2);
+      const panel = v.window.createTerminal({name:'panel',location:v.TerminalLocation.Panel});
+      const editor = v.window.createTerminal({name:'editor',location:{viewColumn:2,preserveFocus:true}});
+      const split = v.window.createTerminal({name:'split',location:{parentTerminal:editor}});
+      const creates = events.filter(e=>e.action==='create').map(e=>e.data);
+      assert.equal(creates[0].placement, undefined);
+      assert.deepEqual(creates[1].placement, {location:'editor',column:2,preserveFocus:true});
+      assert.equal(creates[2].parent.request, creates[1].request);
+      const items=creates.map(({name,request},i)=>({id:710+i,name,request}));
+      updateTerminals({items,active:710});
+      assert.equal(v.window.activeTerminal, panel);
+      const tab = {id:711,label:'editor',active:true,preview:false,dirty:false,terminal:true};
+      updateEditors({panes:[[],[tab]],active:1});
+      const input = v.window.tabGroups.activeTabGroup.activeTab.input;
+      assert.ok(input instanceof v.TabInputTerminal);
+      assert.equal(v.window.tabGroups.all.flatMap(g=>g.tabs).length,1);
+      updateEditors({panes:[[],[{...tab,label:'renamed'}]],active:1});
+      assert.equal(v.window.tabGroups.activeTabGroup.activeTab.input,input);
+      editor.show(true);
+      assert.equal(events.at(-1).data.preserveFocus,true);
+      updateTerminals({items,active:711});
+      assert.equal(v.window.activeTerminal,editor);
+      editor.dispose();
+      editor.dispose();
+      assert.equal(events.filter(e=>e.action==='dispose').length,1);
+      updateEditors({panes:[[],[]],active:0});
+      updateTerminals({items:[items[0],items[2]],active:710});
+      assert.ok(editor.exitStatus);
+      assert.equal(panel.exitStatus,undefined);
+      assert.equal(split.exitStatus,undefined);
+      assert.throws(()=>v.window.createTerminal({location:{parentTerminal:editor}}));
+      updateTerminals({items:[]});
+      assert.equal(v.window.terminals.length,0);
+      verified.add('TerminalLocation');
+      verified.add('TabInputTerminal');
+    } finally { windowEvent=saved; }
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,

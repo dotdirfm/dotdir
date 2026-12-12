@@ -65,6 +65,8 @@ declare const dotdir: {
     copy(source: string, target: string, options?: {overwrite?: boolean}): Promise<null>
   }
   window: {
+    /** Requires terminal. */
+    openTerminal(name: string, placement?: {location:'panel'} | {location:'editor'; column?: number; preserveFocus?: boolean}): Promise<null>
     /** Requires status. */
     status(text: string, tooltip?: string): Promise<DotDirStatus>
     /** Requires notifications. */

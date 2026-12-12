@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::tooltip::Tooltip;
 
 impl DotDir {
     fn close_terminal_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -159,12 +160,216 @@ impl DotDir {
         (cols, rows)
     }
 
+    pub(super) fn render_editor_terminal(
+        &self,
+        id: u64,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(t) = self.editor_terminal(id) else {
+            return div().into_any_element();
+        };
+        let (_, cell, _, _) = self.terminal_geometry(window);
+        let view = cx.weak_entity();
+        let body = div()
+            .id(("terminal-editor", id))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .px(px(8.))
+            .key_context("TerminalPane")
+            .track_focus(focus)
+            .text_color(self.palette.fg)
+            .font_family(crate::hex_view::MONO_FONT)
+            .text_size(px(13.))
+            .line_height(px(TERMINAL_ROW_HEIGHT))
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        let cols = ((f32::from(bounds.size.width) - 16.) / cell) as usize;
+                        let rows = (f32::from(bounds.size.height) / TERMINAL_ROW_HEIGHT) as usize;
+                        if cols > 1 && rows > 0 {
+                            let _ = view.update(cx, |this, _| {
+                                if let Some(t) = this.editor_terminal_mut(id) {
+                                    t.resize(cols, rows);
+                                }
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if let Some((pane, _)) = this.tab_position(id) {
+                        this.focus_pane(pane, window, cx);
+                    }
+                }),
+            )
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                if let Some(t) = this.editor_terminal_mut(id) {
+                    let delta = f32::from(e.delta.pixel_delta(px(TERMINAL_ROW_HEIGHT)).y);
+                    let lines = t.wheel_lines(delta / TERMINAL_ROW_HEIGHT);
+                    t.scroll(lines);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let Some(t) = this.editor_terminal_mut(id) else {
+                    return;
+                };
+                let key = &event.keystroke;
+                let result = if key.modifiers.platform && key.key == "v" {
+                    let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+                        return;
+                    };
+                    t.paste(&text)
+                } else if !key.modifiers.platform
+                    && let Some(text) = t.key_sequence(key)
+                {
+                    t.write(text.as_bytes())
+                } else {
+                    return;
+                };
+                if let Err(e) = result {
+                    this.error(e, cx);
+                }
+                cx.stop_propagation();
+            }));
+        self.render_terminal_rows(body, t.display().rows, cell, 0., false, cx)
+            .into_any_element()
+    }
+
+    fn render_terminal_rows(
+        &self,
+        mut body: Stateful<Div>,
+        rows: Vec<Vec<terminal::CellRun>>,
+        cell: f32,
+        top: f32,
+        links_enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let caret = self.terminal_caret();
+        let mut cursor_overlay = None;
+        let mut readable_colors = std::collections::HashMap::new();
+        for (row, runs) in rows.into_iter().enumerate() {
+            let mut line = String::new();
+            let mut highlights = vec![];
+            for run in runs {
+                let start = line.len();
+                line.push_str(&run.text);
+                let cursor = run.cursor.filter(|_| !self.terminal_cursor_hidden);
+                if let Some((column, width)) = cursor
+                    && caret.shape != CellCaretShape::Block
+                {
+                    let bounds = caret.shape.bounds(Bounds::new(
+                        point(
+                            px(8. + column as f32 * cell),
+                            px(top + row as f32 * TERMINAL_ROW_HEIGHT),
+                        ),
+                        size(px(width as f32 * cell), px(TERMINAL_ROW_HEIGHT)),
+                    ));
+                    cursor_overlay = Some(
+                        div()
+                            .absolute()
+                            .left(bounds.left())
+                            .top(bounds.top())
+                            .w(bounds.size.width)
+                            .h(bounds.size.height)
+                            .bg(caret.background),
+                    );
+                }
+                let (fg, bg) = if cursor.is_some() && caret.shape == CellCaretShape::Block {
+                    (caret.foreground, caret.background)
+                } else if run.selected {
+                    (p.accent_fg, p.accent)
+                } else {
+                    let mut fg = terminal::color(run.fg, &p, p.fg);
+                    let bg = terminal::color(run.bg, &p, p.bg);
+                    // Identical terminal colors can intentionally conceal text.
+                    if !p.mode.is_dark() && run.fg != run.bg {
+                        fg = *readable_colors
+                            .entry((fg, bg))
+                            .or_insert_with(|| p.terminal_foreground(fg, bg));
+                    }
+                    (fg, bg)
+                };
+                highlights.push((
+                    start..line.len(),
+                    HighlightStyle {
+                        color: Some(fg),
+                        background_color: Some(bg),
+                        ..Default::default()
+                    },
+                ));
+            }
+            let links = if !links_enabled {
+                vec![]
+            } else {
+                self.line_links(row, &line)
+            };
+            if links.is_empty() {
+                body = body.child(
+                    div()
+                        .h(px(TERMINAL_ROW_HEIGHT))
+                        .child(StyledText::new(line).with_highlights(highlights)),
+                );
+                continue;
+            }
+            let part = |a: usize, b: usize| {
+                StyledText::new(line[a..b].to_string()).with_highlights(
+                    highlights
+                        .iter()
+                        .filter_map(|(r, h)| {
+                            let start = a.max(r.start);
+                            let end = b.min(r.end);
+                            (start < end).then(|| (start - a..end - a, h.clone()))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let mut strip = div().flex().h(px(TERMINAL_ROW_HEIGHT)).whitespace_nowrap();
+            let mut pos = 0;
+            for link in links {
+                if pos < link.start {
+                    strip = strip.child(part(pos, link.start))
+                }
+                let action = link.action;
+                let tip = link.tip;
+                strip = strip.child(
+                    div()
+                        .id(("terminal-link", row * 100000 + link.start))
+                        .flex_shrink_0()
+                        .underline()
+                        .cursor_pointer()
+                        .child(part(link.start, link.end))
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_terminal_link(&action, cx)),
+                        ),
+                );
+                pos = link.end;
+            }
+            if pos < line.len() {
+                strip = strip.child(part(pos, line.len()))
+            }
+            body = body.child(strip);
+        }
+        body.children(cursor_overlay)
+    }
     pub(super) fn render_terminal(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use gpui_kit::component::tooltip::Tooltip;
         let p = self.palette;
         let (height, cell, cols, rows) = self.terminal_geometry(window);
         let prompt_rows = self.line_state.rows();
@@ -349,113 +554,7 @@ impl DotDir {
                     })
                     .collect(),
             );
-            let caret = self.terminal_caret();
-            let mut cursor_overlay = None;
-            let mut readable_colors = std::collections::HashMap::new();
-            for (row, runs) in rows.into_iter().enumerate() {
-                let mut line = String::new();
-                let mut highlights = vec![];
-                for run in runs {
-                    let start = line.len();
-                    line.push_str(&run.text);
-                    let cursor = run.cursor.filter(|_| !self.terminal_cursor_hidden);
-                    if let Some((column, width)) = cursor
-                        && caret.shape != CellCaretShape::Block
-                    {
-                        let bounds = caret.shape.bounds(Bounds::new(
-                            point(
-                                px(8. + column as f32 * cell),
-                                px(top + row as f32 * TERMINAL_ROW_HEIGHT),
-                            ),
-                            size(px(width as f32 * cell), px(TERMINAL_ROW_HEIGHT)),
-                        ));
-                        cursor_overlay = Some(
-                            div()
-                                .absolute()
-                                .left(bounds.left())
-                                .top(bounds.top())
-                                .w(bounds.size.width)
-                                .h(bounds.size.height)
-                                .bg(caret.background),
-                        );
-                    }
-                    let (fg, bg) = if cursor.is_some() && caret.shape == CellCaretShape::Block {
-                        (caret.foreground, caret.background)
-                    } else if run.selected {
-                        (p.accent_fg, p.accent)
-                    } else {
-                        let mut fg = terminal::color(run.fg, &p, p.fg);
-                        let bg = terminal::color(run.bg, &p, p.bg);
-                        // Identical terminal colors can intentionally conceal text.
-                        if !p.mode.is_dark() && run.fg != run.bg {
-                            fg = *readable_colors
-                                .entry((fg, bg))
-                                .or_insert_with(|| p.terminal_foreground(fg, bg));
-                        }
-                        (fg, bg)
-                    };
-                    highlights.push((
-                        start..line.len(),
-                        HighlightStyle {
-                            color: Some(fg),
-                            background_color: Some(bg),
-                            ..Default::default()
-                        },
-                    ));
-                }
-                let links = if tracking {
-                    vec![]
-                } else {
-                    self.line_links(row, &line)
-                };
-                if links.is_empty() {
-                    body = body.child(
-                        div()
-                            .h(px(TERMINAL_ROW_HEIGHT))
-                            .child(StyledText::new(line).with_highlights(highlights)),
-                    );
-                    continue;
-                }
-                let part = |a: usize, b: usize| {
-                    StyledText::new(line[a..b].to_string()).with_highlights(
-                        highlights
-                            .iter()
-                            .filter_map(|(r, h)| {
-                                let start = a.max(r.start);
-                                let end = b.min(r.end);
-                                (start < end).then(|| (start - a..end - a, h.clone()))
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                };
-                let mut strip = div().flex().h(px(TERMINAL_ROW_HEIGHT)).whitespace_nowrap();
-                let mut pos = 0;
-                for link in links {
-                    if pos < link.start {
-                        strip = strip.child(part(pos, link.start))
-                    }
-                    let action = link.action;
-                    let tip = link.tip;
-                    strip = strip.child(
-                        div()
-                            .id(("terminal-link", row * 100000 + link.start))
-                            .flex_shrink_0()
-                            .underline()
-                            .cursor_pointer()
-                            .child(part(link.start, link.end))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_terminal_link(&action, cx)
-                            })),
-                    );
-                    pos = link.end;
-                }
-                if pos < line.len() {
-                    strip = strip.child(part(pos, line.len()))
-                }
-                body = body.child(strip);
-            }
-            body = body.children(cursor_overlay);
+            body = self.render_terminal_rows(body, rows, cell, top, !tracking, cx);
         }
         if let Some(t) = self.terminals.active() {
             self.terminal_scroll.follow(

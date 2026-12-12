@@ -179,6 +179,10 @@ impl DotDir {
                 .file_changes(&tab.content, cx)
                 .is_some_and(|(_, _, dirty)| dirty);
             let (label, mut tab_icon) = match &tab.content {
+                TabContent::Terminal { id, .. } => (
+                    self.editor_terminal_title(*id),
+                    TabIcon::Codicon("terminal".into()),
+                ),
                 TabContent::Webview(view) => {
                     (view.panel.title.clone(), TabIcon::Glyph(IconName::Settings))
                 }
@@ -427,6 +431,9 @@ impl DotDir {
         let (displayed, retained) =
             self.panes[pane].tabs[self.panes[pane].active].displayed_content();
         let content = match displayed {
+            TabContent::Terminal { id, focus } => {
+                self.render_editor_terminal(*id, focus, window, cx)
+            }
             TabContent::Directory(b) => {
                 let menu = b
                     .current()

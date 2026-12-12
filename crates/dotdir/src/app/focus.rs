@@ -42,6 +42,7 @@ impl DotDir {
             return;
         }
         match tab.content {
+            TabContent::Terminal { ref focus, .. } => focus.focus(window, cx),
             TabContent::Document(id) => {
                 let position = tab.source_position.take();
                 if let Some(saved) = self.visit_document(id, cx) {

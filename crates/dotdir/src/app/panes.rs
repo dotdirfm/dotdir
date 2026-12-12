@@ -1,6 +1,10 @@
 use super::*;
 
 pub(crate) enum TabContent {
+    Terminal {
+        id: u64,
+        focus: FocusHandle,
+    },
     Webview(Box<webview_tabs::View>),
     Custom(Box<custom_editors::View>),
     GitDiff(Box<git_diff::Page>),
@@ -91,7 +95,7 @@ impl TabContent {
             Self::SourceControl(page) => page.id,
             Self::References(page) => page.id,
             Self::Settings(page) => page.id,
-            Self::Marketplace(id) => *id,
+            Self::Marketplace(id) | Self::Terminal { id, .. } => *id,
             Self::Directory(d) => d.id,
             Self::Document(id) => *id,
             Self::Virtual { id, .. }

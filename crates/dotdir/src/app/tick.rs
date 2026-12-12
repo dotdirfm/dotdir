@@ -460,7 +460,7 @@ impl DotDir {
                 self.report_error("Could not update saved terminals", &e, cx);
             }
         }
-        self.publish_terminals();
+        self.publish_terminals(window, cx);
         self.refresh_extension_decorations(cx);
         self.prune_interactions(cx);
         changed |= self.sync_history();
@@ -762,6 +762,7 @@ impl DotDir {
         if self
             .terminals
             .iter()
+            .chain(self.terminal_bridge.editors.values())
             .any(|t| t.dirty.swap(false, Ordering::Relaxed))
         {
             changed = true;

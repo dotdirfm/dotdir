@@ -14,6 +14,7 @@ pub enum Permission {
     Status,
     Progress,
     Notifications,
+    Terminal,
 }
 pub type Permissions = std::collections::BTreeSet<Permission>;
 
@@ -25,7 +26,11 @@ impl Permission {
             "Missing extension permission {self:?}"
         );
         ensure!(
-            trusted || !matches!(self, Self::FilesystemWrite | Self::DocumentsWrite),
+            trusted
+                || !matches!(
+                    self,
+                    Self::FilesystemWrite | Self::DocumentsWrite | Self::Terminal
+                ),
             "Workspace is not trusted"
         );
         Ok(())
@@ -35,6 +40,7 @@ impl Permission {
 #[test]
 fn permissions_are_explicit_and_never_override_policy_or_trust() {
     use Permission::*;
+    assert!(Terminal.authorize(&[Terminal].into(), true, false).is_err());
     let set = Permissions::from([DocumentsRead, FilesystemWrite]);
     assert!(DocumentsRead.authorize(&set, true, false).is_ok());
     assert!(DocumentsRead.authorize(&set, false, true).is_err());

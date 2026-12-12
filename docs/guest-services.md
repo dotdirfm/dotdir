@@ -21,6 +21,7 @@ Generated from the desktop service protocol. The Rust column lists methods on do
 | `filesystemWrite` | `files.delete` | `delete` | Unit | Call / session end |
 | `filesystemWrite` | `files.rename` | `rename` | Unit | Call / session end |
 | `filesystemWrite` | `files.copy` | `copy` | Unit | Call / session end |
+| `terminal` | `window.openTerminal` | `open_terminal` | Unit | Call / session end |
 | `status` | `window.status` | `status` | Unit | Call / session end |
 | `notifications` | `window.notify` | `notify` | Unit | Call / session end |
 | `progress` | `window.withProgress` | `progress` | Unit | Cancellation token or session end |
