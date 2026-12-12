@@ -66,6 +66,15 @@ fn parse(value: Value, source: bool) -> Result<ExtensionManifest> {
     }
     let runtimes = match (m.runtime.as_str(), m.main, m.native) {
         ("declarative", None, None) => vec![],
+        ("node", Some(main), None)
+            if m.contributes
+                .get("filesystems")
+                .is_some_and(Value::is_array)
+                && !main.contains([':', '\\'])
+                && main.split('/').all(|s| !matches!(s, "" | "." | "..")) =>
+        {
+            vec![Runtime::Node { main, engine: None }]
+        }
         ("quickjs", Some(main), None)
             if !main.contains([':', '\\'])
                 && main.split('/').all(|s| !matches!(s, "" | "." | "..")) =>

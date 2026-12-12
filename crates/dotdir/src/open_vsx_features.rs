@@ -58,7 +58,6 @@ fn support(key: &str, section: &str) -> Support {
     match key {
         "dotdirShellPrompts"
         | "adapterApis"
-        | "dotdirGit"
         | "dotdirSourceControl"
         | "archiveFormat"
         | "dotdirViewer"
@@ -315,9 +314,6 @@ pub(crate) fn features(manifest: &Value) -> Features {
                 if key == "dotdirSourceControl" {
                     label = field(item, "label").unwrap_or("Source control").to_owned();
                     detail = field(item, "marker").unwrap_or_default().to_owned();
-                }
-                if key == "dotdirGit" {
-                    label = "Git source control".into();
                 }
                 if key == "archiveFormat" {
                     label = if item["writable"] == true {

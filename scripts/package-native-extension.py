@@ -21,16 +21,13 @@ def build(inputs, destination, key, public, name="typescript"):
         raise ValueError(f"Invalid extension name: {name}")
     SOURCE = ROOT / "extensions" / "marketplace" / name
     declaration = SOURCE / "extension.yaml"
-    if declaration.exists():
-        m = yaml.safe_load(declaration.read_bytes())
-        if (m["format"], m["api_version"], m["id"], m["runtime"]) != (1, 1, f"dotdirfm.{name}", "native"):
-            raise ValueError("Invalid native declaration")
-        manifest = dict(publisher="dotdirfm", name=name, displayName=m["name"], version=m["version"],
-                        description=m.get("description"), engines={"vscode": "^1.90.0"},
-                        dotdirNative=m["native"], contributes=m.get("contributes", {}),
-                        dotdirDependencies=m.get("dependencies", {}))
-    else:
-        manifest = json.loads((SOURCE / "package.json").read_bytes())
+    m = yaml.safe_load(declaration.read_bytes())
+    if (m["format"], m["api_version"], m["id"], m["runtime"]) != (1, 1, f"dotdirfm.{name}", "native"):
+        raise ValueError("Invalid native declaration")
+    manifest = dict(publisher="dotdirfm", name=name, displayName=m["name"], version=m["version"],
+                    description=m.get("description"), engines={"vscode": "^1.90.0"},
+                    dotdirNative=m["native"], contributes=m.get("contributes", {}),
+                    dotdirDependencies=m.get("dependencies", {}))
     if manifest["publisher"] != "dotdirfm" or manifest["name"] != name or manifest["dotdirNative"]["protocol"] != 1:
         raise ValueError(f"Invalid Marketplace manifest for {name}")
     version = manifest["version"]

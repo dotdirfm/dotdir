@@ -150,8 +150,8 @@ lifetime rules independently of the UI.
   before refreshing both panes. Completed filesystem changes are not rolled back.
 - Terminal sessions own real PTYs, Alacritty terminal grids, and parser workers.
   Rendering and keyboard input are native. Closing a terminal kills its child.
-- The archive providers and Image & Video Viewer are
-  compiled into the app. The QuickJS worker starts when a user installs a
+- Archive providers are signed marketplace workers. Image & Video Viewer
+  is compiled into the app. The QuickJS worker starts when a user installs a
   DotDir JavaScript extension in their profile and DotDir loads it. The app only
   receives serializable contributions and UI data from that worker.
 - Media viewer entities own their gallery snapshot, file watcher, and image
@@ -307,7 +307,7 @@ DotDir also recognizes Git roots and falls back to the file's parent directory.
 
 Native extensions can declare root markers for any LSP language ID in
 `extension.yaml` using `"runtime": "declarative"`, `"api_version": 1`, and
-a `workspaceRootMarkers` array. Each rule has a `languages` array and a
+a `contributes.workspaceRootMarkers` array. Each rule has a `languages` array and a
 `files` array of literal file names. The closest matching ancestor wins.
 The bundled [JavaScript workspace extension](../extensions/embedded/javascript-workspace/extension.yaml)
 supplies the rules for JavaScript, TypeScript, JSX, TSX, and Svelte.
@@ -320,7 +320,7 @@ session and cancels shutdown.
 
 A declarative native extension can contribute selectable keyboard profiles in
 `<config>/extensions/<extension-name>/extension.yaml`. Use `"runtime": "declarative"`
-and `"api_version": 1`. Each entry in `keymaps` has an `id`, a display `label`,
+and `"api_version": 1`. Each entry in `contributes.keymaps` has an `id`, a display `label`,
 and a list of `bindings`. A binding specifies a `key` and a DotDir `command` ID.
 Use `mac` for a macOS override and `context` to change the command's usual
 keyboard context. Separate keystrokes with spaces to define a chord. Restart
@@ -354,13 +354,14 @@ lowercase protocols.
 
 ```json
 {
+  "format": 1,
   "id": "example.notes",
   "name": "Example Notes",
   "version": "1.0.0",
   "api_version": 1,
   "runtime": "node",
   "main": "index.mjs",
-  "filesystems": ["example-notes"]
+  "contributes": {"filesystems": ["example-notes"]}
 }
 ```
 

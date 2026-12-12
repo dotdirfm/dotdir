@@ -28,14 +28,14 @@ executable hashes. The host verifies the publisher and selected executable
 before launch. Packages cannot request a linked Rust implementation or declare
 themselves bundled.
 
-## Migration
+## Input rules
 
-Loose manifests without a format number retain their legacy reader. For shell
-integrations, move `shellIntegrations` under `contributes` and use the bundled
-Bash extension as an example. Local hooks require renewed approval when the
-manifest or script bytes change. Unapproved hooks leave the bundled hook available.
-
-See [YAML packages](yaml-packages.md) for signing, registry compatibility and migration.
+DotDir requires a format 1 YAML declaration with explicit runtime, version and
+publisher-qualified ID. Put service fields under `contributes`. Remove any
+`extension.json`, `package.json` or `package.sig` from the DotDir archive.
+Build a fresh signed package when changing a native declaration. VSIX packages
+use their own `package.json` and cannot declare DotDir executables.
+Local shell hooks require renewed approval when the script or manifest changes.
 
 ## Build and install
 
@@ -47,9 +47,7 @@ python3 scripts/dotdir_package.py extensions/embedded/shell-bash integration.bas
 python3 scripts/dotdir_package.py /path/to/tools README.md --out dist
 ```
 
-Install the resulting archive through the local package installer. The generated
-compatibility manifest identifies QuickJS separately so Node never receives its
-entry point. The installer resolves declared dependencies. F11 controls script
+Install the resulting archive through the local package installer. The runtime declaration keeps QuickJS entry points separate from Node. The installer resolves declared dependencies. F11 controls script
 enablement by ID across upgrades. Managed profiles that restrict packages
 currently keep QuickJS disabled. Shell scripts still require separate approval.
 Packaged shell hooks currently need to be self-contained.

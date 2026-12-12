@@ -8,6 +8,5 @@ digests. Reformatting it invalidates the signature.
 
 The registry generates its JSON discovery response at import time. DotDir
 projects the same metadata into memory for existing services. VSIX extensions
-still use package.json. Older signed DotDir packages retain their original
-verification path. Deploy the YAML-aware registry importer and release a
+still use package.json. The host rejects JSON DotDir manifests and dual declarations. Deploy the YAML-aware registry importer and release a
 compatible desktop before publishing new packages.

@@ -15,9 +15,6 @@ pub(crate) fn approved_packages(
     let mut packages = BTreeMap::new();
     let mut denied = BTreeMap::new();
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if entry.file_name() == crate::native_package::LEGACY_BUILTIN {
-            continue;
-        }
         let dir = entry.path();
         if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
             continue;

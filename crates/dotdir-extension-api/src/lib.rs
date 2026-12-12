@@ -58,10 +58,6 @@ pub enum Runtime {
     Native {
         declaration: Value,
     },
-    Other {
-        name: String,
-        main: Option<String>,
-    },
 }
 
 pub type Dependencies = BTreeMap<String, Option<String>>;
@@ -93,79 +89,8 @@ fn dotdir_identity(value: &Value) -> Result<Identity> {
 }
 
 impl ExtensionManifest {
-    pub fn dotdir(mut value: Value) -> Result<Self> {
-        if value.get("format").is_some() {
-            return format::import(value);
-        }
-        let identity = dotdir_identity(&value)?;
-        let dependencies = package::dependencies(&value)?;
-        let fields = value
-            .as_object_mut()
-            .context("Expected extension.yaml object")?;
-        let display_name = take_string(fields, "name");
-        let description = take_string(fields, "description");
-        let api_version = fields
-            .remove("api_version")
-            .map(serde_json::from_value)
-            .transpose()?;
-        let main = take_string(fields, "main");
-        let runtime = take_string(fields, "runtime");
-        let runtimes = match (runtime.as_deref(), main) {
-            (None, None) | (Some("declarative"), None) => vec![],
-            (None | Some("quickjs"), Some(main)) => vec![Runtime::QuickJs { main }],
-            (Some("quickjs"), None) => anyhow::bail!("Missing QuickJS entry point"),
-            (Some(name), main) => vec![Runtime::Other {
-                name: name.into(),
-                main,
-            }],
-        };
-        let mut contributions = match fields.remove("contributes") {
-            None => Map::new(),
-            Some(Value::Object(groups)) => groups,
-            _ => anyhow::bail!("Expected contribution groups"),
-        };
-        for key in [
-            "locationAliases",
-            "commandLineCommands",
-            "commandLineCompletions",
-            "commandLineHighlights",
-            "shellIntegrations",
-            "keymaps",
-            "workspaceRootMarkers",
-            "languages",
-            "grammars",
-            "themes",
-            "iconThemes",
-            "configuration",
-            "commands",
-            "menus",
-            "keybindings",
-        ] {
-            let Some(value) = fields.remove(key) else {
-                continue;
-            };
-            let key = key.to_owned();
-            ensure!(
-                contributions.insert(key.clone(), value).is_none(),
-                "Duplicate contribution group {key}"
-            );
-        }
-        Ok(Self {
-            identity,
-            display_name,
-            description,
-            api_version,
-            runtimes,
-            dependencies,
-            contributions,
-        })
-    }
-}
-
-fn take_string(fields: &mut Map<String, Value>, key: &str) -> Option<String> {
-    match fields.remove(key) {
-        Some(Value::String(s)) => Some(s),
-        _ => None,
+    pub fn dotdir(value: Value) -> Result<Self> {
+        format::import(value)
     }
 }
 

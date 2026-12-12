@@ -40,8 +40,7 @@ impl DotDir {
         self.extension_host = None;
         self.quickjs_endpoints.clear();
         self.extension_documents.watches.clear();
-        // Legacy extension.yaml packages lack a VSIX publisher identity. Built-in
-        // providers and bundled workspace markers are initialized separately.
+        // Managed profiles disallow local scripts and QuickJS.
         if crate::policy::current().restricts_packages() {
             self.filesystems = filesystems;
             self.reset_vscode_host();
@@ -71,6 +70,12 @@ impl DotDir {
                 .ok()
                 .and_then(|bytes| dotdir_extension_api::manifest_bytes(&bytes).ok())
             {
+                if let Err(error) =
+                    dotdir_extension_api::ExtensionManifest::dotdir(manifest.clone())
+                {
+                    self.report_extension_error(format!("{}: {error:#}", path.display()));
+                    continue;
+                }
                 if let Some(id) = manifest["id"].as_str()
                     && let Err(error) = crate::bundled::check_external(id)
                 {
@@ -88,7 +93,7 @@ impl DotDir {
                 let result = match manifest["runtime"].as_str() {
                     Some("declarative") => Some(self.register_declarations(manifest)),
                     Some("node") => Some(
-                        serde_json::from_value(manifest)
+                        serde_json::from_value(serde_json::json!({"id":manifest["id"],"main":manifest["main"],"api_version":manifest["api_version"],"filesystems":manifest["contributes"]["filesystems"]}))
                             .map_err(Into::into)
                             .and_then(|package| {
                                 filesystems.register(
@@ -99,7 +104,8 @@ impl DotDir {
                                 )
                             }),
                     ),
-                    _ => None,
+                    Some("quickjs") => None,
+                    _ => continue,
                 };
                 if let Some(result) = result {
                     if let Err(error) = result {

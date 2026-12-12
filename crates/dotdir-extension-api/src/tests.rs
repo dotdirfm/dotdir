@@ -5,7 +5,7 @@ use serde_json::json;
 fn contributions_keep_their_owner_and_need_no_runtime() {
     let themes = json!([{"label":"Night","path":"night.json"}]);
     let native = ExtensionManifest::dotdir(
-        json!({"id":"local.Night","name":"Night","runtime":"declarative","themes":themes}),
+        json!({"format":1,"id":"local.night","version":"1.0.0","api_version":1,"name":"Night","runtime":"declarative","contributes":{"themes":themes}}),
     )
     .unwrap();
     let package = package::import(
@@ -13,7 +13,7 @@ fn contributions_keep_their_owner_and_need_no_runtime() {
     )
     .unwrap();
     assert_eq!(native.contributions, package.contributions);
-    assert_eq!(native.identity.id(), "local.Night");
+    assert_eq!(native.identity.id(), "local.night");
     assert_eq!(package.identity.id(), "other.night");
     assert!(native.runtimes.is_empty() && package.runtimes.is_empty());
 }
@@ -49,10 +49,10 @@ fn round_trip_keeps_engine_ranges_and_unknown_contributions() {
 }
 
 #[test]
-fn quickjs_defaults_and_invalid_inputs() {
-    let m =
-        ExtensionManifest::dotdir(json!({"id":"legacy","main":"main.js","api_version":1})).unwrap();
-    assert!(matches!(&m.runtimes[..],[Runtime::QuickJs{main}] if main=="main.js"));
+fn reject_unversioned_scripts_and_invalid_inputs() {
+    assert!(
+        ExtensionManifest::dotdir(json!({"id":"legacy","main":"main.js","api_version":1})).is_err()
+    );
     assert!(package::identity(&json!({"publisher":"../evil","name":"x","version":"1"})).is_err());
     assert!(package::dependencies(&json!({"dotdirDependencies":{"a.b":"bad range!"}})).is_err());
     assert!(

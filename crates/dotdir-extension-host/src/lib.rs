@@ -1153,7 +1153,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         fs::write(
             dir.join("extension.yaml"),
-            r#"{"id":"test","name":"Test","version":"1","api_version":1,"main":"main.js"}"#,
+            r#"{"format":1,"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js"}"#,
         )
         .unwrap();
         fs::write(dir.join("main.js"), source).unwrap();
@@ -1171,11 +1171,11 @@ mod tests {
         );
         fs::write(
             dir.join("extension.yaml"),
-            r#"{"id":"test","name":"Test","version":"1","api_version":1,"main":"main.js",
-          "locationAliases":{"src":"/tmp"},
+            r#"{"format":1,"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js",
+          "contributes":{"locationAliases":{"src":"/tmp"},
           "commandLineCommands":[{"prefix":"go:","command":"jump"}],
           "commandLineCompletions":[{"prefix":"git","command":"suggest"}],
-          "commandLineHighlights":[{"prefix":"git","command":"style"}]}"#,
+          "commandLineHighlights":[{"prefix":"git","command":"style"}]}}"#,
         )
         .unwrap();
         let host = ExtensionHost::new(cache);
@@ -1188,7 +1188,7 @@ mod tests {
         assert!(!t.matches(" git m"));
         let call = |id: &str| {
             host.invoke(
-                "test".into(),
+                "demo.test".into(),
                 id.into(),
                 serde_json::json!({"line":"git m","cursor":5}),
                 serde_json::json!({"argument":"/tmp"}),
@@ -1252,7 +1252,7 @@ mod tests {
         host.load(dir).recv().unwrap().unwrap();
         let reply = host
             .invoke(
-                "test".into(),
+                "demo.test".into(),
                 "read".into(),
                 serde_json::json!({"__workspace":"/real"}),
                 Value::Null,
@@ -1283,13 +1283,13 @@ mod tests {
         );
         host.load(dir).recv().unwrap().unwrap();
         let reply = host.invoke(
-            "test".into(),
+            "demo.test".into(),
             "edit".into(),
             serde_json::json!({}),
             Value::Null,
         );
         let call = received.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(call.extension, "test");
+        assert_eq!(call.extension, "demo.test");
         assert_eq!(call.request["event"]["action"], "snapshot");
         host.respond(
             call.extension.clone(),
@@ -1336,7 +1336,7 @@ mod tests {
         );
         host.load(dir).recv().unwrap().unwrap();
         let reply = host.invoke(
-            "test".into(),
+            "demo.test".into(),
             "watch".into(),
             serde_json::json!({}),
             Value::Null,
@@ -1357,7 +1357,7 @@ mod tests {
         assert_eq!(reply.message.as_deref(), Some("watching"));
 
         host.notify(
-            "test".into(),
+            "demo.test".into(),
             serde_json::json!({
                 "kind":"documentChanged",
                 "uri":"file:///test",
@@ -1379,7 +1379,7 @@ mod tests {
         );
         let reply = host
             .invoke(
-                "test".into(),
+                "demo.test".into(),
                 "seen".into(),
                 serde_json::json!({}),
                 Value::Null,
@@ -1408,7 +1408,7 @@ mod tests {
         );
         host.load(dir).recv().unwrap().unwrap();
         let reply = host.invoke(
-            "test".into(),
+            "demo.test".into(),
             "ctx".into(),
             serde_json::json!({}),
             Value::Null,
@@ -1465,7 +1465,7 @@ mod tests {
         );
         host.load(dir).recv().unwrap().unwrap();
         let reply = host.invoke(
-            "test".into(),
+            "demo.test".into(),
             "fs".into(),
             serde_json::json!({}),
             Value::Null,
@@ -1586,7 +1586,7 @@ mod tests {
         );
         host.load(dir).recv().unwrap().unwrap();
         let reply = host.invoke(
-            "test".into(),
+            "demo.test".into(),
             "save".into(),
             serde_json::json!({}),
             Value::Null,
@@ -1635,7 +1635,7 @@ mod tests {
         assert!(received.try_recv().is_err());
         let reply = host
             .invoke(
-                "test".into(),
+                "demo.test".into(),
                 "count".into(),
                 serde_json::json!({}),
                 Value::Null,
@@ -1655,7 +1655,7 @@ mod tests {
             }),
         );
         host.notify(
-            "test".into(),
+            "demo.test".into(),
             serde_json::json!({
                 "kind":"documentChanged",
                 "uri":"file:///test",
@@ -1666,7 +1666,7 @@ mod tests {
         );
         let reply = host
             .invoke(
-                "test".into(),
+                "demo.test".into(),
                 "count".into(),
                 serde_json::json!({}),
                 Value::Null,
@@ -1685,7 +1685,7 @@ mod tests {
         assert!(host.load(dir.clone()).recv().unwrap().unwrap().cache_hit);
         let reply = host
             .invoke(
-                "test".into(),
+                "demo.test".into(),
                 "hello".into(),
                 serde_json::json!({"path":"/tmp"}),
                 Value::Null,
@@ -1719,13 +1719,13 @@ mod tests {
         let host = ExtensionHost::new(cache);
         host.load(dir).recv().unwrap().unwrap();
         assert!(
-            host.invoke("test".into(), "loop".into(), Value::Null, Value::Null)
+            host.invoke("demo.test".into(), "loop".into(), Value::Null, Value::Null)
                 .recv_timeout(Duration::from_secs(3))
                 .unwrap()
                 .is_err()
         );
         assert_eq!(
-            host.invoke("test".into(), "ok".into(), Value::Null, Value::Null)
+            host.invoke("demo.test".into(), "ok".into(), Value::Null, Value::Null)
                 .recv()
                 .unwrap()
                 .unwrap()
@@ -1762,7 +1762,7 @@ mod tests {
         host.load(dir).recv().unwrap().unwrap();
         let call = |id: &str, event| {
             host.invoke(
-                "test".into(),
+                "demo.test".into(),
                 id.into(),
                 serde_json::json!({"path":"/","selected":[{"path":"/a","name":"a","size":12,"fileRef":"token"}]}),
                 event,
@@ -1841,7 +1841,7 @@ mod tests {
             fixture("dotdir.registerCommand('fast','Fast',()=>({message:'ready'}));");
         fs::write(
             other.join("extension.yaml"),
-            r#"{"id":"other","name":"Other","version":"1","api_version":1,"main":"main.js"}"#,
+            r#"{"format":1,"runtime":"quickjs","id":"demo.other","name":"Other","version":"1.0.0","api_version":1,"main":"main.js"}"#,
         )
         .unwrap();
         let host = ExtensionHost::new(cache);
@@ -1849,9 +1849,9 @@ mod tests {
             host.load(path).recv().unwrap().unwrap();
         }
         let call = |e: &str, c: &str| host.invoke(e.into(), c.into(), Value::Null, Value::Null);
-        let slow = call("test", "slow");
-        let after = call("test", "after");
-        let fast = call("other", "fast")
+        let slow = call("demo.test", "slow");
+        let after = call("demo.test", "after");
+        let fast = call("demo.other", "fast")
             .recv_timeout(Duration::from_secs(2))
             .unwrap()
             .unwrap();
@@ -1878,7 +1878,7 @@ mod tests {
         let host = ExtensionHost::new(cache);
         host.load(dir).recv().unwrap().unwrap();
         let run = |c: &str| {
-            host.invoke("test".into(), c.into(), Value::Null, Value::Null)
+            host.invoke("demo.test".into(), c.into(), Value::Null, Value::Null)
                 .recv_timeout(Duration::from_secs(2))
                 .unwrap()
         };

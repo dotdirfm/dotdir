@@ -20,8 +20,6 @@ const BUILTINS: &[Importer] = &[
         identify: crate::dotdir_identity,
         normalize: ExtensionManifest::dotdir,
     },
-    // This reader also handles historical DotDir packages. The host decides
-    // which runtimes a verified package may use, independently of the reader.
     Importer {
         id: "package",
         filename: "package.json",
@@ -73,14 +71,11 @@ mod tests {
             package.import(raw.clone()).unwrap().identity.id(),
             "example.tools"
         );
-        assert_eq!(
+        assert!(
             resolve("extension.yaml", PROTOCOL)
                 .unwrap()
                 .import(raw)
-                .unwrap()
-                .identity
-                .id(),
-            "spoof"
+                .is_err()
         );
     }
     #[test]
