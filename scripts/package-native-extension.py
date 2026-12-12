@@ -2,13 +2,12 @@
 
 import argparse
 import hashlib
-import json
 import yaml
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
-import tomllib
+from marketplace_manifest import source as source_manifest
 from dotdir_package import write_archive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,29 +19,17 @@ def build(inputs, destination, key, public, name="typescript"):
     if not re.fullmatch(r"[a-z0-9-]+", name):
         raise ValueError(f"Invalid extension name: {name}")
     SOURCE = ROOT / "extensions" / "marketplace" / name
-    declaration = SOURCE / "extension.yaml"
-    m = yaml.safe_load(declaration.read_bytes())
-    if (m["format"], m["api_version"], m["id"], m["runtime"]) != (1, 1, f"dotdirfm.{name}", "native"):
-        raise ValueError("Invalid native declaration")
-    manifest = dict(publisher="dotdirfm", name=name, displayName=m["name"], version=m["version"],
-                    description=m.get("description"), engines={"vscode": "^1.90.0"},
-                    dotdirNative=m["native"], contributes=m.get("contributes", {}),
-                    dotdirDependencies=m.get("dependencies", {}))
-    if manifest["publisher"] != "dotdirfm" or manifest["name"] != name or manifest["dotdirNative"]["protocol"] != 1:
-        raise ValueError(f"Invalid Marketplace manifest for {name}")
-    version = manifest["version"]
-    if (
-        version
-        != tomllib.loads((SOURCE / "Cargo.toml").read_text())["package"]["version"]
-    ):
-        raise ValueError(f"Update both package versions for {name}")
+    m = source_manifest(SOURCE)
+    if m["runtime"] != "native":
+        raise ValueError("Expected a native provider")
+    version = m["version"]
     platforms = {}
     files = {"README.md": SOURCE / "README.md"}
     if (SOURCE / "icon.png").is_file():
         files["icon.png"] = SOURCE / "icon.png"
-    assets = list(manifest["dotdirNative"].get("assets", []))
-    assets.extend(grammar["path"] for grammar in manifest.get("contributes", {}).get("grammars", []))
-    rules = manifest.get("contributes", {}).get("treeSitterGrammars", [])
+    assets = list(m["native"].get("assets", []))
+    assets.extend(grammar["path"] for grammar in m.get("contributes", {}).get("grammars", []))
+    rules = m.get("contributes", {}).get("treeSitterGrammars", [])
     queries = {rule[key] for rule in rules for key in ("highlights", "injections", "locals") if key in rule}
     assets.extend(sorted(queries))
     for license_file in SOURCE.glob("LICENSE*"):
@@ -79,24 +66,12 @@ def build(inputs, destination, key, public, name="typescript"):
             files[f"bin/{target}/{asset}"] = folder / asset
         with (folder / binary).open("rb") as stream:
             platforms[target] = hashlib.file_digest(stream, "sha256").hexdigest()
-    manifest["dotdirNative"]["platforms"] = platforms
+    m["native"]["platforms"] = platforms
     if not platforms:
         raise ValueError("At least one platform is required")
     if rules:
-        manifest["dotdirNative"]["queries"] = {p: hashlib.sha256(files[p].read_bytes()).hexdigest() for p in queries}
-    portable = yaml.safe_dump({
-        "format": 1,
-        "api_version": 1,
-        "id": f"dotdirfm.{name}",
-        "name": manifest["displayName"],
-        "version": version,
-        "description": manifest.get("description"),
-        "runtime": "native",
-        "permissions": m.get("permissions", []),
-        "native": manifest["dotdirNative"],
-        "dependencies": manifest.get("dotdirDependencies", {}),
-        "contributes": manifest.get("contributes", {}),
-    }, sort_keys=True).encode()
+        m["native"]["queries"] = {p: hashlib.sha256(files[p].read_bytes()).hexdigest() for p in queries}
+    portable = yaml.safe_dump(m, sort_keys=True).encode()
     with tempfile.TemporaryDirectory() as tmp:
         data, signature = Path(tmp) / "payload", Path(tmp) / "signature"
         data.write_bytes(DOMAIN + b"yaml\0" + portable)

@@ -127,27 +127,26 @@ fn validate_marketplace_extension(workspace: &Path, name: &str) -> Result<()> {
         "Invalid Marketplace extension name"
     );
     let root = workspace.join("extensions/marketplace").join(name);
-    if root.join("extension.yaml").is_file() {
-        let manifest: Value = serde_saphyr::from_slice(&fs::read(root.join("extension.yaml"))?)?;
-        ensure!(
-            manifest["id"] == format!("dotdirfm.{name}")
-                && manifest["runtime"] == "native"
-                && manifest["native"]["protocol"] == 1
-                && root.join("Cargo.toml").is_file(),
-            "Invalid native manifest"
-        );
-        return Ok(());
+    let manifest: Value = serde_saphyr::from_slice(&fs::read(root.join("extension.yaml"))?)?;
+    let package: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
+    if root.join("package.json").is_file() {
+        let node: Value = serde_json::from_slice(&fs::read(root.join("package.json"))?)?;
+        ensure!(node["private"] == true, "Ambiguous extension manifests");
     }
-    let manifest: Value = serde_json::from_slice(
-        &fs::read(root.join("package.json"))
-            .with_context(|| format!("Unknown Marketplace extension {name}"))?,
-    )?;
     ensure!(
-        manifest["publisher"] == "dotdirfm"
-            && manifest["name"] == name
-            && manifest["dotdirNative"]["protocol"] == 1
-            && root.join("Cargo.toml").is_file(),
-        "{name} does not declare a native Marketplace package"
+        manifest["format"] == 1
+            && manifest["api_version"] == 1
+            && manifest["id"] == format!("dotdirfm.{name}")
+            && manifest["runtime"] == "native"
+            && manifest["native"]["protocol"] == 1
+            && manifest["native"].get("platforms").is_none()
+            && manifest["version"].is_string()
+            && manifest["version"].as_str()
+                == package
+                    .get("package")
+                    .and_then(|p| p.get("version"))
+                    .and_then(toml::Value::as_str),
+        "Invalid native manifest"
     );
     Ok(())
 }

@@ -2,7 +2,7 @@ name: Build changed extension versions
 on:
   push:
     branches: [main]
-    paths: ['extensions/marketplace/*/package.json', 'extensions/marketplace/*/extension.yaml']
+    paths: ['extensions/marketplace/*/extension.yaml']
 permissions:
   contents: read
   actions: write
