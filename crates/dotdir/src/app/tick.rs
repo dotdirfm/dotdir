@@ -171,8 +171,7 @@ impl DotDir {
                 }
                 Message::HexSaved(result) => self.handle_hex_saved_message(result, window, cx),
                 Message::Inventory(_, snapshot) => {
-                    if Arc::ptr_eq(&snapshot.policy, &crate::policy::current()) {
-                        self.apply_inventory(*snapshot, cx);
+                    if self.apply_inventory(snapshot, cx) {
                         self.reconnect_remote_editors(cx);
                         self.refresh_provider_directories();
                         self.refresh_vscode_language_servers(cx);

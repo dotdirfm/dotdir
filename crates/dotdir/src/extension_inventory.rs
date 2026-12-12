@@ -9,11 +9,75 @@ pub(crate) type Packages = BTreeMap<String, ((Vec<u32>, bool), PathBuf, Value)>;
 
 pub(crate) type Approved = (Packages, BTreeMap<String, String>);
 
+use std::sync::{Arc, OnceLock};
+
+#[derive(Default)]
+pub(crate) struct Profile {
+    current: Option<Arc<Discovery>>,
+    published: bool,
+}
+pub(crate) struct Discovery {
+    revision: u64,
+    directory: PathBuf,
+    policy: Arc<crate::policy::Snapshot>,
+    settings: crate::extension_adapter::Settings,
+    snapshot: OnceLock<Arc<Snapshot>>,
+}
+impl Discovery {
+    pub fn get(&self) -> Arc<Snapshot> {
+        self.snapshot
+            .get_or_init(|| Arc::new(Snapshot::scan(&self.directory, &self.settings)))
+            .clone()
+    }
+}
+impl Profile {
+    pub fn request(
+        &mut self,
+        revision: u64,
+        directory: PathBuf,
+        settings: &crate::extension_adapter::Settings,
+    ) -> Arc<Discovery> {
+        let policy = crate::policy::current();
+        if let Some(scan) = &self.current
+            && scan.revision == revision
+            && scan.directory == directory
+            && Arc::ptr_eq(&scan.policy, &policy)
+            && scan.settings.locale == settings.locale
+            && scan.settings.node == settings.node
+            && scan.settings.enabled == settings.enabled
+        {
+            return scan.clone();
+        }
+        let scan = Arc::new(Discovery {
+            revision,
+            directory,
+            policy,
+            settings: settings.clone(),
+            snapshot: Default::default(),
+        });
+        self.current = Some(scan.clone());
+        self.published = false;
+        scan
+    }
+
+    /// Reject retired scans and publish process-wide registrations exactly once.
+    pub fn accept(&mut self, snapshot: &Arc<Snapshot>) -> Option<bool> {
+        let scan = self.current.as_ref()?;
+        if !Arc::ptr_eq(&scan.policy, &crate::policy::current())
+            || !Arc::ptr_eq(&scan.policy, &snapshot.policy)
+            || !Arc::ptr_eq(scan.snapshot.get()?, snapshot)
+        {
+            return None;
+        }
+        Some(!std::mem::replace(&mut self.published, true))
+    }
+}
+
 pub(crate) struct Snapshot {
     pub policy: std::sync::Arc<crate::policy::Snapshot>,
-    pub extensions: Vec<crate::extension_adapter::Extension>,
+    pub extensions: Arc<[crate::extension_adapter::Extension]>,
     pub catalog: std::sync::Arc<crate::configuration::Catalog>,
-    pub services: crate::native_package::Services,
+    pub services: Arc<crate::native_package::Services>,
     pub packages: Packages,
     pub diagnostics: Vec<String>,
 }
@@ -32,9 +96,9 @@ impl Snapshot {
         diagnostics.extend(catalog.policy_blocks.values().cloned());
         Self {
             policy,
-            extensions,
+            extensions: extensions.into(),
             catalog,
-            services,
+            services: Arc::new(services),
             packages,
             diagnostics,
         }
@@ -146,4 +210,25 @@ fn refresh_is_one_scan_across_services() {
     assert!(snapshot.services.remote_packages().is_empty());
     assert!(snapshot.services.process_service().is_none());
     assert_eq!(SCANS.with(|count| count.get()), 1);
+}
+
+#[test]
+fn profile_shares_discovery_and_rejects_late_generations() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = Profile::default();
+    let mut settings = crate::extension_adapter::Settings::default();
+    let first = profile.request(1, dir.path().to_owned(), &settings);
+    settings
+        .configuration
+        .insert("editor.tabSize".into(), 2.into());
+    let other = profile.request(1, dir.path().to_owned(), &settings);
+    assert!(Arc::ptr_eq(&first.get(), &other.get()));
+    assert_eq!(profile.accept(&first.get()), Some(true));
+    assert_eq!(profile.accept(&other.get()), Some(false));
+    let old = profile.request(2, dir.path().to_owned(), &settings);
+    settings.enabled.push("example.ext".into());
+    let latest = profile.request(2, dir.path().to_owned(), &settings);
+    assert_eq!(profile.accept(&latest.get()), Some(true));
+    assert_eq!(profile.accept(&old.get()), None);
+    assert_eq!(profile.accept(&first.get()), None);
 }

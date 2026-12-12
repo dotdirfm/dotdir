@@ -102,7 +102,7 @@ pub(crate) enum Message {
     },
     HexSaved(anyhow::Result<()>),
 
-    Inventory(u64, Box<crate::extension_inventory::Snapshot>),
+    Inventory(u64, Arc<crate::extension_inventory::Snapshot>),
     Extension(u64, anyhow::Result<LoadedExtension>),
     GuestService {
         generation: u64,
@@ -154,7 +154,7 @@ fn queued_guest_work_cannot_cross_host_replacement() {
     assert!(!Message::Extension(1, Err(anyhow::anyhow!("old"))).from_current_host(2));
     let root = tempfile::tempdir().unwrap();
     let snapshot = crate::extension_inventory::Snapshot::scan(root.path(), &Default::default());
-    let discovery = Message::Inventory(1, Box::new(snapshot));
+    let discovery = Message::Inventory(1, Arc::new(snapshot));
     assert!(discovery.from_current_host(1));
     assert!(!discovery.from_current_host(2));
     assert!(Message::Watch(42).from_current_host(3));

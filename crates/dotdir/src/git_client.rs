@@ -11,6 +11,7 @@ use std::{
 };
 struct Package {
     id: String,
+    digest: Option<String>,
     apis: serde_json::Value,
     declaration: Declaration,
     root: PathBuf,
@@ -74,6 +75,7 @@ pub(crate) fn configure(services: &crate::native_package::Services) {
                 crate::native_package::repository_declaration(&m["contributes"]).ok()??;
             Some(Arc::new(Package {
                 id,
+                digest: m["dotdirManifestSha256"].as_str().map(str::to_owned),
                 root,
                 apis: m["contributes"]["adapterApis"].clone(),
                 declaration,
@@ -82,8 +84,20 @@ pub(crate) fn configure(services: &crate::native_package::Services) {
             }))
         })
         .collect();
-    let old = std::mem::replace(&mut *PACKAGES.write().unwrap(), packages);
-    for package in old {
+    reconcile(&mut PACKAGES.write().unwrap(), packages);
+}
+
+fn reconcile(current: &mut Vec<Arc<Package>>, mut packages: Vec<Arc<Package>>) {
+    for next in &mut packages {
+        if next.digest.is_some()
+            && let Some(i) = current.iter().position(|old| {
+                old.id == next.id && old.root == next.root && old.digest == next.digest
+            })
+        {
+            *next = current.swap_remove(i);
+        }
+    }
+    for package in std::mem::replace(current, packages) {
         package.cancel.cancel();
     }
 }
@@ -254,6 +268,7 @@ fn closest_marker_selects_transport_independently_of_package_name() -> Result<()
     let package = |id: &str, marker: &str, repository| {
         Arc::new(Package {
             id: id.into(),
+            digest: Some(id.into()),
             apis: serde_json::Value::Null,
             root: dir.path().to_owned(),
             scanner: Mutex::new(None),
@@ -275,4 +290,41 @@ fn closest_marker_selects_transport_independently_of_package_name() -> Result<()
         "example.rich"
     );
     Ok(())
+}
+
+#[test]
+fn unchanged_source_control_survives_another_window() {
+    let package = |hash: &str| {
+        Arc::new(Package {
+            id: "test.service".into(),
+            digest: Some(hash.into()),
+            root: "root".into(),
+            apis: serde_json::Value::Null,
+            declaration: Declaration {
+                label: "test".into(),
+                marker: ".example".into(),
+                repository: None,
+            },
+            scanner: Mutex::new(None),
+            cancel: Default::default(),
+        })
+    };
+    let worker = package("v1");
+    let mut active = vec![worker.clone()];
+    let (release, wait) = std::sync::mpsc::channel();
+    let token = worker.cancel.clone();
+    let task = std::thread::spawn(move || {
+        wait.recv().unwrap();
+        assert!(!token.cancelled());
+    });
+    reconcile(&mut active, vec![package("v1")]);
+    assert!(Arc::ptr_eq(&active[0], &worker));
+    release.send(()).unwrap();
+    task.join().unwrap();
+    reconcile(&mut active, vec![package("v2")]);
+    assert!(worker.cancel.cancelled());
+    let latest = active[0].clone();
+    assert!(!latest.cancel.cancelled());
+    reconcile(&mut active, vec![]);
+    assert!(latest.cancel.cancelled());
 }
