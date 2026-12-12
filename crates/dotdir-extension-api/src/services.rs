@@ -425,5 +425,6 @@ impl FileRequest {
 pub mod context;
 pub mod document;
 pub mod filesystem;
+pub mod guest;
 pub mod language;
 pub mod ui;

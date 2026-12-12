@@ -182,34 +182,23 @@ impl DotDir {
             .is_some_and(|endpoint| endpoint.owns(extension))
             && !crate::policy::current().restricts_packages();
         let trusted = self.guest_workspace_trusted();
-        use dotdir_extension_api::access::Permission;
-        if matches!(
-            request["event"]["action"].as_str(),
-            Some("progress" | "status" | "notify")
-        ) {
-            let action: dotdir_extension_api::services::ui::GuestWindow =
-                match dotdir_extension_api::services::decode(request) {
-                    Ok(action) => action,
-                    Err(error) => return Reply { peer, id }.error(error),
-                };
-            if let Err(e) = action
-                .permission()
-                .authorize(&guest.manifest.permissions, allowed, trusted)
-                .and_then(|_| action.validate())
-            {
-                return Reply { peer, id }.error(e);
-            }
-            return self.guest_window_call(extension, Reply { peer, id }, action, window, cx);
-        }
-        let request = match dotdir_extension_api::services::decode_value(request) {
-            Ok(request) => request,
-            Err(error) => return Reply { peer, id }.error(error),
+        use dotdir_extension_api::services::guest::{self, Call, Mode};
+        let mode = if self.native_commands.get(extension).is_some() {
+            Mode::Native
+        } else {
+            Mode::QuickJs
         };
-        if let Err(error) = Permission::for_request(&request).and_then(|permission| {
-            permission.authorize(&guest.manifest.permissions, allowed, trusted)
-        }) {
-            return Reply { peer, id }.error(error);
-        }
+        let (spec, call) =
+            match guest::authorize(request, mode, &guest.manifest.permissions, allowed, trusted) {
+                Ok(pair) => pair,
+                Err(e) => return Reply { peer, id }.error(e),
+            };
+        let request = match call {
+            Call::Window(action) => {
+                return self.guest_window_call(extension, Reply { peer, id }, action, window, cx);
+            }
+            Call::Host(request) => request,
+        };
         if let Request::Watch {
             id: watch,
             uri,
@@ -227,19 +216,7 @@ impl DotDir {
                 Err(error) => Reply { peer, id }.error(error),
             };
         }
-        if matches!(
-            request,
-            Request::ReadText { .. }
-                | Request::ReadFile { .. }
-                | Request::WriteText { .. }
-                | Request::WriteFile { .. }
-                | Request::Stat { .. }
-                | Request::ReadDirectory { .. }
-                | Request::CreateDirectory { .. }
-                | Request::Delete { .. }
-                | Request::Rename { .. }
-                | Request::Copy { .. }
-        ) {
+        if spec.group == "files" {
             self.guest_filesystem_request(peer, id, request, cx);
             return;
         }

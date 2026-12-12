@@ -2,28 +2,28 @@
 
 Generated from the desktop service protocol. The Rust column lists methods on dotdir_provider_api::Guest. QuickJS names are relative to dotdir. See the [package guide](extension-packages.md) for permissions and examples.
 
-| Permission | QuickJS | Rust |
-|---|---|---|
-| `documentsRead` | `documents.read` | `snapshot` |
-| `documentsWrite` | `documents.applyEdits` | `edit` |
-| `documentsWrite` | `documents.setSelection` | `set_selection` |
-| `documentsWrite` | `documents.save` | `save` |
-| `documentsRead` | `documents.onDidChange` | One-shot only |
-| `context` | `context.keys` | `context_keys` |
-| `context` | `context.evaluate` | `evaluate_when` |
-| `filesystemRead` | `files.readText` | `read_text` |
-| `filesystemRead` | `files.readFile` | `read_file` |
-| `filesystemWrite` | `files.writeText` | `write_text` |
-| `filesystemWrite` | `files.writeFile` | `write_file` |
-| `filesystemRead` | `files.stat` | `stat` |
-| `filesystemRead` | `files.readDirectory` | `read_directory` |
-| `filesystemWrite` | `files.createDirectory` | `create_directory` |
-| `filesystemWrite` | `files.delete` | `delete` |
-| `filesystemWrite` | `files.rename` | `rename` |
-| `filesystemWrite` | `files.copy` | `copy` |
-| `status` | `window.status` | `status` |
-| `notifications` | `window.notify` | `notify` |
-| `progress` | `window.withProgress` | `progress` |
-| storage | Command context state and secrets | storage |
+| Permission | QuickJS | Rust | Wire reply | Lifetime and cancellation |
+|---|---|---|---|---|
+| `documentsRead` | `documents.read` | `snapshot` | OptionalSnapshot | Call / session end |
+| `documentsWrite` | `documents.applyEdits` | `edit` | OptionalSnapshot | Call / session end |
+| `documentsWrite` | `documents.setSelection` | `set_selection` | Snapshot | Call / session end |
+| `documentsWrite` | `documents.save` | `save` | OptionalSnapshot | Call / session end |
+| `documentsRead` | `documents.onDidChange` | QuickJS only | OptionalUri | Dispose or session end |
+| `context` | `context.keys` | `context_keys` | ContextKeys | Call / session end |
+| `context` | `context.evaluate` | `evaluate_when` | Bool | Call / session end |
+| `filesystemRead` | `files.readText` | `read_text` | String | Call / session end |
+| `filesystemRead` | `files.readFile` | `read_file` | Base64 | Call / session end |
+| `filesystemWrite` | `files.writeText` | `write_text` | Unit | Call / session end |
+| `filesystemWrite` | `files.writeFile` | `write_file` | Unit | Call / session end |
+| `filesystemRead` | `files.stat` | `stat` | Metadata | Call / session end |
+| `filesystemRead` | `files.readDirectory` | `read_directory` | Directory | Call / session end |
+| `filesystemWrite` | `files.createDirectory` | `create_directory` | Unit | Call / session end |
+| `filesystemWrite` | `files.delete` | `delete` | Unit | Call / session end |
+| `filesystemWrite` | `files.rename` | `rename` | Unit | Call / session end |
+| `filesystemWrite` | `files.copy` | `copy` | Unit | Call / session end |
+| `status` | `window.status` | `status` | Unit | Call / session end |
+| `notifications` | `window.notify` | `notify` | Unit | Call / session end |
+| `progress` | `window.withProgress` | `progress` | Unit | Cancellation token or session end |
+| storage | Command context state and secrets | storage | State | Session |
 
 Use documents.active() or snapshot(None) for the active editor. Rust binary reads and writes use base64. Only persistent QuickJS guests can subscribe to future changes.

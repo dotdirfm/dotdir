@@ -25,11 +25,11 @@ declare const dotdir: {
   documents: {
     /** Requires documentsRead. */
     read(uri: string): Promise<DotDirSnapshot>
-    active(): Promise<DotDirSnapshot>
+    active(): Promise<DotDirSnapshot | null>
     /** Requires documentsWrite. */
     applyEdits(uri: string, revision: string, edits: DotDirEdit[]): Promise<DotDirSnapshot | null>
     /** Requires documentsWrite. */
-    setSelection(uri: string, range: DotDirRange): Promise<unknown>
+    setSelection(uri: string, range: DotDirRange): Promise<DotDirSnapshot>
     /** Requires documentsWrite. */
     save(uri: string, saveAs: boolean): Promise<DotDirSnapshot | null>
     /** Requires documentsRead. */
@@ -47,27 +47,27 @@ declare const dotdir: {
     /** Requires filesystemRead. */
     readFile(uri: string, limit?: number): Promise<Uint8Array>
     /** Requires filesystemWrite. */
-    writeText(uri: string, text: string): Promise<unknown>
+    writeText(uri: string, text: string): Promise<null>
     /** Requires filesystemWrite. */
-    writeFile(uri: string, data: Uint8Array): Promise<unknown>
+    writeFile(uri: string, data: Uint8Array): Promise<null>
     /** Requires filesystemRead. */
-    stat(uri: string): Promise<unknown>
+    stat(uri: string): Promise<{type: number; size: number; ctime: number; mtime: number}>
     /** Requires filesystemRead. */
-    readDirectory(uri: string): Promise<unknown>
+    readDirectory(uri: string): Promise<[string, number][]>
     /** Requires filesystemWrite. */
-    createDirectory(uri: string): Promise<unknown>
+    createDirectory(uri: string): Promise<null>
     /** Requires filesystemWrite. */
-    delete(uri: string, options?: {recursive?: boolean}): Promise<unknown>
+    delete(uri: string, options?: {recursive?: boolean}): Promise<null>
     /** Requires filesystemWrite. */
-    rename(source: string, target: string, options?: {overwrite?: boolean}): Promise<unknown>
+    rename(source: string, target: string, options?: {overwrite?: boolean}): Promise<null>
     /** Requires filesystemWrite. */
-    copy(source: string, target: string, options?: {overwrite?: boolean}): Promise<unknown>
+    copy(source: string, target: string, options?: {overwrite?: boolean}): Promise<null>
   }
   window: {
     /** Requires status. */
     status(text: string, tooltip?: string): Promise<DotDirStatus>
     /** Requires notifications. */
-    notify(message: string, severity?: 'info' | 'warning' | 'error'): Promise<unknown>
+    notify(message: string, severity?: 'info' | 'warning' | 'error'): Promise<null>
     /** Requires progress. */
     withProgress<T>(options: {title: string; notification?: boolean; cancellable?: boolean}, run: (progress: DotDirProgress, token: {readonly isCancellationRequested: boolean}) => Promise<T>): Promise<T>
   }
