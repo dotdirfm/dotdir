@@ -1,4 +1,4 @@
-//! One consumer per window. Producers never wait for the UI thread.
+//! One consumer per window. Bound background traffic without blocking the UI sender.
 use super::{DotDir, Message};
 use gpui_kit::{Context, Window};
 use std::time::{Duration, Instant};
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::folder_sizes::FolderSizeEvent;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
 };
 
 // Only idempotent invalidations and absolute progress are replaceable. One
@@ -17,74 +17,130 @@ enum Key {
     Watch(u64),
     Scan(u64),
     Stale(u64),
+    Diagnostics(u64, u64, i32),
 }
 impl Key {
-    fn classify(message: &Message) -> Option<(Self, u64)> {
+    fn classify(message: &Message) -> Option<Self> {
         match message {
-            Message::Watch(id) => Some((Self::Watch(*id), 0)),
-            Message::FolderSize(FolderSizeEvent::Progress(id, bytes)) => {
-                Some((Self::Scan(*id), *bytes))
-            }
-            Message::FolderSize(FolderSizeEvent::Changed(id)) => Some((Self::Stale(*id), 0)),
+            Message::Watch(id) => Some(Self::Watch(*id)),
+            Message::FolderSize(FolderSizeEvent::Progress(id, _)) => Some(Self::Scan(*id)),
+            Message::FolderSize(FolderSizeEvent::Changed(id)) => Some(Self::Stale(*id)),
+            Message::Lsp(crate::lsp::Notice::Diagnostics {
+                session,
+                document,
+                revision,
+                ..
+            }) => Some(Self::Diagnostics(*session, *document, *revision)),
             _ => None,
         }
     }
 }
-type Pending = Arc<Mutex<HashMap<Key, u64>>>;
+
+// One FIFO. Keep slots free for completions and for reentrant UI sends. A
+// blocked worker owns its payload and wakes on consumption or receiver drop.
+const NORMAL: usize = LIMIT;
+const COMPLETION: usize = NORMAL + 64;
+const CAPACITY: usize = COMPLETION + 64;
+
+#[derive(Default)]
+struct State {
+    replacements: HashMap<Key, Option<Message>>,
+    high_water: [usize; 4],
+    waits: [usize; 4],
+}
+struct Queue {
+    owner: std::thread::ThreadId,
+    state: Mutex<State>,
+    room: Condvar,
+}
 #[derive(Clone)]
 pub(crate) struct WindowSender {
     tx: async_channel::Sender<Message>,
-    pending: Pending,
+    queue: Arc<Queue>,
 }
 pub(super) struct WindowReceiver {
     rx: async_channel::Receiver<Message>,
-    pending: Pending,
+    queue: Arc<Queue>,
 }
 impl WindowSender {
     pub fn send(&self, message: Message) -> Result<(), async_channel::TrySendError<Message>> {
-        let Some((key, value)) = Key::classify(&message) else {
-            return self.tx.try_send(message);
+        let (source, limit) = if std::thread::current().id() == self.queue.owner {
+            (0, CAPACITY)
+        } else {
+            match &message {
+                Message::Saved { .. }
+                | Message::HexSaved(_)
+                | Message::ProjectSaved(..)
+                | Message::ExtensionReply { .. }
+                | Message::ArchivePassword(_) => (1, COMPLETION),
+                Message::Lsp(_) | Message::GuestService { .. } | Message::VsCode(_) => (2, NORMAL),
+                _ => (3, NORMAL),
+            }
         };
-        let mut pending = self.pending.lock().unwrap();
-        if self.tx.is_closed() {
-            return Err(async_channel::TrySendError::Closed(message));
+        let key = Key::classify(&message);
+        let mut state = self.queue.state.lock().unwrap();
+        loop {
+            if self.tx.is_closed() {
+                return Err(async_channel::TrySendError::Closed(message));
+            }
+            if let Some(key) = key
+                && let Some(slot) = state.replacements.get_mut(&key)
+            {
+                *slot = Some(message);
+                return Ok(());
+            }
+            if self.tx.len() < limit || source == 0 {
+                break;
+            }
+            state.waits[source] += 1;
+            state = self.queue.room.wait(state).unwrap();
         }
-        if pending.insert(key, value).is_some() {
-            return Ok(());
+        self.tx.try_send(message)?;
+        state.high_water[source] = state.high_water[source].max(self.tx.len());
+        if let Some(key) = key {
+            state.replacements.insert(key, None);
         }
-        self.tx.try_send(message).inspect_err(|_| {
-            pending.remove(&key);
-        })
+        Ok(())
     }
 }
 impl WindowReceiver {
-    fn take(&self, mut message: Message) -> Message {
-        if let Some((key, _)) = Key::classify(&message) {
-            let latest = self.pending.lock().unwrap().remove(&key);
-            if let (Message::FolderSize(FolderSizeEvent::Progress(_, bytes)), Some(value)) =
-                (&mut message, latest)
-            {
-                *bytes = value;
-            }
-        }
-        message
+    fn take(&self, message: Message) -> Message {
+        let mut state = self.queue.state.lock().unwrap();
+        let latest = Key::classify(&message)
+            .and_then(|key| state.replacements.remove(&key))
+            .flatten();
+        self.queue.room.notify_all();
+        latest.unwrap_or(message)
     }
 }
 impl Drop for WindowReceiver {
     fn drop(&mut self) {
+        let mut state = self.queue.state.lock().unwrap();
         self.rx.close();
-        self.pending.lock().unwrap().clear();
+        state.replacements.clear();
+        self.queue.room.notify_all();
+        #[cfg(debug_assertions)]
+        if state.waits.iter().any(|count| *count > 0) {
+            eprintln!(
+                "window queue [UI, completion, protocol, other] high water {:?}, waits {:?}",
+                state.high_water, state.waits
+            );
+        }
     }
 }
 pub(super) fn channel() -> (WindowSender, WindowReceiver) {
-    let (tx, rx) = async_channel::unbounded();
-    let pending = Pending::default();
+    let (tx, rx) = async_channel::bounded(CAPACITY);
+    let queue = Arc::new(Queue {
+        owner: std::thread::current().id(),
+        state: Mutex::default(),
+        room: Condvar::new(),
+    });
     (
         WindowSender {
             tx,
-            pending: pending.clone(),
+            queue: queue.clone(),
         },
-        WindowReceiver { rx, pending },
+        WindowReceiver { rx, queue },
     )
 }
 
@@ -234,16 +290,87 @@ mod tests {
             Some(Message::FolderSize(Finished(1, _)))
         ));
         assert!(received.next().is_none());
-        assert!(tx.pending.lock().unwrap().is_empty());
+        assert!(tx.queue.state.lock().unwrap().replacements.is_empty());
         assert!(tx.send(Message::Watch(2)).is_ok());
         assert_eq!(inbox.rx.len(), 1);
+    }
+    fn diagnostics(document: u64, revision: i32) -> Message {
+        Message::Lsp(crate::lsp::Notice::Diagnostics {
+            session: 1,
+            document,
+            revision,
+            items: vec![],
+        })
+    }
+    #[test]
+    fn slow_consumer_preserves_replies_and_throttles_workers() {
+        let (tx, inbox) = channel();
+        let producer = tx.clone();
+        let task = std::thread::spawn(move || {
+            for id in 0..NORMAL as u64 {
+                producer
+                    .send(Message::GuestService {
+                        generation: 0,
+                        extension: "test".into(),
+                        id,
+                        request: serde_json::Value::Null,
+                    })
+                    .unwrap();
+            }
+            producer.send(diagnostics(1, 2)).unwrap();
+        });
+        let until = Instant::now() + Duration::from_secs(3);
+        while tx.queue.state.lock().unwrap().waits[2] == 0 {
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        assert_eq!(inbox.rx.len(), NORMAL);
+        let save = tx.clone();
+        std::thread::spawn(move || save.send(Message::HexSaved(Ok(()))).unwrap())
+            .join()
+            .unwrap();
+        for n in 0..1000 {
+            tx.send(diagnostics(1, 1)).unwrap();
+            tx.send(Message::FolderSize(FolderSizeEvent::Progress(1, n)))
+                .unwrap();
+        }
+        assert_eq!(inbox.rx.len(), NORMAL + 3);
+        let recv = || inbox.take(inbox.rx.recv_blocking().unwrap());
+        for index in 0..NORMAL as u64 {
+            assert!(matches!(recv(),Message::GuestService{id,..} if id==index));
+        }
+        task.join().unwrap();
+        assert!(matches!(recv(), Message::HexSaved(Ok(()))));
+        assert!(matches!(
+            recv(),
+            Message::Lsp(crate::lsp::Notice::Diagnostics { revision: 1, .. })
+        ));
+        assert!(matches!(
+            recv(),
+            Message::FolderSize(FolderSizeEvent::Progress(1, 999))
+        ));
+        assert!(matches!(
+            recv(),
+            Message::Lsp(crate::lsp::Notice::Diagnostics { revision: 2, .. })
+        ));
+        assert!(inbox.rx.is_empty());
+    }
+    #[test]
+    fn dropping_a_full_window_releases_waiters() {
+        let (tx, inbox) = channel();
+        for n in 0..NORMAL {
+            tx.send(diagnostics(n as u64, 0)).unwrap();
+        }
+        let worker = std::thread::spawn(move || tx.send(diagnostics(1, 2)).is_err());
+        drop(inbox);
+        assert!(worker.join().unwrap());
     }
     #[test]
     fn closing_window_disconnects_producers() {
         let (tx, rx) = channel();
         assert!(tx.send(Message::Watch(7)).is_ok());
         drop(rx);
-        assert!(tx.pending.lock().unwrap().is_empty());
+        assert!(tx.queue.state.lock().unwrap().replacements.is_empty());
         assert!(tx.send(Message::Watch(7)).is_err());
         assert!(tx.send(Message::MountedRoots(vec![])).is_err());
     }
