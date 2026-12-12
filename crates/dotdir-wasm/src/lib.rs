@@ -21,6 +21,10 @@ pub struct Runtime {
 impl Runtime {
     pub fn new(directory: Option<&std::path::Path>) -> Result<Self> {
         let mut settings = CacheConfig::new();
+        // Wasmtime normally recompresses popular cache entries at zstd level
+        // 20 after 256 hits. Avoid the large transient allocation on reload.
+        let baseline = settings.baseline_compression_level();
+        settings.with_optimized_compression_level(baseline);
         if let Some(dir) = directory {
             settings.with_directory(dir);
         }
@@ -156,6 +160,7 @@ mod tests {
     fn isolated_parallel_calls_and_cache_reload() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let runtime = Runtime::new(Some(dir.path()))?;
+        let weak = runtime.engine.weak();
         let code = guest("i64.const 1");
         {
             let plugin = runtime.compile(&code)?;
@@ -169,6 +174,7 @@ mod tests {
         }
         assert_eq!(runtime.active(), 0);
         drop(runtime);
+        assert!(weak.upgrade().is_none(), "guest or store kept engine alive");
         let runtime = Runtime::new(Some(dir.path()))?;
         let _reload = runtime.compile(&code)?;
         assert!(runtime.hits() > 0);

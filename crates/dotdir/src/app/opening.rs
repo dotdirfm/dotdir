@@ -649,7 +649,7 @@ impl DotDir {
         };
         let catalog = self.config_catalog.clone();
         let enabled = self.settings.vscode.enabled.clone();
-        let media = self.viewer_filter(&path).is_some();
+        let media = readonly && self.viewer_filter(&path).is_some();
         std::thread::spawn(move || {
             let mut hint = None;
             let mut probe =

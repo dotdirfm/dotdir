@@ -1385,12 +1385,12 @@ impl DotDir {
                             .text_size(px(11.))
                             .child(self.workspace.updates().borrow().status.clone()),
                     )
-                    .when(!self.workspace.updates().borrow().ready.is_empty(), |d| {
+                    .when(self.workspace.updates().borrow().ready.is_some(), |d| {
                         d.child(self.button(
                             "apply-updates",
                             "Apply and Restart Extensions",
                             |a, _, cx| {
-                                a.workspace.updates().borrow_mut().apply_now = true;
+                                a.workspace.updates().borrow_mut().apply_batch();
                                 cx.notify()
                             },
                             cx,

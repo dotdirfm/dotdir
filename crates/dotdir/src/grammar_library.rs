@@ -83,18 +83,7 @@ fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
         let highlights = read("highlights")?;
         let injections = read("injections")?;
         let locals = read("locals")?;
-        // Reading and authenticating the files on refresh is cheap compared
-        // with recompiling unchanged queries for each open window.
-        static VALID: LazyLock<Mutex<std::collections::HashSet<(usize, [u8; 32])>>> =
-            LazyLock::new(Default::default);
-        for source in [&highlights, &injections, &locals] {
-            let key = (ptr as usize, Sha256::digest(source.as_bytes()).into());
-            if !source.is_empty() && !VALID.lock().unwrap().contains(&key) {
-                tree_sitter::Query::new(&language, source)?;
-                VALID.lock().unwrap().insert(key);
-            }
-        }
-        let config = GrammarConfig::new(
+        let mut config = GrammarConfig::new(
             id.to_owned(),
             language,
             rule["inject"]
@@ -108,6 +97,14 @@ fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
             &injections,
             &locals,
         );
+        // Authenticate every refresh, but reuse the compiled queries of an
+        // identical installed grammar. Aliases share the same query objects.
+        if let Some(previous) = LanguageRegistry::singleton().language(id)
+            && previous == config
+        {
+            config = previous;
+        }
+        config.prepare_queries()?;
         pending.push((id.to_owned(), config.clone()));
         for alias in lang["aliases"]
             .as_array()
