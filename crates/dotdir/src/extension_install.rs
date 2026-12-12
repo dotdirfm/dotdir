@@ -20,9 +20,17 @@ pub(crate) fn install_with_runtime(
     request: InstallRequest,
     runtime: Option<&crate::extension_adapter::Settings>,
 ) -> (Result<Installed>, Vec<String>) {
+    let policy = crate::policy::current();
+    let stage = match stage_install(directory) {
+        Ok(stage) => stage,
+        Err(e) => return (Err(e), vec![]),
+    };
+    let current = installed(directory);
+    let prior = crate::updates::snapshot(&current);
     let mut installer = DependencyInstaller {
         directory,
-        installed: installed(directory),
+        stage: stage.path(),
+        installed: current,
         completed: Default::default(),
         stack: Vec::new(),
         enable: Vec::new(),
@@ -39,21 +47,34 @@ pub(crate) fn install_with_runtime(
     };
     let result = match request {
         InstallRequest::Marketplace(entry) => {
-            install_with_dependencies(&entry, directory, &mut before_publish)
+            if let Ok(dest) = install_destination(&entry, directory)
+                && dest.exists()
+            {
+                existing_install(&dest.join("extension"), &entry).and_then(|package| {
+                    before_publish(&package)?;
+                    Ok(package)
+                })
+            } else {
+                install_with_dependencies(&entry, stage.path(), &mut before_publish)
+            }
         }
-        InstallRequest::Vsix(path) => install_vsix(&path, directory, &mut before_publish),
+        InstallRequest::Vsix(path) => install_vsix(&path, stage.path(), &mut before_publish),
     };
     if let Ok(package) = &result {
         installer.enable_if_new(package);
     }
+    let enable = installer.enable;
+    let result = result
+        .and_then(|package| publication::commit(directory, stage, &prior, &policy, &package.entry));
     if result.is_err() {
-        installer.enable.clear();
+        return (result, vec![]);
     }
-    (result, installer.enable)
+    (result, enable)
 }
 
 struct DependencyInstaller<'a> {
     directory: &'a Path,
+    stage: &'a Path,
     installed: BTreeMap<String, Installed>,
     completed: std::collections::BTreeSet<String>,
     stack: Vec<String>,
@@ -72,11 +93,17 @@ impl DependencyInstaller<'_> {
         if !manifest["main"].is_string() {
             return Ok(());
         }
-        let ranges = crate::updates::runtime_ranges(self.directory, package, manifest, settings)?;
+        let ranges = crate::updates::runtime_ranges(
+            self.directory,
+            package,
+            manifest,
+            settings,
+            Some(self.stage),
+        )?;
         let catalog = crate::extension_adapter::discover_with_catalog(self.directory, settings).1;
         if let Some(root) = catalog.vscode_adapter.as_deref() {
             adapter::program(Some(root))?;
-        } else if adapter::program(None).is_err() {
+        } else {
             ensure!(
                 !self.installed.contains_key(adapter::ID),
                 "Enable or repair VS Code Compatibility in Extensions first"
@@ -160,7 +187,7 @@ impl DependencyInstaller<'_> {
                     .is_ok_and(|version| version.satisfies(range))
             })
         };
-        let directory = self.directory;
+        let directory = self.stage;
         if let Some(package) = self.installed.get(id).cloned() {
             ensure!(
                 accepts(&package.entry),
@@ -199,7 +226,13 @@ impl DependencyInstaller<'_> {
 }
 
 pub(crate) fn dependents(directory: &Path, id: &str) -> Vec<String> {
-    let graph = installed(directory)
+    let lock = publication::gate(directory);
+    let _read = lock.read().unwrap();
+    dependents_unlocked(directory, id)
+}
+
+pub(super) fn dependents_unlocked(directory: &Path, id: &str) -> Vec<String> {
+    let graph = installed_unlocked(directory)
         .into_iter()
         .filter_map(|(id, package)| {
             let package = dotdir_extension_host::discovery::installed(&package.root).ok()?;
@@ -243,6 +276,58 @@ mod tests {
             zip.write_all(b"exports.activate = () => {};")?;
         }
         zip.finish()?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_graph_publication_rolls_back_and_retry_is_fresh() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().join("extensions");
+        let archive = temp.path().join("client.vsix");
+        let manifest =
+            json!({"publisher":"example","name":"client","version":"1.0.0","main":"./main.js"});
+        write_vsix(&archive, &manifest)?;
+        let stage = stage_install(&directory)?;
+        let mut missing = install_from_vsix(&archive, stage.path())?.entry;
+        missing.name = "absent".into();
+        assert!(
+            publication::commit(
+                &directory,
+                stage,
+                &Default::default(),
+                &crate::policy::current(),
+                &missing
+            )
+            .is_err()
+        );
+        assert!(installed(&directory).is_empty());
+        let (retry, enable) = install_requested(&directory, InstallRequest::Vsix(archive));
+        retry?;
+        assert_eq!(enable, ["example.client"]);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_install_invalidates_staged_graph() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("extensions");
+        let archive = temp.path().join("client.vsix");
+        write_vsix(
+            &archive,
+            &json!({"publisher":"example","name":"client","version":"1.0.0"}),
+        )?;
+        let stage = stage_install(&dir)?;
+        let root = install_from_vsix(&archive, stage.path())?;
+        let winner = install_from_vsix(&archive, &dir)?;
+        let result = publication::commit(
+            &dir,
+            stage,
+            &Default::default(),
+            &crate::policy::current(),
+            &root.entry,
+        );
+        assert!(result.err().unwrap().to_string().contains("changed"));
+        assert!(winner.root.is_dir());
         Ok(())
     }
 
@@ -317,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires supported Node on PATH"]
+    #[ignore = "requires supported Node on PATH and public adapter package"]
     fn runtime_install_reuses_node_and_preserves_existing_vsix_identity() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("extensions");
@@ -332,12 +417,20 @@ mod tests {
         let (package, enabled) =
             install_with_runtime(&dir, InstallRequest::Vsix(archive), Some(&settings));
         assert_eq!(package?.entry.id(), "example.client");
-        assert_eq!(enabled, ["example.client"]);
+        assert_eq!(
+            enabled,
+            [crate::extension_adapter::adapter::ID, "example.client"]
+        );
         settings.enabled = enabled;
         let (extensions, catalog) =
             crate::extension_adapter::discover_with_catalog(&dir, &settings);
         assert_eq!(extensions[0].id, "example.client");
-        assert!(catalog.vscode_adapter.is_none());
+        let adapter = catalog
+            .vscode_adapter
+            .as_deref()
+            .context("Missing installed adapter")?;
+        assert!(adapter.starts_with(dir.canonicalize()?));
+        crate::extension_adapter::adapter::program(Some(adapter))?;
         Ok(())
     }
 
