@@ -9,14 +9,25 @@ mod opened;
 mod saved;
 
 impl DotDir {
-    pub(super) fn process_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn process_messages(
+        &mut self,
+        messages: impl Iterator<Item = Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut changed = false;
-        for _ in 0..200 {
-            let Ok(message) = self.rx.try_recv() else {
-                break;
-            };
+        for message in messages {
             changed = true;
             match message {
+                #[cfg(debug_assertions)]
+                Message::TimingProbe(start) => {
+                    eprintln!(
+                        "window-probe {} {}",
+                        self.window_id,
+                        start.elapsed().as_micros()
+                    );
+                    continue;
+                }
                 Message::Market(event) => self.handle_marketplace(event, cx),
                 Message::MountedRoots(roots) => self.mounted_roots = roots,
                 Message::IconTheme(request, result) => {
@@ -273,7 +284,12 @@ impl DotDir {
 }
 
 impl DotDir {
-    pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tick(
+        &mut self,
+        messages: impl Iterator<Item = Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.draft_due.is_some_and(|due| Instant::now() >= due) {
             self.draft_due = None;
             if let Err(e) = self.persist_checked(cx) {
@@ -501,7 +517,7 @@ impl DotDir {
             self.split_unsaved = false;
             self.persist(cx);
         }
-        changed |= self.process_messages(window, cx);
+        changed |= self.process_messages(messages, window, cx);
         self.refresh_visible_listings();
         let ready = self
             .pending_watch

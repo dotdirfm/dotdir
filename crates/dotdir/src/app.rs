@@ -85,12 +85,14 @@ pub(crate) mod file_rules;
 mod floating;
 mod focus;
 pub(crate) mod git_diff;
+mod inbox;
 mod inlay_hints;
 mod language_editing;
 mod language_interactions;
 mod language_setup;
 mod layout;
 mod messages;
+pub(crate) use inbox::WindowSender;
 mod modal_actions;
 mod named_folders;
 pub(crate) mod native_git;
@@ -721,8 +723,7 @@ pub(crate) struct DotDir {
     pub(crate) market_search_task: Option<Task<()>>,
     pub find: references::text_search::Form,
     pub status: String,
-    pub tx: mpsc::Sender<Message>,
-    rx: mpsc::Receiver<Message>,
+    pub tx: WindowSender,
     pub watcher: Option<FsWatcher>,
     pub pending_watch: HashMap<u64, Instant>,
     pub next_id: u64,

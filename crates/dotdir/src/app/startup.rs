@@ -17,7 +17,7 @@ impl DotDir {
         let mut settings = shared.settings;
         session.apply_layout(&mut settings);
         let placement = WindowPlacement::capture(window, cx);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = inbox::channel();
         let password_tx = tx.clone();
         let passwords =
             ArchivePasswords::new(settings.archive_password_cache_minutes, move |request| {
@@ -162,20 +162,13 @@ impl DotDir {
             })
             .unwrap_or(true)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
-                if this
-                    .update_in(cx, |this, window, cx| this.tick(window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        inbox::start(
+            #[cfg(debug_assertions)]
+            &tx,
+            rx,
+            window,
+            cx,
+        );
         Self::monitor_text_files(window, cx);
         let mut this = Self {
             mnemonics: Default::default(),
@@ -318,7 +311,6 @@ impl DotDir {
 
             status: String::new(),
             tx,
-            rx,
             watcher,
             pending_watch: HashMap::new(),
             next_id,

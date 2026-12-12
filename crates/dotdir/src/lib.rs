@@ -139,6 +139,14 @@ impl AssetSource for DotDirAssets {
     }
 }
 
+#[cfg(debug_assertions)]
+fn window_benchmark() -> Option<String> {
+    std::env::var_os("DOTDIR_CONFIG_DIR")?;
+    std::env::var("DOTDIR_WINDOW_BENCH")
+        .ok()
+        .filter(|v| matches!(v.as_str(), "fixed" | "adaptive"))
+}
+
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
@@ -212,6 +220,22 @@ pub fn run() {
             } else {
                 session.open_initial_path(path);
             }
+        }
+        #[cfg(debug_assertions)]
+        if window_benchmark().is_some() && sessions.len() == 1 {
+            sessions[0].terminal_visible = true;
+            let file = profile::config().join("probe.txt");
+            if file.is_file() {
+                sessions[0].panes[0].tabs = vec![workspace::SavedTab::File {
+                    path: archive::SavedLocation::Local(file),
+                    readonly: false,
+                    byte_mode: None,
+                }];
+                sessions[0].panes[0].active = 0;
+            }
+            let mut second = sessions[0].clone();
+            second.id = workspace.new_id();
+            sessions.push(second);
         }
         for session in sessions {
             if let Err(error) = workspace::open_window(workspace.clone(), session, None, cx) {

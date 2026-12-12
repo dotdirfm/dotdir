@@ -54,6 +54,8 @@ pub(crate) struct PendingExtension {
     pub(crate) rx: std::sync::mpsc::Receiver<anyhow::Result<ExtensionReply>>,
 }
 pub(crate) enum Message {
+    #[cfg(debug_assertions)]
+    TimingProbe(std::time::Instant),
     ExtensionActivation(u64, crate::activation::Event),
     Market(open_vsx::Event),
     IconTheme(u64, anyhow::Result<Box<IconTheme>>),
