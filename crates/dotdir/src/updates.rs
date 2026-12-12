@@ -228,7 +228,7 @@ fn sorted(id: &str, entries: Vec<Entry>) -> Vec<Entry> {
         if e.id() != id || !e.installable() || policy.check(&e).is_err() {
             continue;
         }
-        let Ok(v) = Version::parse(&e.version) else {
+        let Some(v) = extension_adapter::version_key(&e.version) else {
             continue;
         };
         if !versions.contains_key(&v) || e.target_platform.as_deref() == market::target_platform() {

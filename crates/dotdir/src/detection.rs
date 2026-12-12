@@ -469,7 +469,11 @@ mod tests {
         };
         let approved = [(
             String::from("dotdirfm.pdf"),
-            ((vec![1], true), root, viewer),
+            (
+                crate::extension_inventory::version_key("1.0.0"),
+                root,
+                viewer,
+            ),
         )]
         .into();
         let (_, c, _, _) = crate::extension_adapter::discover_inventory(

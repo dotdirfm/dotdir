@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-pub(crate) type Packages = BTreeMap<String, ((Vec<u32>, bool), PathBuf, Value)>;
+pub(crate) type Packages = BTreeMap<String, (Option<node_semver::Version>, PathBuf, Value)>;
 
 pub(crate) type Approved = (Packages, BTreeMap<String, String>);
 
@@ -188,15 +188,19 @@ pub(crate) fn candidate_matches(id: &str, manifest: &Value) -> bool {
         .is_ok_and(|entry| dotdir_extension_api::package_id(&entry.publisher, &entry.name) == id)
 }
 
-pub(crate) fn version_key(version: &str) -> (Vec<u32>, bool) {
-    let (stable, prerelease) = version.split_once('-').unwrap_or((version, ""));
-    (
-        stable
-            .split('.')
-            .map(|part| part.parse().unwrap_or(0))
-            .collect(),
-        prerelease.is_empty(),
-    )
+// Keep malformed installed packages visible for removal, below valid versions.
+// Paths and platform preferences break equal-precedence ties at the call site.
+pub(crate) fn version_key(version: &str) -> Option<node_semver::Version> {
+    node_semver::Version::parse(version).ok()
+}
+
+#[test]
+fn semver_precedence_matches_the_update_channel() {
+    assert!(version_key("1.2.3-beta.2") < version_key("1.2.3-beta.10"));
+    assert!(version_key("1.2.3-rc.1") < version_key("1.2.3"));
+    assert!(version_key("1.2.3+build.7") > version_key("1.2.2"));
+    assert_eq!(version_key("1.2.3+build.7"), version_key("1.2.3"));
+    assert!(version_key("malformed") < version_key("0.0.0"));
 }
 
 #[cfg(test)]
