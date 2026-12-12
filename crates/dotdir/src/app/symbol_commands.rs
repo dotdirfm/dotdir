@@ -749,7 +749,7 @@ impl DotDir {
             };
             doc.clear_language_server(None, cx);
             if let Location::Local(old) = &doc.path {
-                self.workspace.relocate_model(old, &path);
+                self.workspace.resources().relocate_model(old, &path);
             }
             doc.path = Location::Local(path);
             doc.last_disk_revision = None;

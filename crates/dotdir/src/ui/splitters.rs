@@ -35,7 +35,7 @@ impl DotDir {
                                 let next = this.terminal_height_for(window, height + delta);
                                 if next != height {
                                     this.settings.terminal_height = next;
-                                    this.split_unsaved = true;
+                                    this.checkpoints.split_changed();
                                     cx.notify();
                                 }
                             },
@@ -79,7 +79,7 @@ impl DotDir {
                                     && split != this.settings.panel_split
                                 {
                                     this.settings.panel_split = split;
-                                    this.split_unsaved = true;
+                                    this.checkpoints.split_changed();
                                     cx.notify();
                                 }
                             },

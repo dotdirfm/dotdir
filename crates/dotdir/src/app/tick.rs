@@ -320,14 +320,6 @@ impl DotDir {
             self.status = format!("Retrying window recovery checkpoint: {message}");
             cx.notify();
         }
-        if self.draft_due.is_some_and(|due| Instant::now() >= due) {
-            self.draft_due = None;
-            if let Err(e) = self.persist_checked(cx) {
-                self.draft_due = Some(Instant::now() + Duration::from_secs(15));
-                self.status = format!("Draft recovery unavailable: {e}");
-                cx.notify();
-            }
-        }
         let mut changed = self.sync_workspace(cx);
         changed |= self.prompt_clock_due();
         if self.terminal_visible
@@ -515,7 +507,7 @@ impl DotDir {
         let positions = std::array::from_fn(|pane| {
             let browser = self.browser(pane)?;
             let dir = browser.current();
-            Some(PanelPosition {
+            Some(checkpoints::PanelPosition {
                 directory: dir.id,
                 cursor: dir.cursor,
                 first: dir.top,
@@ -526,20 +518,15 @@ impl DotDir {
                     .map_or(browser.restored_scroll, ColumnScroll::saved_offset),
             })
         });
-        if self.last_panel_positions != positions {
-            self.last_panel_positions = positions;
-            self.session_changed_at = Some(Instant::now());
-        }
+        let now = Instant::now();
         if self
-            .session_changed_at
-            .is_some_and(|changed| changed.elapsed() >= Duration::from_millis(200))
+            .checkpoints
+            .take_due(now, positions, cx.has_active_drag())
+            && let Err(error) = self.persist_checked(cx)
         {
-            self.session_changed_at = None;
-            self.persist(cx);
-        }
-        if self.split_unsaved && !cx.has_active_drag() {
-            self.split_unsaved = false;
-            self.persist(cx);
+            self.checkpoints.failed(now);
+            self.status = format!("Window recovery unavailable: {error}");
+            cx.notify();
         }
         changed |= self.process_messages(messages, window, cx);
         self.refresh_visible_listings();

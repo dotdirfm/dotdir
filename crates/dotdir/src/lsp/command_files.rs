@@ -76,7 +76,7 @@ impl RenameListeners {
                     Some(FileChange::Delete) => interest.delete,
                 }
             {
-                self.1
+                self.commands
                     .entry((owner.clone(), root.to_owned()))
                     .or_insert_with(|| peer.clone());
             }
@@ -89,9 +89,9 @@ impl RenameListeners {
         ready: Option<&mpsc::Sender<MovePreparation>>,
     ) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        for (key, peer) in &self.1 {
+        for (key, peer) in &self.commands {
             // The same package can activate in both processes. Prefer its language session.
-            if self.0.contains_key(key) {
+            if self.has_language(key) {
                 continue;
             }
             let Some(endpoint) = peer.upgrade() else {
@@ -135,7 +135,7 @@ fn command_file_events_are_scoped_deduplicated_and_bound_to_the_process() {
     listeners.collect_command(&peer, &catalog, &a, &b, None, false);
     listeners.collect_command(&peer, &catalog, &a, Path::new("outside"), None, true);
     listeners.collect_command(&peer, &catalog, &a, &a, Some(FileChange::Delete), true);
-    assert!(listeners.1.is_empty());
+    assert!(listeners.commands.is_empty());
     for _ in 0..2 {
         listeners.collect_command(&peer, &catalog, &a, &b, None, true);
     }

@@ -26,9 +26,17 @@ lifetime rules independently of the UI.
 - `app::panes::Pane` owns the current open generation, staged navigation
   history and preview return target. A load for an existing tab follows its
   ID across panes. A new open is scoped to its requesting pane.
-- `lsp::sessions::Sessions` owns language server connections and their
-  lifetimes. Providers sharing an archive or remote root have separate
-  connections. Edits to a mounted file reach each interested provider.
+- `workspace::resources::Resources` belongs to one open profile. It owns
+  directory watch subscriptions, the native language server pool, the
+  workspace edit lease and a weak index of local text revisions. Windows
+  retain their own selection, focus, scroll offsets, tabs and controls.
+- `app::checkpoints::Schedule` decides when a window needs a recovery
+  snapshot. Continuous typing has a one-second deadline. Scrolling and
+  placement changes wait for 200 ms of quiet. Releasing a splitter saves
+  its final position. One snapshot satisfies simultaneous deadlines.
+- `workspace::writer::Writer` coalesces snapshots by window on a dedicated
+  database connection. A fence drains older work before a synchronous
+  exit checkpoint or removal. Failed writes retry with the newest snapshot.
 - `commands::panel::PanelCommand` translates command IDs into typed actions.
   Layout code receives a motion, and the toolbar and dispatcher share the
   same sort definitions.
@@ -160,6 +168,31 @@ lifetime rules independently of the UI.
   libmpv on Windows and Linux read virtual videos through DotDir's seekable
   file interface. Directory enumeration and virtual reads run in the
   background. Playback pauses when a viewer is hidden and stops when it closes.
+
+### Two windows on one project
+
+Opening a writable local text file acquires a revision for its path when
+the saved hash and codec agree. An editor publishes text, the saved hash
+and dirty state together. Other editors consume each revision once and
+restore their own selection and scroll position. A conflicting draft
+stays separate. A peer refresh replaces the receiving editor's undo stack.
+The index holds weak references, so opening the same path after the last
+view closes starts from disk or an explicit recovery draft.
+
+`lsp::shared::NativePool` keys native servers by provider, partition, project,
+trust, extension inventory and launch settings. Opening the same URI twice
+with matching language and text sends one open event. Routes translate
+wire IDs into each window's local IDs. The last view sends the close event.
+UI-bound adapter hosts and mounted workspaces retain independent connections.
+
+### Workspace moves
+
+The transfer worker records committed paths separately from proposed edits.
+A batch edit applies only after its complete file map commits. Ordered
+participants wait for each import update before preparing the next move.
+A partial move still reports the files that moved, along with any incomplete
+import updates. Cancellation keeps the profile edit lease until the worker
+has settled publication or rollback.
 
 ## Extension API v1
 

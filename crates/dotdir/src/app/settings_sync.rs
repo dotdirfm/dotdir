@@ -88,7 +88,7 @@ impl DotDir {
         if self.settings.vscode.configuration.get("files.hotExit")
             != shared.settings.vscode.configuration.get("files.hotExit")
         {
-            self.draft_due = Some(Instant::now());
+            self.checkpoints.policy_changed(Instant::now());
         }
         let resort = self.settings.vscode.workspaces != shared.settings.vscode.workspaces
             || file_rules::KEYS.iter().any(|k| {
@@ -122,8 +122,10 @@ impl DotDir {
         }
         if self.extensions_revision != shared.extensions_revision || rediscover {
             self.extensions_revision = shared.extensions_revision;
-            self.language_servers.native_pool =
-                Some((self.workspace.native_pool(), shared.extensions_revision));
+            self.language_servers.native_pool = Some((
+                self.workspace.resources().native_pool(),
+                shared.extensions_revision,
+            ));
             self.extension_errors.clear();
             self.load_extensions(cx);
             self.refresh_market_installed();

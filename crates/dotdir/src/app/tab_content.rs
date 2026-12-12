@@ -40,8 +40,7 @@ impl DotDir {
                 if matches!(event, InputEvent::Change) {
                     this.typing_edit(id, window, cx);
                     // Bound the crash-loss interval even during continuous typing.
-                    this.draft_due
-                        .get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
+                    this.checkpoints.edited(Instant::now());
                 }
                 if matches!(event, InputEvent::Change)
                     && let Some(doc) = this.documents.get_mut(&id)

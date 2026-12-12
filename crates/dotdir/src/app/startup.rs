@@ -36,9 +36,12 @@ impl DotDir {
                 let _ = lsp_tx.send(Message::Lsp(notice));
             },
         );
-        language_servers.native_pool = Some((workspace.native_pool(), shared.extensions_revision));
+        language_servers.native_pool = Some((
+            workspace.resources().native_pool(),
+            shared.extensions_revision,
+        ));
         let watch_tx = tx.clone();
-        let watcher = workspace.watch_window(
+        let watcher = workspace.resources().watch_window(
             session.id,
             Arc::new(move |id, _, _| {
                 if let Ok(id) = id.parse() {
@@ -185,15 +188,12 @@ impl DotDir {
             file_tab_hover: None,
             panel_scrolls: HashMap::new(),
             redraw_deadline: None,
-            split_unsaved: false,
+            checkpoints: Default::default(),
             window_id: session.id,
             window_handle: window.window_handle(),
             find: references::text_search::Form::new(&workspace, settings.show_hidden, window, cx),
             workspace,
             placement,
-            draft_due: None,
-            session_changed_at: None,
-            last_panel_positions: [None, None],
             shared_revision: shared.revision,
             appearance_revision: shared.appearance_revision,
             extension_policy: crate::policy::current(),

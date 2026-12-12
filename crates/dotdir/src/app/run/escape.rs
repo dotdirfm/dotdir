@@ -5,7 +5,7 @@ impl DotDir {
         if self.close_path_suggestions(cx) {
             return;
         }
-        if !self.has_dialog() && self.workspace.cancel_edit(self.window_id) {
+        if !self.has_dialog() && self.workspace.resources().cancel_edit(self.window_id) {
             self.status = "Cancelling workspace edit…".into();
             cx.notify();
             return;

@@ -2,46 +2,35 @@
 //! The last view releases the document. No GPUI input, cursor or scroll
 //! handle crosses a window boundary.
 use super::*;
-use gpui_kit::component::input::Rope;
-
-pub(crate) struct Model {
-    text: Rope,
-    codec: crate::encoding::Codec,
-    saved: ContentHash,
-    dirty: bool,
-    revision: u64,
-}
+use crate::workspace::resources::{Revision, Snapshot};
 
 pub(super) struct Link {
-    model: Entity<Model>,
-    seen: u64,
+    revision: Revision,
     _subscription: Subscription,
 }
 
 impl Document {
+    fn snapshot_for_peer(&self, cx: &App) -> Snapshot {
+        Snapshot {
+            text: self.input.read(cx).text().clone(),
+            saved: self.saved(),
+            dirty: self.dirty(),
+        }
+    }
     pub(super) fn publish_text(&mut self, cx: &mut App) {
-        let saved = self.saved();
-        let dirty = self.dirty();
-        let Some(link) = &mut self.shared_text else {
+        if self.shared_text.is_none() {
             return;
-        };
-        let text = self.input.read(cx).text().clone();
-        if link.model.read(cx).revision != link.seen && link.model.read(cx).text != text {
+        }
+        let snapshot = self.snapshot_for_peer(cx);
+        if let Some(link) = &mut self.shared_text
+            && !link.revision.publish(snapshot, cx)
+        {
             // Never replace a concurrent user edit or a restored draft.
             self.shared_text = None;
             self.clear_language_server(None, cx);
             self.reload_error =
                 Some("Concurrent edits in another window. This copy was kept separately.".into());
-            return;
         }
-        link.model.update(cx, |shared, cx| {
-            shared.text = text;
-            shared.saved = saved;
-            shared.dirty = dirty;
-            shared.revision += 1;
-            link.seen = shared.revision;
-            cx.notify();
-        });
     }
 
     pub(super) fn receive_text(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -51,13 +40,9 @@ impl Document {
         let Some(link) = &mut self.shared_text else {
             return false;
         };
-        let model = link.model.read(cx);
-        if model.revision == link.seen {
+        let Some(Snapshot { text, saved, dirty }) = link.revision.take_change(cx) else {
             return false;
-        }
-        let (revision, text, saved, dirty) =
-            (model.revision, model.text.clone(), model.saved, model.dirty);
-        self.shared_text.as_mut().unwrap().seen = revision;
+        };
         if self.input.read(cx).text() != &text {
             let value: SharedString = text.to_string().into();
             for input in std::iter::once(&self.input).chain(self.inactive_editor()) {
@@ -103,40 +88,25 @@ impl DotDir {
             return;
         }
         let Some(path) = doc.path.local() else { return };
-        let key = path.to_owned();
-        let initial = Model {
-            text: doc.input.read(cx).text().clone(),
-            saved: doc.saved(),
-            dirty: doc.dirty(),
-            codec: doc.codec,
-            revision: 1,
-        };
-        let model = self.workspace.local_model(key, cx, initial);
-        let current = model.read(cx);
-        if current.codec != doc.codec
-            || current.saved != doc.saved()
-            || (doc.dirty() && doc.input.read(cx).text() != &current.text)
-        {
+        let Some(revision) =
+            self.workspace
+                .resources()
+                .join(path, doc.codec, doc.snapshot_for_peer(cx), cx)
+        else {
             return;
-        }
-        let seen = if current.dirty == doc.dirty() && current.text == *doc.input.read(cx).text() {
-            current.revision
-        } else {
-            0
         };
-        let subscription = cx.observe_in(&model, window, move |this, _, window, cx| {
-            let Some(doc) = this.documents.get_mut(&id) else {
-                return;
-            };
-            if doc.receive_text(window, cx) {
-                this.draft_due
-                    .get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
-                cx.notify();
-            }
-        });
+        let subscription =
+            cx.observe_in(revision.observable(), window, move |this, _, window, cx| {
+                let Some(doc) = this.documents.get_mut(&id) else {
+                    return;
+                };
+                if doc.receive_text(window, cx) {
+                    this.checkpoints.edited(Instant::now());
+                    cx.notify();
+                }
+            });
         doc.shared_text = Some(Link {
-            model,
-            seen,
+            revision,
             _subscription: subscription,
         });
         doc.receive_text(window, cx);
@@ -145,17 +115,18 @@ impl DotDir {
 
 #[cfg(test)]
 pub(super) fn pair(first: &mut Document, second: &mut Document, cx: &mut App) {
-    let model = cx.new(|cx| Model {
-        text: first.input.read(cx).text().clone(),
-        codec: first.codec,
-        saved: first.saved(),
-        dirty: false,
-        revision: 1,
-    });
+    let resources = crate::workspace::resources::Resources::new();
     for doc in [first, second] {
+        let revision = resources
+            .join(
+                doc.path.local().unwrap(),
+                doc.codec,
+                doc.snapshot_for_peer(cx),
+                cx,
+            )
+            .unwrap();
         doc.shared_text = Some(Link {
-            model: model.clone(),
-            seen: 1,
+            revision,
             _subscription: Subscription::new(|| {}),
         });
     }
