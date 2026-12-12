@@ -16,5 +16,6 @@ pub mod archive_ops;
 pub mod archive_passwords;
 pub mod document;
 pub mod filesystems;
+pub mod local;
 mod remote_cache;
 pub mod remote_transfer;
