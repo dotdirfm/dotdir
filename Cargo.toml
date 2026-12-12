@@ -4,6 +4,8 @@ members = [
     "extensions/embedded/image-viewer",
     "crates/dotdir-storage",
     "crates/dotdir-http",
+    "crates/dotdir-wasm",
+    "extensions/marketplace/json-language/syntax",
     "crates/dotdir-schema-store",
     "extensions/marketplace/json",
     "extensions/marketplace/json-language",

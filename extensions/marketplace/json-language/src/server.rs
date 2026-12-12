@@ -8,7 +8,7 @@ use dotdir_language_protocol::{read_message, write_message};
 use editing::{
     Cursor, description, diagnostic_offsets, diagnostic_range, position_offset, wire_range,
 };
-use jsonc_parser::{CollectOptions, ParseOptions, ast::Value as Ast, common::Ranged};
+use jsonc_parser::{CollectOptions, ParseOptions, ast::Value as Ast};
 use lsp_types::{Position, Range};
 use schema::Schemas;
 use serde_json::{Value, json};
@@ -29,18 +29,7 @@ struct Document {
 
 impl Document {
     fn parse_options(&self) -> ParseOptions {
-        ParseOptions {
-            allow_comments: self.jsonc,
-            allow_trailing_commas: self.jsonc,
-            allow_loose_object_property_names: false,
-            allow_missing_commas: false,
-            allow_single_quoted_strings: false,
-            allow_hexadecimal_numbers: false,
-            allow_unary_plus_numbers: false,
-            allow_bare_decimal_point_numbers: false,
-            allow_non_finite_numbers: false,
-            allow_extended_string_escapes: false,
-        }
+        dotdir_json_syntax::options(self.jsonc)
     }
 
     fn ast(&self) -> Result<Option<Ast<'_>>, jsonc_parser::errors::ParseError> {
@@ -82,14 +71,7 @@ impl Document {
 
     fn explicit_schema(&self, ast: Option<&Ast<'_>>) -> Option<String> {
         if let Some(ast) = ast {
-            return Some(
-                ast.as_object()?
-                    .get("$schema")?
-                    .value
-                    .as_string_lit()?
-                    .value
-                    .to_string(),
-            );
+            return dotdir_json_syntax::schema_uri(ast);
         }
         // Keep the schema available while the user is still typing its document.
         static SCHEMA: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -119,17 +101,47 @@ fn absolutize_schema_reference(value: &mut Value, document: &Url, explicit: Opti
     }
 }
 
+#[cfg(feature = "wasm")]
+const SYNTAX_GUEST: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/wasm32-unknown-unknown/release/dotdir_json_syntax.wasm"
+));
+
 struct Service {
+    #[cfg(feature = "wasm")]
+    syntax: dotdir_wasm::Plugin,
     documents: HashMap<String, Document>,
     schemas: Schemas,
 }
 
 impl Service {
-    fn new() -> Self {
-        Self {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            #[cfg(feature = "wasm")]
+            syntax: dotdir_wasm::Runtime::new(None)?.compile(SYNTAX_GUEST)?,
             documents: HashMap::new(),
             schemas: Schemas::new(&Value::Null),
+        })
+    }
+
+    fn inspect<'a>(
+        &self,
+        document: &'a Document,
+    ) -> Result<(dotdir_json_syntax::Report, Option<Ast<'a>>)> {
+        #[cfg(feature = "wasm")]
+        {
+            let bytes = self.syntax.call(
+                document.text.as_bytes(),
+                u32::from(document.jsonc),
+                &self.syntax.token(),
+            )?;
+            Ok((serde_json::from_slice(&bytes)?, None))
         }
+        #[cfg(not(feature = "wasm"))]
+        Ok(dotdir_json_syntax::inspect_with_ast(
+            &document.text,
+            document.jsonc,
+        ))
     }
 
     fn request(&mut self, method: &str, params: &Value) -> Result<Value> {
@@ -163,31 +175,23 @@ impl Service {
                 "items": jsonl_diagnostics(&mut self.schemas, document, &url)?
             }));
         }
-        let ast: Result<Option<Ast<'_>>, _> = if document.jsonl {
-            Ok(None)
-        } else {
-            document.ast()
-        };
-        let parsed = ast.as_ref().ok().and_then(Option::as_ref);
-        let explicit = if document.jsonl {
-            None
-        } else {
-            document.explicit_schema(parsed)
-        };
-        let schemas = self.schemas.for_document(&url, explicit.as_deref());
         if method == "textDocument/diagnostic" {
-            let mut diagnostics = Vec::new();
-            if let Err(error) = &ast {
-                let range = error.range();
-                diagnostics.push(diagnostic(
-                    &document.text,
-                    range.start..range.end,
-                    1,
-                    error.to_string(),
-                ));
-            } else if let Some(ast) = parsed {
-                diagnostics.extend(duplicate_keys(&document.text, ast));
+            let (report, parsed) = self.inspect(document)?;
+            let mut diagnostics: Vec<_> = report
+                .issues
+                .into_iter()
+                .map(|issue| diagnostic(&document.text, issue.start..issue.end, 1, issue.message))
+                .collect();
+            // The guest cannot open files or access the network. The host
+            // only needs an AST here to locate schema validation errors.
+            if report.valid {
+                let explicit = report.schema;
+                let schemas = self.schemas.for_document(&url, explicit.as_deref());
                 if !schemas.is_empty() {
+                    let ast = match parsed {
+                        Some(ast) => ast,
+                        None => document.ast()?.context("Missing syntax tree")?,
+                    };
                     let mut value: Value = jsonc_parser::parse_to_serde_value(
                         &document.text,
                         &document.parse_options(),
@@ -217,7 +221,7 @@ impl Service {
                             let message = error.to_string();
                             if seen.insert((path.clone(), message.clone())) {
                                 diagnostics.push(json!({
-                                    "range": diagnostic_range(&document.text, ast, &path),
+                                    "range": diagnostic_range(&document.text, &ast, &path),
                                     "severity": 1,
                                     "source": "JSON Schema",
                                     "message": message,
@@ -232,6 +236,18 @@ impl Service {
             }
             return Ok(json!({"kind":"full","items":diagnostics}));
         }
+        let ast: Result<Option<Ast<'_>>, _> = if document.jsonl {
+            Ok(None)
+        } else {
+            document.ast()
+        };
+        let parsed = ast.as_ref().ok().and_then(Option::as_ref);
+        let explicit = if document.jsonl {
+            None
+        } else {
+            document.explicit_schema(parsed)
+        };
+        let schemas = self.schemas.for_document(&url, explicit.as_deref());
         let position: Position = serde_json::from_value(params["position"].clone())?;
         let (cursor, source, line) = if document.jsonl {
             let Some(offset) = position_offset(&document.text, position) else {
@@ -344,39 +360,11 @@ fn diagnostic(text: &str, offsets: std::ops::Range<usize>, severity: u8, message
     json!({"range":wire_range(text, offsets),"severity":severity,"source":"JSON","message":message})
 }
 
-fn duplicate_keys(text: &str, value: &Ast<'_>) -> Vec<Value> {
-    duplicate_keys_at(text, value, 0)
-}
-
 fn duplicate_keys_at(text: &str, value: &Ast<'_>, base: usize) -> Vec<Value> {
-    fn walk(text: &str, value: &Ast<'_>, base: usize, diagnostics: &mut Vec<Value>) {
-        match value {
-            Ast::Object(object) => {
-                let mut seen = std::collections::BTreeSet::new();
-                for property in &object.properties {
-                    let name = property.name.as_str();
-                    if !seen.insert(name) && diagnostics.len() < 100 {
-                        diagnostics.push(diagnostic(
-                            text,
-                            base + property.name.start()..base + property.name.end(),
-                            1,
-                            format!("Duplicate object key \"{name}\"."),
-                        ));
-                    }
-                    walk(text, &property.value, base, diagnostics);
-                }
-            }
-            Ast::Array(array) => {
-                for element in &array.elements {
-                    walk(text, element, base, diagnostics);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut diagnostics = Vec::new();
-    walk(text, value, base, &mut diagnostics);
-    diagnostics
+    dotdir_json_syntax::duplicates(value)
+        .into_iter()
+        .map(|issue| diagnostic(text, base + issue.start..base + issue.end, 1, issue.message))
+        .collect()
 }
 
 fn jsonl_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
@@ -475,7 +463,7 @@ fn jsonl_diagnostics(schemas: &mut Schemas, document: &Document, url: &Url) -> R
 }
 
 pub(crate) fn serve() -> Result<()> {
-    let mut service = Service::new();
+    let mut service = Service::new()?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while !input.fill_buf()?.is_empty() {
@@ -507,8 +495,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn syntax_keeps_jsonc_and_utf16_locations() -> Result<()> {
+        let mut service = Service::new()?;
+        let uri = "file:///example.jsonc";
+        let text = r#"{"🦀":1,"a":2,"a":3, /* note */ }"#;
+        service.documents.insert(
+            uri.into(),
+            Document {
+                text: text.into(),
+                jsonc: true,
+                jsonl: false,
+            },
+        );
+        let params = json!({"textDocument":{"uri":uri}});
+        let report = service.request("textDocument/diagnostic", &params)?;
+        let items = report["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0]["message"].as_str().unwrap().contains("Duplicate"));
+        let prefix = &text[..text.rfind("\"a\"").unwrap()];
+        assert_eq!(
+            items[0]["range"]["start"]["character"],
+            prefix.encode_utf16().count()
+        );
+        service.documents.get_mut(uri).unwrap().jsonc = false;
+        let strict = service.request("textDocument/diagnostic", &params)?;
+        assert_ne!(strict, report);
+        assert_eq!(strict["items"].as_array().unwrap().len(), 1);
+        Ok(())
+    }
+
+    #[cfg(feature = "wasm")]
+    #[test]
+    #[ignore = "measures cold compilation and repeated syntax requests"]
+    fn measure_syntax() -> Result<()> {
+        use std::{hint::black_box, time::Instant};
+        fn rss() -> Option<usize> {
+            let output = std::process::Command::new("ps")
+                .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output()
+                .ok()?;
+            std::str::from_utf8(&output.stdout)
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        }
+        let cache = tempfile::tempdir()?;
+        let runtime = dotdir_wasm::Runtime::new(Some(cache.path()))?;
+        let before = rss();
+        let start = Instant::now();
+        drop(runtime.compile(SYNTAX_GUEST)?);
+        let cold = start.elapsed();
+        let start = Instant::now();
+        let plugin = runtime.compile(SYNTAX_GUEST)?;
+        let warm = start.elapsed();
+        assert!(runtime.hits() > 0);
+        let sample = r#"{"a":1,"a":2,"tags":["🦀","b"],"valid":true}"#;
+        let text = format!("[{}]", vec![sample; 64].join(","));
+        let call = || -> Result<dotdir_json_syntax::Report> {
+            Ok(serde_json::from_slice(&plugin.call(
+                text.as_bytes(),
+                0,
+                &plugin.token(),
+            )?)?)
+        };
+        assert_eq!(dotdir_json_syntax::inspect(&text, false), call()?);
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(call()?);
+        }
+        let guest = start.elapsed() / 100;
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(dotdir_json_syntax::inspect(&text, false));
+        }
+        let native = start.elapsed() / 100;
+        let live = rss();
+        drop(plugin);
+        assert_eq!(runtime.active(), 0);
+        drop(runtime);
+        eprintln!(
+            "{} byte guest, {} byte input, cold {cold:?}, warm {warm:?}, guest {guest:?}, native {native:?}, RSS KiB before {before:?} loaded {live:?} unloaded {:?}",
+            SYNTAX_GUEST.len(),
+            text.len(),
+            rss()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn validates_completes_and_hovers_with_a_schema_in_jsonc() -> Result<()> {
-        let mut service = Service::new();
+        let mut service = Service::new()?;
         service.request("initialize", &json!({
             "initializationOptions": {
                 "schemas": [{
@@ -557,7 +634,7 @@ mod tests {
 
     #[test]
     fn reports_duplicate_keys_and_hides_used_keys_from_completion() -> Result<()> {
-        let mut service = Service::new();
+        let mut service = Service::new()?;
         service.request(
             "initialize",
             &json!({
@@ -620,7 +697,7 @@ mod tests {
 
     #[test]
     fn jsonl_reports_duplicate_keys_and_completes_per_line() -> Result<()> {
-        let mut service = Service::new();
+        let mut service = Service::new()?;
         service.request(
             "initialize",
             &json!({
@@ -694,7 +771,7 @@ mod tests {
                 }
             }"#,
         )?;
-        let mut service = Service::new();
+        let mut service = Service::new()?;
         service.request(
             "initialize",
             &json!({

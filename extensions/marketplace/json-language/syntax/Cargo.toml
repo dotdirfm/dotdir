@@ -1,0 +1,13 @@
+[package]
+name = "dotdir-json-syntax"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jsonc-parser = "0.34"
+serde_json.workspace = true
+serde.workspace = true
