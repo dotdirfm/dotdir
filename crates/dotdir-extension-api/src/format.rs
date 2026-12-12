@@ -12,6 +12,8 @@ struct Manifest {
     version: String,
     description: Option<String>,
     runtime: String,
+    #[serde(default)]
+    permissions: access::Permissions,
     main: Option<String>,
     native: Option<Value>,
     #[serde(rename = "adapter")]
@@ -64,6 +66,10 @@ fn parse(value: Value, source: bool) -> Result<ExtensionManifest> {
         node_semver::Range::parse(&range)?;
         dependencies.insert(id, Some(range));
     }
+    ensure!(
+        m.permissions.is_empty() || matches!(m.runtime.as_str(), "quickjs" | "native"),
+        "Only guests may request host services"
+    );
     let runtimes = match (m.runtime.as_str(), m.main, m.native) {
         ("declarative", None, None) => vec![],
         ("node", Some(main), None)
@@ -110,6 +116,7 @@ fn parse(value: Value, source: bool) -> Result<ExtensionManifest> {
         description: m.description,
         api_version: Some(m.api_version),
         runtimes,
+        permissions: m.permissions,
         dependencies,
         contributions: m.contributes,
     })

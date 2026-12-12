@@ -62,6 +62,7 @@ pub fn inventory_bytes(raw: &[u8]) -> Result<Value> {
         "contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
     for (from, to) in [
         ("native", "dotdirNative"),
+        ("permissions", "dotdirPermissions"),
         ("adapter", "dotdirAdapter"),
         ("dependencies", "dotdirDependencies"),
         ("main", "dotdirQuickJs"),
@@ -125,6 +126,7 @@ pub fn check_manifest(root: &Path, manifest: &Value) -> Result<()> {
         for key in [
             "dotdirManifestSha256",
             "dotdirQuickJs",
+            "dotdirPermissions",
             "dotdirNative",
             "dotdirAdapter",
         ] {

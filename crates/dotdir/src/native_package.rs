@@ -47,6 +47,7 @@ const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
 pub struct Verified {
     providers: Providers,
+    permissions: dotdir_extension_api::access::Permissions,
     pub binary: PathBuf,
     pub digest: String,
 }
@@ -318,6 +319,11 @@ fn verify_with_id(
         "provider executable does not match the signed package"
     );
     Ok(Verified {
+        permissions: serde_json::from_value(
+            m.get("dotdirPermissions")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([])),
+        )?,
         binary,
         digest,
         providers,
@@ -639,6 +645,13 @@ pub(crate) fn projected_binary(root: &Path, id: &str, version: &str) -> Result<P
     cache_binary(directory, verified)
 }
 pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result<PathBuf> {
+    Ok(provider_launch(root, id, role)?.0)
+}
+pub(crate) fn provider_launch(
+    root: &Path,
+    id: &str,
+    role: Capability,
+) -> Result<(PathBuf, dotdir_extension_api::access::Permissions)> {
     let parent = root.parent().context("Missing package directory")?;
     let package =
         crate::open_vsx::package_in(parent).context("Missing installed native package")?;
@@ -652,7 +665,11 @@ pub(crate) fn provider_binary(root: &Path, id: &str, role: Capability) -> Result
         verified.providers.contains(role),
         "Wrong native service launcher"
     );
-    cache_binary(&crate::profile::config().join("extensions"), verified)
+    let grants = verified.permissions.clone();
+    Ok((
+        cache_binary(&crate::profile::config().join("extensions"), verified)?,
+        grants,
+    ))
 }
 /// Registrations come from one policy-filtered, signature-verified refresh.
 #[derive(Default)]
@@ -764,6 +781,7 @@ impl Service {
     pub fn language_binary(&self) -> Result<PathBuf> {
         language_binary(&self.root, &self.id)
     }
+    #[cfg(test)]
     pub fn binary(&self) -> Result<PathBuf> {
         provider_binary(&self.root, &self.id, Capability::Panel)
     }

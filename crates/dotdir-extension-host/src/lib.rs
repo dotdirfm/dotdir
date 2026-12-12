@@ -25,6 +25,8 @@ pub struct Manifest {
     pub name: String,
     pub version: String,
     pub api_version: u32,
+    #[serde(default)]
+    pub permissions: dotdir_extension_api::access::Permissions,
     pub main: String,
 }
 
@@ -643,6 +645,7 @@ impl Guest {
         let raw = discovery::read(directory, importer)?;
         let manifest = Manifest::deserialize(&raw)?;
         let id = manifest.id.clone();
+        let raw_permissions = raw["permissions"].clone();
         let imported = importer.import(raw)?;
         if let Some(expected) = expected {
             anyhow::ensure!(
@@ -653,11 +656,12 @@ impl Guest {
                     ),
                 "QuickJS extension identity or runtime changed"
             );
-            let compatibility = discovery::read(directory, discovery::importer("package.json")?)?;
-            discovery::check_manifest(directory, &compatibility)?;
+            let inventory = discovery::inventory(directory)?;
+            discovery::check_manifest(directory, &inventory)?;
             anyhow::ensure!(
-                compatibility["dotdirQuickJs"] == manifest.main
-                    && compatibility["version"] == manifest.version,
+                inventory["dotdirQuickJs"] == manifest.main
+                    && inventory["dotdirPermissions"] == raw_permissions
+                    && inventory["version"] == manifest.version,
                 "QuickJS package changed during activation"
             );
         }
@@ -740,17 +744,23 @@ impl Guest {
         Ok((
             Self {
                 id,
-                storage: storage.map(|service| {
-                    (
-                        expected.map(str::to_owned).unwrap_or_else(|| {
-                            format!(
-                                "local:{:x}",
-                                Sha256::digest(base.to_string_lossy().as_bytes())
-                            )
-                        }),
-                        service,
-                    )
-                }),
+                storage: storage
+                    .filter(|_| {
+                        manifest
+                            .permissions
+                            .contains(&dotdir_extension_api::access::Permission::Storage)
+                    })
+                    .map(|service| {
+                        (
+                            expected.map(str::to_owned).unwrap_or_else(|| {
+                                format!(
+                                    "local:{:x}",
+                                    Sha256::digest(base.to_string_lossy().as_bytes())
+                                )
+                            }),
+                            service,
+                        )
+                    }),
                 services,
                 responses: Default::default(),
                 pending: Default::default(),
@@ -1153,7 +1163,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         fs::write(
             dir.join("extension.yaml"),
-            r#"{"format":1,"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js"}"#,
+            r#"{"format":1,"permissions":["storage","documentsRead","documentsWrite","context","filesystemRead","filesystemWrite","status","progress","notifications"],"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js"}"#,
         )
         .unwrap();
         fs::write(dir.join("main.js"), source).unwrap();
@@ -1171,7 +1181,7 @@ mod tests {
         );
         fs::write(
             dir.join("extension.yaml"),
-            r#"{"format":1,"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js",
+            r#"{"format":1,"permissions":["storage","documentsRead","documentsWrite","context","filesystemRead","filesystemWrite","status","progress","notifications"],"runtime":"quickjs","id":"demo.test","name":"Test","version":"1.0.0","api_version":1,"main":"main.js",
           "contributes":{"locationAliases":{"src":"/tmp"},
           "commandLineCommands":[{"prefix":"go:","command":"jump"}],
           "commandLineCompletions":[{"prefix":"git","command":"suggest"}],
@@ -1228,6 +1238,32 @@ mod tests {
             fs::write(dir.join("main.js"), source).unwrap();
             assert!(host.load(dir.clone()).recv().unwrap().is_err());
         }
+    }
+    #[test]
+    fn storage_is_denied_by_default() {
+        let (_temp, dir, cache) = fixture(
+            "dotdir.registerCommand('read','Read',c=>({message:c.globalState.get('secret')}));",
+        );
+        let path = dir.join("extension.yaml");
+        let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        m.as_object_mut().unwrap().remove("permissions");
+        fs::write(path, m.to_string()).unwrap();
+        let host = ExtensionHost::with_storage(
+            cache,
+            Some(Arc::new(|_, _, _| panic!("denied storage call escaped"))),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let error = host
+            .invoke(
+                "demo.test".into(),
+                "read".into(),
+                serde_json::json!({}),
+                Value::Null,
+            )
+            .recv()
+            .unwrap()
+            .unwrap_err();
+        assert!(error.to_string().contains("Storage unavailable"), "{error}");
     }
     #[test]
     fn storage_identity_and_workspace_are_bound_outside_guest_code() {

@@ -684,6 +684,7 @@ pub(crate) struct DotDir {
     terminal_cursor_since: Instant,
     pub(crate) line_state: command_line::State,
     extension_generation: u64,
+    guest_lifetime: Arc<()>,
     extension_host: Option<ExtensionHost>,
     quickjs_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,
     grammars: crate::textmate::Grammars,

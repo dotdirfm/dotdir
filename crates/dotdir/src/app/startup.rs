@@ -257,6 +257,7 @@ impl DotDir {
             terminal_cursor_since: Instant::now(),
             line_state: Default::default(),
             extension_generation: 0,
+            guest_lifetime: Default::default(),
             extension_host: None,
             quickjs_endpoints: HashMap::new(),
             grammars: Default::default(),

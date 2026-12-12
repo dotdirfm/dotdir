@@ -93,6 +93,7 @@ pub fn import(mut value: Value) -> Result<ExtensionManifest> {
         description: value["description"].as_str().map(str::to_owned),
         api_version: None,
         runtimes: runtimes(&value),
+        permissions: Default::default(),
         dependencies: dependencies(&value)?,
         contributions: match value.get_mut("contributes").map(Value::take) {
             None | Some(Value::Null) => Map::new(),

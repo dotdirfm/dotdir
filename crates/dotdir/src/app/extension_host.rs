@@ -3,6 +3,7 @@ use super::*;
 impl DotDir {
     pub fn load_extensions(&mut self, cx: &mut Context<Self>) {
         let initial = self.extension_generation == 0;
+        self.guest_lifetime = Arc::new(());
         self.extension_generation += 1;
         self.line_state.invalidate();
         self.declared_aliases.clear();
@@ -167,9 +168,17 @@ impl DotDir {
                 .extension_host
                 .get_or_insert_with(|| {
                     let tx = self.tx.clone();
+                    let lease = Arc::downgrade(&self.guest_lifetime);
                     ExtensionHost::with_services(
                         crate::profile::cache().join("quickjs"),
-                        Some(Arc::new(crate::extension_storage::native)),
+                        Some(Arc::new(move |owner, workspace, request| {
+                            anyhow::ensure!(
+                                lease.strong_count() > 0
+                                    && !crate::policy::current().restricts_packages(),
+                                "Extension storage access revoked"
+                            );
+                            crate::extension_storage::native(owner, workspace, request)
+                        })),
                         Some(Arc::new(move |call: ServiceCall| {
                             let _ = tx.send(Message::QuickJsService {
                                 generation,
