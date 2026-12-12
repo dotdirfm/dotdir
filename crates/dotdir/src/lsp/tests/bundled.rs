@@ -460,7 +460,7 @@ fn native_typescript_projects() {
         buffer.close();
     }
     servers.expire_idle(Instant::now() + SESSION_IDLE_TIMEOUT + Duration::from_secs(1));
-    assert!(servers.sessions.is_empty());
+    assert!(servers.sessions.local().next().is_none());
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn bundled_typescript_remote_mounts() {
     }
     servers.disconnect_remote();
     assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap()["error"].is_object());
-    assert!(servers.virtual_sessions.is_empty());
+    assert!(servers.sessions.all().next().is_none());
     for (b, _) in open {
         assert!(!b.connection.running.load(Ordering::Relaxed));
     }
