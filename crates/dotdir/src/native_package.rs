@@ -73,9 +73,37 @@ pub(crate) fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 pub fn hash(path: &Path) -> Result<String> {
-    let mut hash = Sha256::new();
-    std::io::copy(&mut regular(path, 512 * 1024 * 1024)?, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()))
+    use std::fmt::Write;
+    const LIMIT: u64 = 512 * 1024 * 1024;
+    let mut input = regular(path, LIMIT)?.take(LIMIT + 1);
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0; 32 * 1024];
+    loop {
+        let n = match input.read(&mut buffer) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if n == 0 {
+            break;
+        }
+        ensure!(input.limit() != 0, "Native binary exceeds size limit");
+        digest.update(&buffer[..n]);
+    }
+    let mut hex = String::with_capacity(64);
+    for b in digest.finish().as_ref() {
+        write!(hex, "{b:02x}")?;
+    }
+    Ok(hex)
+}
+#[test]
+fn streamed_binary_hash_matches_manifest_digest() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test");
+    for bytes in [vec![], vec![3; 32768], vec![87; 97531]] {
+        fs::write(&path, &bytes)?;
+        assert_eq!(hash(&path)?, format!("{:x}", Sha256::digest(&bytes)));
+    }
+    Ok(())
 }
 #[cfg(test)]
 thread_local! { pub(crate) static FIXTURE_KEY: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) }; }

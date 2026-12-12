@@ -213,11 +213,8 @@ impl DotDir {
                     return;
                 }
                 project.trusted = true;
-                if let Err(error) = service.binary() {
-                    self.documents.get_mut(&id).unwrap().lsp_status =
-                        Some(format!("Cannot start {}: {error}", service.title));
-                    return;
-                }
+                // The connection worker verifies the binary at launch and reports
+                // failures via Notice::Failed. Reused sessions need no disk I/O.
                 let buffer = self
                     .language_servers
                     .attach_native(project, id, local, text, language, &service);
