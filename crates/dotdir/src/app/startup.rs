@@ -296,6 +296,13 @@ impl DotDir {
                 let mut filesystems = Filesystems::new(extension_logs.clone());
                 filesystems.archive_passwords = Arc::new(passwords);
                 filesystems.configure_remote_archive_cache(settings.remote_archive_cache_mb);
+                filesystems.configure_remote_archive_cache_dir(
+                    crate::profile::cache().join("remote-archives"),
+                );
+                filesystems.configure_node(
+                    Arc::new(|configured| crate::node_runtime::resolve(configured, &[]).ok()),
+                    crate::profile::cache().join("node"),
+                );
                 filesystems
             },
             password_requests: VecDeque::new(),

@@ -5,7 +5,6 @@ use extension_fs::ExtensionProvider;
 use crate::{
     archive::PREVIEW_LIMIT,
     archive_passwords::{ArchiveAccess, ArchiveKey, ArchivePasswords, PasswordScope},
-    extension_adapter,
     extension_logs::ExtensionLogs,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -21,7 +20,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -265,10 +264,15 @@ pub struct Filesystems {
     extension_providers: Arc<Mutex<HashMap<String, ExtensionProvider>>>,
     remote: Arc<HashMap<String, RemoteProvider>>,
     remote_archive_cache_limit: Arc<Mutex<u64>>,
+    remote_archive_cache_dir: PathBuf,
+    node_resolver: NodeResolver,
+    node_cache: PathBuf,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
     interactive: bool,
 }
+
+pub type NodeResolver = Arc<dyn Fn(Option<&Path>) -> Option<PathBuf> + Send + Sync>;
 
 impl Filesystems {
     pub fn new(logs: ExtensionLogs) -> Self {
@@ -277,6 +281,9 @@ impl Filesystems {
             native_library_schemes: Default::default(),
             remote: Arc::new(HashMap::new()),
             remote_archive_cache_limit: Arc::new(Mutex::new(0)),
+            remote_archive_cache_dir: PathBuf::new(),
+            node_resolver: Arc::new(|configured| configured.map(Path::to_path_buf)),
+            node_cache: PathBuf::new(),
             extension_providers: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
@@ -373,6 +380,19 @@ impl Filesystems {
     pub(crate) fn configure_remote_archive_cache(&mut self, megabytes: u64) {
         *self.remote_archive_cache_limit.lock().unwrap() =
             megabytes.min(512).saturating_mul(1024 * 1024);
+    }
+
+    pub(crate) fn configure_remote_archive_cache_dir(&mut self, directory: PathBuf) {
+        self.remote_archive_cache_dir = directory;
+    }
+
+    pub(crate) fn remote_archive_cache_dir(&self) -> &Path {
+        &self.remote_archive_cache_dir
+    }
+
+    pub(crate) fn configure_node(&mut self, resolver: NodeResolver, cache: PathBuf) {
+        self.node_resolver = resolver;
+        self.node_cache = cache;
     }
 
     pub(crate) fn remote_archive_cache_limit(&self) -> u64 {
@@ -820,6 +840,8 @@ impl Filesystems {
             entry,
             root,
             node,
+            node_resolver: self.node_resolver.clone(),
+            node_cache: self.node_cache.clone(),
             logs,
         });
         let providers = Arc::make_mut(&mut self.providers);
@@ -999,20 +1021,34 @@ struct NodeProvider {
     entry: PathBuf,
     root: PathBuf,
     node: Option<PathBuf>,
+    node_resolver: NodeResolver,
+    node_cache: PathBuf,
     logs: ExtensionLogs,
+}
+
+fn host_command(node: &Path, cache: &Path, script: &str) -> Command {
+    let mut command = dotdir_core::process::background_command(node);
+    command.env_remove("NODE_OPTIONS");
+    if let Ok(exe) = std::env::current_exe() {
+        command.env("DOTDIR_WEBVIEW_EXE", exe);
+    }
+    command
+        .args(["--input-type=module", "--eval", script])
+        .env_remove("DOTDIR_VSCODE_LANGUAGE")
+        .env("NODE_COMPILE_CACHE", cache);
+    command
 }
 
 impl NodeProvider {
     fn request(&self, operation: &str, path: &ProviderPath, limit: usize) -> Result<Vec<u8>> {
-        let node = extension_adapter::node_path(self.node.as_deref())
+        let node = (self.node_resolver)(self.node.as_deref())
             .context("Node.js 22.15 or newer is required for filesystem extensions")?;
-        let cache = crate::profile::cache().join("node");
         let address =
             json!({"uri": path.to_string(), "scheme": path.scheme, "segments": path.parts})
                 .to_string();
-        let mut child = extension_adapter::host_command(
+        let mut child = host_command(
             &node,
-            &cache,
+            &self.node_cache,
             include_str!("../node-hosts/dist/filesystem_host.mjs"),
         )
         .arg("--")
@@ -1237,6 +1273,10 @@ mod tests {
         "#).unwrap();
         let logs = ExtensionLogs::default();
         let mut filesystems = Filesystems::new(logs.clone());
+        filesystems.configure_node(
+            Arc::new(|configured| crate::node_runtime::resolve(configured, &[]).ok()),
+            crate::profile::cache().join("node"),
+        );
         let manifest = |schemes: &[&str]| {
             serde_json::from_value(json!({
                 "id": "fixture", "api_version": 1, "main": "main.mjs", "filesystems": schemes

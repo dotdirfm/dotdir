@@ -843,15 +843,6 @@ pub(crate) fn node_command(node: &Path) -> Command {
 
 pub(crate) use dotdir_core::process::background_command;
 
-pub(crate) fn host_command(node: &Path, cache: &Path, script: &str) -> Command {
-    let mut command = node_command(node);
-    command
-        .args(["--input-type=module", "--eval", script])
-        .env_remove("DOTDIR_VSCODE_LANGUAGE")
-        .env("NODE_COMPILE_CACHE", cache);
-    command
-}
-
 impl Drop for Process {
     fn drop(&mut self) {
         self.filesystem.disconnect();
@@ -872,8 +863,4 @@ fn read_reply(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Reply> {
         "Invalid or oversized VS Code extension host message"
     );
     serde_json::from_slice(line).context("Reading the VS Code extension host reply")
-}
-
-pub(crate) fn node_path(configured: Option<&Path>) -> Option<PathBuf> {
-    crate::node_runtime::resolve(configured, &[]).ok()
 }

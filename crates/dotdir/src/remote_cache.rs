@@ -2,7 +2,6 @@
 use crate::{
     archive::VirtualFile,
     filesystems::{Filesystems, ProviderPath},
-    profile,
 };
 use anyhow::{Context, Result, ensure};
 use dotdir_core::copy::CancelToken;
@@ -52,7 +51,7 @@ pub(crate) fn open(
         return Ok(None);
     }
 
-    let root = cache_root();
+    let root = cache_root(filesystems);
     let identity = filesystems
         .remote_identity(path)
         .unwrap_or_else(|| path.to_string());
@@ -110,10 +109,17 @@ pub(crate) fn open(
     Ok(Some(VirtualFile::local(&cache)?))
 }
 
-fn cache_root() -> PathBuf {
+fn cache_root(filesystems: &Filesystems) -> PathBuf {
     env::var_os("DOTDIR_REMOTE_ARCHIVE_CACHE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| profile::cache().join(CACHE_DIRECTORY))
+        .unwrap_or_else(|| {
+            let configured = filesystems.remote_archive_cache_dir();
+            if configured.as_os_str().is_empty() {
+                env::temp_dir().join("dotdir").join(CACHE_DIRECTORY)
+            } else {
+                configured.to_owned()
+            }
+        })
 }
 
 fn entry_matches(entry: &Entry, path: &ProviderPath, version: &ObjectVersion) -> bool {
