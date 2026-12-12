@@ -12,7 +12,18 @@ env:
 permissions:
   contents: read
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install PyYAML==6.0.3
+      - run: |
+          python3 scripts/test-changed-extensions.py
+          python3 scripts/marketplace_manifest.py "extensions/marketplace/$PROVIDER"
   textmate:
+    needs: validate
     if: inputs.provider == 'textmate'
     runs-on: ubuntu-24.04
     steps:
@@ -26,6 +37,7 @@ jobs:
           name: signed-textmate
           path: dist/*.dotdirext
   build:
+    needs: validate
     if: inputs.provider != 'textmate'
     strategy:
       fail-fast: false

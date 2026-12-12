@@ -1,5 +1,5 @@
 """Publish immutable platform packages without changing the desktop latest release."""
-import hashlib, json, os, re, shutil, subprocess, tempfile, zipfile
+import hashlib, json, os, re, shutil, subprocess, tempfile
 from pathlib import Path
 
 def gh(*args):
@@ -22,26 +22,19 @@ def main():
     files = sorted(p for p in root.rglob("*.dotdirext") if re.search(r"-(darwin-arm64|linux-x64|win32-x64)\.dotdirext$", p.name))
     if len(files) != 3:
         raise ValueError("Expected three platform packages")
-    with zipfile.ZipFile(files[0]) as z:
-        needs_yaml = "extension/package.json" not in z.namelist()
-        if needs_yaml:
-            import yaml
-            declaration = yaml.safe_load(z.read("extension/extension.yaml"))
-            m = dict(name=declaration["id"].split(".", 1)[1], version=declaration["version"], displayName=declaration["name"])
-        else:
-            m = json.loads(z.read("extension/package.json"))
-    name, version = m["name"], m["version"]
+    from marketplace_manifest import package
+    declarations = [package(file) for file in files]
+    first = declarations[0]
+    if any((m["id"], m["version"], m["runtime"]) != (first["id"], first["version"], first["runtime"]) for m in declarations):
+        raise ValueError("Inconsistent platform declarations")
+    name, version = first["id"].split(".", 1)[1], first["version"]
+    m = dict(displayName=first["name"])
     tag = f"extension-{name}-v{version}"
     if not re.fullmatch(r"extension-[a-z0-9-]+-v\d+\.\d+\.\d+", tag):
         raise ValueError(tag)
     expected = {f"dotdirfm.{name}-{version}-{t}.dotdirext" for t in ("darwin-arm64","linux-x64","win32-x64")}
     if {p.name for p in files} != expected:
         raise ValueError("Mismatched packages")
-    if needs_yaml:
-        # Older desktops cannot verify a YAML sidecar. Keep the existing
-        # marketplace version available until the compatible desktop ships.
-        stable = gh("release", "view", "--json", "tagName", "--jq", ".tagName").strip()
-        gh("api", f"repos/{{owner}}/{{repo}}/contents/docs/yaml-packages.md?ref={stable}", "--silent")
     # Keep the deployed mirror's signed filename contract during the transition.
     legacy = []
     for package in files:
