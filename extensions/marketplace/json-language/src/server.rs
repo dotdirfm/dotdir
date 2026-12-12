@@ -580,6 +580,23 @@ mod tests {
             text.len(),
             rss()
         );
+        // Measure in one process. A fresh runtime per cycle also catches
+        // engine, cache and worker lifetime leaks across provider restarts.
+        for cycle in 1..=1000 {
+            let runtime = dotdir_wasm::Runtime::new(Some(cache.path()))?;
+            let plugin = runtime.compile(SYNTAX_GUEST)?;
+            assert!(runtime.hits() > 0);
+            black_box(plugin.call(text.as_bytes(), 0, &plugin.token())?);
+            assert_eq!(runtime.active(), 0);
+            drop(plugin);
+            drop(runtime);
+            if matches!(
+                cycle,
+                1 | 10 | 25 | 50 | 100 | 200 | 250 | 255 | 256 | 260 | 275 | 300 | 500 | 750 | 1000
+            ) {
+                eprintln!("after {cycle} reloads, RSS KiB {:?}", rss());
+            }
+        }
         Ok(())
     }
 
