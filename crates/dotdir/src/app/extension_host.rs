@@ -1517,31 +1517,59 @@ impl DotDir {
                             && doc.input.read(cx).text() == &pending.text,
                         "The source document changed"
                     );
-                    self.apply_workspace_edits(files, window, cx)?;
-                    let doc = &self.documents[&document];
-                    let editor = doc.input.read(cx);
-                    let pending = self.vscode_host.pending.as_mut().unwrap();
-                    if editor.text() != &pending.text {
-                        pending.version += 1;
-                        pending.text = editor.text().clone();
-                    }
-                    Ok(extension_adapter::editor_snapshot(
-                        doc.path.local().unwrap(),
-                        pending.version,
-                        editor.text(),
-                        editor.selected_range(),
-                        editor.is_selection_reversed(),
-                    ))
+                    Ok(document)
                 })();
-                if let Err(error) = &result {
-                    self.status = format!("Workspace edit rejected: {error:#}");
-                    self.extension_logs
-                        .source("dotdir", "VS Code commands")
-                        .error(&self.status);
-                }
-                if let Err(error) = self.vscode_host.acknowledge_workspace(id, serial, result) {
-                    self.error(error, cx);
-                }
+                let document = match result {
+                    Ok(id) => id,
+                    Err(e) => {
+                        self.report_error("Workspace Edit", &e, cx);
+                        if let Err(error) =
+                            self.vscode_host.acknowledge_workspace(id, serial, Err(e))
+                        {
+                            self.error(error, cx)
+                        }
+                        return;
+                    }
+                };
+                self.edit_workspace(files, window, cx, move |view, applied, cx| {
+                    let result = (|| -> anyhow::Result<_> {
+                        applied?;
+                        let doc = view.documents.get(&document).context("Editor closed")?;
+                        let editor = doc.input.read(cx);
+                        let pending = view
+                            .vscode_host
+                            .pending
+                            .as_mut()
+                            .filter(|p| p.id == id && p.version == version)
+                            .context("Command changed")?;
+                        if editor.text() != &pending.text {
+                            pending.version += 1;
+                            pending.text = editor.text().clone();
+                        }
+                        Ok(extension_adapter::editor_snapshot(
+                            doc.path.local().context("Expected local file")?,
+                            pending.version,
+                            editor.text(),
+                            editor.selected_range(),
+                            editor.is_selection_reversed(),
+                        ))
+                    })();
+                    if let Err(error) = &result {
+                        view.status = format!("Workspace edit rejected: {error:#}");
+                        view.extension_logs
+                            .source("dotdir", "VS Code commands")
+                            .error(&view.status);
+                    }
+                    if view
+                        .vscode_host
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.id == id)
+                        && let Err(e) = view.vscode_host.acknowledge_workspace(id, serial, result)
+                    {
+                        view.error(e, cx);
+                    }
+                });
             }
             extension_adapter::Reply::Done { id, error } => {
                 if let Some(pending) = self.vscode_host.pending.take_if(|pending| pending.id == id)

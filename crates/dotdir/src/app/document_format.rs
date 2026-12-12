@@ -162,8 +162,11 @@ impl DotDir {
                     };
                     let files =
                         serde_json::from_value(action.data.context("Missing workspace edits")?)?;
-                    this.apply_workspace_edits(files, window, cx)?;
-                    Ok(action.title)
+                    this.edit_workspace(files, window, cx, move |view, result, cx| match result {
+                        Ok(_) => view.status = action.title,
+                        Err(e) => view.report_error("Source Action", &e, cx),
+                    });
+                    Ok("Applying changes…".to_string())
                 })();
                 match result {
                     Ok(status) => this.status = status,

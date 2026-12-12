@@ -211,12 +211,16 @@ impl DotDir {
                     return;
                 }
                 if buffer.standard_lsp() {
-                    let result = serde_json::from_value(data["wire"].clone())
-                        .map_err(anyhow::Error::from)
-                        .and_then(|files| self.apply_workspace_edits(files, window, cx));
-                    match result {
-                        Ok(_) => self.status = action.title,
-                        Err(error) => self.report_error("Code Action", &error, cx),
+                    match serde_json::from_value(data["wire"].clone()) {
+                        Ok(files) => {
+                            self.edit_workspace(files, window, cx, move |view, result, cx| {
+                                match result {
+                                    Ok(_) => view.status = action.title,
+                                    Err(e) => view.report_error("Code Action", &e, cx),
+                                }
+                            })
+                        }
+                        Err(e) => self.report_error("Code Action", &e.into(), cx),
                     }
                     return;
                 }
@@ -290,26 +294,41 @@ impl DotDir {
                             _ => None,
                         })
                         .collect();
-                    self.apply_workspace_edits(files, window, cx)?;
-                    let mut updated = Vec::new();
-                    for doc in self.documents.values() {
-                        if let Some(buffer) = doc
-                            .services
-                            .session(session)
-                            .filter(|b| uris.contains(b.uri()))
-                        {
-                            let text = doc.input.read(cx).text();
-                            updated.push(buffer.acknowledge_workspace_text(text)?);
-                        }
-                    }
-                    Ok(serde_json::Value::Array(updated))
+                    Ok(uris)
                 })();
-                respond(result.unwrap_or_else(|error| {
-                    if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
-                        self.report_error("Could Not Update Imports", &error, cx);
+                let uris = match result {
+                    Ok(uris) => uris,
+                    Err(error) => {
+                        if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
+                            self.report_error("Could Not Update Imports", &error, cx);
+                        }
+                        respond(serde_json::json!({"error":format!("{error:#}")}));
+                        return;
                     }
-                    serde_json::json!({"error":format!("{error:#}")})
-                }));
+                };
+                self.edit_workspace(files, window, cx, move |view, applied, cx| {
+                    let result = (|| -> anyhow::Result<_> {
+                        applied?;
+                        let mut updated = Vec::new();
+                        for doc in view.documents.values() {
+                            if let Some(buffer) = doc
+                                .services
+                                .session(session)
+                                .filter(|b| uris.contains(b.uri()))
+                            {
+                                let text = doc.input.read(cx).text();
+                                updated.push(buffer.acknowledge_workspace_text(text)?);
+                            }
+                        }
+                        Ok(serde_json::Value::Array(updated))
+                    })();
+                    respond(result.unwrap_or_else(|error| {
+                        if matches!(origin, lsp::WorkspaceEditOrigin::FileRename) {
+                            view.report_error("Could Not Update Imports", &error, cx);
+                        }
+                        serde_json::json!({"error":format!("{error:#}")})
+                    }));
+                });
             }
         }
     }

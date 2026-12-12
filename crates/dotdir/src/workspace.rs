@@ -346,6 +346,7 @@ impl ThemePreview {
 }
 
 struct State {
+    edit: PendingEdit,
     settings_path: PathBuf,
     updates: Rc<RefCell<crate::updates::State>>,
     db: StateDb,
@@ -362,7 +363,51 @@ struct State {
     icon_request: u64,
 }
 
+// Shared across windows. A cancellation request cannot release the lease
+// until the worker has finished publication or rollback.
+#[derive(Default)]
+struct PendingEdit(std::sync::Weak<std::sync::atomic::AtomicBool>);
+impl PendingEdit {
+    fn claim(&mut self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        if self.0.upgrade().is_some() {
+            return None;
+        }
+        let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.0 = Arc::downgrade(&token);
+        Some(token)
+    }
+    fn cancel(&self) -> bool {
+        if let Some(token) = self.0.upgrade() {
+            token.store(true, std::sync::atomic::Ordering::Release);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod pending_edit_tests {
+    #[test]
+    fn cancellation_keeps_overlapping_edits_out_until_settled() {
+        let mut pending = super::PendingEdit::default();
+        let lease = pending.claim().unwrap();
+        assert!(pending.claim().is_none());
+        assert!(pending.cancel());
+        assert!(lease.load(std::sync::atomic::Ordering::Acquire));
+        assert!(pending.claim().is_none());
+        drop(lease);
+        assert!(!pending.cancel());
+        assert!(pending.claim().is_some());
+    }
+}
+
 impl Workspace {
+    pub fn claim_edit(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.0.borrow_mut().edit.claim()
+    }
+    pub fn cancel_edit(&self) -> bool {
+        self.0.borrow().edit.cancel()
+    }
     pub fn panel_db<T>(&self, f: impl FnOnce(&StateDb) -> anyhow::Result<T>) -> anyhow::Result<T> {
         f(&self.0.borrow().db)
     }
@@ -431,6 +476,7 @@ impl Workspace {
             ))),
             db,
             fetches: Default::default(),
+            edit: Default::default(),
             settings_path,
             shared: SharedState {
                 settings,

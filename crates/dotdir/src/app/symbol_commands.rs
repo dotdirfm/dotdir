@@ -1,3 +1,4 @@
+mod background;
 mod plan;
 use super::*;
 use crate::extension_adapter::{PrepareWorkspaceEdit, WorkspaceTextEdit};
@@ -355,8 +356,17 @@ impl DotDir {
                         }
                         "dotdir/renameSymbol" => {
                             let files = serde_json::from_value(value)?;
-                            let count = this.apply_workspace_edits(files, window, cx)?;
-                            this.status = format!("Renamed symbol in {count} file(s)");
+                            this.edit_workspace(
+                                files,
+                                window,
+                                cx,
+                                |view, result, cx| match result {
+                                    Ok(count) => {
+                                        view.status = format!("Renamed symbol in {count} file(s)")
+                                    }
+                                    Err(error) => view.report_error("Rename Symbol", &error, cx),
+                                },
+                            );
                         }
                         _ => anyhow::bail!("Unknown language request: {method}"),
                     }
@@ -495,98 +505,6 @@ impl DotDir {
         );
     }
 
-    pub(super) fn apply_workspace_edits(
-        &mut self,
-        changes: Vec<extension_adapter::WorkspaceChange>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<usize> {
-        let count = changes.len();
-        let mut effects = plan::Effects::default();
-        for step in plan::prepare(changes)? {
-            let label = step.label();
-            let result = match step.work {
-                plan::Work::Text(files) => self
-                    .commit_workspace_text(files, window, cx)
-                    .map(|(disk, buffers)| effects.text(label.clone(), disk, buffers)),
-                plan::Work::Resource(edit) => self
-                    .apply_file_operation(edit, cx)
-                    .map(|applied| effects.resource(label.clone(), applied)),
-            };
-            if let Err(error) = result {
-                return Err(effects.failure(&label, error));
-            }
-        }
-        Ok(count)
-    }
-
-    fn apply_file_operation(
-        &mut self,
-        edit: extension_adapter::ResourceEdit,
-        cx: &mut Context<Self>,
-    ) -> Result<bool> {
-        let others: Vec<_> = self
-            .workspace
-            .other_windows(self.window_id)
-            .into_iter()
-            .filter_map(|w| w.upgrade())
-            .collect();
-        let mut moved = HashMap::<u64, HashMap<u64, PathBuf>>::new();
-        let guard = LOCAL_SAVE_LOCK.lock().unwrap();
-        let applied = edit.apply(|path, destination| {
-            let canonical = local_entry_path(path);
-            let mut inspect = |view: &Self| -> Result<()> {
-                for tab in view.panes.iter().flat_map(|p| &p.tabs) {
-                    let Some((location, saving, _)) = view.file_changes(&tab.content, cx) else {
-                        continue;
-                    };
-                    let Some(local) = location.local() else {
-                        continue;
-                    };
-                    let resolved = local.canonicalize().unwrap_or_else(|_| local.to_owned());
-                    let Some(relative) = local
-                        .strip_prefix(path)
-                        .ok()
-                        .or_else(|| resolved.strip_prefix(&canonical).ok())
-                    else {
-                        continue;
-                    };
-                    if let (Some(to), TabContent::Document(id), false) =
-                        (destination, &tab.content, saving)
-                    {
-                        let target = if relative.as_os_str().is_empty() {
-                            to.to_owned()
-                        } else {
-                            to.join(relative)
-                        };
-                        moved.entry(view.window_id).or_default().insert(*id, target);
-                    } else {
-                        anyhow::bail!(
-                            "Close open tabs under {} before replacing or deleting them",
-                            path.display()
-                        );
-                    }
-                }
-                Ok(())
-            };
-            inspect(self)?;
-            for other in &others {
-                inspect(other.read(cx))?;
-            }
-            Ok(())
-        })?;
-        drop(guard);
-        if applied && !moved.is_empty() {
-            self.retarget_workspace_documents(&mut moved, cx);
-            for other in others {
-                other.update(cx, |view, cx| {
-                    view.retarget_workspace_documents(&mut moved, cx)
-                });
-            }
-        }
-        Ok(applied)
-    }
-
     pub(super) fn prepare_change(
         &self,
         kind: lsp::FileChange,
@@ -607,11 +525,11 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let path = local_entry_path(path);
-        if let Err(error) = self.apply_prepared_imports(edits, &path, &path, window, cx) {
-            self.report_error("Could Not Apply File Edits", &error, cx)
-        }
-        self.file_listeners(&path, &path, Some(kind), cx)
-            .committed(&path, kind);
+        let files = Self::prepared_imports(edits, &path, &path);
+        self.apply_prepared_imports(files, window, cx, move |view, cx| {
+            view.file_listeners(&path, &path, Some(kind), cx)
+                .committed(&path, kind);
+        });
     }
     pub(super) fn prepare_local_move(
         &self,
@@ -719,20 +637,39 @@ impl DotDir {
                 view.retarget_workspace_documents(&mut moved, cx)
             });
         }
-        if let Err(error) = self.apply_prepared_imports(edits, &old, &new, window, cx) {
-            self.report_error("Could Not Update Imports", &error, cx);
-        }
-        self.rename_listeners(&old, &new, cx).notify(&old, &new);
+        let files = Self::prepared_imports(edits, &old, &new);
+        self.apply_prepared_imports(files, window, cx, move |view, cx| {
+            view.rename_listeners(&old, &new, cx).notify(&old, &new);
+        });
     }
 
+    // didRename/didCreate/didDelete must follow the corresponding will-apply
+    // edits, even when those edits run on a worker or ultimately fail.
     fn apply_prepared_imports(
         &mut self,
+        files: Result<Vec<WorkspaceTextEdit>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        notify: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let finish = move |view: &mut Self, result: Result<usize>, cx: &mut Context<Self>| {
+            if let Err(e) = result {
+                view.report_error("Could Not Apply File Edits", &e, cx);
+            }
+            notify(view, cx);
+        };
+        match files {
+            Ok(files) if files.is_empty() => finish(self, Ok(0), cx),
+            Ok(files) => self.edit_text(files, window, cx, finish),
+            Err(error) => finish(self, Err(error), cx),
+        }
+    }
+
+    fn prepared_imports(
         edits: Vec<lsp::PreparedRename>,
         old: &Path,
         new: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<Vec<WorkspaceTextEdit>> {
         let mut files = std::collections::BTreeMap::<String, WorkspaceTextEdit>::new();
         for batch in edits {
             for file in batch.into_files(old, new)? {
@@ -752,10 +689,7 @@ impl DotDir {
                 }
             }
         }
-        if !files.is_empty() {
-            self.apply_workspace_text(files.into_values().collect(), window, cx)?;
-        }
-        Ok(())
+        Ok(files.into_values().collect())
     }
 
     fn retarget_workspace_documents(
@@ -767,7 +701,9 @@ impl DotDir {
             return;
         };
         for (id, path) in paths {
-            let doc = self.documents.get_mut(&id).unwrap();
+            let Some(doc) = self.documents.get_mut(&id) else {
+                continue;
+            };
             doc.clear_language_server(None, cx);
             doc.path = Location::Local(path);
             doc.last_disk_revision = None;
@@ -781,117 +717,7 @@ impl DotDir {
         self.persist(cx);
         cx.notify();
     }
-
-    pub(super) fn apply_workspace_text(
-        &mut self,
-        files: Vec<WorkspaceTextEdit>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<usize> {
-        self.apply_workspace_edits(
-            files
-                .into_iter()
-                .map(extension_adapter::WorkspaceChange::Text)
-                .collect(),
-            window,
-            cx,
-        )
-    }
-    fn commit_workspace_text(
-        &mut self,
-        files: Vec<WorkspaceTextEdit>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(Vec<DiskEdit>, usize)> {
-        let mut seen = HashSet::new();
-        let mut buffers = Vec::new();
-        let mut disk = Vec::new();
-        // Enumerate editors once, including duplicate tabs and other windows. Each
-        // matching editor must accept the server's original text before any write.
-        let mut editors: HashMap<PathBuf, Vec<_>> = HashMap::new();
-        let mut busy = HashSet::new();
-        let mut collect = |view: &Self| {
-            for doc in view.documents.values().filter(|doc| !doc.readonly) {
-                if let Some(path) = doc.path.local().and_then(|p| p.canonicalize().ok()) {
-                    if doc.saving() {
-                        busy.insert(path.clone());
-                    }
-                    editors
-                        .entry(path)
-                        .or_default()
-                        .push((view.window_handle, doc.input.clone()));
-                }
-            }
-            for tab in view.panes.iter().flat_map(|p| &p.tabs) {
-                if matches!(&tab.content, TabContent::Hex { .. })
-                    && let Some((path, saving, dirty)) = view.file_changes(&tab.content, cx)
-                    && (saving || dirty)
-                    && let Some(path) = path.local().and_then(|p| p.canonicalize().ok())
-                {
-                    busy.insert(path);
-                }
-            }
-        };
-        collect(self);
-        for other in self
-            .workspace
-            .other_windows(self.window_id)
-            .into_iter()
-            .filter_map(|w| w.upgrade())
-        {
-            collect(other.read(cx));
-        }
-
-        let _guard = LOCAL_SAVE_LOCK.lock().unwrap();
-        for edits in files {
-            let path = lsp::uri_to_path(&edits.uri)
-                .context("Workspace edits require local files")?
-                .canonicalize()?;
-            ensure!(
-                seen.insert(path.clone()),
-                "Duplicate workspace edit target: {}",
-                path.display()
-            );
-            ensure!(
-                !busy.contains(&path),
-                "Pending changes or a save in progress for {}",
-                path.display()
-            );
-            if let Some(open) = editors.remove(&path) {
-                for (owner, editor) in open {
-                    let batch = edits
-                        .prepare(editor.read(cx).text())
-                        .with_context(|| path.display().to_string())?;
-                    buffers.push((owner, editor, batch));
-                }
-            } else {
-                disk.push(
-                    DiskEdit::prepare(path.clone(), edits)
-                        .with_context(|| path.display().to_string())?,
-                );
-            }
-        }
-        DiskEdit::commit(&mut disk)?;
-        drop(_guard);
-        let mut applied = 0;
-        for (owner, editor, batch) in buffers {
-            if owner == self.window_handle {
-                editor.update(cx, |editor, cx| batch.apply(editor, window, cx));
-            } else {
-                if let Err(e) = owner.update(cx, |_, window, cx| {
-                    editor.update(cx, |editor, cx| batch.apply(editor, window, cx))
-                }) {
-                    let mut effects = plan::Effects::default();
-                    effects.text("editor update".into(), disk, applied);
-                    return Err(effects.failure("editor update", e.into()));
-                }
-            }
-            applied += 1;
-        }
-        Ok((disk, applied))
-    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{

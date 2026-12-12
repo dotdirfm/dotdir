@@ -435,19 +435,16 @@ impl DotDir {
                             .is_some_and(|p| p.starts_with(root))
                     })
             });
-            return reply.send(json!(
-                allowed
-                    && self
-                        .apply_workspace_edits(
-                            files
-                                .into_iter()
-                                .map(extension_adapter::WorkspaceChange::Text)
-                                .collect(),
-                            window,
-                            cx
-                        )
-                        .is_ok()
-            ));
+            if !allowed {
+                return reply.send(json!(false));
+            }
+            self.edit_text(files, window, cx, move |view, result, cx| {
+                if let Err(e) = &result {
+                    view.report_error("Workspace Edit", e, cx)
+                }
+                reply.send(json!(result.is_ok()))
+            });
+            return;
         }
         if let Request::Folders {
             root,
