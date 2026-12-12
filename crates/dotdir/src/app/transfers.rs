@@ -374,15 +374,10 @@ impl DotDir {
             );
             return;
         }
-        if let Err(e) = self.apply_workspace_edits(
-            files
-                .into_iter()
-                .map(extension_adapter::WorkspaceChange::Text)
-                .collect(),
-            w,
-            cx,
-        ) {
-            self.error(e, cx)
-        }
+        self.edit_text(files, w, cx, |view, result, cx| {
+            if let Err(e) = result {
+                view.error(e, cx)
+            }
+        });
     }
 }

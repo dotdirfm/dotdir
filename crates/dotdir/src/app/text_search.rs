@@ -922,12 +922,18 @@ impl DotDir {
             }
             Ok(files.into_values().collect())
         })();
-        match result.and_then(|files| self.apply_workspace_text(files, w, cx)) {
-            Ok(_) => self.refresh_search(id, cx),
-            Err(e) => self.error(
+        let finished = move |view: &mut Self,
+                             result: anyhow::Result<usize>,
+                             cx: &mut Context<Self>| match result {
+            Ok(_) => view.refresh_search(id, cx),
+            Err(e) => view.error(
                 format!("Replacement failed. {e:#}. Refresh the results before retrying."),
                 cx,
             ),
+        };
+        match result {
+            Ok(files) => self.edit_text(files, w, cx, finished),
+            Err(e) => finished(self, Err(e), cx),
         }
     }
 }

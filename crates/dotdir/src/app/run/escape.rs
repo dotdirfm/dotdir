@@ -5,6 +5,11 @@ impl DotDir {
         if self.close_path_suggestions(cx) {
             return;
         }
+        if !self.has_dialog() && self.workspace.cancel_edit() {
+            self.status = "Cancelling workspace edit…".into();
+            cx.notify();
+            return;
+        }
         if !self.has_dialog() && self.stop_visible_search(cx) {
             return;
         }

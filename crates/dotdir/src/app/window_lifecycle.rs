@@ -263,6 +263,10 @@ impl DotDir {
             .count()
     }
     pub(super) fn persist_exit(&self, cx: &App) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.workspace.cancel_edit(),
+            "Workspace edit still finishing. Try closing again when it completes."
+        );
         self.checkpoint(cx, Some(&self.shell_snapshot(cx)))
     }
 
