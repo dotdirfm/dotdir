@@ -208,6 +208,7 @@ impl DotDir {
                 ..
             } = pending;
             let _ = self.tx.send(Message::ExtensionReply {
+                generation: self.extension_generation,
                 origin,
                 extension,
                 command,
