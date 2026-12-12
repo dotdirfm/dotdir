@@ -109,11 +109,27 @@ pub(crate) fn approved_packages(
     candidate: Option<(&str, &Path, Value)>,
     policy: &crate::policy::Snapshot,
 ) -> (Packages, BTreeMap<String, String>) {
+    approved_with_stage(directory, candidate, policy, None)
+}
+
+pub(crate) fn approved_with_stage(
+    directory: &Path,
+    candidate: Option<(&str, &Path, Value)>,
+    policy: &crate::policy::Snapshot,
+    stage: Option<&Path>,
+) -> Approved {
+    let lock = crate::open_vsx::publication::gate(directory);
+    let _read = lock.read().unwrap();
     #[cfg(test)]
     SCANS.with(|count| count.set(count.get() + 1));
     let mut packages = BTreeMap::new();
     let mut denied = BTreeMap::new();
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+    for entry in std::iter::once(directory)
+        .chain(stage)
+        .flat_map(fs::read_dir)
+        .flatten()
+        .flatten()
+    {
         let dir = entry.path();
         if policy.requires_archive() && (dir.is_symlink() || dir.join("extension").is_symlink()) {
             continue;

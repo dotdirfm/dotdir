@@ -351,7 +351,7 @@ pub fn prepare(
     extension_adapter::validate_dependency_update(dir, &id, &new.root, &manifest, settings)?;
     let mut ranges = None;
     if manifest["main"].is_string() {
-        let required = runtime_ranges(dir, &new, manifest, settings)?;
+        let required = runtime_ranges(dir, &new, manifest, settings, None)?;
         let preferred = settings.node.as_deref();
         if let Some(runtime) = node::choose(&node::inventory(preferred), preferred, &required)? {
             node::retain(&runtime.path)?;
@@ -387,6 +387,7 @@ pub(crate) fn runtime_ranges(
     new: &Installed,
     manifest: serde_json::Value,
     settings: &extension_adapter::Settings,
+    stage: Option<&Path>,
 ) -> Result<Vec<String>> {
     let id = new.entry.id();
     let main = new.root.join(manifest["main"].as_str().unwrap());
@@ -398,8 +399,14 @@ pub(crate) fn runtime_ranges(
             || main.join("package.json").is_file(),
         "Missing extension entry point"
     );
-    let packages =
-        extension_adapter::discover_candidate(dir, settings, Some((&id, &new.root, manifest))).0;
+    let policy = crate::policy::current();
+    let inventory = crate::extension_inventory::approved_with_stage(
+        dir,
+        Some((&id, &new.root, manifest)),
+        &policy,
+        stage,
+    );
+    let packages = extension_adapter::discover_inventory(dir, settings, inventory, &policy).0;
     let ext = packages
         .iter()
         .find(|e| e.id == id)
@@ -432,6 +439,12 @@ pub(crate) fn runtime_ranges(
 pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     crate::policy::current().policy.distribution.extensions()?;
     ensure!(p.ranges.is_none(), "Node.js approval required");
+    let gate = market::publication::gate(dir);
+    let _publish = gate.write().unwrap();
+    ensure!(
+        snapshot(&market::installed_unlocked(dir)) == p.snapshot,
+        "Extensions changed while preparing update"
+    );
     let dest = market::install_destination(&p.job.entry, dir)?;
     let mut moved = vec![];
     let mut published = false;

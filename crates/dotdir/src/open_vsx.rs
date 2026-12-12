@@ -93,6 +93,7 @@ const MAX_VSIX_MANIFEST: u64 = 1024 * 1024;
 
 #[path = "extension_install.rs"]
 mod extension_install;
+pub(crate) mod publication;
 pub(super) use extension_install::{InstallRequest, dependents, install_with_runtime};
 
 mod operations;
@@ -1196,6 +1197,12 @@ pub(crate) fn discover_package(directory: &Path) -> Option<(Installed, serde_jso
 }
 
 pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
+    let lock = publication::gate(directory);
+    let _publish = lock.write().unwrap();
+    ensure!(
+        extension_install::dependents_unlocked(directory, id).is_empty(),
+        "Another installed extension requires {id}"
+    );
     let mut packages = Vec::new();
     let mut roots = Vec::new();
     for entry in fs::read_dir(directory)? {
@@ -1232,6 +1239,12 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
+    let lock = publication::gate(directory);
+    let _read = lock.read().unwrap();
+    installed_unlocked(directory)
+}
+
+pub(crate) fn installed_unlocked(directory: &Path) -> BTreeMap<String, Installed> {
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
