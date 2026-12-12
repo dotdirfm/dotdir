@@ -267,6 +267,10 @@ impl DotDir {
             !self.workspace.cancel_edit(self.window_id),
             "Workspace edit still finishing. Try closing again when it completes."
         );
+        anyhow::ensure!(
+            self.project_writes.is_empty(),
+            "Workspace settings are still being saved."
+        );
         self.checkpoint(cx, Some(&self.shell_snapshot(cx)))
     }
 
