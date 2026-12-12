@@ -2,9 +2,8 @@ format: 1
 api_version: 1
 id: dotdirfm.git
 name: Git
-version: 1.0.2
+version: 1.0.3
 description: Show repository status, inspect changes and manage commits.
-license: MIT
 runtime: native
 native:
   protocol: 1

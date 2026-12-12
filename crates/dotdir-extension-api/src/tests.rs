@@ -87,3 +87,29 @@ fn portable_runtime_is_explicit_and_cannot_claim_linked_code() {
     m["runtime"] = "declarative".into();
     assert!(ExtensionManifest::dotdir(m).is_err());
 }
+
+#[test]
+fn marketplace_sources_obey_the_desktop_manifest_contract() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/marketplace");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path().join("extension.yaml");
+        if !path.is_file() {
+            continue;
+        }
+        let raw = std::fs::read(&path).unwrap();
+        let m = manifest_bytes(&raw)
+            .and_then(ExtensionManifest::source)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let folder = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(m.identity.id(), format!("dotdirfm.{folder}"));
+        checked += 1;
+    }
+    assert!(checked > 0);
+}

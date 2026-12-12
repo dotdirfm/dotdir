@@ -1,6 +1,6 @@
 [package]
 name = "dotdir-processes"
-version = "1.0.2"
+version = "1.0.3"
 edition.workspace = true
 
 [dependencies]

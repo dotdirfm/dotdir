@@ -17,7 +17,6 @@ const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/
 #[cfg(test)]
 pub(crate) fn inventory_fixture(raw: &str) -> Result<serde_json::Value> {
     let mut m = dotdir_extension_api::manifest_str(raw)?;
-    m.as_object_mut().unwrap().remove("license");
     m["native"]["platforms"] = serde_json::json!({"test":"0".repeat(64)});
     dotdir_extension_host::discovery::inventory_bytes(&serde_json::to_vec(&m)?)
 }
@@ -1273,7 +1272,6 @@ fn repository_provider_upgrade() -> Result<()> {
     let mut m = dotdir_extension_api::manifest_str(include_str!(
         "../../../extensions/marketplace/git/extension.yaml"
     ))?;
-    m.as_object_mut().unwrap().remove("license");
     m["id"] = "example.alternate".into();
     m["contributes"]
         .as_object_mut()
