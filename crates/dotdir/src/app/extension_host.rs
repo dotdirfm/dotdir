@@ -13,7 +13,7 @@ impl DotDir {
         filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_services(&extensions, &self.settings.vscode.enabled),
+            crate::native_package::remote_packages(&extensions, &self.settings.vscode.enabled),
         );
         let directory = self.settings_path.with_file_name("extensions");
         self.processes

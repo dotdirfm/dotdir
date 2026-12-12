@@ -87,7 +87,7 @@ impl DotDir {
         self.filesystems.configure_remote(
             &self.settings.remote_connections,
             &self.settings_path,
-            crate::native_package::remote_services(&directory, &self.settings.vscode.enabled),
+            crate::native_package::remote_packages(&directory, &self.settings.vscode.enabled),
         );
         self.refresh_provider_directories();
     }

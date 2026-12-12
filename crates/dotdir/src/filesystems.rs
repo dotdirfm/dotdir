@@ -193,6 +193,11 @@ pub struct ProviderEntry {
 }
 
 #[derive(Clone)]
+pub struct RemotePackage {
+    pub binary: Arc<dyn Fn() -> Result<PathBuf> + Send + Sync>,
+}
+
+#[derive(Clone)]
 pub enum RemoteDocument {
     Remote {
         profile: Profile,
@@ -444,7 +449,7 @@ impl Filesystems {
         &mut self,
         profiles: &[Profile],
         settings_path: &Path,
-        packages: std::collections::BTreeMap<String, crate::native_package::Service>,
+        packages: std::collections::BTreeMap<String, RemotePackage>,
     ) {
         let namespace = credential_namespace(settings_path);
         let mut schemes: std::collections::BTreeSet<String> = packages.keys().cloned().collect();
@@ -749,7 +754,7 @@ impl Filesystems {
                 .get(&path.scheme)
                 .and_then(|p| p.package.as_ref())
                 .context("Remote Connections is disabled. Your edits are still open.")?;
-            root.binary()?;
+            (root.binary)()?;
         }
         let current = self
             .remote
@@ -838,7 +843,7 @@ struct Mount {
 }
 
 struct RemoteProvider {
-    package: Option<crate::native_package::Service>,
+    package: Option<RemotePackage>,
     namespace: String,
     mounts: std::collections::BTreeMap<String, Mount>,
 }
@@ -865,14 +870,14 @@ impl RemoteProvider {
             return Ok(connection.clone());
         }
         #[cfg(not(test))]
-        let binary = self
+        let binary = (self
             .package
             .as_ref()
             .context("Install and enable a provider for this protocol in F11 → .dir")?
-            .binary()?;
+            .binary)()?;
         #[cfg(test)]
-        let binary = if let Some(root) = &self.package {
-            root.binary()?
+        let binary = if let Some(package) = &self.package {
+            (package.binary)()?
         } else {
             test_remote_binary()
         };
