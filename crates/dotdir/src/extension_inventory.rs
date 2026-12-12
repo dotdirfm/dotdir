@@ -21,18 +21,15 @@ impl Snapshot {
     pub fn scan(directory: &Path, settings: &crate::extension_adapter::Settings) -> Self {
         let policy = crate::policy::current();
         let (mut packages, denied) = approved_packages(directory, None, &policy);
-        let (extensions, catalog) = crate::extension_adapter::discover_inventory(
-            directory,
-            settings,
-            (packages.clone(), denied),
-            &policy,
-        );
+        let (extensions, catalog, services, mut diagnostics) =
+            crate::extension_adapter::discover_inventory(
+                directory,
+                settings,
+                (packages.clone(), denied),
+                &policy,
+            );
         packages.retain(|id, _| !catalog.policy_blocks.contains_key(id));
-        let mut diagnostics: Vec<_> = catalog.policy_blocks.values().cloned().collect();
-        let services =
-            crate::native_package::Services::from_packages(&packages, &settings.enabled, |error| {
-                diagnostics.push(error)
-            });
+        diagnostics.extend(catalog.policy_blocks.values().cloned());
         Self {
             policy,
             extensions,
