@@ -162,7 +162,11 @@ impl LanguageServers {
                         "Projection conflict for {ext}"
                     );
                     let provider: projection::Factory = if rule.native {
-                        let binary = crate::native_package::provider_binary(root, id)?;
+                        let binary = crate::native_package::provider_binary(
+                            root,
+                            id,
+                            crate::native_package::Capability::Projection,
+                        )?;
                         Arc::new(external_projection::External::new(binary)?)
                     } else {
                         Arc::new(Script::load(root, &rule.script.unwrap())?)

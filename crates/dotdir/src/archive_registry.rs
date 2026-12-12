@@ -145,7 +145,11 @@ impl Installed {
             .filter(|(p, _)| std::ptr::eq(*p, self))
             .map(|(_, root)| root.clone())
             .context("Archive extension is no longer enabled")?;
-        native_package::provider_binary(&root, &self.package)
+        native_package::provider_binary(
+            &root,
+            &self.package,
+            crate::native_package::Capability::Archive,
+        )
     }
 }
 impl ArchiveFormat for Installed {

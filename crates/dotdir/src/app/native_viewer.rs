@@ -28,7 +28,11 @@ fn run(
     provider: &Provider,
     req: Value,
 ) -> anyhow::Result<(Value, Option<Arc<Image>>)> {
-    let exe = crate::native_package::provider_binary(&provider.1, &provider.0)?;
+    let exe = crate::native_package::provider_binary(
+        &provider.1,
+        &provider.0,
+        crate::native_package::Capability::Viewer,
+    )?;
     let dir = tempfile::tempdir()?;
     let copy = dir.path().join(
         path.name_path()

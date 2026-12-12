@@ -35,7 +35,8 @@ fn query(root: &Path, hashes: &Value, path: &str) -> Result<String> {
 fn load(root: &Path, id: &str, m: &Value) -> Result<Configs> {
     native::check_inventory(root, m)?;
     let root = root.canonicalize()?;
-    let path = native::provider_binary(&root, id)?.canonicalize()?;
+    let path = native::provider_binary(&root, id, crate::native_package::Capability::TreeSitter)?
+        .canonicalize()?;
     let target = crate::open_vsx::target_platform().context("Unsupported platform")?;
     ensure!(
         m["dotdirNative"]["platforms"][target] == native::hash(&path)?,

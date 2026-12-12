@@ -20,7 +20,11 @@ static PACKAGES: RwLock<Vec<Arc<Package>>> = RwLock::new(Vec::new());
 impl Package {
     fn start(&self) -> Result<Worker> {
         crate::extension_storage::worker(
-            &crate::native_package::provider_binary(&self.root, &self.id)?,
+            &crate::native_package::provider_binary(
+                &self.root,
+                &self.id,
+                crate::native_package::Capability::SourceControl,
+            )?,
             &self.id,
         )
     }
@@ -56,19 +60,23 @@ impl Package {
     }
 }
 pub(crate) fn configure(directory: &Path, enabled: &[String]) {
-    let packages = crate::native_package::services(directory, enabled, "sourceControl")
-        .filter_map(|(id, root, m)| {
-            let declaration =
-                crate::native_package::repository_declaration(&m["contributes"]).ok()??;
-            Some(Arc::new(Package {
-                id,
-                root,
-                apis: m["contributes"]["adapterApis"].clone(),
-                declaration,
-                scanner: Mutex::new(None),
-            }))
-        })
-        .collect();
+    let packages = crate::native_package::services(
+        directory,
+        enabled,
+        crate::native_package::Capability::SourceControl,
+    )
+    .filter_map(|(id, root, m)| {
+        let declaration =
+            crate::native_package::repository_declaration(&m["contributes"]).ok()??;
+        Some(Arc::new(Package {
+            id,
+            root,
+            apis: m["contributes"]["adapterApis"].clone(),
+            declaration,
+            scanner: Mutex::new(None),
+        }))
+    })
+    .collect();
     *PACKAGES.write().unwrap() = packages;
 }
 pub(crate) fn available() -> bool {
