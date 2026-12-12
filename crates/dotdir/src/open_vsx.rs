@@ -233,6 +233,7 @@ pub(crate) struct Detail {
 pub(crate) struct Installed {
     pub projected: bool,
     pub verification_failed: bool,
+    pub incompatible: bool,
     pub entry: Entry,
     pub root: PathBuf,
     pub color_theme: bool,
@@ -467,7 +468,7 @@ fn check_replacement(dir: &Path, entry: &Entry) -> Result<()> {
         return Ok(());
     }
     for item in fs::read_dir(dir)? {
-        if let Some(old) = package_in(&item?.path())
+        if let Some(old) = maintained_package(&item?.path())
             && old.entry.id() == entry.id()
             && old.entry.version != entry.version
         {
@@ -1022,12 +1023,20 @@ fn theme_approval_checks_enclosing_package_and_version() {
 }
 
 fn read_installed(root: &Path) -> Result<Installed> {
-    read_package(root, true).map(|(package, _)| package)
+    read_package(root, ReadFor::Activation).map(|(package, _)| package)
 }
 
 // Preserve the original manifest for localization and services still consuming
 // VS Code data. Inventory and activation must agree on the very same bytes.
-fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_json::Value)> {
+enum ReadFor {
+    Activation,
+    Maintenance,
+    Removal,
+}
+
+fn read_package(root: &Path, purpose: ReadFor) -> Result<(Installed, serde_json::Value)> {
+    let verify_identity = !matches!(purpose, ReadFor::Removal);
+    let mut incompatible = false;
     use dotdir_extension_host::discovery;
     let manifest = discovery::inventory(root)?;
     if verify_identity {
@@ -1040,7 +1049,11 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             && manifest["dotdirManifestSha256"].is_string()
             && manifest["dotdirNative"].is_object()
         {
-            crate::native_package::check_inventory(root, &manifest)?;
+            incompatible = !crate::native_package::inventory_compatible(root, &manifest)?;
+            ensure!(
+                !incompatible || matches!(purpose, ReadFor::Maintenance),
+                "Incompatible native provider"
+            );
         }
     }
     let identity = dotdir_extension_api::package::identity(&manifest)?;
@@ -1066,6 +1079,7 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
     let mut installed = Installed {
         projected: crate::native_package::projected_service(&manifest),
         verification_failed: false,
+        incompatible,
         entry: Entry {
             namespace,
             name,
@@ -1132,6 +1146,17 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             installed.entry.target_platform.as_deref(),
         )?;
     }
+    if incompatible {
+        ensure!(
+            crate::updates::managed(root, &installed.entry)
+                && !local_vsix
+                && root
+                    .parent()
+                    .is_some_and(|outer| outer.join(REGISTRY_MANIFEST).is_file())
+                && installed.entry.target_platform.as_deref() == target_platform(),
+            "Incompatible provider is not a managed package for this platform"
+        );
+    }
     Ok((installed, manifest))
 }
 
@@ -1191,9 +1216,17 @@ pub(crate) fn package_in(directory: &Path) -> Option<Installed> {
     discover_package(directory).map(|(package, _)| package)
 }
 
+/// The maintenance view never hands out a manifest for activation.
+pub(crate) fn maintained_package(directory: &Path) -> Option<Installed> {
+    let root = dotdir_extension_host::discovery::package_root(directory).ok()?;
+    read_package(&root, ReadFor::Maintenance)
+        .ok()
+        .map(|(package, _)| package)
+}
+
 pub(crate) fn discover_package(directory: &Path) -> Option<(Installed, serde_json::Value)> {
     let root = dotdir_extension_host::discovery::package_root(directory).ok()?;
-    read_package(&root, true).ok()
+    read_package(&root, ReadFor::Activation).ok()
 }
 
 pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
@@ -1210,7 +1243,11 @@ pub(crate) fn uninstall(directory: &Path, id: &str) -> Result<Vec<PathBuf>> {
         // A damaged or mismatched VSIX must still be removable.
         if let Some(package) = [path.join("extension"), path.clone()]
             .into_iter()
-            .find_map(|root| read_package(&root, false).ok().map(|(package, _)| package))
+            .find_map(|root| {
+                read_package(&root, ReadFor::Removal)
+                    .ok()
+                    .map(|(package, _)| package)
+            })
             && package.entry.id() == id
         {
             let canonical = package.root.canonicalize()?;
@@ -1248,7 +1285,7 @@ pub(crate) fn installed_unlocked(directory: &Path) -> BTreeMap<String, Installed
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let Some(mut package) = package_in(&item.path()) else {
+        let Some(mut package) = maintained_package(&item.path()) else {
             continue;
         };
         package.verification_failed =
@@ -1260,6 +1297,9 @@ pub(crate) fn installed_unlocked(directory: &Path) -> BTreeMap<String, Installed
             let old_allowed = !old.verification_failed && policy.check(&old.entry).is_ok();
             if allowed != old_allowed {
                 return allowed;
+            }
+            if package.incompatible != old.incompatible {
+                return !package.incompatible;
             }
             (
                 crate::extension_adapter::version_key(&package.entry.version),
@@ -1804,7 +1844,7 @@ mod discovery_tests {
         assert!(package_in(&outer).is_none() && approved().is_empty());
         // A mismatched archive can still be identified for removal.
         assert_eq!(
-            read_package(&inner, false).unwrap().0.entry.id(),
+            read_package(&inner, ReadFor::Removal).unwrap().0.entry.id(),
             "example.inner"
         );
     }

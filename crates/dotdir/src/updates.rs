@@ -232,7 +232,7 @@ pub fn snapshot(all: &BTreeMap<String, Installed>) -> BTreeMap<String, (PathBuf,
 
 // Old Open VSX installs predate the channel marker. Only consider packages in
 // the registry installer layout. Never replace unpacked development extensions.
-fn managed(root: &Path, entry: &Entry) -> bool {
+pub(crate) fn managed(root: &Path, entry: &Entry) -> bool {
     let Some(dir) = root.parent() else {
         return false;
     };
@@ -451,7 +451,7 @@ pub fn publish(dir: &Path, p: Prepared, apply: impl FnOnce(&Path) -> Result<()>)
     let result = (|| -> Result<()> {
         for item in fs::read_dir(dir)? {
             let path = item?.path();
-            let Some(old) = market::package_in(&path) else {
+            let Some(old) = market::maintained_package(&path) else {
                 continue;
             };
             if old.entry.id() != p.job.entry.id() {

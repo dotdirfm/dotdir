@@ -172,20 +172,29 @@ fn publisher_key() -> Result<Vec<u8>> {
 // Inventory can reject an incompatible or forged upgrade without hashing a
 // large executable on every refresh. Always verify the binary before launch.
 pub(crate) fn check_inventory(root: &Path, observed: &serde_json::Value) -> Result<()> {
+    ensure!(
+        inventory_compatible(root, observed)?,
+        "Incompatible native provider"
+    );
+    Ok(())
+}
+
+/// Reject invalid identities and signatures even during update discovery.
+/// A verified package with retired contributions can still be replaced.
+pub(crate) fn inventory_compatible(root: &Path, observed: &serde_json::Value) -> Result<bool> {
     let target = crate::open_vsx::target_platform().context("Unsupported provider platform")?;
     let signed = signed_manifest(root, &publisher_key()?)?;
     ensure!(&signed == observed, "Provider changed during discovery");
+    ensure!(
+        signed["dotdirNative"]["platforms"][target].is_string(),
+        "No provider binary for {target}"
+    );
     let id = format!(
         "{}.{}",
         signed["publisher"].as_str().context("Missing publisher")?,
         signed["name"].as_str().context("Missing name")?
     );
-    providers(&id, &signed)?;
-    ensure!(
-        signed["dotdirNative"]["platforms"][target].is_string(),
-        "No provider binary for {target}"
-    );
-    Ok(())
+    Ok(providers(&id, &signed).is_ok())
 }
 
 fn signed_manifest(root: &Path, key: &[u8]) -> Result<serde_json::Value> {
@@ -370,6 +379,41 @@ fn verify_with_id(
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn retired_provider_is_updatable_but_cannot_activate() -> Result<()> {
+        use crate::open_vsx as market;
+        let Some(target) = market::target_platform() else {
+            return Ok(());
+        };
+        let dir = tempfile::tempdir()?;
+        let outer = dir.path().join(format!("example.history-1.0.0-{target}"));
+        let root = outer.join("extension");
+        fs::create_dir_all(&root)?;
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        FIXTURE_KEY.with(|key| *key.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
+        let manifest = serde_json::json!({
+            "publisher":"example","name":"history","version":"1.0.0",
+            "dotdirNative":{"protocol":1,"capabilities":["sourceControl"],"platforms":{(target):"0".repeat(64)}},
+            "contributes":{"obsoleteProvider":{"version":1}}
+        });
+        sign_fixture(&root, &manifest, &pair)?;
+        assert!(market::installed(dir.path()).is_empty());
+        fs::write(
+            outer.join(".dotdir-vsixmanifest"),
+            format!(
+                r#"<PackageManifest><Metadata><Identity Publisher="example" Id="history" Version="1.0.0" TargetPlatform="{target}"/></Metadata></PackageManifest>"#
+            ),
+        )?;
+        let all = market::installed(dir.path());
+        assert!(all["example.history"].incompatible);
+        assert!(market::package_in(&outer).is_none());
+        assert!(market::discover_package(&outer).is_none());
+        fs::write(root.join("extension.sig"), [0; 64])?;
+        assert!(market::installed(dir.path()).is_empty());
+        FIXTURE_KEY.with(|key| *key.borrow_mut() = None);
+        Ok(())
+    }
+
     #[test]
     fn schema_service_requires_the_json_protocol() {
         let manifest = serde_json::json!({

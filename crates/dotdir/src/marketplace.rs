@@ -2033,6 +2033,10 @@ impl DotDir {
                 Some(
                     "Package verification failed. Check the approved version and SHA-256, then uninstall and reinstall the approved package.",
                 )
+            } else if package.incompatible {
+                Some(
+                    "This version uses an incompatible provider. Update the extension to activate it.",
+                )
             } else if let Some(extension) = self.vscode_extensions.iter().find(|e| e.id == id) {
                 if !self.settings.vscode.enabled(&id) {
                     Some("Disabled in this profile. Choose Enable to activate it.")

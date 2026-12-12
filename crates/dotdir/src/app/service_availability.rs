@@ -47,6 +47,8 @@ impl DotDir {
         if let Some(p) = package {
             if p.verification_failed {
                 block = Some("Package verification failed.")
+            } else if p.incompatible {
+                block = Some("Update this extension to use its services.")
             } else if p.requires_enablement && !p.projected && !self.settings.vscode.enabled(&id) {
                 block = Some("Enable this extension to use its services.")
             }
