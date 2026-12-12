@@ -1211,7 +1211,7 @@ fn signed_service_packages() -> Result<()> {
 
 /// Supply platform packages in dependency order, separated like PATH.
 #[test]
-#[ignore = "requires released, signed native packages in DOTDIR_TEST_NATIVE_PACKAGES"]
+#[ignore = "requires released marketplace packages in DOTDIR_TEST_NATIVE_PACKAGES"]
 fn install_released_yaml_packages() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("extensions");
@@ -1223,8 +1223,17 @@ fn install_released_yaml_packages() -> Result<()> {
         ensure!(package.root.join("extension.yaml").is_file());
         ensure!(!package.root.join("package.json").exists());
         crate::open_vsx::verify_install(&package, &crate::policy::current())?;
-        verify_provider(&package.root, &package.entry.version, &id)?;
-        ensure!(crate::open_vsx::installed(&dir).contains_key(&id));
+        let manifest = dotdir_extension_host::discovery::inventory(&package.root)?;
+        if manifest["dotdirNative"].is_object() {
+            verify_provider(&package.root, &package.entry.version, &id)?;
+        }
+        let installed = crate::open_vsx::installed(&dir);
+        ensure!(
+            installed
+                .get(&id)
+                .is_some_and(|p| !p.incompatible && !p.verification_failed),
+            "Installed package {id} is not usable"
+        );
         if package.projected {
             let exe = resolve(&dir)?;
             describe(&exe, &id, &package.entry.version)?;
