@@ -1539,7 +1539,7 @@ impl DotDir {
                         .source("dotdir", "VS Code commands")
                         .error(&self.status);
                 }
-                if let Err(error) = self.vscode_host.acknowledge(id, serial, result.ok()) {
+                if let Err(error) = self.vscode_host.acknowledge_workspace(id, serial, result) {
                     self.error(error, cx);
                 }
             }

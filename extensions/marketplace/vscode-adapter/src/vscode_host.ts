@@ -2862,5 +2862,6 @@ export function acknowledgeEdit(
   if (current?.id !== message.id) return;
   const finish = current.edits.get(message.serial);
   current.edits.delete(message.serial);
+  if (message.error) console.error(message.error);
   finish?.(message.editor);
 }

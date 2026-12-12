@@ -1,3 +1,4 @@
+mod plan;
 use super::*;
 use crate::extension_adapter::{PrepareWorkspaceEdit, WorkspaceTextEdit};
 use anyhow::{Result, ensure};
@@ -501,21 +502,20 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) -> Result<usize> {
         let count = changes.len();
-        ensure!(count > 0, "The language server returned no edits");
-        let mut text = Vec::new();
-        for change in changes {
-            match change {
-                extension_adapter::WorkspaceChange::Text(file) => text.push(file),
-                extension_adapter::WorkspaceChange::Resource(resource) => {
-                    if !text.is_empty() {
-                        self.apply_workspace_text(std::mem::take(&mut text), window, cx)?;
-                    }
-                    self.apply_file_operation(resource, cx)?;
-                }
+        let mut effects = plan::Effects::default();
+        for step in plan::prepare(changes)? {
+            let label = step.label();
+            let result = match step.work {
+                plan::Work::Text(files) => self
+                    .commit_workspace_text(files, window, cx)
+                    .map(|(disk, buffers)| effects.text(label.clone(), disk, buffers)),
+                plan::Work::Resource(edit) => self
+                    .apply_file_operation(edit, cx)
+                    .map(|applied| effects.resource(label.clone(), applied)),
+            };
+            if let Err(error) = result {
+                return Err(effects.failure(&label, error));
             }
-        }
-        if !text.is_empty() {
-            self.apply_workspace_text(text, window, cx)?;
         }
         Ok(count)
     }
@@ -524,7 +524,7 @@ impl DotDir {
         &mut self,
         edit: extension_adapter::ResourceEdit,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let others: Vec<_> = self
             .workspace
             .other_windows(self.window_id)
@@ -584,7 +584,7 @@ impl DotDir {
                 });
             }
         }
-        Ok(())
+        Ok(applied)
     }
 
     pub(super) fn prepare_change(
@@ -788,8 +788,21 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<usize> {
-        let count = files.len();
-        ensure!(count > 0, "The language server returned no edits");
+        self.apply_workspace_edits(
+            files
+                .into_iter()
+                .map(extension_adapter::WorkspaceChange::Text)
+                .collect(),
+            window,
+            cx,
+        )
+    }
+    fn commit_workspace_text(
+        &mut self,
+        files: Vec<WorkspaceTextEdit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(Vec<DiskEdit>, usize)> {
         let mut seen = HashSet::new();
         let mut buffers = Vec::new();
         let mut disk = Vec::new();
@@ -859,18 +872,23 @@ impl DotDir {
             }
         }
         DiskEdit::commit(&mut disk)?;
-        drop(disk);
         drop(_guard);
+        let mut applied = 0;
         for (owner, editor, batch) in buffers {
             if owner == self.window_handle {
                 editor.update(cx, |editor, cx| batch.apply(editor, window, cx));
             } else {
-                owner.update(cx, |_, window, cx| {
+                if let Err(e) = owner.update(cx, |_, window, cx| {
                     editor.update(cx, |editor, cx| batch.apply(editor, window, cx))
-                })?;
+                }) {
+                    let mut effects = plan::Effects::default();
+                    effects.text("editor update".into(), disk, applied);
+                    return Err(effects.failure("editor update", e.into()));
+                }
             }
+            applied += 1;
         }
-        Ok(count)
+        Ok((disk, applied))
     }
 }
 

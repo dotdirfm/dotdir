@@ -131,6 +131,7 @@ pub enum Request {
         id: u64,
         serial: u64,
         editor: Option<Snapshot>,
+        error: Option<String>,
     },
 }
 
