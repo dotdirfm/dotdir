@@ -598,6 +598,7 @@ impl DotDir {
         source: &Path,
         destination: &Path,
         edits: Vec<lsp::PreparedRename>,
+        reconciled: mpsc::Sender<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -646,6 +647,7 @@ impl DotDir {
         self.apply_prepared_imports(files, window, cx, move |view, cx| {
             view.rename_listeners(&old, &new, cx)
                 .notify(&old, &new, &changed);
+            let _ = reconciled.send(());
         });
     }
 

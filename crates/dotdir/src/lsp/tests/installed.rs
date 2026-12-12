@@ -1008,6 +1008,7 @@ fn installed_rust_analyzer_prepares_module_rename_before_move() -> Result<()> {
                     source,
                     destination,
                     edits,
+                    reconciled: _reconciled,
                 } => {
                     assert!(
                         outcome == Outcome::Success && !source.exists() && destination.is_file()

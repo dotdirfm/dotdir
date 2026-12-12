@@ -954,6 +954,14 @@ pub struct PreparedRename {
 }
 
 impl PreparedRename {
+    #[cfg(test)]
+    pub(crate) fn empty_for_test() -> Self {
+        Self {
+            root: PathBuf::new(),
+            files: Vec::new(),
+        }
+    }
+
     /// Resolve edits to the moved entry (or its children) at their committed paths.
     pub fn into_files(
         self,
