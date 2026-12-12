@@ -156,6 +156,24 @@ fn command_file_events_are_scoped_deduplicated_and_bound_to_the_process() {
         Err(mpsc::TryRecvError::Disconnected)
     ));
     let mut listeners = RenameListeners::default();
+    listeners.collect_command(&peer, &catalog, &a, &b, None, true);
+    let paths = [
+        (a.clone(), b.clone()),
+        (root.join("three"), root.join("four")),
+    ];
+    let (ready, wait) = mpsc::channel();
+    listeners.prepare_batch(&paths, ready);
+    assert!(matches!(wait.recv(), Ok(MovePreparation::Listening)));
+    let batch = rx.recv().unwrap();
+    assert_eq!(batch["files"].as_array().unwrap().len(), 2);
+    host.3.finish(batch["id"].as_str().unwrap(), json!([]));
+    let mut listeners = RenameListeners::default();
+    listeners.collect_command(&peer, &catalog, &a, &b, None, true);
+    listeners.notify_batch(&paths, &[]);
+    let notified = rx.recv().unwrap();
+    assert_eq!(notified["files"], batch["files"]);
+    assert_eq!(notified["method"], "dotdir/didRenameFiles");
+    let mut listeners = RenameListeners::default();
     listeners.collect_command(&peer, &catalog, &a, &a, Some(FileChange::Create), true);
     let (ready, wait) = mpsc::channel();
     listeners.prepare_change(&a, FileChange::Create, ready);

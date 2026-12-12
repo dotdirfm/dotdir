@@ -1,3 +1,4 @@
+pub(crate) mod moves;
 use crate::{
     archive::{Location, SourceStamp},
     archive_ops::{self, TransferContext},
@@ -63,6 +64,15 @@ pub enum OperationEvent {
     RemovedSource(Location),
     PrepareChange(FileChange, PathBuf, mpsc::Sender<MovePreparation>),
     Committed(FileChange, PathBuf, Vec<PreparedRename>),
+    PrepareLocalBatch {
+        paths: moves::Paths,
+        ready: mpsc::Sender<MovePreparation>,
+    },
+    LocalBatchCommitted {
+        paths: moves::Paths,
+        edits: Option<Vec<PreparedRename>>,
+        reconciled: mpsc::Sender<()>,
+    },
     PrepareLocalMove {
         source: PathBuf,
         destination: PathBuf,
@@ -134,10 +144,17 @@ impl TransferManager {
         };
         // Dropping the preparation sender releases the worker immediately.
         // Committed moves still retarget editors and notify file watchers.
-        if !op.update_imports && matches!(event, OperationEvent::PrepareLocalMove { .. }) {
+        if !op.update_imports
+            && matches!(
+                event,
+                OperationEvent::PrepareLocalMove { .. } | OperationEvent::PrepareLocalBatch { .. }
+            )
+        {
             return None;
         }
         match &event {
+            OperationEvent::LocalMoveCommitted { .. } => op.outcome.moved += 1,
+            OperationEvent::LocalBatchCommitted { paths, .. } => op.outcome.moved += paths.len(),
             OperationEvent::Progress(CopyEvent::Progress(p)) => op.update_progress(p.clone()),
             OperationEvent::Progress(CopyEvent::Error { message }) => {
                 op.progress.clone_from(message)
@@ -146,12 +163,19 @@ impl TransferManager {
         }
         Some((op.id, event))
     }
+    pub fn failed_imports(&mut self) {
+        if let Some(op) = &mut self.active {
+            op.outcome.failed_edits = true;
+        }
+    }
+
     pub fn settle(&mut self, id: u64) -> Option<Operation> {
         self.active.take_if(|op| op.id == id)
     }
 }
 
 pub struct Operation {
+    pub outcome: moves::Outcome,
     update_imports: bool,
     pub id: u64,
     pub kind: OperationKind,
@@ -218,6 +242,7 @@ impl Operation {
                 if cancel.is_cancelled() {
                     return Ok(None);
                 }
+                let observed = source.symlink_metadata()?;
                 emit(CopyEvent::PreparingMove {
                     source: source.clone(),
                     destination: source.with_file_name(&name),
@@ -225,6 +250,7 @@ impl Operation {
                 if cancel.is_cancelled() {
                     return Ok(None);
                 }
+                dotdir_core::replacement::Expected::Existing(&observed).check(&source)?;
                 let destination = move_op::rename_item(&source, &name)?;
                 if source != destination {
                     emit(CopyEvent::Moved {
@@ -523,9 +549,9 @@ impl Operation {
                         .collect::<Vec<_>>();
                     let name = root_name.as_deref().map(std::ffi::OsStr::new);
                     if moving {
-                        let result =
-                            move_op::move_to(&paths, path, name, &options, cancel, emit, conflict)?;
-                        return Ok(result.first_destination.map(Location::from));
+                        return moves::run(
+                            &paths, path, name, &options, cancel, emit, conflict, events,
+                        );
                     }
                     copy::copy_to(
                         &paths,
@@ -795,6 +821,7 @@ impl Operation {
             kind,
             token,
             events,
+            outcome: Default::default(),
             update_imports: true,
             progress: "Working…".into(),
             fraction: None,
@@ -943,6 +970,7 @@ mod tests {
         manager
             .start(|| Operation {
                 id: 2,
+                outcome: Default::default(),
                 update_imports: true,
                 kind: OperationKind::Copy,
                 token: CancelToken::new(),

@@ -963,10 +963,18 @@ impl PreparedRename {
     }
 
     /// Resolve edits to the moved entry (or its children) at their committed paths.
+    #[cfg(test)]
     pub fn into_files(
         self,
         old: &Path,
         new: &Path,
+    ) -> Result<Vec<extension_adapter::WorkspaceTextEdit>> {
+        self.into_mapped_files(&[(old.to_owned(), new.to_owned())])
+    }
+
+    pub fn into_mapped_files(
+        self,
+        paths: &[(PathBuf, PathBuf)],
     ) -> Result<Vec<extension_adapter::WorkspaceTextEdit>> {
         let mut files = self.files;
         for file in &mut files {
@@ -976,12 +984,18 @@ impl PreparedRename {
                 "Import update outside the workspace: {}",
                 path.display()
             );
-            let target = match path.strip_prefix(old) {
-                Ok(relative) if relative.as_os_str().is_empty() => new.to_owned(),
-                Ok(relative) => new.join(relative),
-                Err(_) => path,
-            }
-            .canonicalize()?;
+            let target = paths
+                .iter()
+                .find_map(|(old, new)| {
+                    let relative = path.strip_prefix(old).ok()?;
+                    Some(if relative.as_os_str().is_empty() {
+                        new.clone()
+                    } else {
+                        new.join(relative)
+                    })
+                })
+                .unwrap_or(path)
+                .canonicalize()?;
             ensure!(
                 target.starts_with(&self.root),
                 "Import update outside the workspace: {}",
@@ -1014,6 +1028,42 @@ impl RenameListeners {
         let files = json!([{"oldUri":old_uri, "newUri":new_uri}]);
         self.prepare_files(files, "dotdir/prepareRename", ready)
     }
+    pub fn prepare_batch(self, paths: &[(PathBuf, PathBuf)], ready: mpsc::Sender<MovePreparation>) {
+        // Standard language servers may require per-file invalidation to
+        // compute the next edit. The adapter exposes array-based file events.
+        if self
+            .0
+            .values()
+            .any(|c| matches!(c.protocol, Protocol::Standard))
+        {
+            return;
+        }
+        if let Some(files) = rename_uris(paths) {
+            self.prepare_files(files, "dotdir/prepareRename", ready);
+        }
+    }
+
+    pub fn notify_batch(self, paths: &[(PathBuf, PathBuf)], changed: &[String]) {
+        if let Some(files) = rename_uris(paths) {
+            self.dispatch("dotdir/didRenameFiles", &files, None);
+            for connection in self.0.into_values() {
+                if matches!(connection.protocol, Protocol::ExtensionHost) {
+                    let _ = connection.send(Event::BatchRenamed(files.clone()));
+                } else {
+                    for (old, new) in paths {
+                        if let (Some(old_uri), Some(new_uri)) = (file_uri(old), file_uri(new)) {
+                            let _ = connection.send(Event::FilesRenamed {
+                                old_uri,
+                                new_uri,
+                                changed: changed.to_vec(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub fn prepare_change(
         self,
         path: &Path,
@@ -1086,6 +1136,18 @@ impl RenameListeners {
             }
         }
     }
+}
+
+fn rename_uris(paths: &[(PathBuf, PathBuf)]) -> Option<Value> {
+    let files = paths
+        .iter()
+        .map(|(old, new)| {
+            let old_uri = file_uri(old)?;
+            let new_uri = file_uri(new)?;
+            Some(json!({"oldUri":old_uri,"newUri":new_uri}))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Value::Array(files))
 }
 
 fn file_uri(path: &Path) -> Option<String> {
@@ -2361,6 +2423,7 @@ enum Event {
         files: Value,
         reply: RenameReply,
     },
+    BatchRenamed(Value),
     FilesRenamed {
         old_uri: String,
         new_uri: String,
