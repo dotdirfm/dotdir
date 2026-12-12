@@ -658,7 +658,29 @@ impl Host {
     }
 
     pub fn acknowledge(&mut self, id: u64, serial: u64, editor: Option<Snapshot>) -> Result<()> {
-        self.send(Request::Ack { id, serial, editor })
+        self.send(Request::Ack {
+            id,
+            serial,
+            editor,
+            error: None,
+        })
+    }
+    pub fn acknowledge_workspace(
+        &mut self,
+        id: u64,
+        serial: u64,
+        result: Result<Snapshot>,
+    ) -> Result<()> {
+        let (editor, error) = match result {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        self.send(Request::Ack {
+            id,
+            serial,
+            editor,
+            error,
+        })
     }
 
     fn send(&mut self, request: Request) -> Result<()> {

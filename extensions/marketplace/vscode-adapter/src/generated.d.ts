@@ -46,4 +46,4 @@ export type Request =
   | { type: "uri_callback"; extension: string; uri: string }
   | { type: "activate"; extension: string }
   | ({ type: "run" } & Invocation)
-  | { type: "ack"; id: number; serial: number; editor: Snapshot | null };
+  | { type: "ack"; id: number; serial: number; editor: Snapshot | null; error: string | null };
