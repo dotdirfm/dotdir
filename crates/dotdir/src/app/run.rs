@@ -6,6 +6,7 @@ mod app_commands;
 mod editor_commands;
 mod escape;
 mod file_ops;
+mod panel_commands;
 mod view_commands;
 
 impl DotDir {
@@ -49,14 +50,14 @@ impl DotDir {
         if self.process_command(id, window, cx) || self.temp_command(id, window, cx) {
             return;
         }
-        let movement = id.strip_prefix("mark-").unwrap_or(id);
-        let is_movement = matches!(
-            movement,
-            "up" | "down" | "left" | "right" | "page-up" | "page-down" | "first" | "last"
-        );
-        let selecting = is_movement && movement != id;
-        if !selecting {
+        let panel = crate::commands::panel::PanelCommand::parse(id);
+        if !panel.is_some_and(|command| command.extends_selection()) {
             self.end_shift_selection();
+        }
+        if let Some(command) = panel {
+            self.run_panel_command(command, window, cx);
+            cx.notify();
+            return;
         }
         match id {
             "navigate-back" | "navigate-forward" => {
@@ -78,56 +79,6 @@ impl DotDir {
             "keep-preview" => {
                 if let Some((pane, index)) = self.preview_target() {
                     self.panes[pane].tabs[index].make_permanent();
-                }
-            }
-            _ if is_movement => {
-                let layout = self.layout_for(self.active, window);
-                let horizontal = matches!(movement, "left" | "right");
-                if selecting
-                    && horizontal
-                    && matches!(
-                        layout.presentation,
-                        Presentation::Columns | Presentation::Details
-                    )
-                {
-                    return;
-                }
-                if layout.presentation == Presentation::Columns && horizontal {
-                    let pane = self.active;
-                    if id == "right" {
-                        if let Some(entry) = self
-                            .directory(pane)
-                            .and_then(Directory::focused)
-                            .filter(|e| !e.directory)
-                            .cloned()
-                        {
-                            self.enter_possible_archive(pane, entry, None, window, cx);
-                            return;
-                        }
-                        self.update_column_preview(pane);
-                    }
-                    if let Some(browser) = self.browser_mut(pane) {
-                        let next = if id == "left" {
-                            browser.active.saturating_sub(1)
-                        } else {
-                            (browser.active + 1).min(browser.columns.len() - 1)
-                        };
-                        browser.select_column(next);
-                    }
-                    self.reveal_column(pane, false);
-                    self.persist(cx);
-                } else {
-                    let selection = self.shift_selection;
-                    if let Some(directory) = self.directory_mut(self.active) {
-                        if selecting {
-                            self.shift_selection =
-                                layout.extend_selection(directory, movement, selection);
-                        } else {
-                            layout.move_cursor(directory, movement);
-                        }
-                    }
-                    self.update_column_preview(self.active);
-                    self.reveal_column(self.active, true);
                 }
             }
             "switch" => {
@@ -189,46 +140,6 @@ impl DotDir {
                 self.settings.show_hidden = !self.settings.show_hidden;
                 self.refresh_all();
                 self.persist(cx);
-            }
-            "brief" | "view-brief" | "view-icons" | "view-details" | "view-columns" => {
-                let mode = match id {
-                    "view-icons" => Presentation::Icons,
-                    "view-details" => Presentation::Details,
-                    "view-columns" => Presentation::Columns,
-                    "brief" if self.settings.presentation(self.active) == Presentation::Brief => {
-                        Presentation::Details
-                    }
-                    _ => Presentation::Brief,
-                };
-                self.set_presentation(self.active, mode, window, cx);
-            }
-            "sort-name" | "sort-size" | "sort-date" | "sort-extension" => {
-                if let Some(d) = self.directory_mut(self.active) {
-                    d.sort = match id {
-                        "sort-size" => SortOrder::Size,
-                        "sort-date" => SortOrder::Modified,
-                        "sort-extension" => SortOrder::Extension,
-                        _ => SortOrder::Name,
-                    };
-                    let id = d.id;
-                    self.reload(id);
-                }
-            }
-            "mark" | "mark-next" => {
-                let layout = self.layout_for(self.active, window);
-                if let Some(d) = self.directory_mut(self.active) {
-                    d.toggle_mark();
-                    if id == "mark-next" {
-                        d.move_cursor(1);
-                        layout.ensure_visible(d);
-                    }
-                }
-            }
-            "select-group" | "unselect-group" => self.open_group(id == "select-group", window, cx),
-            "select-all" => {
-                if let Some(d) = self.directory_mut(self.active) {
-                    d.select_all();
-                }
             }
             "new-tab" => {
                 let path = self.pane_location(self.active);

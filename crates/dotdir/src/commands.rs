@@ -1,3 +1,4 @@
+pub(crate) mod panel;
 use gpui_kit::{Action, App, KeyBinding, KeyContext, Keymap};
 #[cfg(test)]
 use gpui_kit::{Keystroke, Modifiers};

@@ -252,6 +252,18 @@ impl Presentation {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct PanelLayout {
     pub presentation: Presentation,
@@ -291,24 +303,24 @@ impl PanelLayout {
             cell_height,
         }
     }
-    pub fn delta(self, command: &str) -> isize {
+    pub fn delta(self, command: Motion) -> isize {
         let row_major = self.presentation == Presentation::Icons;
         match command {
-            "up" => {
+            Motion::Up => {
                 if row_major {
                     -(self.columns as isize)
                 } else {
                     -1
                 }
             }
-            "down" => {
+            Motion::Down => {
                 if row_major {
                     self.columns as isize
                 } else {
                     1
                 }
             }
-            "left" => {
+            Motion::Left => {
                 if row_major {
                     -1
                 } else if self.presentation == Presentation::Brief {
@@ -317,7 +329,7 @@ impl PanelLayout {
                     0
                 }
             }
-            "right" => {
+            Motion::Right => {
                 if row_major {
                     1
                 } else if self.presentation == Presentation::Brief {
@@ -326,9 +338,9 @@ impl PanelLayout {
                     0
                 }
             }
-            "page-up" => -((self.rows * self.columns) as isize),
-            "page-down" => (self.rows * self.columns) as isize,
-            _ => 0,
+            Motion::PageUp => -((self.rows * self.columns) as isize),
+            Motion::PageDown => (self.rows * self.columns) as isize,
+            Motion::First | Motion::Last => 0,
         }
     }
     pub fn ensure_visible(self, directory: &mut Directory) {
@@ -347,23 +359,24 @@ impl PanelLayout {
         let total_rows = directory.entries.len().div_ceil(self.columns);
         directory.top = top_row.min(total_rows.saturating_sub(self.rows)) * self.columns;
     }
-    pub fn move_cursor(self, directory: &mut Directory, command: &str) {
+    pub fn move_cursor(self, directory: &mut Directory, command: Motion) {
         // Brief columns are filled vertically. Crossing a viewport edge shifts
         // a whole column so the cursor keeps its screen row and column.
         if self.presentation == Presentation::Brief {
             let capacity = self.rows * self.columns;
             let max_top = directory.entries.len().saturating_sub(capacity);
-            if command == "right" && directory.cursor >= directory.top + capacity - self.rows {
+            if command == Motion::Right && directory.cursor >= directory.top + capacity - self.rows
+            {
                 directory.top = directory.top.saturating_add(self.rows).min(max_top);
-            } else if command == "left" && directory.cursor < directory.top + self.rows {
+            } else if command == Motion::Left && directory.cursor < directory.top + self.rows {
                 directory.top = directory.top.saturating_sub(self.rows).min(max_top);
             }
         }
         match command {
-            "first" | "last" => {
+            Motion::First | Motion::Last => {
                 directory.reset_icon_scroll();
                 directory.wheel_remainder = 0.;
-                directory.cursor = if command == "first" {
+                directory.cursor = if command == Motion::First {
                     0
                 } else {
                     directory.entries.len().saturating_sub(1)
@@ -376,7 +389,7 @@ impl PanelLayout {
     pub fn extend_selection(
         self,
         directory: &mut Directory,
-        command: &str,
+        command: Motion,
         previous_selection: Option<ShiftSelection>,
     ) -> Option<ShiftSelection> {
         let start = directory.cursor;
@@ -391,7 +404,7 @@ impl PanelLayout {
         let end = directory.cursor;
         // Single-step arrows mark entries as the cursor passes them. Jumps
         // also mark their destination, as does an arrow at the list boundary.
-        let exclude_destination = start != end && matches!(command, "up" | "down");
+        let exclude_destination = start != end && matches!(command, Motion::Up | Motion::Down);
         for index in start.min(end)..=start.max(end) {
             let entry = &directory.entries[index];
             if entry.parent || (exclude_destination && index == end) {
@@ -1740,24 +1753,24 @@ mod tests {
         };
         let mut directory = numbered_directory(95);
         directory.cursor = 20; // first row of the last visible column
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (30, 10));
         assert_eq!(directory.cursor - directory.top, 20);
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (40, 20));
         directory.cursor = 23; // first visible column, fourth row
-        layout.move_cursor(&mut directory, "left");
+        layout.move_cursor(&mut directory, Motion::Left);
         assert_eq!((directory.cursor, directory.top), (13, 10));
         assert_eq!(directory.cursor - directory.top, 3);
         directory.top = 60;
         directory.cursor = 80;
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (90, 65));
-        layout.move_cursor(&mut directory, "right");
+        layout.move_cursor(&mut directory, Motion::Right);
         assert_eq!((directory.cursor, directory.top), (94, 65));
         directory.cursor = 0;
         directory.top = 0;
-        layout.move_cursor(&mut directory, "left");
+        layout.move_cursor(&mut directory, Motion::Left);
         assert_eq!((directory.cursor, directory.top), (0, 0));
     }
 
@@ -1769,7 +1782,7 @@ mod tests {
 
         let mut selection = None;
         for _ in 0..3 {
-            selection = layout.extend_selection(&mut directory, "down", selection);
+            selection = layout.extend_selection(&mut directory, Motion::Down, selection);
         }
         assert_eq!(directory.cursor, 3);
         assert_eq!(directory.marked.len(), 3);
@@ -1780,9 +1793,9 @@ mod tests {
         // A new gesture starting from a marked entry removes marks throughout.
         directory.cursor = 2;
         directory.marked.remove(&directory.entries[1].path);
-        let selection = layout.extend_selection(&mut directory, "up", None);
-        let selection = layout.extend_selection(&mut directory, "up", selection);
-        layout.extend_selection(&mut directory, "up", selection);
+        let selection = layout.extend_selection(&mut directory, Motion::Up, None);
+        let selection = layout.extend_selection(&mut directory, Motion::Up, selection);
+        layout.extend_selection(&mut directory, Motion::Up, selection);
         assert_eq!(directory.cursor, 0);
         assert!(directory.marked.is_empty());
     }
@@ -1791,12 +1804,12 @@ mod tests {
     fn shift_jumps_apply_to_both_endpoints_and_every_entry_between() {
         let layout = PanelLayout::new(Presentation::Brief, 720., 260.);
         for (command, destination) in [
-            ("right", 45),
-            ("left", 25),
-            ("first", 0),
-            ("last", 79),
-            ("page-up", 5),
-            ("page-down", 65),
+            (Motion::Right, 45),
+            (Motion::Left, 25),
+            (Motion::First, 0),
+            (Motion::Last, 79),
+            (Motion::PageUp, 5),
+            (Motion::PageDown, 65),
         ] {
             let mut directory = numbered_directory(80);
             Arc::make_mut(&mut directory.entries)[0] = parent_entry(&directory.path).unwrap();
@@ -1806,20 +1819,20 @@ mod tests {
             let expected = start.min(destination)..=start.max(destination);
 
             layout.extend_selection(&mut directory, command, None);
-            assert_eq!(directory.cursor, destination, "{command}");
+            assert_eq!(directory.cursor, destination, "{command:?}");
             assert!(directory.top <= destination);
             assert!(destination < directory.top + layout.rows * layout.columns);
             for (index, entry) in directory.entries.iter().enumerate() {
                 assert_eq!(
                     directory.marked.contains(&entry.path),
                     !entry.parent && expected.contains(&index),
-                    "{command}, entry {index}"
+                    "{command:?}, entry {index}"
                 );
             }
 
             directory.cursor = start;
             layout.extend_selection(&mut directory, command, None);
-            assert!(directory.marked.is_empty(), "{command}");
+            assert!(directory.marked.is_empty(), "{command:?}");
         }
     }
 
@@ -1903,7 +1916,7 @@ mod tests {
         }
         assert_eq!((directory.cursor, directory.top), (0, 0));
         layout.scroll_pixels(&mut directory, 10.);
-        layout.move_cursor(&mut directory, "down");
+        layout.move_cursor(&mut directory, Motion::Down);
         assert!(!layout.scroll_pixels(&mut directory, 5.));
         assert_eq!(directory.cursor, 1);
         assert!(!layout.scroll_pixels(&mut directory, f32::NAN));
@@ -1978,14 +1991,14 @@ mod tests {
         directory.apply(0, read_directory(temp.path(), true, SortOrder::Name));
         let layout = PanelLayout::new(Presentation::Icons, 360., 250.);
         assert_eq!((layout.rows, layout.columns), (2, 3));
-        assert_eq!(layout.delta("down"), 3);
-        assert_eq!(layout.delta("right"), 1);
+        assert_eq!(layout.delta(Motion::Down), 3);
+        assert_eq!(layout.delta(Motion::Right), 1);
         directory.cursor = 19;
         layout.ensure_visible(&mut directory);
         assert_eq!(directory.top, 15);
         assert!(layout.scroll_pixels(&mut directory, layout.cell_height * 2.));
         assert_eq!((directory.cursor, directory.top), (25, 21));
-        layout.move_cursor(&mut directory, "up");
+        layout.move_cursor(&mut directory, Motion::Up);
         assert_eq!(directory.cursor, 22);
         assert!(directory.top <= 22 && directory.top + 6 > 22);
         assert_eq!(directory.top % 3, 0);
