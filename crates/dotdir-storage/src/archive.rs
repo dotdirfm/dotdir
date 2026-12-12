@@ -22,7 +22,7 @@ pub const PREVIEW_LIMIT: u64 = 16 * 1024 * 1024;
 pub const SEEKABLE_LIMIT: u64 = 64 * 1024 * 1024;
 const REMOTE_READ_BLOCK: u64 = 256 * 1024;
 const MAX_ARCHIVE_DEPTH: usize = 8;
-pub(crate) static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+pub static ARCHIVE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub type InstalledArchiveFormats = fn() -> Vec<&'static dyn ArchiveFormat>;
 
@@ -81,7 +81,7 @@ impl ArchiveFormats {
             .map(|(_, format)| format)
     }
 
-    pub(crate) fn by_id(&self, id: &str) -> Option<&'static dyn ArchiveFormat> {
+    pub fn by_id(&self, id: &str) -> Option<&'static dyn ArchiveFormat> {
         self.available().find(|format| format.info().id == id)
     }
 }
@@ -170,7 +170,7 @@ impl From<&Path> for Location {
     }
 }
 
-pub(crate) fn display_local_path(path: &Path) -> String {
+pub fn display_local_path(path: &Path) -> String {
     #[cfg(windows)]
     return windows_display_path(&path.to_string_lossy());
     #[cfg(not(windows))]
@@ -179,8 +179,8 @@ pub(crate) fn display_local_path(path: &Path) -> String {
 
 // Keep the two leading separators of a share, and one separator between its parts.
 // Device paths and names which require verbatim Win32 semantics must stay verbatim.
-#[cfg(any(windows, test))]
-pub(crate) fn windows_display_path(value: &str) -> String {
+#[cfg(any(windows, test, feature = "test-support"))]
+pub fn windows_display_path(value: &str) -> String {
     let path = value.replace('/', r"\");
     let unc_tail = path
         .strip_prefix(r"\\")
@@ -247,7 +247,7 @@ impl Location {
         }
     }
 
-    pub(crate) fn is_within(&self, ancestor: &Self) -> bool {
+    pub fn is_within(&self, ancestor: &Self) -> bool {
         match (self, ancestor) {
             (Self::Local(path), Self::Local(parent)) => path.starts_with(parent),
             (
@@ -367,7 +367,7 @@ impl Location {
         }
     }
 
-    pub(crate) fn input_path(&self) -> String {
+    pub fn input_path(&self) -> String {
         match self {
             Self::Local(path) => display_local_path(path),
             Self::Archive { archive, member } => {
@@ -502,7 +502,7 @@ fn input_bytes(path: PathBuf, bytes: &[u8]) -> Input<'_> {
     }
 }
 
-pub(crate) struct CancellableOutput<'a> {
+pub struct CancellableOutput<'a> {
     pub output: &'a mut dyn WriteSeek,
     pub cancel: &'a CancelToken,
 }
@@ -674,7 +674,7 @@ impl<R: Read + Seek> Seek for BufferedRemoteReader<R> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ArchiveRevision {
+pub struct ArchiveRevision {
     length: u64,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -683,28 +683,28 @@ pub(crate) struct ArchiveRevision {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct SourceStamp {
+pub struct SourceStamp {
     revision: ArchiveRevision,
     identity: same_file::Handle,
 }
 
 impl SourceStamp {
-    pub(crate) fn from_path(path: &Path) -> Result<Self> {
+    pub fn from_path(path: &Path) -> Result<Self> {
         Self::from_file(&File::open(path)?)
     }
 
-    pub(crate) fn from_file(file: &File) -> Result<Self> {
+    pub fn from_file(file: &File) -> Result<Self> {
         Ok(Self {
             revision: file.metadata()?.into(),
             identity: same_file::Handle::from_file(file.try_clone()?)?,
         })
     }
 
-    pub(crate) fn same_file(&self, other: &Self) -> bool {
+    pub fn same_file(&self, other: &Self) -> bool {
         self.identity == other.identity
     }
 
-    pub(crate) fn check(&self, path: &Path) -> Result<()> {
+    pub fn check(&self, path: &Path) -> Result<()> {
         ensure!(
             *self == Self::from_path(path)?,
             "Source changed during the operation: {}",
@@ -729,7 +729,7 @@ impl From<fs::Metadata> for ArchiveRevision {
 }
 
 #[derive(Debug)]
-pub(crate) struct MountedArchive {
+pub struct MountedArchive {
     reader: Box<dyn ArchiveReader>,
     index: Mutex<Option<Arc<Index>>>,
     memory_usage: u64,
@@ -760,7 +760,7 @@ pub struct Member {
     pub modified: f64,
 }
 
-pub(crate) type Index = BTreeMap<PathBuf, Member>;
+pub type Index = BTreeMap<PathBuf, Member>;
 
 impl PartialEq for Archive {
     fn eq(&self, other: &Self) -> bool {
@@ -804,14 +804,14 @@ impl Archive {
         Ok(Arc::new(Self::new(source, format)).location(PathBuf::new()))
     }
 
-    pub(crate) fn location(self: &Arc<Self>, member: PathBuf) -> Location {
+    pub fn location(self: &Arc<Self>, member: PathBuf) -> Location {
         Location::Archive {
             archive: self.clone(),
             member,
         }
     }
 
-    pub(crate) fn mounted(
+    pub fn mounted(
         &self,
         filesystems: &Filesystems,
         cancel: &CancelToken,
@@ -901,15 +901,15 @@ impl Archive {
         Ok(mounted)
     }
 
-    pub(crate) fn index(&self, filesystems: &Filesystems) -> Result<Arc<Index>> {
+    pub fn index(&self, filesystems: &Filesystems) -> Result<Arc<Index>> {
         self.mounted(filesystems, &CancelToken::new())?.index()
     }
 
-    pub(crate) fn writable(&self) -> bool {
+    pub fn writable(&self) -> bool {
         self.info().writable && self.source.editable()
     }
 
-    pub(crate) fn stamp(&self) -> Result<SourceStamp> {
+    pub fn stamp(&self) -> Result<SourceStamp> {
         SourceStamp::from_path(
             self.source
                 .host_path()
@@ -918,7 +918,7 @@ impl Archive {
     }
 
     /// The caller holds ARCHIVE_WRITE_LOCK across validation and publication.
-    pub(crate) fn rewrite(
+    pub fn rewrite(
         &self,
         changes: Changes<'_>,
         stamp: &SourceStamp,
@@ -1251,7 +1251,7 @@ impl Archive {
 }
 
 impl MountedArchive {
-    pub(crate) fn with_member(
+    pub fn with_member(
         &self,
         path: &Path,
         filesystems: &Filesystems,
@@ -1262,17 +1262,13 @@ impl MountedArchive {
             .with_member(path, &filesystems.password_access(&self.key, cancel), read)
     }
 
-    pub(crate) fn index(&self) -> Result<Arc<Index>> {
+    pub fn index(&self) -> Result<Arc<Index>> {
         self.checked_index(None, usize::MAX)
     }
 
     // Only cache complete indexes. Cancelling a search must never leave a
     // partial directory listing for the next user of this mount.
-    pub(crate) fn checked_index(
-        &self,
-        cancel: Option<&CancelToken>,
-        limit: usize,
-    ) -> Result<Arc<Index>> {
+    pub fn checked_index(&self, cancel: Option<&CancelToken>, limit: usize) -> Result<Arc<Index>> {
         let mut cached = self.index.lock().unwrap();
         if let Some(entries) = &*cached {
             ensure!(entries.len() <= limit, "Archive member limit reached");
@@ -1390,14 +1386,14 @@ fn build_index(
 /// the local archive's quarantine / Mark of the Web, or a fresh marker when the
 /// data came from a remote filesystem. Failures are ignored because marking is
 /// best effort on filesystems without extended attributes or streams.
-pub(crate) fn apply_origin(source: &Location, target: &Path) {
+pub fn apply_origin(source: &Location, target: &Path) {
     let _ = match source.host_path() {
         Some(host) => dotdir_core::provenance::inherit(host, target),
         None => dotdir_core::provenance::mark_downloaded(target, Some(&source.display())),
     };
 }
 
-pub(crate) fn valid_component(name: &str) -> bool {
+pub fn valid_component(name: &str) -> bool {
     if name.is_empty() || matches!(name, "." | "..") || name.contains(['\\', ':', '\0']) {
         return false;
     }
@@ -1407,7 +1403,7 @@ pub(crate) fn valid_component(name: &str) -> bool {
     true
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-support"))]
 fn valid_windows_component(name: &str) -> bool {
     let stem = name
         .split('.')
@@ -1432,7 +1428,7 @@ fn valid_windows_component(name: &str) -> bool {
         }))
 }
 
-pub(crate) fn ensure_directory(base: &Path, relative: &Path) -> Result<()> {
+pub fn ensure_directory(base: &Path, relative: &Path) -> Result<()> {
     let mut path = base.to_path_buf();
     for component in relative.components() {
         path.push(component);
@@ -1451,13 +1447,13 @@ pub(crate) fn ensure_directory(base: &Path, relative: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) enum WriteMode {
+pub enum WriteMode {
     New,
     Replace,
     Append,
 }
 
-pub(crate) fn extraction_target(
+pub fn extraction_target(
     source: &Path,
     target: PathBuf,
     modified_ms: f64,

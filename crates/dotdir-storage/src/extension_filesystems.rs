@@ -12,7 +12,7 @@ pub type GitHandler = Arc<dyn Fn(Option<&Path>, bool, &Value) -> Result<Value> +
 
 static GIT_HANDLER: OnceLock<GitHandler> = OnceLock::new();
 
-pub(crate) fn install_git_handler(handler: GitHandler) {
+pub fn install_git_handler(handler: GitHandler) {
     let _ = GIT_HANDLER.set(handler);
 }
 
@@ -44,9 +44,9 @@ impl Drop for Watch {
     }
 }
 
-pub(crate) struct Endpoint {
+pub struct Endpoint {
     git_requests: std::sync::OnceLock<mpsc::Sender<Value>>,
-    pub(crate) git_scope: Arc<Mutex<(Option<PathBuf>, bool)>>,
+    pub git_scope: Arc<Mutex<(Option<PathBuf>, bool)>>,
     watches: Mutex<HashMap<u64, Watch>>,
     subscribers: Mutex<Vec<Weak<Endpoint>>>,
     send: Box<dyn Fn(Value) + Send + Sync>,
@@ -258,7 +258,7 @@ pub(super) fn panel_uri(path: &ProviderPath) -> String {
 }
 
 impl Filesystems {
-    pub(crate) fn mount_extension(
+    pub fn mount_extension(
         &self,
         scheme: &str,
         endpoint: &Arc<Endpoint>,
@@ -308,7 +308,7 @@ impl Filesystems {
             .cloned()
     }
 
-    pub(crate) fn handle_extension_fs(
+    pub fn handle_extension_fs(
         &self,
         endpoint: Arc<Endpoint>,
         message: Value,
@@ -405,7 +405,7 @@ impl Filesystems {
         Ok(None)
     }
 
-    pub(crate) fn workspace_fs(&self, params: &Value) -> Result<Value> {
+    pub fn workspace_fs(&self, params: &Value) -> Result<Value> {
         let raw = params["uri"].as_str().context("Missing filesystem URI")?;
         let (scheme, tail) = raw.split_once(':').context("Invalid filesystem URI")?;
         let method = params["method"]

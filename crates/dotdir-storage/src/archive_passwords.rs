@@ -24,12 +24,12 @@ const MAX_CACHED_ARCHIVES: usize = 64;
 const WAIT_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ArchiveKey {
+pub struct ArchiveKey {
     pub source: Location,
     pub format: &'static str,
 }
 
-pub(crate) struct PasswordRequest {
+pub struct PasswordRequest {
     pub archive: String,
     pub member: PathBuf,
     pub incorrect: bool,
@@ -39,7 +39,7 @@ pub(crate) struct PasswordRequest {
 }
 
 #[derive(Debug)]
-pub(crate) struct UnlockCancelled;
+pub struct UnlockCancelled;
 
 impl std::fmt::Display for UnlockCancelled {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -50,7 +50,7 @@ impl std::fmt::Display for UnlockCancelled {
 impl std::error::Error for UnlockCancelled {}
 
 #[derive(Debug)]
-pub(crate) struct UnlockRequired;
+pub struct UnlockRequired;
 
 impl std::fmt::Display for UnlockRequired {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -123,13 +123,13 @@ struct Sealed {
 }
 
 #[derive(Default)]
-pub(crate) struct PasswordScope(
+pub struct PasswordScope(
     Mutex<HashMap<ArchiveKey, Arc<Sealed>>>,
     pub Option<SearchSkip>,
 );
 
 #[derive(Clone, Default)]
-pub(crate) struct SearchSkip(Arc<Mutex<(bool, std::collections::HashSet<String>)>>);
+pub struct SearchSkip(Arc<Mutex<(bool, std::collections::HashSet<String>)>>);
 impl SearchSkip {
     pub fn skip(&self, archive: &str, all: bool) {
         let mut state = self.0.lock().unwrap();
@@ -167,7 +167,7 @@ impl Cache {
     }
 }
 
-pub(crate) struct ArchivePasswords {
+pub struct ArchivePasswords {
     vault: Option<Vault>,
     cache: Mutex<Cache>,
     prompt: Option<Box<dyn Fn(PasswordRequest) + Send + Sync>>,
@@ -254,7 +254,7 @@ impl ArchivePasswords {
     }
 }
 
-pub(crate) struct ArchiveAccess<'a> {
+pub struct ArchiveAccess<'a> {
     pub service: &'a ArchivePasswords,
     pub scope: Option<&'a PasswordScope>,
     pub key: &'a ArchiveKey,

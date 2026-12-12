@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-pub(crate) struct TransferContext<'a> {
+pub struct TransferContext<'a> {
     pub removed: &'a dyn Fn(Location),
     pub moved: &'a dyn Fn(Location),
     pub root_name: Option<&'a str>,
@@ -273,7 +273,7 @@ fn collect(selections: &[Location], ctx: &TransferContext<'_>) -> Result<Vec<Sou
     Ok(result)
 }
 
-pub(crate) fn validate_path(path: &Path) -> Result<()> {
+pub fn validate_path(path: &Path) -> Result<()> {
     ensure!(
         !path.as_os_str().is_empty()
             && path
@@ -341,7 +341,7 @@ impl Planned<'_> {
     }
 }
 
-pub(crate) fn create(
+pub fn create(
     selections: &[Location],
     destination: &Path,
     format: &'static dyn ArchiveFormat,
@@ -381,7 +381,7 @@ pub(crate) fn create(
     Ok(())
 }
 
-pub(crate) fn create_entry(
+pub fn create_entry(
     directory: &Location,
     name: &str,
     folder: bool,
@@ -436,13 +436,13 @@ pub(crate) fn create_entry(
     Ok(target)
 }
 
-pub(crate) fn entry_path(name: &str) -> Result<&Path> {
+pub fn entry_path(name: &str) -> Result<&Path> {
     let path = Path::new(name);
     validate_path(path)?;
     Ok(path)
 }
 
-pub(crate) fn delete(
+pub fn delete(
     archive: &Archive,
     members: &[PathBuf],
     filesystems: &Filesystems,
@@ -471,7 +471,7 @@ pub(crate) fn delete(
     Ok(())
 }
 
-pub(crate) fn transfer_into(
+pub fn transfer_into(
     selections: &[Location],
     destination: &Location,
     moving: bool,
@@ -723,7 +723,7 @@ pub(crate) fn transfer_into(
     Ok(())
 }
 
-pub(crate) fn extract(
+pub fn extract(
     archive: &Arc<Archive>,
     members: Vec<PathBuf>,
     destination: &Path,

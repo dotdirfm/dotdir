@@ -33,7 +33,7 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm check
       - name: Check standalone Node hosts and generated modules
-        working-directory: crates/dotdir/node-hosts
+        working-directory: crates/dotdir-storage/node-hosts
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm check
@@ -49,5 +49,5 @@ jobs:
         run: |
           cargo test --locked -p dotdir-core -p dotdir-vscode-protocol -p dotdir-extension-api -p dotdir-extension-host \
             -p dotdir-archive-api -p dotdir-vcs-api -p dotdir-language-protocol -p dotdir-lsp-client \
-            -p dotdir-vscode-theme
+            -p dotdir-vscode-theme -p dotdir-storage
           cargo test --locked -p dotdir-core cross_volume_ -- --ignored

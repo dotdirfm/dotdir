@@ -11,7 +11,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ContentHash {
+pub struct ContentHash {
     len: u64,
     digest: [u8; 32],
 }
@@ -61,7 +61,7 @@ impl ContentHash {
 }
 
 #[derive(Debug)]
-pub(crate) struct ExternalChange(pub Option<ContentHash>);
+pub struct ExternalChange(pub Option<ContentHash>);
 
 impl std::fmt::Display for ExternalChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -70,16 +70,16 @@ impl std::fmt::Display for ExternalChange {
 }
 impl std::error::Error for ExternalChange {}
 
-pub(crate) struct TextUpdate {
+pub struct TextUpdate {
     pub text: String,
     pub hash: ContentHash,
     pub appended_lines: bool,
 }
 
-pub(crate) type DiskRevision = std::result::Result<FileRevision, io::ErrorKind>;
+pub type DiskRevision = std::result::Result<FileRevision, io::ErrorKind>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FileRevision {
+pub struct FileRevision {
     metadata: ArchiveRevision,
     #[cfg(unix)]
     changed: (i64, i64),
@@ -97,20 +97,20 @@ impl From<Metadata> for FileRevision {
     }
 }
 
-pub(crate) fn disk_revision(path: &Path) -> DiskRevision {
+pub fn disk_revision(path: &Path) -> DiskRevision {
     fs::metadata(path)
         .map(FileRevision::from)
         .map_err(|error| error.kind())
 }
 
-pub(crate) fn check_for_update(
+pub fn check_for_update(
     path: &Location,
     last_revision: Option<DiskRevision>,
     previous: ContentHash,
     filesystems: &Filesystems,
     readonly: bool,
     forced_text: bool,
-    codec: crate::encoding::Codec,
+    codec: dotdir_core::encoding::Codec,
 ) -> Option<(DiskRevision, Result<Option<TextUpdate>>)> {
     let host = path.host_path()?;
     let revision = disk_revision(host);
@@ -131,7 +131,7 @@ fn reload(
     filesystems: &Filesystems,
     readonly: bool,
     forced_text: bool,
-    codec: crate::encoding::Codec,
+    codec: dotdir_core::encoding::Codec,
 ) -> Result<Option<TextUpdate>> {
     let bytes = match path.local() {
         Some(local) => read_local(local)?,

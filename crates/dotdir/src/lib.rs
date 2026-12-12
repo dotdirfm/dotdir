@@ -5,10 +5,16 @@
 
 mod activation;
 mod app;
-mod archive;
+mod archive {
+    pub(crate) use dotdir_storage::archive::*;
+}
 mod archive_formats;
-mod archive_ops;
-mod archive_passwords;
+mod archive_ops {
+    pub(crate) use dotdir_storage::archive_ops::*;
+}
+mod archive_passwords {
+    pub(crate) use dotdir_storage::archive_passwords::*;
+}
 mod archive_registry;
 mod bundled;
 mod callback;
@@ -24,7 +30,9 @@ mod desktop_update;
 mod detection;
 mod diagnostics;
 mod display_name;
-mod document;
+mod document {
+    pub(crate) use dotdir_storage::document::*;
+}
 mod downloads;
 mod encoding;
 mod extension_actions;
@@ -40,7 +48,9 @@ mod extension_window;
 mod file_association;
 mod file_decorations;
 mod file_masks;
-mod filesystems;
+mod filesystems {
+    pub(crate) use dotdir_storage::filesystems::*;
+}
 mod folder_sizes;
 mod git_client;
 mod hex_file;
@@ -78,9 +88,10 @@ mod project_settings;
 mod prompts;
 mod quick_actions;
 mod recommendations;
-mod remote_cache;
 mod remote_connections;
-mod remote_transfer;
+mod remote_transfer {
+    pub(crate) use dotdir_storage::remote_transfer::*;
+}
 mod schema_store;
 mod semantic_theme;
 mod sorting;

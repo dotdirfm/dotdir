@@ -6,7 +6,7 @@
 use super::ContentHash;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SaveState {
+pub struct SaveState {
     saved: ContentHash,
     saved_version: u64,
     saving: bool,

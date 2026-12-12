@@ -1,5 +1,5 @@
 #[path = "extension_filesystems.rs"]
-pub(crate) mod extension_fs;
+pub mod extension_fs;
 use extension_fs::ExtensionProvider;
 
 use crate::{
@@ -25,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const BUNDLED_SCHEME: &str = "bundled";
+pub const BUNDLED_SCHEME: &str = "bundled";
 pub const LOG_SCHEME: &str = "ext-logs";
 const LOG_FILE: &str = "output.log";
 const LIST_LIMIT: usize = 8 * 1024 * 1024;
@@ -73,10 +73,10 @@ fn valid_component(name: &str) -> bool {
 }
 
 impl ProviderPath {
-    pub(crate) fn mount_root(&self) -> Option<Self> {
+    pub fn mount_root(&self) -> Option<Self> {
         Some(Self::root(&self.scheme).child(self.parts.first()?.clone()))
     }
-    pub(crate) fn relative_to(&self, root: &Self) -> Option<&[String]> {
+    pub fn relative_to(&self, root: &Self) -> Option<&[String]> {
         (self.scheme == root.scheme)
             .then(|| self.parts.strip_prefix(root.parts.as_slice()))
             .flatten()
@@ -268,7 +268,7 @@ pub struct Filesystems {
     node_resolver: NodeResolver,
     node_cache: PathBuf,
     archive_generation: ArchiveGeneration,
-    pub(crate) archive_passwords: Arc<ArchivePasswords>,
+    pub archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
     interactive: bool,
 }
@@ -301,7 +301,7 @@ impl Filesystems {
         )]))
     }
 
-    pub(crate) fn configure_library_mounts(&mut self, mounts: Vec<LibraryMount>) {
+    pub fn configure_library_mounts(&mut self, mounts: Vec<LibraryMount>) {
         let mut providers = (*self.providers).clone();
         for scheme in &self.native_library_schemes {
             providers.remove(scheme);
@@ -320,21 +320,21 @@ impl Filesystems {
         self.providers = Arc::new(providers);
     }
 
-    pub(crate) fn rebuild_providers(&self, logs: ExtensionLogs) -> Self {
+    pub fn rebuild_providers(&self, logs: ExtensionLogs) -> Self {
         Self {
             providers: Self::builtin_providers(logs),
             ..self.clone()
         }
     }
 
-    pub(crate) fn archive_search(&self) -> Self {
+    pub fn archive_search(&self) -> Self {
         let mut fs = self.clone();
         let mut scope = PasswordScope::default();
         scope.1 = Some(Default::default());
         fs.password_scope = Some(Arc::new(scope));
         fs
     }
-    pub(crate) fn archive_operation(&self) -> Self {
+    pub fn archive_operation(&self) -> Self {
         let mut filesystems = self.clone();
         filesystems
             .password_scope
@@ -342,13 +342,13 @@ impl Filesystems {
         filesystems
     }
 
-    pub(crate) fn without_password_prompts(&self) -> Self {
+    pub fn without_password_prompts(&self) -> Self {
         let mut filesystems = self.clone();
         filesystems.interactive = false;
         filesystems
     }
 
-    pub(crate) fn password_access<'a>(
+    pub fn password_access<'a>(
         &'a self,
         key: &'a ArchiveKey,
         cancel: &'a CancelToken,
@@ -380,37 +380,37 @@ impl Filesystems {
         self.provider(path).map(|_| ())
     }
 
-    pub(crate) fn configure_remote_archive_cache(&mut self, megabytes: u64) {
+    pub fn configure_remote_archive_cache(&mut self, megabytes: u64) {
         *self.remote_archive_cache_limit.lock().unwrap() =
             megabytes.min(512).saturating_mul(1024 * 1024);
     }
 
-    pub(crate) fn configure_remote_archive_cache_dir(&mut self, directory: PathBuf) {
+    pub fn configure_remote_archive_cache_dir(&mut self, directory: PathBuf) {
         self.remote_archive_cache_dir = directory;
     }
 
-    pub(crate) fn remote_archive_cache_dir(&self) -> &Path {
+    pub fn remote_archive_cache_dir(&self) -> &Path {
         &self.remote_archive_cache_dir
     }
 
-    pub(crate) fn configure_node(&mut self, resolver: NodeResolver, cache: PathBuf) {
+    pub fn configure_node(&mut self, resolver: NodeResolver, cache: PathBuf) {
         self.node_resolver = resolver;
         self.node_cache = cache;
     }
 
-    pub(crate) fn configure_archive_generation(&mut self, generation: ArchiveGeneration) {
+    pub fn configure_archive_generation(&mut self, generation: ArchiveGeneration) {
         self.archive_generation = generation;
     }
 
-    pub(crate) fn archive_generation(&self) -> u64 {
+    pub fn archive_generation(&self) -> u64 {
         (self.archive_generation)()
     }
 
-    pub(crate) fn remote_archive_cache_limit(&self) -> u64 {
+    pub fn remote_archive_cache_limit(&self) -> u64 {
         *self.remote_archive_cache_limit.lock().unwrap()
     }
 
-    pub(crate) fn remote_identity(&self, path: &ProviderPath) -> Option<String> {
+    pub fn remote_identity(&self, path: &ProviderPath) -> Option<String> {
         let (mount, _) = self.remote.get(&path.scheme)?.mount(path).ok()?;
         let profile = &mount.profile;
         Some(format!(
@@ -472,7 +472,7 @@ impl Filesystems {
         Ok(data)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_remote_profiles(&mut self, profiles: &[Profile], settings_path: &Path) {
         self.configure_remote(profiles, settings_path, Default::default())
     }
@@ -515,12 +515,8 @@ impl Filesystems {
         );
     }
 
-    #[cfg(test)]
-    pub(crate) fn use_test_remote_credentials(
-        &self,
-        profiles: &[Profile],
-        secret: &str,
-    ) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn use_test_remote_credentials(&self, profiles: &[Profile], secret: &str) -> Result<()> {
         let cancel = CancelToken::new();
         for profile in profiles {
             let provider = &self.remote[&profile.protocol];
@@ -863,7 +859,7 @@ impl Filesystems {
     }
 }
 
-pub(crate) fn credential_namespace(settings_path: &Path) -> String {
+pub fn credential_namespace(settings_path: &Path) -> String {
     format!(
         "{:x}",
         Sha256::digest(settings_path.as_os_str().as_encoded_bytes())
@@ -1306,13 +1302,12 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn test_remote_binary() -> std::path::PathBuf {
-    Path::new(env!("OUT_DIR"))
-        .ancestors()
-        .find(|p| p.ends_with("build"))
-        .unwrap()
+    let executable = std::env::current_exe().unwrap();
+    executable
         .parent()
+        .and_then(Path::parent)
         .unwrap()
         .join(format!("dotdir-remote{}", std::env::consts::EXE_SUFFIX))
 }

@@ -2692,6 +2692,7 @@ dependencies = [
  "dotdir-remote-api",
  "dotdir-schema-store",
  "dotdir-sevenz",
+ "dotdir-storage",
  "dotdir-tar",
  "dotdir-vcs-api",
  "dotdir-vscode-protocol",
@@ -3069,6 +3070,35 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "dotdir-storage"
+version = "2.19.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dotdir-archive-api",
+ "dotdir-core",
+ "dotdir-extension-api",
+ "dotdir-remote-api",
+ "dotdir-sevenz",
+ "dotdir-tar",
+ "dotdir-zip",
+ "flate2",
+ "percent-encoding",
+ "ring",
+ "same-file",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "trash",
+ "url",
+ "zip",
 ]
 
 [[package]]
@@ -12607,6 +12637,7 @@ checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
 dependencies = [
  "filetime",
  "libc",
+ "xattr",
 ]
 
 [[package]]

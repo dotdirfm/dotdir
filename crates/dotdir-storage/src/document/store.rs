@@ -5,12 +5,12 @@ use std::{
     ops::Index,
 };
 
-pub(crate) trait LiveDocument {
+pub trait LiveDocument {
     fn id(&self) -> u64;
     fn saving(&self) -> bool;
 }
 
-pub(crate) struct DocumentStore<D> {
+pub struct DocumentStore<D> {
     live: HashMap<u64, D>,
 }
 impl<D> Default for DocumentStore<D> {
@@ -50,14 +50,14 @@ impl<D> DocumentStore<D> {
     }
 }
 impl<D: LiveDocument> DocumentStore<D> {
-    pub(crate) fn register(&mut self, doc: D) {
+    pub fn register(&mut self, doc: D) {
         let hash_map::Entry::Vacant(slot) = self.live.entry(doc.id()) else {
             panic!("duplicate live document ID");
         };
         slot.insert(doc);
     }
 
-    pub(crate) fn release_unused(
+    pub fn release_unused(
         &mut self,
         tabs: &HashSet<u64>,
         retained: impl Fn(u64) -> bool,

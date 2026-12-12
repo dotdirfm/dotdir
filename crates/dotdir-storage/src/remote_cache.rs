@@ -30,7 +30,7 @@ struct Entry {
     modified_ms: u64,
 }
 
-pub(crate) fn open(
+pub fn open(
     filesystems: &Filesystems,
     path: &ProviderPath,
     limit: u64,

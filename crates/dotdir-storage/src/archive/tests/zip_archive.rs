@@ -252,8 +252,6 @@ fn zip_lists_implicit_folders_reads_members_and_round_trips_locations() {
 #[cfg(target_os = "macos")]
 #[test]
 fn extraction_quarantine_option_only_affects_the_copy() {
-    use crate::operations::{Operation, OperationEvent, OperationKind};
-    use dotdir_core::copy::CopyOptions;
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("download.zip");
     fixture(&path);
@@ -275,32 +273,24 @@ fn extraction_quarantine_option_only_affects_the_copy() {
     for remove in [false, true] {
         let dest = tmp.path().join(format!("copy-{remove}"));
         fs::create_dir(&dest).unwrap();
-        let source = Location::Archive {
-            archive: archive.clone(),
-            member: PathBuf::from("docs/hello.txt"),
-        };
-        let op = Operation::transfer(
-            1,
-            OperationKind::Extract,
-            vec![source],
-            dest.clone().into(),
-            CopyOptions {
-                remove_quarantine: remove,
-                ..Default::default()
-            },
-            Filesystems::new(Default::default()),
-            false,
-        );
-        loop {
-            if let OperationEvent::Settled(result) = op
-                .events
-                .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap()
-            {
-                result.unwrap();
-                break;
-            }
-        }
+        archive
+            .extract(
+                vec![PathBuf::from("docs/hello.txt")],
+                &dest,
+                false,
+                ConflictPolicy::Ask,
+                &crate::archive_ops::TransferContext {
+                    removed: &|_| {},
+                    moved: &|_| {},
+                    root_name: None,
+                    filesystems: &Filesystems::new(Default::default()),
+                    cancel: &CancelToken::new(),
+                    emit: &|_| {},
+                    conflict: &|_, _| ConflictResolution::Overwrite,
+                    remove_quarantine: remove,
+                },
+            )
+            .unwrap();
         let copy = dest.join("hello.txt");
         assert_eq!(fs::read(&copy).unwrap(), b"hello");
         assert_eq!(marked(&copy), !remove);
