@@ -215,9 +215,9 @@ fn connection(path: &Path) -> Result<rusqlite::Connection> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS extension_state(extension TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(extension,scope,key)) WITHOUT ROWID")?;
     Ok(db)
 }
-pub fn worker(binary: &Path, owner: &str) -> Result<dotdir_provider_api::Worker> {
+pub fn worker(binary: &Path, owner: &str, role: &str) -> Result<dotdir_provider_api::Worker> {
     let owner = owner.to_owned();
-    Ok(dotdir_provider_api::Worker::start(binary)?
+    Ok(dotdir_provider_api::Worker::start(binary, role)?
         .with_storage(move |workspace, data| native(&owner, workspace, data)))
 }
 

@@ -46,6 +46,7 @@ fn response<T: serde::de::DeserializeOwned>(
     mut input: impl Read,
     mut output: impl Write,
     service: Option<&Service>,
+    cancelled: impl Fn() -> bool,
 ) -> Result<T> {
     loop {
         let mut len = [0; 4];
@@ -54,6 +55,7 @@ fn response<T: serde::de::DeserializeOwned>(
             return recv(len.chain(input));
         }
         let call: serde_json::Value = recv(&mut input)?;
+        ensure!(!cancelled(), "Provider request cancelled");
         let result = service
             .ok_or_else(|| anyhow::anyhow!("Provider storage unavailable"))
             .and_then(|f| f(call["workspace"].as_str(), call["request"].clone()))
@@ -62,7 +64,7 @@ fn response<T: serde::de::DeserializeOwned>(
     }
 }
 impl Worker {
-    pub fn start(binary: &std::path::Path) -> Result<Self> {
+    pub fn start(binary: &std::path::Path, role: &str) -> Result<Self> {
         use std::process::{Command, Stdio};
         ensure!(binary.is_absolute(), "Expected verified provider path");
         let mut cmd = Command::new(binary);
@@ -72,7 +74,8 @@ impl Worker {
             cmd.creation_flags(0x08000000);
         }
         Ok(Self(
-            cmd.arg("--dotdir-v1")
+            cmd.env("DOTDIR_SERVICE", role)
+                .arg("--dotdir-v1")
                 .current_dir(binary.parent().unwrap())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -98,6 +101,7 @@ impl Worker {
             self.0.stdout.as_mut().unwrap(),
             self.0.stdin.as_mut().unwrap(),
             self.1.as_ref(),
+            || false,
         )
     }
 }
@@ -136,9 +140,169 @@ fn nested_storage_call_preserves_outer_response() -> Result<()> {
     });
     let mut actual = Vec::new();
     assert_eq!(
-        response::<String>(wire.as_slice(), &mut actual, Some(&service))?,
+        response::<String>(wire.as_slice(), &mut actual, Some(&service), || false)?,
         "done"
     );
     assert_eq!(actual, reply);
     Ok(())
+}
+
+/// A cancellation belongs to one generation. A replacement gets a fresh token.
+#[derive(Clone, Default)]
+pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl Worker {
+    /// Retire the entire transport after any failed exchange. A partial response
+    /// makes the next frame ambiguous. The caller must never retry mutations.
+    pub fn request<T: serde::de::DeserializeOwned + Send + 'static>(
+        &mut self,
+        value: &impl serde::Serialize,
+        limit: std::time::Duration,
+        cancel: &Cancellation,
+    ) -> Result<T> {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+        let started = Instant::now();
+        ensure!(!cancel.cancelled(), "Provider request cancelled");
+        let mut frame = Vec::new();
+        send(&mut frame, value)?;
+        let mut input = self
+            .0
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("Provider transport retired"))?;
+        let mut output = self
+            .0
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("Missing provider input"))?;
+        let service = self.1.take();
+        // Keep ownership of Child here so a blocked write or an inherited pipe
+        // cannot prevent cancellation or reaping the provider.
+        let (tx, rx) = mpsc::sync_channel(1);
+        let token = cancel.clone();
+        let retired = Cancellation::default();
+        let stop = retired.clone();
+        let result = (|| {
+            std::thread::Builder::new()
+                .name("provider-io".into())
+                .spawn(move || {
+                    let result = (|| {
+                        ensure!(
+                            !token.cancelled() && !stop.cancelled(),
+                            "Provider request cancelled"
+                        );
+                        output.write_all(&frame)?;
+                        output.flush()?;
+                        response::<T>(&mut input, &mut output, service.as_ref(), || {
+                            token.cancelled() || stop.cancelled()
+                        })
+                    })();
+                    let _ = tx.send((input, output, service, result));
+                })?;
+            loop {
+                ensure!(!cancel.cancelled(), "Provider request cancelled");
+                let left = limit
+                    .checked_sub(started.elapsed())
+                    .ok_or_else(|| anyhow::anyhow!("Provider timed out after {limit:?}"))?;
+                match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+                    Ok((input, output, service, result)) => {
+                        let reply = result?;
+                        ensure!(!cancel.cancelled(), "Provider request cancelled");
+                        self.0.stdin = Some(output);
+                        self.0.stdout = Some(input);
+                        self.1 = service;
+                        return Ok(reply);
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        anyhow::bail!("Provider reader stopped")
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+        })();
+        if result.is_err() {
+            retired.cancel();
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+        result
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lifecycle {
+    use super::*;
+    use std::{
+        process::{Command, Stdio},
+        time::Duration,
+    };
+    fn fixture(script: &str) -> Worker {
+        Worker(
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+            None,
+        )
+    }
+    #[test]
+    fn timeout_or_truncated_response_retires_and_reaps() {
+        for script in [
+            "exec sleep 10",
+            r"printf '\004\000\000\000a'; exec sleep 10",
+            r"printf '\002'; exit 1",
+        ] {
+            let mut worker = fixture(script);
+            let start = std::time::Instant::now();
+            let err = worker
+                .request::<String>(&1, Duration::from_millis(150), &Default::default())
+                .unwrap_err();
+            assert!(start.elapsed() < Duration::from_secs(3), "{err}");
+            assert!(worker.0.try_wait().unwrap().is_some());
+            assert!(
+                worker
+                    .request::<String>(&2, Duration::from_secs(3), &Default::default())
+                    .is_err()
+            );
+        }
+    }
+    #[test]
+    fn cancellation_interrupts_a_stalled_request_and_fresh_worker_can_be_reused() -> Result<()> {
+        let token = Cancellation::default();
+        let other = token.clone();
+        let mut stalled = fixture("exec sleep 15");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(70));
+            other.cancel();
+        });
+        assert!(
+            stalled
+                .request::<String>(&1, Duration::from_secs(4), &token)
+                .unwrap_err()
+                .to_string()
+                .contains("cancelled")
+        );
+        assert!(stalled.0.try_wait()?.is_some());
+        let mut worker = fixture("exec cat");
+        for value in [4, 5] {
+            assert_eq!(
+                worker.request::<u32>(&value, Duration::from_secs(2), &Default::default())?,
+                value
+            );
+        }
+        Ok(())
+    }
 }

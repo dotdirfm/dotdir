@@ -14,14 +14,23 @@ impl Monitor {
     fn start(root: Service) -> anyhow::Result<Self> {
         let binary = root.binary()?;
         Ok(Self {
-            worker: crate::extension_storage::worker(&binary, &root.id)?,
+            worker: crate::extension_storage::worker(&binary, &root.id, "panel")?,
             root,
         })
     }
-    fn call(&mut self, request: Request) -> anyhow::Result<Vec<Info>> {
-        self.worker.send(&request)?;
+    fn call(
+        &mut self,
+        request: Request,
+        cancel: &dotdir_provider_api::Cancellation,
+    ) -> anyhow::Result<Vec<Info>> {
+        let context = if matches!(request, Request::Sample) {
+            "Process sampling failed"
+        } else {
+            "Termination interrupted. Outcome unknown. Check the process before retrying"
+        };
         self.worker
-            .recv::<Response>()?
+            .request::<Response>(&request, Duration::from_secs(5), cancel)
+            .map_err(|e| anyhow::anyhow!("{context}: {e:#}"))?
             .map_err(|s| anyhow::anyhow!(s))
     }
 }
@@ -85,12 +94,14 @@ pub(super) struct State {
     provider: Option<(Service, ProcessLayout)>,
     generation: u64,
     monitor: Option<Monitor>,
+    cancel: dotdir_provider_api::Cancellation,
     busy: bool,
     pub(super) last: Option<Instant>,
     entries: std::collections::HashMap<Identity, Info>,
 }
 impl State {
     pub(super) fn configure(&mut self, provider: Option<(Service, ProcessLayout)>) {
+        self.cancel.cancel();
         *self = Self {
             provider,
             generation: self.generation.wrapping_add(1),
@@ -165,11 +176,14 @@ impl DotDir {
                 && identity.started != 0,
             "Cannot stop this process"
         );
-        Monitor::start(self.process_package()?)?.call(Request::Terminate {
-            identity,
-            force,
-            host,
-        })?;
+        Monitor::start(self.process_package()?)?.call(
+            Request::Terminate {
+                identity,
+                force,
+                host,
+            },
+            &self.processes.cancel,
+        )?;
         Ok(())
     }
     pub(crate) fn open_processes(&mut self, pane: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -211,6 +225,7 @@ impl DotDir {
         self.processes.last = Some(Instant::now());
         let monitor = self.processes.monitor.take();
         let generation = self.processes.generation;
+        let cancel = self.processes.cancel.clone();
         let package = self.process_package();
         let sample = cx.background_executor().spawn(async move {
             let root = package?;
@@ -218,7 +233,7 @@ impl DotDir {
                 Some(m) => m,
                 None => Monitor::start(root)?,
             };
-            let rows = monitor.call(Request::Sample)?;
+            let rows = monitor.call(Request::Sample, &cancel)?;
             Ok::<_, anyhow::Error>((monitor, rows))
         });
         cx.spawn(async move |this, cx| {

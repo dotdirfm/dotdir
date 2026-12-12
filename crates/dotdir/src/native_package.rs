@@ -1073,7 +1073,7 @@ fn signed_service_packages() -> Result<()> {
         ensure!(binary.is_file(), "Missing verified binary");
         if name == "processes" {
             use dotdir_provider_api::processes::*;
-            let mut worker = dotdir_provider_api::Worker::start(&binary)?;
+            let mut worker = dotdir_provider_api::Worker::start(&binary, "panel")?;
             worker.send(&Request::Sample)?;
             let rows = worker.recv::<Response>()?.map_err(|s| anyhow::anyhow!(s))?;
             assert!(rows.iter().any(|r| r.id.pid == std::process::id()));

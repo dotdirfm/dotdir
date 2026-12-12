@@ -15,6 +15,7 @@ struct Package {
     declaration: Declaration,
     root: PathBuf,
     scanner: Mutex<Option<Worker>>,
+    cancel: dotdir_provider_api::Cancellation,
 }
 static PACKAGES: RwLock<Vec<Arc<Package>>> = RwLock::new(Vec::new());
 impl Package {
@@ -26,6 +27,7 @@ impl Package {
                 crate::native_package::Capability::SourceControl,
             )?,
             &self.id,
+            "sourceControl",
         )
     }
     fn call(&self, req: &Request) -> Result<serde_json::Value> {
@@ -51,8 +53,20 @@ impl Package {
             }
             None => self.start()?,
         };
-        worker.send(req)?;
-        let reply = worker.recv::<Response>()?;
+        use std::time::Duration;
+        let (seconds, context) = match req {
+            Request::Snapshot(_) => (15, "Repository scan failed"),
+            Request::Menu(_) | Request::History(..) | Request::Compare(..) | Request::Text(..) => {
+                (60, "Repository read failed")
+            }
+            _ => (
+                300,
+                "Repository operation interrupted. Outcome unknown. Refresh before retrying",
+            ),
+        };
+        let reply = worker
+            .request::<Response>(req, Duration::from_secs(seconds), &self.cancel)
+            .with_context(|| format!("{context} ({seconds}s limit)"))?;
         if let Some(mut slot) = slot {
             *slot = Some(worker)
         }
@@ -72,10 +86,14 @@ pub(crate) fn configure(services: &crate::native_package::Services) {
                 apis: m["contributes"]["adapterApis"].clone(),
                 declaration,
                 scanner: Mutex::new(None),
+                cancel: Default::default(),
             }))
         })
         .collect();
-    *PACKAGES.write().unwrap() = packages;
+    let old = std::mem::replace(&mut *PACKAGES.write().unwrap(), packages);
+    for package in old {
+        package.cancel.cancel();
+    }
 }
 pub(crate) fn available() -> bool {
     PACKAGES
@@ -247,6 +265,7 @@ fn closest_marker_selects_transport_independently_of_package_name() -> Result<()
             apis: serde_json::Value::Null,
             root: dir.path().to_owned(),
             scanner: Mutex::new(None),
+            cancel: Default::default(),
             declaration: Declaration {
                 label: id.into(),
                 marker: marker.into(),

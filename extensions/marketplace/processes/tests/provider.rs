@@ -1,7 +1,10 @@
 use dotdir_provider_api::{Worker, processes::*};
 #[test]
 fn samples_and_protects_host() -> anyhow::Result<()> {
-    let mut worker = Worker::start(std::path::Path::new(env!("CARGO_BIN_EXE_dotdir-processes")))?;
+    let mut worker = Worker::start(
+        std::path::Path::new(env!("CARGO_BIN_EXE_dotdir-processes")),
+        "panel",
+    )?;
     let host = std::process::id();
     worker.send(&Request::Sample)?;
     let identity = worker
