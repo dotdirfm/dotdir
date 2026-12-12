@@ -182,6 +182,24 @@ impl DotDir {
                 .workspace()
                 .is_some_and(|path| self.settings.trust_source(path).is_some());
         use dotdir_extension_api::access::Permission;
+        if matches!(
+            request["event"]["action"].as_str(),
+            Some("progress" | "status" | "notify")
+        ) {
+            let action: dotdir_extension_api::services::ui::GuestWindow =
+                match dotdir_extension_api::services::decode(request) {
+                    Ok(action) => action,
+                    Err(error) => return Reply { peer, id }.error(error),
+                };
+            if let Err(e) = action
+                .permission()
+                .authorize(&guest.manifest.permissions, allowed, trusted)
+                .and_then(|_| action.validate())
+            {
+                return Reply { peer, id }.error(e);
+            }
+            return self.guest_window_call(extension, Reply { peer, id }, action, window, cx);
+        }
         let request = match dotdir_extension_api::services::decode_value(request) {
             Ok(request) => request,
             Err(error) => return Reply { peer, id }.error(error),

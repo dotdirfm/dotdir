@@ -86,3 +86,78 @@ fn controls_keep_the_wire_spelling_and_reject_unknown_operations() {
         json!({"action":"dispose"})
     );
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum GuestWindow {
+    Status {
+        handle: u64,
+        text: Option<String>,
+        tooltip: String,
+    },
+    Progress {
+        request: Progress,
+    },
+    Notify {
+        message: String,
+        severity: Level,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Info,
+    Warning,
+    Error,
+}
+
+impl GuestWindow {
+    pub fn permission(&self) -> crate::access::Permission {
+        use crate::access::Permission;
+        match self {
+            Self::Status { .. } => Permission::Status,
+            Self::Progress { .. } => Permission::Progress,
+            Self::Notify { .. } => Permission::Notifications,
+        }
+    }
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let valid = match self {
+            Self::Status {
+                handle,
+                text,
+                tooltip,
+            } => {
+                *handle > 0
+                    && text
+                        .as_ref()
+                        .is_none_or(|s| s.len() <= 256 && !s.contains(['\n', '\r']))
+                    && tooltip.len() <= 4096
+            }
+            Self::Notify { message, .. } => !message.trim().is_empty() && message.len() <= 8192,
+            Self::Progress { request } => match request {
+                Progress::Begin {
+                    id,
+                    title,
+                    activating,
+                    command,
+                    ..
+                } => {
+                    *id > 0
+                        && !title.trim().is_empty()
+                        && title.len() <= 256
+                        && !activating
+                        && command.is_none()
+                }
+                Progress::Report { id, report } => {
+                    *id > 0
+                        && report.message.len() <= 1024
+                        && report.percent.is_none_or(|p| (0.0..=100.0).contains(&p))
+                }
+                Progress::End { id } => *id > 0,
+            },
+        };
+        anyhow::ensure!(valid, "Invalid window request");
+        Ok(())
+    }
+}

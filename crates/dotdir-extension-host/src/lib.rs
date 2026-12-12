@@ -413,7 +413,56 @@ globalThis.__wake = () => {
   });
   return wait === Infinity ? -1 : Math.max(0, wait);
 };
+let __nextWindowId = 0;
+const __progressTokens = new Map();
+const __windowCall = event => __serviceCall({protocol: __serviceProtocol, event});
+globalThis.__cancelProgress = id => {
+  const token = __progressTokens.get(id);
+  if (token) token.cancelled = true;
+};
+const __window = Object.freeze({
+  async status(text, tooltip = '') {
+    const handle = ++__nextWindowId;
+    let disposed = false;
+    const update = (text, tooltip = '') =>
+      __windowCall({action: 'status', handle, text, tooltip});
+    await update(String(text), String(tooltip));
+    return Object.freeze({
+      update: (text, tooltip) => {
+        if (disposed) throw new Error('Status disposed');
+        return update(String(text), String(tooltip || ''));
+      },
+      async dispose() {
+        if (!disposed) {
+          await update(null);
+          disposed = true;
+        }
+      }
+    });
+  },
+  notify(message, severity = 'info') {
+    return __windowCall({action: 'notify', message: String(message), severity});
+  },
+  async withProgress(options, run) {
+    const id = ++__nextWindowId;
+    const state = {cancelled: false};
+    const token = Object.freeze({get isCancellationRequested() {return state.cancelled;}});
+    const send = request => __windowCall({action:'progress',request:{id,...request}});
+    __progressTokens.set(id,state);
+    try {
+      await send({kind:'begin',title:String(options.title),notification:!!(options.notification || options.cancellable),cancellable:!!options.cancellable,activating:false});
+      try {
+        return await run({report: (percent, message = '') => send({kind:'report',percent,message})},token);
+      } finally {
+        await send({kind:'end'});
+      }
+    } finally {
+      __progressTokens.delete(id);
+    }
+  }
+});
 globalThis.dotdir = Object.freeze({
+  window: __window,
   apiVersion: 1,
   sleep(ms) {
     if (!Number.isInteger(ms) || ms < 0 || ms > 10000) throw new RangeError('Invalid delay');
@@ -868,6 +917,11 @@ impl Guest {
                         let Some(id) = frame.get("id").and_then(Value::as_u64) else {
                             continue;
                         };
+                        if frame["kind"] == "cancelProgress" {
+                            let cancel: Function = ctx.globals().get("__cancelProgress")?;
+                            cancel.call::<_, ()>((id,))?;
+                            continue;
+                        }
                         self.pending.lock().unwrap().remove(&id);
                         let payload = match frame.get("error") {
                             Some(error) if !error.is_null() => {
@@ -1297,6 +1351,63 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(reply.message.as_deref(), Some("saved"));
+    }
+    #[test]
+    fn guest_window_services_dispose_and_cancel() {
+        let (_temp, dir, cache) = fixture(
+            r#"
+          dotdir.registerCommand('demo','Demo',async () => {
+            const item=await dotdir.window.status('start');
+            await item.update('ready','hint');
+            await dotdir.window.notify('hello');
+            try {
+              return await dotdir.window.withProgress({title:'Build',cancellable:true},async (progress,token)=>{
+                await progress.report(25,'building');
+                return {message:token.isCancellationRequested?'cancelled':'done'};
+              });
+            } finally { await item.dispose(); }
+          });
+        "#,
+        );
+        let (tx, rx) = mpsc::channel();
+        let host = ExtensionHost::with_services(
+            cache,
+            None,
+            Some(Arc::new(move |call| tx.send(call).unwrap())),
+        );
+        host.load(dir).recv().unwrap().unwrap();
+        let reply = host.invoke(
+            "demo.test".into(),
+            "demo".into(),
+            serde_json::json!({}),
+            Value::Null,
+        );
+        for action in [
+            "status", "status", "notify", "begin", "report", "end", "dispose",
+        ] {
+            let call = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            let e = &call.request["event"];
+            let _: dotdir_extension_api::services::ui::GuestWindow =
+                dotdir_extension_api::services::decode(call.request.clone()).unwrap();
+            match action {
+                "dispose" => assert!(e["text"].is_null()),
+                "report" => {
+                    assert_eq!(e["request"]["percent"], 25);
+                    host.respond(
+                        call.extension.clone(),
+                        serde_json::json!({"kind":"cancelProgress","id":e["request"]["id"]}),
+                    );
+                }
+                "begin" | "end" => assert_eq!(e["request"]["kind"], action),
+                _ => assert_eq!(e["action"], action),
+            }
+            host.respond(
+                call.extension,
+                serde_json::json!({"id":call.id,"value":null}),
+            );
+        }
+        let reply = reply.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+        assert_eq!(reply.message.as_deref(), Some("cancelled"));
     }
     #[test]
     fn documents_round_trip_through_host_services() {

@@ -85,6 +85,7 @@ pub(crate) mod file_rules;
 mod floating;
 mod focus;
 pub(crate) mod git_diff;
+mod guest_window;
 mod inbox;
 mod inlay_hints;
 mod language_editing;
@@ -685,6 +686,7 @@ pub(crate) struct DotDir {
     pub(crate) line_state: command_line::State,
     extension_generation: u64,
     guest_lifetime: Arc<()>,
+    guest_progress: HashMap<String, crate::extension_progress::Host>,
     extension_host: Option<ExtensionHost>,
     quickjs_endpoints: HashMap<String, Arc<crate::extension_window::Endpoint>>,
     grammars: crate::textmate::Grammars,
