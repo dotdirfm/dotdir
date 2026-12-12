@@ -110,6 +110,7 @@ impl DotDir {
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
+                let _awake = crate::power::file_operation();
                 let result = (|| -> anyhow::Result<_> {
                     let text = snapshot.to_string();
                     if settings_file {

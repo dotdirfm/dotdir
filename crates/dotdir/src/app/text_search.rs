@@ -614,7 +614,10 @@ impl DotDir {
         let weak = Rc::downgrade(&status);
         let (tx, rx) = async_channel::bounded(4);
         cx.background_executor()
-            .spawn(async move { engine::run(&query, fs, open, cancel, tx) })
+            .spawn(async move {
+                let _awake = crate::power::file_operation();
+                engine::run(&query, fs, open, cancel, tx)
+            })
             .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(batch) = rx.recv().await {
