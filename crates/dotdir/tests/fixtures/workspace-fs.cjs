@@ -78,7 +78,19 @@ exports.activate = context => {
     edit.renameFile(before, after);
     edit.replace(after, new v.Range(0, 0, 0, 5), 'updated');
     edit.deleteFile(sibling('remove'));
-    assert.equal(await v.workspace.applyEdit(edit), true);
+    const status = v.window.createStatusBarItem()
+    status.text = 'Editing'
+    status.show()
+    try {
+      await v.window.withProgress({location: v.ProgressLocation.Window, title: 'Edit'}, async progress => {
+        progress.report({message: 'Inserting', increment: 50})
+        assert.equal(await v.workspace.applyEdit(edit), true)
+        await context.globalState.update('last', path.toString())
+        assert.equal(context.globalState.get('last'), path.toString())
+      })
+    } finally {
+      status.dispose()
+    }
     assert.equal((await v.workspace.fs.readFile(after)).toString(), 'updated second');
     const log = v.Uri.parse('ext-logs://fixture/output.log');
     assert.match((await v.workspace.fs.readFile(log)).toString(), /hello from DotDir/);

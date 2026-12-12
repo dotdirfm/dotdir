@@ -94,6 +94,7 @@ mod language_setup;
 mod layout;
 mod messages;
 pub(crate) mod native_commands;
+mod service_availability;
 pub(crate) use inbox::WindowSender;
 mod modal_actions;
 mod named_folders;

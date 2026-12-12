@@ -288,3 +288,106 @@ send(dict(Ok=dict(message='finished')))
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
 }
+
+#[test]
+#[ignore = "run scripts/test-guest-services.py to compile both guests"]
+fn command_sdk_conformance() -> Result<()> {
+    use dotdir_extension_host::ExtensionHost;
+    use std::{env, fs};
+    for stale in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("quick");
+        fs::create_dir(&root)?;
+        fs::write(
+            root.join("extension.yaml"),
+            r#"{"format":1,"api_version":1,"name":"Insert","version":"1.0.0","id":"example.insert","runtime":"quickjs","main":"insert.js","permissions":["documentsRead","documentsWrite","storage","status","progress"]}"#,
+        )?;
+        fs::copy(env::var("DOTDIR_TEST_JS")?, root.join("insert.js"))?;
+        let (tx, rx) = mpsc::channel();
+        let storage = tx.clone();
+        let host = ExtensionHost::with_services(
+            dir.path().join("cache"),
+            Some(Arc::new(move |_, _, v| {
+                storage.send(json!({"storage":v}))?;
+                Ok(Value::Null)
+            })),
+            Some(Arc::new(move |c| {
+                tx.send(json!({"call":c.id,"event":c.request["event"]}))
+                    .unwrap()
+            })),
+        );
+        host.load(root).recv_timeout(Duration::from_secs(5))??;
+        let reply = host.invoke(
+            "example.insert".into(),
+            "example.insert".into(),
+            json!({}),
+            Value::Null,
+        );
+        let mut expected = Vec::new();
+        let handle = move |call: &Value| {
+            let event = &call["event"];
+            match event["action"].as_str() {
+                Some("snapshot") => json!({"uri":"file:///sample","revision":"doc:1"}),
+                Some("edit") => {
+                    assert_eq!(event["revision"], "doc:1");
+                    assert_eq!(event["edits"][0]["text"], "Hello ");
+                    if stale {
+                        Value::Null
+                    } else {
+                        json!({"uri":"file:///sample","revision":"doc:2"})
+                    }
+                }
+                _ => Value::Null,
+            }
+        };
+        let normalize = |mut v: Value| {
+            let event = &mut v["event"];
+            if let Some(fields) = event.as_object_mut() {
+                fields.remove("handle");
+                if let Some(req) = fields.get_mut("request").and_then(Value::as_object_mut) {
+                    req.remove("id");
+                }
+            }
+            v.as_object_mut().unwrap().remove("call");
+            v
+        };
+        for _ in 0..if stale { 6 } else { 7 } {
+            let v = rx.recv_timeout(Duration::from_secs(4))?;
+            if !v["call"].is_null() {
+                host.respond(
+                    "example.insert".into(),
+                    json!({"id":v["call"],"value":handle(&v)}),
+                );
+            } else {
+                assert_eq!(v["storage"]["value"], "file:///sample");
+            }
+            expected.push(normalize(v));
+        }
+        let js = reply.recv_timeout(Duration::from_secs(4))?;
+        assert_eq!(js.is_err(), stale);
+        let (tx, rx) = mpsc::channel();
+        let mut worker = Worker::start(
+            std::path::Path::new(&env::var("DOTDIR_TEST_RUST")?),
+            "commands",
+        )?
+        .with_callback(move |_, mut call| {
+            let value = handle(&call);
+            call.as_object_mut().unwrap().remove("protocol");
+            tx.send(normalize(call))?;
+            Ok(value)
+        });
+        let result: Result<Value, String> = worker.request(
+            &json!({"protocol":1,"command":"example.insert","context":{},"event":null}),
+            Duration::from_secs(5),
+            &Default::default(),
+        )?;
+        assert_eq!(result.is_err(), stale);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
+        assert!(expected.last().unwrap()["event"]["text"].is_null());
+        assert_eq!(expected.iter().any(|e| e.get("storage").is_some()), !stale);
+        if !stale {
+            assert_eq!(result.unwrap()["message"], js?.message.unwrap());
+        }
+    }
+    Ok(())
+}

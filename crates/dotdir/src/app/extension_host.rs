@@ -177,8 +177,13 @@ impl DotDir {
                     }
                     continue;
                 }
+                scripts.push((path, None));
+            } else {
+                self.report_extension_error(format!(
+                    "Invalid extension manifest in {}",
+                    path.display()
+                ));
             }
-            scripts.push((path, None));
         }
         scripts.extend(
             self.config_catalog
@@ -629,6 +634,13 @@ impl DotDir {
             .filter(|document| !document.readonly && document.path.local().is_some())
     }
 
+    pub(super) fn guest_workspace_trusted(&self) -> bool {
+        self.vscode_host.trusted
+            && self
+                .vscode_host
+                .workspace()
+                .is_some_and(|path| self.settings.trust_source(path).is_some())
+    }
     pub(crate) fn extension_workspace_trusted(&self) -> bool {
         self.vscode_host.trusted
     }

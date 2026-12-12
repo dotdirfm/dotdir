@@ -474,6 +474,7 @@ impl DotDir {
         {
             self.market.detail_request = None;
             self.market.features = Some(Ok(open_vsx::ManifestDetails {
+                services: Vec::new(),
                 groups: crate::open_vsx_features::bundled(m),
                 node: None,
             }));
@@ -1763,8 +1764,10 @@ impl DotDir {
     fn render_market_features(&self, cx: &Context<Self>) -> AnyElement {
         let p = self.palette;
         let pane = div().flex().flex_1().min_h_0().min_w_0();
-        let groups = match self.market.features.as_ref() {
-            Some(Ok(details)) if !details.groups.is_empty() => &details.groups,
+        let details = match self.market.features.as_ref() {
+            Some(Ok(details)) if !details.groups.is_empty() || !details.services.is_empty() => {
+                details
+            }
             Some(Ok(_)) => {
                 return pane
                     .p(px(16.))
@@ -1801,8 +1804,15 @@ impl DotDir {
                     .into_any_element();
             }
         };
+        let availability = self.service_availability(&details.services);
+        let service_title = String::from("Service availability");
+        let groups = (!availability.is_empty())
+            .then_some((&service_title, &availability))
+            .into_iter()
+            .chain(details.groups.iter())
+            .collect::<Vec<_>>();
         let index = self.market.feature_group.min(groups.len() - 1);
-        let (name, rows) = groups.iter().nth(index).unwrap();
+        let (name, rows) = groups[index];
         let mut nav = div()
             .id("feature-groups")
             .overflow_y_scroll()
@@ -1813,7 +1823,7 @@ impl DotDir {
             .border_r_1()
             .border_color(p.inactive_outline())
             .p(px(6.));
-        for (i, (name, rows)) in groups.iter().enumerate() {
+        for (i, (name, rows)) in groups.into_iter().enumerate() {
             let unsupported = rows.iter().all(|r| r.support == Support::Unsupported);
             nav = nav.child(
                 div()
@@ -1893,10 +1903,12 @@ impl DotDir {
                             .gap(px(8.))
                             .child(row.label.clone())
                             .when(row.support != Support::Supported, |s| {
-                                let (label, color) = if row.support == Support::Unsupported {
-                                    ("Unsupported", p.error)
-                                } else {
-                                    ("Partial support", p.accent)
+                                let (label, color) = match row.support {
+                                    Support::Unsupported => ("Unsupported", p.error),
+                                    Support::Blocked => ("Blocked", p.error),
+                                    Support::Available => ("Available", p.accent),
+                                    Support::Declared => ("Declared", p.muted),
+                                    _ => ("Partial support", p.accent),
                                 };
                                 s.child(
                                     div()

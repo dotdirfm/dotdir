@@ -176,11 +176,7 @@ impl DotDir {
             .upgrade()
             .is_some_and(|endpoint| endpoint.owns(extension))
             && !crate::policy::current().restricts_packages();
-        let trusted = self.vscode_host.trusted
-            && self
-                .vscode_host
-                .workspace()
-                .is_some_and(|path| self.settings.trust_source(path).is_some());
+        let trusted = self.guest_workspace_trusted();
         use dotdir_extension_api::access::Permission;
         if matches!(
             request["event"]["action"].as_str(),

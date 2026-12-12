@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Support {
+    Declared,
+    Available,
+    Blocked,
     Supported,
     Partial,
     Unsupported,
@@ -17,6 +20,61 @@ pub(crate) struct Feature {
     pub support: Support,
     pub setting_id: Option<String>,
     pub markdown: bool,
+}
+
+use dotdir_extension_api::{access::Permission, providers::Capability};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuestService {
+    Native(Capability),
+    Access(Permission),
+    QuickJs,
+    VsCode,
+    Adapter,
+    Browser,
+    Unknown,
+}
+pub(crate) fn services(manifest: &Value) -> Vec<(String, GuestService)> {
+    use GuestService::*;
+    let mut list = Vec::new();
+    if let Some(native) = manifest.get("dotdirNative") {
+        if let Ok(roles) =
+            dotdir_extension_api::providers::Providers::parse(native, &manifest["contributes"])
+        {
+            for role in roles.iter() {
+                list.push((format!("{role:?} · {:?}", role.execution()), Native(role)))
+            }
+        } else {
+            list.push(("Invalid native declaration".into(), Unknown))
+        }
+    }
+    for (field, label, service) in [
+        ("dotdirQuickJs", "QuickJS", QuickJs),
+        ("dotdirAdapter", "Extension adapter", Adapter),
+        ("main", "VS Code · Node", VsCode),
+    ] {
+        if manifest.get(field).is_some_and(|v| !v.is_null()) {
+            list.push((label.into(), service))
+        }
+    }
+    if manifest["browser"].is_string() && !manifest["main"].is_string() {
+        list.push(("VS Code · Browser".into(), Browser))
+    }
+    for p in manifest["dotdirPermissions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = p.as_str() {
+            list.push((
+                words(name),
+                serde_json::from_value(p.clone())
+                    .map(Access)
+                    .unwrap_or(Unknown),
+            ));
+        }
+    }
+    list
 }
 
 pub(crate) type Features = BTreeMap<String, Vec<Feature>>;
@@ -56,7 +114,11 @@ fn items(value: &Value) -> &[Value] {
 fn support(key: &str, section: &str) -> Support {
     use Support::*;
     match key {
-        "dotdirShellPrompts"
+        "guestCommands"
+        | "processPanel"
+        | "remoteProtocols"
+        | "languageServices"
+        | "dotdirShellPrompts"
         | "adapterApis"
         | "dotdirSourceControl"
         | "archiveFormat"
@@ -203,7 +265,8 @@ pub(crate) fn features(manifest: &Value) -> Features {
     let mut groups = Features::new();
     let mut collect = |key: &str, value: &Value| {
         let (group, default_section) = match key {
-            "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
+            "guestCommands" | "processPanel" | "remoteProtocols" | "languageServices"
+            | "dotdirShellPrompts" => ("Shell Prompts".into(), String::new()),
             "themes" => ("Themes".into(), "Color Themes".into()),
             "iconThemes" => ("Themes".into(), "File Icon Themes".into()),
             "productIconThemes" => ("Themes".into(), "Product Icon Themes".into()),
