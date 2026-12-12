@@ -23,15 +23,13 @@ impl DotDir {
                 Ok((hash, remote_edit)) => {
                     retargeted = d.path != target;
                     if retargeted {
-                        d.shared_text = None;
                         self.language_servers.virtual_text(&d.path, None);
                         d.clear_language_server(None, cx);
                     }
                     for buffer in &d.services.buffers {
                         buffer.save();
                     }
-                    d.complete_save(target, version, hash, remote_edit, cx);
-                    d.publish_text(cx);
+                    d.complete_save(target, version, hash, remote_edit, window, cx);
                     self.status = format!("Saved {}", d.path.display());
                     if d.path.archive_member().is_some()
                         && let Some(host) = d.path.host_path().map(Path::to_path_buf)

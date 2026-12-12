@@ -144,13 +144,7 @@ impl Document {
             return false;
         }
         let text = self.input.read(cx).text();
-        let matches = if self.codec == Default::default() {
-            self.saved().matches_chunks(text.len(), text.chunks())
-        } else {
-            self.codec
-                .encode(&text.to_string())
-                .is_ok_and(|bytes| ContentHash::new(&bytes) == self.saved())
-        };
+        let matches = crate::workspace::text::matches_saved(text, self.codec, self.saved());
         self.save.reconcile(self.version, matches)
     }
 
@@ -163,8 +157,13 @@ impl Document {
         version: u64,
         saved: ContentHash,
         remote_edit: Option<RemoteDocument>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
+        let previous = self.saved();
+        if self.path != target {
+            self.shared_text = None;
+        }
         self.save.commit(version, saved);
         retarget_document(&mut self.path, &mut self.untitled, target);
         self.settings_draft_root = None;
@@ -174,6 +173,7 @@ impl Document {
         self.reconcile_saved_text(cx);
         self.edited = self.dirty();
         self.last_disk_revision = None;
+        self.commit_shared_save(previous, window, cx);
     }
 }
 
@@ -293,10 +293,17 @@ mod tests {
             }
         });
         handle
-            .update(cx, |harness, _window, cx| {
+            .update(cx, |harness, window, cx| {
                 let doc = &mut harness.document;
                 assert!(doc.claim_save());
-                doc.complete_save(target.clone(), 1, ContentHash::new(b"draft"), None, cx);
+                doc.complete_save(
+                    target.clone(),
+                    1,
+                    ContentHash::new(b"draft"),
+                    None,
+                    window,
+                    cx,
+                );
                 assert_eq!(doc.path, target);
                 assert!(doc.untitled.is_none());
                 assert!(!doc.saving());
@@ -325,6 +332,7 @@ mod tests {
                     1,
                     ContentHash::new(b"saved"),
                     None,
+                    window,
                     cx,
                 );
                 assert!(doc.dirty());
@@ -357,6 +365,57 @@ mod tests {
             .unwrap();
     }
 
+    fn edit(
+        doc: &mut Document,
+        value: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Harness>,
+    ) {
+        doc.input.update(cx, |e, cx| e.set_value(value, window, cx));
+        doc.version += 1;
+        doc.publish_text(cx);
+    }
+
+    #[gpui_kit::test]
+    fn peer_edit_during_save_keeps_both_views_and_updates_the_disk_baseline(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = cx.add_window(|window, cx| Harness {
+            document: document(
+                window,
+                cx,
+                Location::Local("/tmp/view".into()),
+                None,
+                "disk",
+            ),
+        });
+        handle
+            .update(cx, |harness, window, cx| {
+                let a = &mut harness.document;
+                let mut b = document(window, cx, a.path.clone(), None, "disk");
+                crate::app::shared_text::pair(a, &mut b, cx);
+                edit(a, "writing", window, cx);
+                assert!(b.receive_text(window, cx));
+                assert!(a.claim_save());
+                let version = a.version;
+                edit(&mut b, "new draft", window, cx);
+                assert!(!a.receive_text(window, cx));
+                let saved = ContentHash::new(b"writing");
+                a.complete_save(a.path.clone(), version, saved, None, window, cx);
+                assert!(a.shared_text.is_some() && a.reload_error.is_none());
+                assert!(b.receive_text(window, cx));
+                for doc in [&*a, &b] {
+                    assert_eq!(doc.saved(), saved);
+                    assert!(doc.dirty());
+                    assert_eq!(doc.input.read(cx).text().to_string(), "new draft");
+                }
+                edit(a, "more", window, cx);
+                assert!(b.receive_text(window, cx));
+                assert_eq!(b.input.read(cx).text().to_string(), "more");
+            })
+            .unwrap();
+    }
+
     #[gpui_kit::test]
     fn shared_edits_keep_selection_propagate_save_and_preserve_collisions(cx: &mut TestAppContext) {
         let handle = cx.add_window(|window, cx| Harness {
@@ -375,14 +434,6 @@ mod tests {
                 crate::app::shared_text::pair(a, &mut b, cx);
                 b.input
                     .update(cx, |input, cx| input.set_selected_range(1..3, cx));
-                let edit = |doc: &mut Document,
-                            value: &'static str,
-                            window: &mut Window,
-                            cx: &mut Context<Harness>| {
-                    doc.input.update(cx, |e, cx| e.set_value(value, window, cx));
-                    doc.version += 1;
-                    doc.publish_text(cx);
-                };
                 edit(a, "hello", window, cx);
                 assert!(b.receive_text(window, cx));
                 assert_eq!(b.input.read(cx).text().to_string(), "hello");
@@ -394,9 +445,9 @@ mod tests {
                     b.version,
                     ContentHash::new(b"hello"),
                     None,
+                    window,
                     cx,
                 );
-                b.publish_text(cx);
                 assert!(a.receive_text(window, cx));
                 assert!(!a.dirty() && !b.dirty());
                 edit(a, "left", window, cx);
