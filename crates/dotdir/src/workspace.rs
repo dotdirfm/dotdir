@@ -894,12 +894,11 @@ impl Workspace {
         &self,
         session: WindowSession,
         cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+        terminals: Option<&crate::terminal::session::Sessions>,
     ) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
         let State { db, sessions, .. } = &mut *state;
-        db.save_session(&session, cursors, sessions.get(&session.id))?;
-        state.sessions.insert(session.id, session);
-        Ok(())
+        checkpoint(db, sessions, session, cursors, terminals)
     }
 
     pub fn durable(&self) -> bool {
@@ -1053,6 +1052,18 @@ pub(crate) fn open_window(
 
 /// Trust lives in the state database. Import settings.json grants from older
 /// profiles once, then remove the stale keys so the database remains authoritative.
+fn checkpoint(
+    db: &mut StateDb,
+    sessions: &mut BTreeMap<u64, WindowSession>,
+    session: WindowSession,
+    cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
+    terminals: Option<&crate::terminal::session::Sessions>,
+) -> anyhow::Result<()> {
+    db.save_session(&session, cursors, sessions.get(&session.id), terminals)?;
+    sessions.insert(session.id, session);
+    Ok(())
+}
+
 fn initialize_trust(db: &mut StateDb, settings: &mut Settings, now: u64) -> anyhow::Result<()> {
     let mut trust = db.trust()?.unwrap_or_default();
     if trust.maintain_trust(now, &[]) && db.durable() {
@@ -1110,10 +1121,10 @@ mod directory_tests {
         let mut first = StateDb::open(&path)?;
         let mut second = StateDb::open(&path)?;
         let mut session = WindowSession::from_settings(&Settings::default());
-        first.save_session(&session, std::iter::empty(), None)?;
+        first.save_session(&session, std::iter::empty(), None, None)?;
         session.id = 2;
         session.split = 0.6;
-        second.save_session(&session, std::iter::empty(), None)?;
+        second.save_session(&session, std::iter::empty(), None, None)?;
         first.remove_window(1)?;
 
         let folder = temp.path().into();
@@ -1253,10 +1264,10 @@ mod recovery_tests {
         assert!(db.durable());
         assert!(!StateDb::temporary()?.durable());
         session.panes[0].tabs = vec![draft(file.clone(), "first\nλ")];
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         session.id += 1;
         session.panes[0].tabs = vec![draft(file.clone(), "second")];
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         drop(db);
         assert_eq!(std::fs::read_to_string(&file)?, "original");
         std::fs::write(&file, "external")?;
@@ -1270,7 +1281,7 @@ mod recovery_tests {
         std::fs::remove_file(&file)?;
         assert_eq!(&*db.windows()?[&2].drafts().next().unwrap().text, "second");
         session.panes[0].tabs.clear();
-        db.save_session(&session, [].into_iter(), None)?;
+        db.save_session(&session, [].into_iter(), None, None)?;
         db.remove_window(1)?;
         assert!(!db.windows()?[&2].has_drafts());
         Ok(())
@@ -1282,23 +1293,112 @@ mod recovery_tests {
         let mut db = StateDb::open(&path)?;
         let mut session = WindowSession::from_settings(&Settings::default());
         session.panes[0].tabs = vec![draft("a".into(), "recover me")];
-        db.save_session(&session, std::iter::empty(), None)?;
+        db.save_session(&session, std::iter::empty(), None, None)?;
         let sql = rusqlite::Connection::open(&path)?;
         sql.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON windows BEGIN SELECT RAISE(ABORT,'simulated write failure'); END;")?;
         session.panes[0].tabs = vec![draft("b".into(), "new text")];
-        assert!(db.save_session(&session, std::iter::empty(), None).is_err());
+        assert!(
+            db.save_session(&session, std::iter::empty(), None, None)
+                .is_err()
+        );
         assert_eq!(
             &*db.windows()?[&1].drafts().next().unwrap().text,
             "recover me"
         );
         sql.execute_batch("DROP TRIGGER fail")?;
         session.panes[0].tabs.clear();
-        db.save_session(&session, std::iter::empty(), None)?;
+        db.save_session(&session, std::iter::empty(), None, None)?;
         assert_eq!(
             sql.query_row("SELECT count(*) FROM text_drafts", [], |row| row
                 .get::<_, i64>(0))?,
             0
         );
+        Ok(())
+    }
+    #[test]
+    fn failed_terminal_write_rolls_back_the_whole_exit_checkpoint() -> anyhow::Result<()> {
+        use crate::{
+            archive::SavedLocation,
+            terminal::{Terminal, session::Sessions},
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("exit.sqlite3");
+        let mut db = StateDb::open(&path)?;
+        let mut cache = std::collections::BTreeMap::new();
+        let location = SavedLocation::Local("cursor".into());
+        let mut tabs = Sessions {
+            active: 0,
+            tabs: vec![Terminal::virtual_tab(1, dir.path(), "test").save_shell()],
+        };
+        tabs.tabs[0].draft = "old shell".into();
+        let session = |id, text| {
+            let mut s = WindowSession::from_settings(&Settings::default());
+            s.id = id;
+            s.panes[0].tabs = vec![draft("file".into(), text)];
+            s
+        };
+        for id in [1, 2] {
+            super::checkpoint(
+                &mut db,
+                &mut cache,
+                session(id, "old"),
+                std::iter::empty(),
+                Some(&tabs),
+            )?;
+        }
+        let sql = rusqlite::Connection::open(&path)?;
+        sql.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON terminal_sessions BEGIN SELECT RAISE(ABORT,'full'); END;")?;
+        tabs.tabs[0].draft = "new shell".into();
+        let cursor = session(1, "new").drafts().next().unwrap().cursor;
+        let cursors = || std::iter::once((location.clone(), cursor));
+        assert!(
+            super::checkpoint(
+                &mut db,
+                &mut cache,
+                session(1, "new"),
+                cursors(),
+                Some(&tabs)
+            )
+            .is_err()
+        );
+        assert_eq!(&*cache[&1].drafts().next().unwrap().text, "old");
+        let reopened = StateDb::open(&path)?;
+        assert_eq!(
+            &*reopened.windows()?[&1].drafts().next().unwrap().text,
+            "old"
+        );
+        assert!(reopened.restore_cursor(&location)?.is_none());
+        assert_eq!(reopened.load_terminals(1)?.tabs[0].draft, "old shell");
+        sql.execute_batch("DROP TRIGGER fail")?;
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "new"),
+            cursors(),
+            Some(&tabs),
+        )?;
+        assert!(reopened.restore_cursor(&location)? == Some(cursor));
+        assert_eq!(
+            &*reopened.windows()?[&1].drafts().next().unwrap().text,
+            "new"
+        );
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "later"),
+            std::iter::empty(),
+            None,
+        )?;
+        assert_eq!(reopened.load_terminals(1)?.tabs[0].draft, "new shell");
+        super::checkpoint(
+            &mut db,
+            &mut cache,
+            session(1, "later"),
+            std::iter::empty(),
+            Some(&Sessions::default()),
+        )?;
+        assert!(reopened.load_terminals(1)?.tabs.is_empty());
+        assert_eq!(reopened.load_terminals(2)?.tabs[0].draft, "old shell");
         Ok(())
     }
     #[test]
@@ -1315,7 +1415,7 @@ mod recovery_tests {
             language: "typescript".into(),
         };
         s.panes[1].tabs = vec![SavedTab::Draft(d)];
-        StateDb::open(&path)?.save_session(&s, [].into_iter(), None)?;
+        StateDb::open(&path)?.save_session(&s, [].into_iter(), None, None)?;
         let sessions = StateDb::open(&path)?.windows()?;
         let d = sessions[&1].drafts().next().unwrap();
         assert_eq!(&*d.text, "unsaved");

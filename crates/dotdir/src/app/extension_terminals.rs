@@ -104,6 +104,10 @@ impl DotDir {
     }
 
     pub(super) fn save_shells(&self, cx: &App) -> anyhow::Result<()> {
+        self.workspace
+            .save_terminals(self.window_id, &self.shell_snapshot(cx))
+    }
+    pub(super) fn shell_snapshot(&self, cx: &App) -> crate::terminal::session::Sessions {
         let mut saved = crate::terminal::session::Sessions::default();
         if self.restore_terminals_enabled() {
             saved = self.terminals.snapshot(
@@ -111,7 +115,7 @@ impl DotDir {
                 || self.command_line.read(cx).value().to_string(),
             );
         }
-        self.workspace.save_terminals(self.window_id, &saved)
+        saved
     }
 
     pub(super) fn restore_shells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
