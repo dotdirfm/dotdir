@@ -56,6 +56,17 @@ impl StateDb {
                 .to_string(),
         )
     }
+    pub fn writer_connection(&self) -> Result<Self> {
+        let path = self
+            .0
+            .path()
+            .filter(|s| !s.is_empty())
+            .context("No profile database")?;
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(Duration::from_millis(100))?;
+        Ok(Self(db))
+    }
+
     pub fn durable(&self) -> bool {
         self.0.path().is_some_and(|p| !p.is_empty())
     }

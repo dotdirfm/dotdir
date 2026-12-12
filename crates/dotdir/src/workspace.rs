@@ -1,3 +1,4 @@
+mod writer;
 use crate::{
     app::{DotDir, TabContent},
     archive::{Archive, SavedLocation},
@@ -346,6 +347,7 @@ impl ThemePreview {
 }
 
 struct State {
+    writer: Option<writer::Writer>,
     edit: PendingEdit,
     inventory: crate::extension_inventory::Profile,
     settings_path: PathBuf,
@@ -496,6 +498,17 @@ impl Workspace {
                     db.updates().unwrap_or_default()
                 },
             ))),
+            writer: if db.durable() {
+                db.writer_connection()
+                    .map(writer::Writer::new)
+                    .map_err(|error| {
+                        logs.source("dotdir", "DotDir")
+                            .error(&format!("Opening session writer: {error:#}"));
+                    })
+                    .ok()
+            } else {
+                None
+            },
             db,
             fetches: Default::default(),
             edit: Default::default(),
@@ -966,6 +979,17 @@ impl Workspace {
         terminals: Option<&crate::terminal::session::Sessions>,
     ) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        if let Some(writer) = &state.writer {
+            if terminals.is_none() {
+                return writer.schedule(session, cursors);
+            }
+            writer.fence(session.id)?;
+            // The async writer has its own committed draft cache. Force a
+            // complete synchronous checkpoint on exit, even for an old Arc.
+            state.db.save_session(&session, cursors, None, terminals)?;
+            state.sessions.insert(session.id, session);
+            return Ok(());
+        }
         let State { db, sessions, .. } = &mut *state;
         checkpoint(db, sessions, session, cursors, terminals)
     }
@@ -973,8 +997,15 @@ impl Workspace {
     pub fn durable(&self) -> bool {
         self.0.borrow().db.durable()
     }
+    pub fn checkpoint_failure(&self, id: u64) -> Option<String> {
+        self.0.borrow().writer.as_ref()?.failure(id)
+    }
+
     pub fn close_window(&self, id: u64, keep: bool) -> anyhow::Result<()> {
         let mut state = self.0.borrow_mut();
+        if let Some(writer) = &state.writer {
+            writer.fence(id)?;
+        }
         if state.live.len() > 1
             && !(keep
                 && state
