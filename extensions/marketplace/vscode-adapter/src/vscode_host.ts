@@ -1,3 +1,13 @@
+import { notebookDataApi } from "./notebook_data";
+import {
+  notebookWorkspace,
+  notebookWindow,
+  notebooks,
+  notebookDocuments,
+  visibleNotebookEditors,
+  activeNotebookEditor,
+  applyNotebookEdit,
+} from "./notebooks";
 import { debugApi } from "./debug";
 import { testingApi } from "./testing";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1021,7 +1031,11 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
         registerMcpServerDefinitionProvider: scoped(registerDefinitions),
       }),
       authentication: extensionAuthentication(id),
+      notebooks: Object.assign(Object.create(notebooks), {
+        createNotebookController: scoped(notebooks.createNotebookController),
+      }),
       workspace: Object.assign(Object.create(api.workspace), {
+        registerNotebookSerializer: scoped(notebookWorkspace.registerNotebookSerializer),
         registerTaskProvider: scoped(tasks.registerTaskProvider),
       }),
       tasks: Object.assign(Object.create(tasks), {
@@ -1849,6 +1863,8 @@ class TelemetryTrustedValue<T> {
 
 const api = {
   ...testingApi,
+  ...notebookDataApi,
+  notebooks,
   TelemetryTrustedValue,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   ...debugApi,
@@ -2134,6 +2150,13 @@ const api = {
   TerminalLink,
   TerminalExitReason: enumValues(["Unknown", "Shutdown", "Process", "User", "Extension"]),
   window: {
+    ...notebookWindow,
+    get activeNotebookEditor() {
+      return activeNotebookEditor();
+    },
+    get visibleNotebookEditors() {
+      return visibleNotebookEditors();
+    },
     createTerminal,
     registerTerminalLinkProvider,
     registerTerminalProfileProvider,
@@ -2232,6 +2255,10 @@ const api = {
     },
   },
   workspace: {
+    ...notebookWorkspace,
+    get notebookDocuments() {
+      return notebookDocuments();
+    },
     registerTaskProvider: tasks.registerTaskProvider,
     get textDocuments() {
       return knownTextDocuments(current?.editor ? [current.editor.document] : []);
@@ -2302,6 +2329,8 @@ const api = {
     },
     getWorkspaceFolder: containingFolder,
     applyEdit(edit: WorkspaceEdit) {
+      const notebook = applyNotebookEdit(edit);
+      if (notebook !== undefined) return Promise.resolve(notebook);
       const job = current;
       if (
         !job?.editor &&

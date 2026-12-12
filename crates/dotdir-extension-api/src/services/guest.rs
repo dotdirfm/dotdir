@@ -26,6 +26,7 @@ pub enum Reply {
     Metadata,
     Directory,
     Unit,
+    NotebookAction,
     OptionalString,
 }
 
@@ -97,6 +98,16 @@ macro_rules! service {
 }
 
 pub const SERVICES: &[Service] = &[
+    service!(
+        "notebooks",
+        "notebook",
+        Call::Host(Request::Notebook { .. }),
+        Notebooks,
+        Call,
+        NotebookAction,
+        "notebook:notebook",
+        "publish(notebook: {id:string; label:string; version:number; show?:boolean; closed?:boolean; dirty?:boolean; cells?:Array<{language:string; text:string; executable?:boolean; running?:boolean; output?:string}>}): Promise<{action:string; version:number; index?:number; text?:string} | null>"
+    ),
     service!(
         "debug",
         "debugSession",

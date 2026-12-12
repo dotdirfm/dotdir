@@ -128,6 +128,10 @@ pub struct Metadata {
                     "Value",
                     json!({"id":"example","label":"Example","status":"starting"}),
                 ),
+                "notebook" => (
+                    "Value",
+                    json!({"id":"example","label":"Example","version":1}),
+                ),
                 "placement" => ("Value", json!({"location":"panel"})),
                 "progress" => ("Value", json!({"kind":"end","id":1})),
                 _ => unreachable!(),
@@ -178,6 +182,7 @@ pub struct Metadata {
                 Reply::Metadata => "Metadata",
                 Reply::Directory => "Vec<(String,u8)>",
                 Reply::Unit => "()",
+                Reply::NotebookAction => "Option<Value>",
                 Reply::OptionalString => "Option<String>",
             };
             rs += &format!(

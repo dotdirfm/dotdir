@@ -92,6 +92,7 @@ mod language_setup;
 mod layout;
 mod messages;
 pub(crate) mod native_commands;
+mod notebooks;
 mod service_availability;
 mod test_explorer;
 pub(crate) use inbox::WindowSender;
@@ -350,6 +351,7 @@ pub(crate) struct Document {
 
 #[derive(Clone)]
 pub(crate) enum PromptKind {
+    EditCell(notebooks::Choice, Entity<TextareaState>),
     SaveAlias(Location),
     SaveCollection,
     ForgetCollection(i64, String),
@@ -537,6 +539,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Notebook(Vec<notebooks::Choice>),
     Debug(Vec<debug_sessions::Choice>),
     Tests(Vec<test_explorer::Choice>),
     Formatter(u64, Vec<u64>),
@@ -673,6 +676,7 @@ pub(crate) struct DotDir {
     extension_generation: u64,
     guest_lifetime: Arc<()>,
     native_commands: native_commands::Commands,
+    notebooks: notebooks::Books,
     debug_sessions: debug_sessions::Sessions,
     test_explorer: test_explorer::Explorer,
     guest_progress: HashMap<String, crate::extension_progress::Host>,

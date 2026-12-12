@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub mod debug;
+pub mod notebook;
 pub mod testing;
 pub const VERSION: u32 = 1;
 
@@ -71,6 +72,9 @@ pub fn decode_value(value: Value) -> Result<Request, serde_json::Error> {
     rename_all_fields = "camelCase"
 )]
 pub enum Request {
+    Notebook {
+        notebook: Value,
+    },
     DebugSession {
         session: Value,
     },

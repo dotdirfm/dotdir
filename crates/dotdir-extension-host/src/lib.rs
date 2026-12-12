@@ -507,6 +507,9 @@ globalThis.dotdir = Object.freeze({
       throw new Error('Invalid native viewer options');
     __contributions.push({id, title: String(title), panel: false, viewer: options});
   },
+  notebooks: Object.freeze({
+    publish(notebook) { return __windowCall({action:'notebook', notebook}); },
+  }),
   debug: Object.freeze({
     session(session) { return __windowCall({action:'debugSession', session}); },
   }),

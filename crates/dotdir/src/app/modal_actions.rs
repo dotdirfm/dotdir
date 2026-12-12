@@ -102,6 +102,9 @@ impl DotDir {
             .unwrap_or_default();
         let result = (|| -> anyhow::Result<()> {
             match kind.clone() {
+                PromptKind::EditCell(choice, input) => {
+                    self.update_cell(choice, input.read(cx).value().to_string(), window, cx)?;
+                }
                 PromptKind::RenameSymbol {
                     id,
                     session,

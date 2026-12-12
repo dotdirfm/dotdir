@@ -96,6 +96,7 @@ impl DotDir {
                     self.open_directory_tab(pane, path, window, cx);
                 }
             }
+            "notebook-cells" => self.show_books(window, cx),
             "debug-sessions" => self.show_debug(window, cx),
             "test-explorer" => self.show_tests(window, cx),
             "new-terminal" => self.pick_terminal(window, cx),

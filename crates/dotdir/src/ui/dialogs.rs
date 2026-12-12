@@ -1127,6 +1127,14 @@ impl DotDir {
             Modal::Prompt { kind, .. } => {
                 if let PromptKind::Transfer { kind, sources } = kind {
                     content = content.child(self.render_transfer_options(*kind, sources, cx));
+                } else if let PromptKind::EditCell(_, input) = kind {
+                    content = content.child(
+                        Textarea::new(input)
+                            .aria_label("Cell source")
+                            .bg(p.input)
+                            .rounded_md()
+                            .p_2(),
+                    );
                 } else {
                     let label = match kind {
                         PromptKind::SaveCollection | PromptKind::ForgetCollection(..) => {
