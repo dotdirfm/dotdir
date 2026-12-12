@@ -36,23 +36,24 @@ pub fn package_root(directory: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Older signed packages bind the digest to their original JSON bytes.
-/// Never fall back after finding a damaged YAML declaration.
 pub fn portable_path(root: &Path) -> Result<PathBuf> {
-    let yaml = root.join("extension.yaml");
-    let old = root.join("extension.json");
-    if old.try_exists()? {
-        ensure!(!yaml.try_exists()?, "Ambiguous portable manifests");
-        return Ok(old);
+    for name in ["extension.json", "package.json", "package.sig"] {
+        ensure!(
+            !root.join(name).try_exists()?,
+            "Unexpected file in DotDir package: {name}"
+        );
     }
-    Ok(yaml)
+    Ok(root.join("extension.yaml"))
 }
 /// Project the single portable declaration into the existing inventory view.
 /// Only explicitly mapped fields are exposed. A QuickJS entry must never start Node.
 pub fn inventory_bytes(raw: &[u8]) -> Result<Value> {
     use sha2::{Digest, Sha256};
     let m = dotdir_extension_api::manifest_bytes(raw)?;
-    ensure!(m["format"] == 1, "Expected a portable package");
+    ensure!(
+        m["format"] == 1 && m["runtime"] != "node",
+        "Expected a portable package"
+    );
     dotdir_extension_api::ExtensionManifest::dotdir(m.clone())?;
     let (publisher, name) = m["id"].as_str().unwrap().split_once('.').unwrap();
     let mut v = serde_json::json!({"publisher":publisher,"name":name,"displayName":m["name"],"version":m["version"],
@@ -106,60 +107,53 @@ pub fn read(root: &Path, importer: &Importer) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
-/// The compatibility manifest is signed over its original bytes. When it
-/// advertises a portable manifest, require both readers to see the same package.
-pub fn check_manifest(root: &Path, legacy: &serde_json::Value) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let Some(expected) = legacy.get("dotdirManifestSha256") else {
-        ensure!(
-            legacy.get("dotdirQuickJs").is_none(),
-            "Missing portable QuickJS manifest"
-        );
+/// VSIX and DotDir are disjoint inputs. Only the YAML reader can supply
+/// privileged DotDir entry points and the corresponding inventory digest.
+pub fn check_manifest(root: &Path, manifest: &Value) -> Result<()> {
+    if root.join("package.json").try_exists()? {
+        for name in [
+            "extension.yaml",
+            "extension.json",
+            "package.sig",
+            "extension.sig",
+        ] {
+            ensure!(
+                !root.join(name).try_exists()?,
+                "Ambiguous extension package"
+            );
+        }
+        for key in [
+            "dotdirManifestSha256",
+            "dotdirQuickJs",
+            "dotdirNative",
+            "dotdirAdapter",
+        ] {
+            ensure!(
+                manifest.get(key).is_none(),
+                "Reserved DotDir field in VSIX: {key}"
+            );
+        }
         return Ok(());
-    };
+    }
     let path = portable_path(root)?;
     ensure!(
         path.symlink_metadata()?.is_file(),
-        "Expected regular portable manifest"
+        "Expected regular manifest"
     );
-    let mut raw = Vec::new();
+    use std::io::Read;
+    let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(256 * 1024 + 1)
-        .read_to_end(&mut raw)?;
-    ensure!(raw.len() <= 256 * 1024, "Oversized portable manifest");
-    ensure!(
-        expected.as_str() == Some(format!("{:x}", Sha256::digest(&raw)).as_str()),
-        "DotDir manifest digest mismatch"
-    );
-    let value: serde_json::Value = dotdir_extension_api::manifest_bytes(&raw)?;
-    ensure!(value["format"] == 1, "Missing portable manifest version");
-    let portable = dotdir_extension_api::ExtensionManifest::dotdir(value)?;
-    let mut compat = dotdir_extension_api::package::import(legacy.clone())?;
-    if let Some(main) = legacy.get("dotdirQuickJs") {
-        let main = main
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Invalid QuickJS entry"))?;
-        ensure!(compat.runtimes.is_empty(), "Ambiguous package runtime");
-        compat
-            .runtimes
-            .push(dotdir_extension_api::Runtime::QuickJs { main: main.into() });
+        .read_to_end(&mut bytes)?;
+    let current = inventory_bytes(&bytes)?;
+    ensure!(&current == manifest, "DotDir manifest changed");
+    if let Some(main) = current["dotdirQuickJs"].as_str() {
         let file = root.join(main).canonicalize()?;
         ensure!(
             file.starts_with(root.canonicalize()?) && file.is_file(),
             "Invalid QuickJS entry"
         );
     }
-    ensure!(
-        portable.identity.id() == compat.identity.id()
-            && portable.identity.version() == compat.identity.version()
-            && portable.display_name == compat.display_name
-            && portable.description == compat.description
-            && portable.runtimes == compat.runtimes
-            && portable.dependencies == compat.dependencies
-            && portable.contributions == compat.contributions,
-        "Conflicting DotDir and compatibility manifests"
-    );
     Ok(())
 }
 
@@ -184,22 +178,22 @@ mod tests {
 }
 
 #[test]
-fn legacy_digest_is_bound_to_exact_bytes_and_one_file() -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let temp = tempfile::tempdir()?;
-    let root = temp.path();
+fn reject_legacy_and_bind_exact_yaml_bytes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("extension");
+    fs::create_dir(&root)?;
     let raw=br#"{"format":1,"api_version":1,"id":"example.tools","name":"Tools","version":"1.0.0","runtime":"declarative","contributes":{}}"#;
-    let legacy = serde_json::json!({"publisher":"example","name":"tools","displayName":"Tools","version":"1.0.0","contributes":{},"dotdirManifestSha256":format!("{:x}",Sha256::digest(raw))});
+    let manifest = inventory_bytes(raw)?;
     fs::write(root.join("extension.json"), raw)?;
-    check_manifest(root, &legacy)?;
+    assert!(check_manifest(&root, &manifest).is_err());
     fs::write(root.join("extension.yaml"), raw)?;
-    assert!(check_manifest(root, &legacy).is_err());
+    assert!(check_manifest(&root, &manifest).is_err());
     fs::remove_file(root.join("extension.json"))?;
-    check_manifest(root, &legacy)?;
+    check_manifest(&root, &manifest)?;
     fs::write(
         root.join("extension.yaml"),
         [raw.as_slice(), b"\n"].concat(),
     )?;
-    assert!(check_manifest(root, &legacy).is_err());
+    assert!(check_manifest(&root, &manifest).is_err());
     Ok(())
 }

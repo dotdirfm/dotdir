@@ -962,16 +962,19 @@ mod tests {
     #[test]
     fn discovery_registers_the_rust_service() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("rust");
-        std::fs::create_dir(&root).unwrap();
-        let mut manifest = dotdir_extension_api::manifest_str(include_str!(
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let root = directory.path().join("rust/extension");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut manifest = crate::native_package::inventory_fixture(include_str!(
             "../../../extensions/marketplace/rust/extension.yaml"
         ))
         .unwrap();
-        manifest["publisher"] = json!("dotdirfm");
-        manifest["name"] = json!("rust");
-        manifest["dotdirNative"] = manifest["native"].clone();
-        std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        let target = crate::open_vsx::target_platform().unwrap();
+        manifest["dotdirNative"]["platforms"][target] = "0".repeat(64).into();
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        crate::native_package::sign_fixture(&root, &manifest, &pair).unwrap();
+        crate::native_package::FIXTURE_KEY
+            .with(|key| *key.borrow_mut() = Some(pair.public_key().as_ref().to_vec()));
         let settings = Settings {
             enabled: vec!["dotdirfm.rust".into()],
             ..Default::default()
@@ -979,6 +982,7 @@ mod tests {
         let (extensions, catalog) =
             crate::extension_adapter::discover_with_catalog(directory.path(), &settings);
         assert!(extensions.is_empty());
+        crate::native_package::FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
         let (service, language) = catalog
             .native_languages
             .language(Path::new("src/main.rs"))

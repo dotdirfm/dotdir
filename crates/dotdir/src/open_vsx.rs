@@ -709,7 +709,6 @@ fn install_package_with_dependencies(
         || manifest["contributes"]["archiveFormat"].is_object()
         || manifest["contributes"]["dotdirViewer"].is_object()
         || manifest["contributes"]["treeSitterGrammars"].is_array()
-        || manifest["contributes"]["dotdirGit"].is_object()
         || manifest["contributes"]["remoteProtocols"].is_object()
         || manifest["contributes"]["processPanel"].is_object()
         || manifest["contributes"]["dotdirSourceControl"].is_object()
@@ -1095,7 +1094,6 @@ fn read_package(root: &Path, verify_identity: bool) -> Result<(Installed, serde_
             || contributes["archiveFormat"].is_object()
             || contributes["dotdirViewer"].is_object()
             || contributes["treeSitterGrammars"].is_array()
-            || contributes["dotdirGit"].is_object()
             || contributes["remoteProtocols"].is_object()
             || contributes["processPanel"].is_object()
             || contributes["dotdirSourceControl"].is_object()
@@ -1239,9 +1237,6 @@ pub(crate) fn installed(directory: &Path) -> BTreeMap<String, Installed> {
     let policy = crate::policy::current();
     let mut packages = BTreeMap::<String, Installed>::new();
     for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if item.file_name() == crate::native_package::LEGACY_BUILTIN {
-            continue;
-        }
         let Some(mut package) = package_in(&item.path()) else {
             continue;
         };

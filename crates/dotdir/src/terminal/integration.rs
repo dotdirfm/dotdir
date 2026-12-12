@@ -476,7 +476,7 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("extensions/test");
     std::fs::create_dir_all(&root).unwrap();
-    let manifest = r#"{"id":"test","api_version":1,"runtime":"declarative","shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}"#;
+    let manifest = r#"{"format":1,"version":"1.0.0","id":"demo.test","name":"Test","api_version":1,"runtime":"declarative","contributes":{"shellIntegrations":[{"executables":["mybash"],"startup":"bash","script":"hook"}]}}"#;
     std::fs::write(root.join("extension.yaml"), manifest).unwrap();
     std::fs::write(root.join("hook"), "hello").unwrap();
     let lookup = || provider("mybash", Some(dir.path()));
@@ -484,7 +484,7 @@ fn providers_require_matching_approval_and_fall_back_after_changes() {
     let digest = Sha256::digest(format!("{manifest}hello"));
     std::fs::write(
         dir.path().join("shell-integrations.json"),
-        json!({"test":format!("{digest:x}")}).to_string(),
+        json!({"demo.test":format!("{digest:x}")}).to_string(),
     )
     .unwrap();
     assert_eq!(lookup().unwrap().script, "hello");
@@ -520,12 +520,12 @@ fn discovery_requires_approval_and_finds_custom_installations_without_execution(
     let exe = bin.join(format!("custom-shell{}", std::env::consts::EXE_SUFFIX));
     fs::write(&exe, "not a real shell").unwrap();
     let manifest = json!({
-        "id":"custom","api_version":1,"runtime":"declarative",
+        "format":1,"id":"demo.custom","version":"1.0.0","name":"Custom","api_version":1,"runtime":"declarative","contributes":{
         "shellIntegrations":[{
             "executables":["custom-shell","missing-shell"],"label":"Custom",
             "startup":"powershell","script":"hook",
             "searchDirectories":{(std::env::consts::OS):[bin,bin]}
-        }]
+        }]}
     })
     .to_string();
     fs::write(ext.join("extension.yaml"), &manifest).unwrap();
@@ -540,7 +540,7 @@ fn discovery_requires_approval_and_finds_custom_installations_without_execution(
     let digest = Sha256::digest(format!("{manifest}hook"));
     fs::write(
         root.join("shell-integrations.json"),
-        json!({"custom":format!("{digest:x}")}).to_string(),
+        json!({"demo.custom":format!("{digest:x}")}).to_string(),
     )
     .unwrap();
     #[cfg(unix)]
@@ -609,11 +609,6 @@ fn installed_shell_requires_matching_package_and_separate_script_approval() {
     let root = profile.path().join("extensions/bash/extension");
     fs::create_dir_all(&root).unwrap();
     let bytes = include_bytes!("../../../../extensions/embedded/shell-bash/extension.yaml");
-    let m: Value = dotdir_extension_api::manifest_bytes(bytes).unwrap();
-    let compat = json!({"publisher":"dotdir","name":"shell-bash","version":m["version"],
-        "displayName":m["name"],"description":m["description"],"contributes":m["contributes"],
-        "dotdirManifestSha256":format!("{:x}",Sha256::digest(bytes))});
-    fs::write(root.join("package.json"), compat.to_string()).unwrap();
     fs::write(root.join("extension.yaml"), bytes).unwrap();
     fs::write(root.join("integration.bash"), "installed").unwrap();
     let lookup = || provider("bash", Some(profile.path())).unwrap().script;

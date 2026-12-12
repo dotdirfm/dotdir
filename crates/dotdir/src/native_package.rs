@@ -12,17 +12,34 @@ use std::{
 pub const ID: &str = "dotdirfm.typescript";
 #[cfg(test)]
 const MANIFEST: &str = include_str!("../../../extensions/marketplace/typescript/extension.yaml");
-// Exercise legacy signatures with the same provider metadata as the YAML packages.
 #[cfg(test)]
-fn legacy_fixture(raw: &str) -> Result<serde_json::Value> {
+pub(crate) fn inventory_fixture(raw: &str) -> Result<serde_json::Value> {
     let mut m = dotdir_extension_api::manifest_str(raw)?;
+    m.as_object_mut().unwrap().remove("license");
     m["native"]["platforms"] = serde_json::json!({"test":"0".repeat(64)});
-    let mut legacy = dotdir_extension_host::discovery::inventory_bytes(&serde_json::to_vec(&m)?)?;
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("dotdirManifestSha256");
-    Ok(legacy)
+    dotdir_extension_host::discovery::inventory_bytes(&serde_json::to_vec(&m)?)
+}
+
+#[cfg(test)]
+pub(crate) fn sign_fixture(
+    root: &Path,
+    m: &serde_json::Value,
+    pair: &ring::signature::Ed25519KeyPair,
+) -> Result<()> {
+    let mut source = serde_json::json!({"format":1,"api_version":1,
+        "id":format!("{}.{}",m["publisher"].as_str().unwrap(),m["name"].as_str().unwrap()),
+        "name":m["displayName"].as_str().unwrap_or("Fixture"),"version":m["version"],
+        "runtime":"native","native":m["dotdirNative"],"contributes":m["contributes"]});
+    if let Some(main) = m.get("main") {
+        source["main"] = main.clone();
+    }
+    let bytes = serde_json::to_vec(&source)?;
+    fs::write(root.join("extension.yaml"), &bytes)?;
+    fs::write(
+        root.join("extension.sig"),
+        pair.sign(&[DOMAIN, b"yaml\0", &bytes].concat()).as_ref(),
+    )?;
+    Ok(())
 }
 const DOMAIN: &[u8] = b"dotdir.native.package.v1\0";
 
@@ -136,41 +153,19 @@ pub(crate) fn adapter_manifest(root: &Path) -> Result<serde_json::Value> {
     signed_payload(root, &publisher_key()?, b"dotdir.vscode.adapter.v1\0")
 }
 fn signed_payload(root: &Path, key: &[u8], domain: &[u8]) -> Result<serde_json::Value> {
-    if !root.join("package.json").try_exists()? {
-        let raw = bytes(&root.join("extension.yaml"), 256 * 1024)?;
-        let signature = bytes(&root.join("extension.sig"), 64)?;
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-            .verify(&[domain, b"yaml\0", &raw].concat(), &signature)
-            .map_err(|_| anyhow::anyhow!("Invalid YAML publisher signature"))?;
-        return dotdir_extension_host::discovery::inventory_bytes(&raw);
-    }
-    let raw = bytes(&root.join("package.json"), 256 * 1024)?;
-    let signature = bytes(&root.join("package.sig"), 64)?;
+    let path = dotdir_extension_host::discovery::portable_path(root)?;
+    let raw = bytes(&path, 256 * 1024)?;
+    let signature = bytes(&root.join("extension.sig"), 64)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
-        .verify(&[domain, &raw].concat(), &signature)
-        .map_err(|_| anyhow::anyhow!("Invalid provider publisher signature"))?;
-    let m: serde_json::Value = serde_json::from_slice(&raw)?;
-    Ok(m)
+        .verify(&[domain, b"yaml\0", &raw].concat(), &signature)
+        .map_err(|_| anyhow::anyhow!("Invalid YAML publisher signature"))?;
+    dotdir_extension_host::discovery::inventory_bytes(&raw)
 }
 
-// Only the desktop compatibility reader knows the historical declaration.
 pub(crate) fn repository_declaration(
     c: &serde_json::Value,
 ) -> Result<Option<dotdir_vcs_api::contribution::Declaration>> {
-    use dotdir_vcs_api::contribution::{Declaration, Feature::*};
-    if let Some(old) = c.get("dotdirGit") {
-        ensure!(
-            old["version"] == 1 && c.get("dotdirSourceControl").is_none(),
-            "Ambiguous or unsupported legacy repository"
-        );
-        return Ok(Some(Declaration {
-            label: "Git".into(),
-            marker: ".git".into(),
-            repository: Some(vec![
-                Diff, Staging, Commit, Branches, Remotes, Stash, History,
-            ]),
-        }));
-    }
+    use dotdir_vcs_api::contribution::Declaration;
     Declaration::read(c)
 }
 
@@ -491,20 +486,12 @@ mod tests {
         fs::create_dir_all(&bin)?;
         let path = bin.join(format!("dotdir-typescript{}", std::env::consts::EXE_SUFFIX));
         fs::write(&path, b"fixture")?;
-        let mut m: serde_json::Value = legacy_fixture(MANIFEST)?;
+        let mut m: serde_json::Value = inventory_fixture(MANIFEST)?;
         m["dotdirNative"]["platforms"]["test"] = hash(&path)?.into();
         let version = m["version"].as_str().unwrap().to_owned();
         let pair = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
         let key = pair.public_key().as_ref();
-        let sign = |m: &serde_json::Value| -> Result<()> {
-            let raw = serde_json::to_vec(m)?;
-            fs::write(root.join("package.json"), &raw)?;
-            fs::write(
-                root.join("package.sig"),
-                pair.sign(&[DOMAIN, &raw].concat()).as_ref(),
-            )?;
-            Ok(())
-        };
+        let sign = |m: &serde_json::Value| sign_fixture(root, m, &pair);
         sign(&m)?;
         let library = bin.join(libloading::library_filename("dotdir_tree_sitter"));
         fs::copy(&path, &library)?;
@@ -516,8 +503,8 @@ mod tests {
         fs::write(&library, b"tampered")?;
         assert!(verify_with_id("other.languages", root, "1.0.0", "test", key).is_err());
         sign(&m)?;
-        let mut panel: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../extensions/marketplace/processes/package.json"
+        let mut panel: serde_json::Value = inventory_fixture(include_str!(
+            "../../../extensions/marketplace/processes/extension.yaml"
         ))?;
         let worker = bin.join(format!("dotdir-processes{}", std::env::consts::EXE_SUFFIX));
         fs::copy(&path, &worker)?;
@@ -562,28 +549,20 @@ mod tests {
         fs::write(&path, b"changed")?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
         fs::write(&path, b"fixture")?;
-        let portable = serde_json::json!({"format":1,"api_version":1,"id":ID,"version":version,
-            "name":m["displayName"],"description":m["description"],"runtime":"native",
-            "native":m["dotdirNative"],"contributes":m.get("contributes").cloned().unwrap_or_else(||serde_json::json!({}))});
         let file = root.join("extension.yaml");
-        fs::write(&file, serde_json::to_vec(&portable)?)?;
-        m["dotdirManifestSha256"] = hash(&file)?.into();
-        sign(&m)?;
-        verify_with_id(ID, root, &version, "test", key)?;
         fs::write(&file, b"{}")?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
         fs::remove_file(&file)?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
-        fs::write(&file, serde_json::to_vec(&portable)?)?;
-        m["displayName"] = "Conflicting name".into();
         sign(&m)?;
+        fs::write(root.join("package.json"), b"{}")?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
-        m.as_object_mut().unwrap().remove("dotdirManifestSha256");
+        fs::remove_file(root.join("package.json"))?;
         m["dotdirNative"]["protocol"] = 2.into();
         sign(&m)?;
         assert!(verify_with_id(ID, root, &version, "test", key).is_err());
 
-        let mut svn: serde_json::Value = legacy_fixture(include_str!(
+        let mut svn: serde_json::Value = inventory_fixture(include_str!(
             "../../../extensions/marketplace/svn/extension.yaml"
         ))?;
         let svn_binary = bin.join(format!("dotdir-svn{}", std::env::consts::EXE_SUFFIX));
@@ -601,8 +580,6 @@ mod tests {
         Ok(())
     }
 }
-
-pub(crate) const LEGACY_BUILTIN: &str = "dotdirfm.typescript-1.0.0-builtin";
 
 fn disabled_marker(dir: &Path, id: &str) -> PathBuf {
     // Preserve the original provider's preference across upgrades.
@@ -711,10 +688,6 @@ pub(crate) fn services<'a>(
                 || format!("{}.{}", m["publisher"].as_str()?, m["name"].as_str()?) != id
             {
                 return None;
-            }
-            let mut m = m;
-            if m["contributes"]["dotdirGit"]["version"] == 1 {
-                m["contributes"]["adapterApis"] = serde_json::json!({"vscode.git":1});
             }
             Some((id, p.root, m))
         })
@@ -941,11 +914,11 @@ fn fresh_profiles_and_legacy_descriptors_require_a_marketplace_install() -> Resu
             .contains("Marketplace")
     );
     assert!(!dir.exists());
-    let legacy = dir.join(LEGACY_BUILTIN).join("extension");
+    let legacy = dir.join("old-provider").join("extension");
     fs::create_dir_all(&legacy)?;
     fs::write(
         legacy.join("package.json"),
-        serde_json::to_vec(&legacy_fixture(MANIFEST)?)?,
+        serde_json::to_vec(&inventory_fixture(MANIFEST)?)?,
     )?;
     assert!(!crate::open_vsx::installed(&dir).contains_key(ID));
     let (approved, _) =
@@ -1208,8 +1181,8 @@ fn repository_provider_upgrade() -> Result<()> {
 
 #[test]
 fn bundled_remote_descriptors_are_complete() -> Result<()> {
-    let m: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../extensions/marketplace/remote/package.json"
+    let m: serde_json::Value = inventory_fixture(include_str!(
+        "../../../extensions/marketplace/remote/extension.yaml"
     ))?;
     let protocols = protocols(&m)?;
     assert_eq!(protocols.len(), 4);
@@ -1231,14 +1204,14 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     for (name, raw) in [
         (
             "monitor",
-            include_str!("../../../extensions/marketplace/processes/package.json"),
+            include_str!("../../../extensions/marketplace/processes/extension.yaml"),
         ),
         (
             "storage",
-            include_str!("../../../extensions/marketplace/remote/package.json"),
+            include_str!("../../../extensions/marketplace/remote/extension.yaml"),
         ),
     ] {
-        let mut m: serde_json::Value = serde_json::from_str(raw)?;
+        let mut m: serde_json::Value = inventory_fixture(raw)?;
         m["publisher"] = "example".into();
         m["name"] = name.into();
         m["dotdirNative"]["platforms"][target] = "0".repeat(64).into();
@@ -1249,12 +1222,7 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
         }
         let root = tmp.path().join(name).join("extension");
         fs::create_dir_all(&root)?;
-        let bytes = serde_json::to_vec(&m)?;
-        fs::write(root.join("package.json"), &bytes)?;
-        fs::write(
-            root.join("package.sig"),
-            pair.sign(&[DOMAIN, &bytes].concat()).as_ref(),
-        )?;
+        sign_fixture(&root, &m, &pair)?;
     }
     let enabled = ["example.monitor".into(), "example.storage".into()];
     assert!(process_service(tmp.path(), &[]).is_none());
@@ -1265,7 +1233,7 @@ fn enabled_services_follow_signed_declarations() -> Result<()> {
     let remote = remote_services(tmp.path(), &enabled);
     assert_eq!(remote.len(), 1);
     assert_eq!(remote["example"].id, "example.storage");
-    fs::write(service.root.join("package.sig"), [0; 64])?;
+    fs::write(service.root.join("extension.sig"), [0; 64])?;
     assert!(process_service(tmp.path(), &enabled).is_none());
     FIXTURE_KEY.with(|k| *k.borrow_mut() = None);
     Ok(())
@@ -1285,19 +1253,14 @@ fn projected_service_selection_uses_signed_capabilities() -> Result<()> {
         fs::create_dir_all(&bin)?;
         let exe = bin.join(format!("dotdir-{name}{}", std::env::consts::EXE_SUFFIX));
         fs::write(&exe, b"test executable")?;
-        let mut m = legacy_fixture(MANIFEST)?;
+        let mut m = inventory_fixture(MANIFEST)?;
         m["publisher"] = "example".into();
         m["name"] = name.into();
         m["dotdirNative"]["platforms"][target] = hash(&exe)?.into();
         if mixed {
             m["main"] = "extension.js".into();
         }
-        let bytes = serde_json::to_vec(&m)?;
-        fs::write(root.join("package.json"), &bytes)?;
-        fs::write(
-            root.join("package.sig"),
-            pair.sign(&[DOMAIN, &bytes].concat()).as_ref(),
-        )?;
+        sign_fixture(&root, &m, &pair)?;
         Ok(root)
     };
     install("mixed", true)?;
@@ -1319,7 +1282,7 @@ fn projected_service_selection_uses_signed_capabilities() -> Result<()> {
     set_disabled(dir, "example.second", true)?;
     set_disabled(dir, ID, true)?;
     assert_eq!(installed_package(dir)?.entry.id(), "example.alternative");
-    fs::write(root.join("package.sig"), [0; 64])?;
+    fs::write(root.join("extension.sig"), [0; 64])?;
     assert!(resolve(dir).is_err());
     set_disabled(dir, "example.second", false)?;
     assert_eq!(installed_package(dir)?.entry.id(), "example.second");

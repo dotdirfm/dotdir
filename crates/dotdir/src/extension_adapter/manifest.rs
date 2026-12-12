@@ -461,10 +461,12 @@ pub(crate) fn discover_permitted(
                 continue;
             };
             if m["runtime"] == "declarative"
-                && m["api_version"] == 1
+                && dotdir_extension_api::ExtensionManifest::dotdir(m.clone()).is_ok()
                 && let Some(id) = m["id"].as_str()
             {
-                catalog.prompts.register(id, &m["shellPrompts"]);
+                catalog
+                    .prompts
+                    .register(id, &m["contributes"]["shellPrompts"]);
             }
         }
     }
