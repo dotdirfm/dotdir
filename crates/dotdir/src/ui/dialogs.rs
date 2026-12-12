@@ -1414,7 +1414,7 @@ impl DotDir {
                     }
                     content = content.child(row);
                 }
-                for extension in &self.vscode_extensions {
+                for extension in self.vscode_extensions.iter() {
                     let id = extension.id.clone();
                     let enabled = self.settings.vscode.enabled(&id);
                     content = content.child(

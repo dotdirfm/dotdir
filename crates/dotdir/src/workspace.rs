@@ -347,6 +347,7 @@ impl ThemePreview {
 
 struct State {
     edit: PendingEdit,
+    inventory: crate::extension_inventory::Profile,
     settings_path: PathBuf,
     updates: Rc<RefCell<crate::updates::State>>,
     db: StateDb,
@@ -402,6 +403,19 @@ mod pending_edit_tests {
 }
 
 impl Workspace {
+    pub fn discover_extensions(&self, dir: PathBuf) -> Arc<crate::extension_inventory::Discovery> {
+        let mut state = self.0.borrow_mut();
+        let State {
+            inventory, shared, ..
+        } = &mut *state;
+        inventory.request(shared.extensions_revision, dir, &shared.settings.vscode)
+    }
+    pub fn accept_inventory(
+        &self,
+        snapshot: &Arc<crate::extension_inventory::Snapshot>,
+    ) -> Option<bool> {
+        self.0.borrow_mut().inventory.accept(snapshot)
+    }
     pub fn claim_edit(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
         self.0.borrow_mut().edit.claim()
     }
@@ -477,6 +491,7 @@ impl Workspace {
             db,
             fetches: Default::default(),
             edit: Default::default(),
+            inventory: Default::default(),
             settings_path,
             shared: SharedState {
                 settings,

@@ -14,17 +14,16 @@ impl DotDir {
         self.extension_host = None;
         self.guest_endpoints.clear();
         self.extension_documents.watches.clear();
-        let directory = self.extensions_directory();
+        let discovery = self
+            .workspace
+            .discover_extensions(self.extensions_directory());
         if initial {
             // Restored documents and provider locations need their registrations immediately.
-            self.apply_inventory(
-                crate::extension_inventory::Snapshot::scan(&directory, &self.settings.vscode),
-                cx,
-            );
+            self.apply_inventory(discovery.get(), cx);
             return;
         }
         self.reset_vscode_host();
-        self.vscode_extensions.clear();
+        self.vscode_extensions = Default::default();
         self.processes.configure(None);
         self.native_services = Default::default();
         self.remote_protocols.clear();
@@ -34,28 +33,47 @@ impl DotDir {
             Default::default(),
         );
         let generation = self.extension_generation;
-        let settings = self.settings.vscode.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let snapshot = crate::extension_inventory::Snapshot::scan(&directory, &settings);
-            let _ = tx.send(Message::Inventory(generation, Box::new(snapshot)));
+            let _ = tx.send(Message::Inventory(generation, discovery.get()));
         });
     }
 
     pub(super) fn apply_inventory(
         &mut self,
-        snapshot: crate::extension_inventory::Snapshot,
+        snapshot: Arc<crate::extension_inventory::Snapshot>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(publish) = self.workspace.accept_inventory(&snapshot) else {
+            return false;
+        };
+        if publish {
+            crate::git_client::configure(&snapshot.services);
+            if let Err(error) = crate::archive_registry::publish(&snapshot.services) {
+                self.report_extension_error(format!("Cannot load archive providers: {error:#}"));
+            }
+            if let Err(error) = crate::syntax::publish(&snapshot.services) {
+                self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
+            }
+        }
+        self.install_inventory(&snapshot, cx);
+        true
+    }
+
+    fn install_inventory(
+        &mut self,
+        snapshot: &crate::extension_inventory::Snapshot,
         cx: &mut Context<Self>,
     ) {
         let directory = self.extensions_directory();
-        for error in snapshot.diagnostics {
+        for error in snapshot.diagnostics.iter().cloned() {
             self.report_extension_error(error);
         }
-        self.native_services = snapshot.services;
+        self.native_services = snapshot.services.clone();
         self.remote_protocols = self.native_services.remote_protocols();
         self.processes
             .configure(self.native_services.process_service());
-        crate::git_client::configure(&self.native_services);
+
         for pane in &mut self.panes {
             for tab in &mut pane.tabs {
                 if let TabContent::SourceControl(page) = &mut tab.content {
@@ -67,8 +85,8 @@ impl DotDir {
         self.apply_catalog(
             &directory,
             &snapshot.packages,
-            snapshot.extensions,
-            snapshot.catalog,
+            snapshot.extensions.clone(),
+            snapshot.catalog.clone(),
             cx,
         );
         let mut filesystems = self
@@ -268,16 +286,10 @@ impl DotDir {
         &mut self,
         directory: &Path,
         packages: &crate::extension_inventory::Packages,
-        extensions: Vec<extension_adapter::Extension>,
+        extensions: Arc<[extension_adapter::Extension]>,
         catalog: Arc<crate::configuration::Catalog>,
         cx: &mut Context<Self>,
     ) {
-        if let Err(error) = crate::archive_registry::publish(&self.native_services) {
-            self.report_extension_error(format!("Cannot load archive providers: {error:#}"));
-        }
-        if let Err(error) = crate::syntax::publish(&self.native_services) {
-            self.report_extension_error(format!("Cannot load syntax parsers: {error:#}"));
-        }
         self.grammars = crate::textmate::Grammars::from_packages(directory, packages, |error| {
             self.report_extension_error(error)
         });
@@ -299,7 +311,7 @@ impl DotDir {
         if !self.vscode_extensions.is_empty() || crate::node_runtime::has_downloads() {
             self.scan_runtimes(cx);
         }
-        for extension in &self.vscode_extensions {
+        for extension in self.vscode_extensions.iter() {
             self.extension_logs.register(&extension.id);
         }
     }

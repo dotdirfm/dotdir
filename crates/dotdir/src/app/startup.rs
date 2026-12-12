@@ -269,7 +269,7 @@ impl DotDir {
             native_services: Default::default(),
             remote_protocols: Default::default(),
             node_ui: Default::default(),
-            vscode_extensions: vec![],
+            vscode_extensions: Default::default(),
             keymaps: Default::default(),
             palette_editor_focus: false,
             palette_bindings: HashMap::new(),

@@ -45,7 +45,7 @@ impl DotDir {
         if let Some(p) = preferred {
             used.insert(p.to_owned());
         }
-        for ext in &self.vscode_extensions {
+        for ext in self.vscode_extensions.iter() {
             if let Ok(Some(r)) = node::choose(&all, preferred, &ext.ranges) {
                 used.insert(r.path.clone());
             }
