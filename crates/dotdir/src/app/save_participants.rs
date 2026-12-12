@@ -167,10 +167,11 @@ impl DotDir {
                 let command_host_changed=matches!(next,Participant::Commands(_))
                     && (this.vscode_host.workspace() != command_root.as_deref()
                         || !process.is_some_and(|p|this.vscode_host.is_current(p)));
-                if input.read(cx).document_revision() != revision || !same_session
+                if doc.peer_changed(cx) || input.read(cx).document_revision() != revision || !same_session
                     || doc.restricted_folder != restricted || command_host_changed
                 {
                     doc.cancel_save();
+                    doc.receive_text(window, cx);
                     this.finish_extension_save(id, false, cx);
                     this.release_unused_documents(cx);
                     this.status = "Document or workspace changed during save. Save again to write your edits.".into();

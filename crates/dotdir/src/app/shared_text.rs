@@ -2,7 +2,7 @@
 //! The last view releases the document. No GPUI input, cursor or scroll
 //! handle crosses a window boundary.
 use super::*;
-use crate::workspace::resources::{Revision, Snapshot};
+use crate::workspace::text::{Revision, Snapshot};
 
 pub(super) struct Link {
     revision: Revision,
@@ -25,12 +25,39 @@ impl Document {
         if let Some(link) = &mut self.shared_text
             && !link.revision.publish(snapshot, cx)
         {
-            // Never replace a concurrent user edit or a restored draft.
-            self.shared_text = None;
-            self.clear_language_server(None, cx);
-            self.reload_error =
-                Some("Concurrent edits in another window. This copy was kept separately.".into());
+            self.detach_conflict(cx);
         }
+    }
+
+    pub(super) fn peer_changed(&self, cx: &App) -> bool {
+        self.shared_text
+            .as_ref()
+            .is_some_and(|link| link.revision.has_change(cx))
+    }
+
+    pub(super) fn commit_shared_save(
+        &mut self,
+        previous: ContentHash,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (saved, dirty) = (self.saved(), self.dirty());
+        let Some(link) = &mut self.shared_text else {
+            return;
+        };
+        if link.revision.commit_save(previous, saved, dirty, cx) {
+            self.receive_text(window, cx);
+        } else {
+            self.detach_conflict(cx);
+        }
+    }
+
+    fn detach_conflict(&mut self, cx: &mut App) {
+        // Never replace a concurrent user edit or a restored draft.
+        self.shared_text = None;
+        self.clear_language_server(None, cx);
+        self.reload_error =
+            Some("Concurrent edits in another window. This copy was kept separately.".into());
     }
 
     pub(super) fn receive_text(&mut self, window: &mut Window, cx: &mut App) -> bool {
@@ -91,6 +118,7 @@ impl DotDir {
         let Some(revision) =
             self.workspace
                 .resources()
+                .texts
                 .join(path, doc.codec, doc.snapshot_for_peer(cx), cx)
         else {
             return;
@@ -115,7 +143,7 @@ impl DotDir {
 
 #[cfg(test)]
 pub(super) fn pair(first: &mut Document, second: &mut Document, cx: &mut App) {
-    let resources = crate::workspace::resources::Resources::new();
+    let resources = crate::workspace::text::TextSessions::default();
     for doc in [first, second] {
         let revision = resources
             .join(

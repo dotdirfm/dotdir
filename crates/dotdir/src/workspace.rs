@@ -1,4 +1,5 @@
 pub(crate) mod resources;
+pub(crate) mod text;
 pub(crate) mod watchers;
 mod writer;
 use crate::{
