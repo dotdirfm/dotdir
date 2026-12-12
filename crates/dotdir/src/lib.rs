@@ -30,6 +30,7 @@ mod desktop_update;
 mod detection;
 mod diagnostics;
 mod display_name;
+mod toolbar_layout;
 mod document {
     pub(crate) use dotdir_storage::document::*;
 }
