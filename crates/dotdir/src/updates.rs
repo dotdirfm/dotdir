@@ -87,13 +87,12 @@ pub struct State {
     pub next: Instant,
     pub checking: bool,
     pub resume: bool,
-    pub apply_now: bool,
     pub staged: BTreeMap<String, Prepared>,
     pub revision: u64,
     pub all: bool,
     pub status: String,
     pub queue: VecDeque<Job>,
-    pub ready: VecDeque<Prepared>,
+    pub ready: Option<Prepared>,
     pub prompts: VecDeque<Prepared>,
     pub remember: bool,
     pub busy: Option<String>,
@@ -109,7 +108,6 @@ impl State {
             next: Instant::now(),
             checking: false,
             resume: true,
-            apply_now: false,
             staged: Default::default(),
             revision: 0,
             all: false,
@@ -129,7 +127,7 @@ impl State {
         self.cache.needs_node.remove(id);
         self.cache.deferred.remove(id);
         self.queue.retain(|job| job.entry.id() != id);
-        self.ready.retain(|item| item.job.entry.id() != id);
+        self.ready.take_if(|item| item.job.entry.id() == id);
         self.prompts.retain(|item| item.job.entry.id() != id);
         self.staged.remove(id);
         if self
@@ -156,13 +154,45 @@ impl State {
         {
             return;
         }
-        self.ready.retain(|p| p.job.entry.id() != id);
+        self.ready.take_if(|p| p.job.entry.id() == id);
         if self.prompts.front().is_some_and(|p| p.job.entry.id() == id) {
             self.remember = false;
         }
         self.prompts.retain(|p| p.job.entry.id() != id);
         self.queue.retain(|j| j.entry.id() != id);
         self.queue.push_back(job);
+        self.next = Instant::now();
+    }
+
+    /// Each validation uses the installed dependency graph. Publish the ready
+    /// package first so it cannot invalidate the next candidate's snapshot.
+    pub fn begin_next(&mut self) -> Option<Job> {
+        if self.busy.is_some() || self.ready.is_some() {
+            return None;
+        }
+        let job = self.queue.pop_front()?;
+        self.busy = Some(job.entry.id());
+        self.revision += 1;
+        Some(job)
+    }
+
+    pub fn apply_batch(&mut self) {
+        if let Some(ready) = &mut self.ready {
+            ready.job.apply_now = true;
+            for job in &mut self.queue {
+                job.apply_now = true;
+            }
+            self.next = Instant::now();
+        }
+    }
+
+    pub fn poll_due(&mut self, now: Instant) -> bool {
+        if now < self.next && self.busy.is_none() && !self.checking {
+            return false;
+        }
+        // Throttle idle checks and waiting for open documents, never worker replies.
+        self.next = now + std::time::Duration::from_millis(500);
+        true
     }
 }
 pub enum Event {
@@ -176,6 +206,7 @@ pub struct Job {
     pub entry: Entry,
     pub manual: bool,
     pub allow: bool,
+    pub apply_now: bool,
 }
 pub struct Prepared {
     pub job: Job,
@@ -487,6 +518,67 @@ mod tests {
         path
     }
     #[test]
+    fn update_all_prepares_each_package_once_against_the_latest_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        package(dir.path(), "1.0.0");
+        let mut state = State::new(Cache::default());
+        let job = |name: &str| {
+            let mut entry = entry("2.0.0", false);
+            entry.name = name.into();
+            Job {
+                entry,
+                manual: true,
+                allow: false,
+                apply_now: false,
+            }
+        };
+        for name in ["one", "two", "three"] {
+            state.enqueue(job(name));
+        }
+        let mut prepared = vec![];
+        while let Some(next) = state.begin_next() {
+            assert!(state.begin_next().is_none());
+            let mut candidate = staged(dir.path(), "2.0.0");
+            assert_eq!(candidate.snapshot.len(), prepared.len() + 1);
+            let name = next.entry.name.clone();
+            prepared.push(name.clone());
+            assert_eq!(state.busy.take(), Some(next.entry.id()));
+            candidate.job = next;
+            state.ready = Some(candidate);
+            // The UI can wait here indefinitely while a document is open.
+            assert!(state.begin_next().is_none());
+            if name == "one" {
+                state.apply_batch();
+                state.enqueue(job("later"));
+            }
+            let ready = state.ready.take().unwrap();
+            assert_eq!(ready.job.apply_now, name != "later");
+            assert_eq!(ready.snapshot, snapshot(&market::installed(dir.path())));
+            let root = dir.path().join(format!("demo.{name}-2.0.0/extension"));
+            fs::create_dir_all(&root).unwrap();
+            fs::write(
+                root.join("package.json"),
+                json!({"publisher":"demo","name":name,"version":"2.0.0"}).to_string(),
+            )
+            .unwrap();
+        }
+        assert_eq!(prepared, ["one", "two", "three", "later"]);
+    }
+
+    #[test]
+    fn update_polling_only_throttles_idle_or_blocked_work() {
+        let mut state = State::new(Cache::default());
+        let now = Instant::now();
+        assert!(state.poll_due(now));
+        assert!(!state.poll_due(now));
+        state.checking = true;
+        assert!(state.poll_due(now));
+        state.checking = false;
+        state.busy = Some("demo.test".into());
+        assert!(state.poll_due(now));
+    }
+
+    #[test]
     fn uninstall_drops_staged_updates_and_preserves_other_packages() {
         let dir = tempfile::tempdir().unwrap();
         package(dir.path(), "1.0.0");
@@ -521,6 +613,7 @@ mod tests {
                 entry: entry(version, false),
                 manual: true,
                 allow: false,
+                apply_now: false,
             },
             old: old.root.clone(),
             from: old.entry.version.clone(),
@@ -683,6 +776,7 @@ mod tests {
                 entry,
                 manual: false,
                 allow: false,
+                apply_now: false,
             },
             None,
         )

@@ -18,7 +18,7 @@ impl DotDir {
         let keep = |p: &u::Prepared| p.job.manual || prefs.auto(&p.job.entry.id(), false);
         let current = s.prompts.front().map(u::Prepared::identity);
         s.prompts.retain(keep);
-        s.ready.retain(keep);
+        s.ready.take_if(|p| !keep(p));
         if current != s.prompts.front().map(u::Prepared::identity) {
             s.remember = false;
         }
@@ -63,6 +63,7 @@ impl DotDir {
             entry,
             manual: true,
             allow: false,
+            apply_now: false,
         });
         cx.notify();
     }
@@ -96,10 +97,9 @@ impl DotDir {
             cx.notify();
             return;
         }
-        if Instant::now() < s.next {
+        if !s.poll_due(Instant::now()) {
             return;
         }
-        s.next = Instant::now() + Duration::from_millis(500);
         let dir = self.extensions_directory();
         let prefs = self.settings.vscode.updates.clone();
         if std::mem::take(&mut s.resume) && prefs.check && !s.cache.due(&prefs, u::now()) {
@@ -119,6 +119,7 @@ impl DotDir {
                         entry,
                         manual: false,
                         allow: false,
+                        apply_now: false,
                     });
                 }
             }
@@ -129,6 +130,7 @@ impl DotDir {
             return;
         }
         if let Ok(event) = s.rx.try_recv() {
+            s.next = Instant::now();
             s.revision += 1;
             match event {
                 Event::Recommendations(index) => {
@@ -151,6 +153,7 @@ impl DotDir {
                                         entry: entry.clone(),
                                         manual: all,
                                         allow: false,
+                                        apply_now: false,
                                     });
                                 }
                                 s.cache.available.insert(id, entry);
@@ -213,7 +216,7 @@ impl DotDir {
                                 s.status = format!("{id} requires Node.js approval");
                             }
                         }
-                        Ok(p) => s.ready.push_back(*p),
+                        Ok(p) => s.ready = Some(*p),
                     }
                 }
             }
@@ -224,12 +227,8 @@ impl DotDir {
             cx.notify();
             return;
         }
-        if s.busy.is_none()
-            && let Some(job) = s.queue.pop_front()
-        {
+        if let Some(job) = s.begin_next() {
             let id = job.entry.id();
-            s.busy = Some(id.clone());
-            s.revision += 1;
             s.status = format!("Preparing {id} {}…", job.entry.version);
             let tx = s.tx.clone();
             let settings = self.settings.vscode.clone();
@@ -245,9 +244,9 @@ impl DotDir {
             cx.notify();
             return;
         }
-        if s.ready.is_empty() || s.busy.is_some() {
+        let Some(ready) = s.ready.as_ref() else {
             return;
-        }
+        };
         let others = self.workspace.other_windows(self.window_id);
         let busy = self.hosts_busy()
             || others
@@ -257,7 +256,7 @@ impl DotDir {
         if busy {
             return;
         }
-        if !s.apply_now
+        if !ready.job.apply_now
             && (self.language_servers.has_language_documents()
                 || others
                     .iter()
@@ -273,7 +272,8 @@ impl DotDir {
             }
             return;
         }
-        let p = s.ready.pop_front().unwrap();
+        let p = s.ready.take().unwrap();
+        s.next = Instant::now();
         let id = p.job.entry.id();
         let version = p.job.entry.version.clone();
         let installed = open_vsx::installed(&dir);
@@ -289,9 +289,6 @@ impl DotDir {
             s.enqueue(p.job.clone());
             s.staged.insert(id, p);
             return;
-        }
-        if s.ready.is_empty() {
-            s.apply_now = false;
         }
         let pin = crate::extension_adapter::version_key(&version)
             < crate::extension_adapter::version_key(&p.from);
@@ -370,6 +367,7 @@ impl DotDir {
         s.status = format!("Kept {id} {}", p.from);
         if choice == Some(Decision::Allow) {
             p.job.allow = true;
+            p.job.apply_now = false;
             s.enqueue(p.job.clone());
             s.staged.insert(id.clone(), p);
         } else {
