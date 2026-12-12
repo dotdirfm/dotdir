@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.tree-sitter
 name: Tree-sitter Languages
-version: 1.1.0
+version: 1.1.1
 description: Native syntax highlighting and structural parsing.
 runtime: native
 native:

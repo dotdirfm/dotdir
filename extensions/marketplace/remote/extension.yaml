@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.remote
 name: Remote Connections
-version: 1.1.1
+version: 1.1.2
 description: Browse, edit and transfer files over FTP, FTPS, WebDAV, SMB and S3.
 license: MIT
 runtime: native

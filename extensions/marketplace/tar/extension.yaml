@@ -3,7 +3,7 @@ api_version: 1
 id: dotdirfm.tar
 name: TAR Archives
 description: Browse TAR archives, including compressed archives.
-version: 1.0.0
+version: 1.0.1
 runtime: native
 native:
   protocol: 1

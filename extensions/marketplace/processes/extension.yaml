@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.processes
 name: Processes
-version: 1.0.0
+version: 1.0.1
 description: Inspect running processes, CPU and memory usage, and terminate selected
   processes.
 license: MIT

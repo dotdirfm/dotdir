@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.textmate
 name: TextMate Languages
-version: 1.1.0
+version: 1.1.1
 description: Syntax highlighting for over 250 languages, including XML, C#, SQL, Ruby and JSX.
 runtime: declarative
 contributes:
