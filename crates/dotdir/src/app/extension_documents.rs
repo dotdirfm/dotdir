@@ -169,13 +169,28 @@ impl DotDir {
         let Some(peer) = self.quickjs_peer(extension) else {
             return;
         };
-        if !self.extensions.iter().any(|e| e.manifest.id == extension) {
+        let Some(guest) = self.extensions.iter().find(|e| e.manifest.id == extension) else {
             return Reply { peer, id }.error("Extension is not loaded");
-        }
+        };
+        let allowed = peer
+            .upgrade()
+            .is_some_and(|endpoint| endpoint.owns(extension))
+            && !crate::policy::current().restricts_packages();
+        let trusted = self.vscode_host.trusted
+            && self
+                .vscode_host
+                .workspace()
+                .is_some_and(|path| self.settings.trust_source(path).is_some());
+        use dotdir_extension_api::access::Permission;
         let request = match dotdir_extension_api::services::decode_value(request) {
             Ok(request) => request,
             Err(error) => return Reply { peer, id }.error(error),
         };
+        if let Err(error) = Permission::for_request(&request).and_then(|permission| {
+            permission.authorize(&guest.manifest.permissions, allowed, trusted)
+        }) {
+            return Reply { peer, id }.error(error);
+        }
         if let Request::Watch {
             id: watch,
             uri,
@@ -208,17 +223,6 @@ impl DotDir {
         ) {
             self.quickjs_filesystem_request(peer, id, request, cx);
             return;
-        }
-        if !matches!(
-            request,
-            Request::Snapshot { .. }
-                | Request::Edit { .. }
-                | Request::SetSelection { .. }
-                | Request::Save { .. }
-                | Request::ContextKeys
-                | Request::EvaluateWhen { .. }
-        ) {
-            return Reply { peer, id }.error("Unsupported QuickJS document request");
         }
         self.extension_document_request(peer, id, request, window, cx)
     }

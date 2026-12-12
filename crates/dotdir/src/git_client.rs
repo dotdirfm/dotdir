@@ -20,15 +20,7 @@ struct Package {
 static PACKAGES: RwLock<Vec<Arc<Package>>> = RwLock::new(Vec::new());
 impl Package {
     fn start(&self) -> Result<Worker> {
-        crate::extension_storage::worker(
-            &crate::native_package::provider_binary(
-                &self.root,
-                &self.id,
-                crate::native_package::Capability::SourceControl,
-            )?,
-            &self.id,
-            "sourceControl",
-        )
+        crate::extension_storage::worker(&self.root, &self.id, "sourceControl")
     }
     fn call(&self, req: &Request) -> Result<serde_json::Value> {
         use anyhow::Context;

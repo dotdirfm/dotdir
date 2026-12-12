@@ -290,7 +290,11 @@ impl DotDir {
         let filesystems = self.filesystems.clone().without_password_prompts();
         let root = self.vscode_host.workspace().map(Path::to_owned);
         let trusted = self.vscode_host.trusted;
+        let lease = peer.clone();
         let task = cx.background_executor().spawn(async move {
+            if lease.strong_count() == 0 || crate::policy::current().restricts_packages() {
+                return Some(Err("Extension access revoked".into()));
+            }
             let mut files = Files::new(filesystems, root, trusted);
             filesystem::dispatch(&mut files, &request)
         });

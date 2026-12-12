@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+pub mod access;
 pub mod adapter;
 mod format;
 pub mod package;
@@ -74,6 +75,7 @@ pub struct ExtensionManifest {
     pub description: Option<String>,
     pub api_version: Option<u32>,
     pub runtimes: Vec<Runtime>,
+    pub permissions: access::Permissions,
     pub dependencies: Dependencies,
     pub contributions: Map<String, Value>,
 }

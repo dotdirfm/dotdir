@@ -12,9 +12,8 @@ struct Monitor {
 }
 impl Monitor {
     fn start(root: Service) -> anyhow::Result<Self> {
-        let binary = root.binary()?;
         Ok(Self {
-            worker: crate::extension_storage::worker(&binary, &root.id, "panel")?,
+            worker: crate::extension_storage::worker(&root.root, &root.id, "panel")?,
             root,
         })
     }

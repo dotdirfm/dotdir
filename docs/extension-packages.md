@@ -308,3 +308,21 @@ Archive and filesystem providers stream data. Language providers use LSP.
 Tree-sitter loads a library and requires a dedicated package. The projected
 document server also requires a dedicated entry point and both projection
 options described above.
+
+### Host permissions
+
+Declare the host services a guest uses at the top level, separately from
+`contributes` and `native.capabilities`. An omitted list grants no access.
+
+```yaml
+permissions: [documentsRead, documentsWrite, status, storage]
+```
+
+The desktop associates the request with its loaded owner and generation.
+Document edits, selection changes, saves and filesystem writes require a
+trusted workspace. Read operations use `documentsRead` or `filesystemRead`.
+Filesystem changes require `filesystemWrite`. Context expressions require
+`context`. Persistent state, storage paths and secrets require `storage`.
+Reconfiguration revokes the old endpoints. Permissions cover calls to DotDir
+services. A signed executable still has the operating system access of the
+user who launches it.
