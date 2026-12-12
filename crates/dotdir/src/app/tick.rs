@@ -89,10 +89,29 @@ impl DotDir {
                     self.workspace.refresh_icon_theme(&old, new);
                     changed |= self.sync_workspace(cx);
                 }
+                Message::ProjectSaved(root, result) => {
+                    let Some(count) = self.project_writes.get_mut(&root) else {
+                        continue;
+                    };
+                    *count -= 1;
+                    let latest = *count == 0;
+                    if latest {
+                        self.project_writes.remove(&root);
+                        self.project_revisions.remove(&root);
+                    }
+                    match result {
+                        Err(error) => self.report_error("Could Not Save Setting", &error, cx),
+                        Ok(values) if latest => self.apply_project_settings(&root, &values, cx),
+                        Ok(_) => {}
+                    }
+                    changed = true;
+                }
                 Message::ProjectSettings(changes) => {
                     self.next_project_poll = Some(Instant::now() + Duration::from_millis(450));
                     for change in changes {
-                        if self.project_revisions.get(&change.root).copied() != change.previous {
+                        if self.project_writes.contains_key(&change.root)
+                            || self.project_revisions.get(&change.root).copied() != change.previous
+                        {
                             continue;
                         }
                         self.project_revisions
@@ -164,11 +183,8 @@ impl DotDir {
                     ticket,
                     target,
                     version,
-                    hash,
                     result,
-                } => {
-                    self.handle_saved_message(id, ticket, target, version, hash, result, window, cx)
-                }
+                } => self.handle_saved_message(id, ticket, target, version, result, window, cx),
                 Message::HexSaved(result) => self.handle_hex_saved_message(result, window, cx),
                 Message::Inventory(_, snapshot) => {
                     if self.apply_inventory(snapshot, cx) {

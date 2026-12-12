@@ -96,18 +96,8 @@ impl DotDir {
             {
                 return;
             }
-            let text = d.input.read(cx).value().to_string();
-            if settings_file && let Err(error) = serde_json::from_str::<Settings>(&text) {
-                self.report_error("Invalid settings.json", &error.into(), cx);
-                return;
-            }
-            let bytes = match d.codec.encode(&text) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.report_error("Cannot encode file", &error, cx);
-                    return;
-                }
-            };
+            let snapshot = d.input.read(cx).text().clone();
+            let codec = d.codec;
             if !d.claim_save() {
                 return;
             }
@@ -119,40 +109,47 @@ impl DotDir {
             let filesystems = self.filesystems.clone();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let hash = ContentHash::new(&bytes);
-                let result = match &path {
-                    Location::Local(local) => (|| {
-                        if let Some(root) = draft_root {
-                            let path = crate::project_settings::checked_path(&root)?;
-                            std::fs::create_dir_all(path.parent().unwrap())?;
-                        }
-                        crate::operations::save_bytes(local, expected, &bytes)?;
-                        Ok(None)
-                    })(),
-                    Location::Archive { .. } => expected
-                        .context("Missing archive entry version")
-                        .and_then(|expected| {
-                            path.save_archive_member(expected, &text, &filesystems)
-                        })
-                        .map(|()| None),
-                    Location::Provider(provider) => remote_edit
-                        .context("Missing the original remote ETag")
-                        .and_then(|document| {
-                            filesystems.save_remote_document(
-                                provider,
-                                document,
-                                text.as_bytes().to_vec(),
-                                &CancelToken::new(),
-                            )
-                        })
-                        .map(Some),
-                };
+                let result = (|| -> anyhow::Result<_> {
+                    let text = snapshot.to_string();
+                    if settings_file {
+                        serde_json::from_str::<Settings>(&text).context("Invalid settings.json")?;
+                    }
+                    let bytes = codec.encode(&text)?;
+                    let hash = ContentHash::new(&bytes);
+                    let remote = match &path {
+                        Location::Local(local) => (|| {
+                            if let Some(root) = draft_root {
+                                let path = crate::project_settings::checked_path(&root)?;
+                                std::fs::create_dir_all(path.parent().unwrap())?;
+                            }
+                            crate::operations::save_bytes(local, expected, &bytes)?;
+                            Ok(None)
+                        })(),
+                        Location::Archive { .. } => expected
+                            .context("Missing archive entry version")
+                            .and_then(|expected| {
+                                path.save_archive_member(expected, &text, &filesystems)
+                            })
+                            .map(|()| None),
+                        Location::Provider(provider) => remote_edit
+                            .context("Missing the original remote ETag")
+                            .and_then(|document| {
+                                filesystems.save_remote_document(
+                                    provider,
+                                    document,
+                                    text.as_bytes().to_vec(),
+                                    &CancelToken::new(),
+                                )
+                            })
+                            .map(Some),
+                    }?;
+                    Ok((hash, remote))
+                })();
                 let _ = tx.send(Message::Saved {
                     id,
                     ticket,
                     target: path,
                     version,
-                    hash,
                     result,
                 });
             });

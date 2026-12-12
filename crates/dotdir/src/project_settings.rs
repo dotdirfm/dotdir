@@ -118,6 +118,34 @@ pub struct Update {
     pub value: Value,
 }
 
+// Enqueue from GPUI without waiting for another window's save lock.
+// One consumer preserves submission order even when edits arrive in a burst.
+type Completion = Box<dyn FnOnce(Result<Values>) + Send>;
+type Write = (PathBuf, Update, Completion);
+
+pub(crate) fn enqueue(
+    root: PathBuf,
+    update: Update,
+    done: impl FnOnce(Result<Values>) + Send + 'static,
+) -> Result<()> {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::SyncSender<Write>> =
+        std::sync::OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Write>(64);
+        std::thread::spawn(move || {
+            for (root, update, done) in rx {
+                done(update.write(&root));
+            }
+        });
+        tx
+    });
+    writer
+        .try_send((root, update, Box::new(done)))
+        .map_err(|_| {
+            anyhow::anyhow!("Workspace settings writer unavailable or busy. Retry the change.")
+        })
+}
+
 impl Update {
     pub fn reply(
         &self,
@@ -201,6 +229,36 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn queued_settings_do_not_wait_for_the_save_lock_on_the_caller() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lock = crate::operations::LOCAL_SAVE_LOCK.lock().unwrap();
+        for n in [2, 4] {
+            let tx = tx.clone();
+            enqueue(
+                temp.path().to_owned(),
+                Update {
+                    key: "editor.tabSize".into(),
+                    language: None,
+                    remove: false,
+                    value: n.into(),
+                },
+                move |result| tx.send(result).unwrap(),
+            )?;
+        }
+        let pending = rx.try_recv().is_err();
+        drop(lock);
+        assert!(pending);
+        for n in [2, 4] {
+            assert_eq!(
+                rx.recv_timeout(std::time::Duration::from_secs(5))??["editor.tabSize"],
+                n
+            );
+        }
+        assert_eq!(read(temp.path())?["editor.tabSize"], 4);
+        Ok(())
+    }
     #[test]
     fn language_edits_preserve_comments_and_failed_edits_preserve_the_file() -> Result<()> {
         let temp = tempfile::tempdir()?;

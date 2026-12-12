@@ -716,6 +716,7 @@ pub(crate) struct DotDir {
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
     project_revisions: HashMap<PathBuf, DiskRevision>,
+    project_writes: HashMap<PathBuf, usize>,
     next_project_poll: Option<Instant>,
     pub extension_errors: Vec<String>,
     pub extension_logs: ExtensionLogs,

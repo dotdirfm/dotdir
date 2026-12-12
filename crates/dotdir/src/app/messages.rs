@@ -62,6 +62,7 @@ pub(crate) enum Message {
     ColorTheme(u64, anyhow::Result<Box<ImportedTheme>>),
     Lsp(lsp::Notice),
     ProjectSettings(Vec<crate::project_settings::Change>),
+    ProjectSaved(PathBuf, anyhow::Result<crate::configuration::Values>),
     IconThemeChanged(Arc<IconTheme>, Arc<IconTheme>),
     MountedRoots(Vec<crate::mounts::Drive>),
     Directory(
@@ -97,8 +98,7 @@ pub(crate) enum Message {
         ticket: crate::document::SaveTicket,
         target: Location,
         version: u64,
-        hash: ContentHash,
-        result: anyhow::Result<Option<RemoteDocument>>,
+        result: anyhow::Result<(ContentHash, Option<RemoteDocument>)>,
     },
     HexSaved(anyhow::Result<()>),
 

@@ -242,9 +242,12 @@ impl DotDir {
                 remove: value.is_none(),
                 value: value.unwrap_or_default(),
             };
-            let project = update.write(&root)?;
-            self.apply_project_settings(&root, &project, cx);
-            self.project_revisions.remove(&root);
+            let tx = self.tx.clone();
+            let key = root.clone();
+            crate::project_settings::enqueue(root.clone(), update, move |result| {
+                let _ = tx.send(Message::ProjectSaved(key, result));
+            })?;
+            *self.project_writes.entry(root).or_default() += 1;
             cx.notify();
             return Ok(());
         }

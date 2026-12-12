@@ -7,8 +7,7 @@ impl DotDir {
         ticket: crate::document::SaveTicket,
         target: Location,
         version: u64,
-        hash: ContentHash,
-        result: anyhow::Result<Option<RemoteDocument>>,
+        result: anyhow::Result<(ContentHash, Option<RemoteDocument>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -21,7 +20,7 @@ impl DotDir {
         let mut retargeted = false;
         if let Some(d) = self.documents.get_mut(&id) {
             match result {
-                Ok(remote_edit) => {
+                Ok((hash, remote_edit)) => {
                     retargeted = d.path != target;
                     if retargeted {
                         self.language_servers.virtual_text(&d.path, None);

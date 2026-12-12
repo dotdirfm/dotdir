@@ -286,6 +286,7 @@ impl DotDir {
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
             project_revisions: HashMap::new(),
+            project_writes: HashMap::new(),
             next_project_poll: Some(Instant::now()),
             extension_errors: vec![],
             filesystems: {
