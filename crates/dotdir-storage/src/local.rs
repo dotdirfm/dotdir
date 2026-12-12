@@ -1,6 +1,6 @@
 //! Local mutations on workspace-resolved paths. The caller owns authorization.
 use dotdir_core::{
-    move_op::rename_entry,
+    move_op::DestinationTree,
     replacement::{Expected, replace_existing},
 };
 use std::{
@@ -154,7 +154,8 @@ pub fn rename(source: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
     }
     check_overlap(source, target)?;
     let old = destination(target, overwrite)?;
-    rename_entry(source, target, &meta, Expected::from(old.as_ref()))
+    let tree = DestinationTree::observe(target, old.as_ref(), || false)?;
+    tree.rename_entry(source, target, &meta, Expected::from(old.as_ref()))
 }
 
 pub fn copy(source: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
@@ -170,6 +171,7 @@ pub(crate) fn copy_checked(
     check_overlap(source, target)?;
     let meta = source.symlink_metadata()?;
     let old = destination(target, overwrite)?;
+    let tree = DestinationTree::observe(target, old.as_ref(), || false)?;
     let folder = parent(target)?;
     fs::create_dir_all(folder)?;
     let stage = tempfile::Builder::new()
@@ -178,7 +180,7 @@ pub(crate) fn copy_checked(
     let incoming = stage.path().join("incoming");
     copy_new(source, &incoming, &meta, &check)?;
     check()?;
-    rename_entry(&incoming, target, &meta, Expected::from(old.as_ref()))
+    tree.rename_entry(&incoming, target, &meta, Expected::from(old.as_ref()))
 }
 
 // Only called inside a private staging directory. Never merge partial results
