@@ -841,26 +841,7 @@ pub(crate) fn node_command(node: &Path) -> Command {
     command
 }
 
-pub(crate) fn background_command(path: &Path) -> Command {
-    #[allow(unused_mut)]
-    let mut command = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
-
-pub(crate) fn host_command(node: &Path, cache: &Path, script: &str) -> Command {
-    let mut command = node_command(node);
-    command
-        .args(["--input-type=module", "--eval", script])
-        .env_remove("DOTDIR_VSCODE_LANGUAGE")
-        .env("NODE_COMPILE_CACHE", cache);
-    command
-}
+pub(crate) use dotdir_core::process::background_command;
 
 impl Drop for Process {
     fn drop(&mut self) {
@@ -882,8 +863,4 @@ fn read_reply(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Reply> {
         "Invalid or oversized VS Code extension host message"
     );
     serde_json::from_slice(line).context("Reading the VS Code extension host reply")
-}
-
-pub(crate) fn node_path(configured: Option<&Path>) -> Option<PathBuf> {
-    crate::node_runtime::resolve(configured, &[]).ok()
 }

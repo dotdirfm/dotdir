@@ -1,8 +1,11 @@
 pub mod copy;
 pub mod delete;
+pub mod encoding;
 pub mod error;
+pub mod extension_logs;
 pub mod move_op;
 pub mod ops;
+pub mod process;
 pub mod proto;
 pub mod provenance;
 mod rename;

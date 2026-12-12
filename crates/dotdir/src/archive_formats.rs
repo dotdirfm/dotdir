@@ -8,7 +8,8 @@ use crate::archive::ArchiveFormats;
 /// signed marketplace packages. Tests link real implementations so archive
 /// behavior is covered without installing packages.
 #[cfg(not(test))]
-pub(crate) static ARCHIVE_FORMATS: ArchiveFormats = ArchiveFormats::with_installed(&[]);
+pub(crate) static ARCHIVE_FORMATS: ArchiveFormats =
+    ArchiveFormats::with_installed(&[], crate::archive_registry::formats);
 #[cfg(test)]
 pub(crate) use test_support::TEST_FORMATS as ARCHIVE_FORMATS;
 #[cfg(test)]

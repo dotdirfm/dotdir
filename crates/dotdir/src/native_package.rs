@@ -6,6 +6,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 #[cfg(test)]
 pub const ID: &str = "dotdirfm.typescript";
@@ -838,6 +839,20 @@ pub(crate) fn remote_services(
         }
     }
     providers
+}
+
+pub(crate) fn remote_packages(
+    dir: &Path,
+    enabled: &[String],
+) -> std::collections::BTreeMap<String, crate::filesystems::RemotePackage> {
+    remote_services(dir, enabled)
+        .into_iter()
+        .map(|(scheme, service)| {
+            let Service { id, root } = service;
+            let binary = Arc::new(move || provider_binary(&root, &id));
+            (scheme, crate::filesystems::RemotePackage { binary })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
