@@ -184,3 +184,18 @@ output. Both adapter hosts use the desktop test controller service.
 
 Coverage appears as a statement count in the output. There is no coverage
 overlay, continuous testing scheduler or persisted results history.
+
+## Debug sessions
+
+An extension can register a configuration provider, descriptor factory and
+tracker. In a trusted workspace it can launch or attach through
+`debug.startDebugging`. The desktop verifies the session before the adapter
+connection opens. Inline adapters, child processes, TCP servers and named
+pipes use the same request, breakpoint and lifecycle handling.
+
+Open **F1 → Debug → Show Sessions and Call Stack** to inspect stack frames
+and recent output. A stopped session supports continuing, stepping and
+disconnecting. The initial implementation requires a registered descriptor
+factory. It does not interpret arbitrary executable declarations from a
+workspace or handle reverse requests such as `runInTerminal`. There is no
+variables tree or interactive debug console input yet.

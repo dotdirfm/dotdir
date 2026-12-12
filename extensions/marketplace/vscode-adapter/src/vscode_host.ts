@@ -1,3 +1,4 @@
+import { debugApi } from "./debug";
 import { testingApi } from "./testing";
 import { AsyncLocalStorage } from "node:async_hooks";
 import childProcess from "node:child_process";
@@ -1026,6 +1027,17 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
       tasks: Object.assign(Object.create(tasks), {
         registerTaskProvider: scoped(tasks.registerTaskProvider),
       }),
+      debug: Object.assign(Object.create(debugApi.debug), {
+        registerDebugConfigurationProvider: scoped(
+          debugApi.debug.registerDebugConfigurationProvider,
+        ),
+        registerDebugAdapterDescriptorFactory: scoped(
+          debugApi.debug.registerDebugAdapterDescriptorFactory,
+        ),
+        registerDebugAdapterTrackerFactory: scoped(
+          debugApi.debug.registerDebugAdapterTrackerFactory,
+        ),
+      }),
       tests: { createTestController: scoped(testingApi.tests.createTestController) },
       scm: Object.create(scm, { createSourceControl: { value: scoped(createSourceControl) } }),
       window: Object.assign(
@@ -1599,7 +1611,6 @@ function textEditor(job: Job, snapshot: Snapshot) {
 
 // These optional workbench surfaces have no consumer here. Allow extensions
 // to register and dispose them without retaining unused provider objects.
-const unsupportedRegistration = () => new Disposable(() => {});
 const uriHandlers = new Map();
 async function deliverCallback(extension: string, raw: string, cold = false) {
   try {
@@ -1840,19 +1851,7 @@ const api = {
   ...testingApi,
   TelemetryTrustedValue,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
-  // Extensions subscribe during activation even when no debugger is available.
-  debug: {
-    breakpoints: Object.freeze([]),
-    registerDebugConfigurationProvider: unsupportedRegistration,
-    registerDebugAdapterDescriptorFactory: unsupportedRegistration,
-    registerDebugAdapterTrackerFactory: unsupportedRegistration,
-    onDidChangeActiveDebugSession: inactiveEvent,
-    onDidChangeBreakpoints: inactiveEvent,
-    onDidReceiveDebugSessionCustomEvent: inactiveEvent,
-    onDidStartDebugSession: inactiveEvent,
-    onDidTerminateDebugSession: inactiveEvent,
-    startDebugging: async () => false,
-  },
+  ...debugApi,
   lm: languageModels,
   version: compatibilityVersion.trim(),
   DecorationRangeBehavior: enumValues(["OpenOpen", "ClosedClosed", "OpenClosed", "ClosedOpen"]),

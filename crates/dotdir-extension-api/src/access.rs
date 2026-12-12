@@ -14,6 +14,7 @@ pub enum Permission {
     Status,
     Progress,
     Notifications,
+    Debugging,
     Testing,
     Terminal,
 }
@@ -30,7 +31,11 @@ impl Permission {
             trusted
                 || !matches!(
                     self,
-                    Self::FilesystemWrite | Self::DocumentsWrite | Self::Testing | Self::Terminal
+                    Self::FilesystemWrite
+                        | Self::DocumentsWrite
+                        | Self::Debugging
+                        | Self::Testing
+                        | Self::Terminal
                 ),
             "Workspace is not trusted"
         );

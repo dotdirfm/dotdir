@@ -4,12 +4,13 @@ Generated from the desktop service protocol. The Rust column lists methods on do
 
 | Permission | QuickJS | Rust | Wire reply | Lifetime and cancellation |
 |---|---|---|---|---|
+| `debugging` | `debug.session` | `debug_session` | OptionalString | Call / session end |
 | `testing` | `tests.publish` | `publish_tests` | Bool | Call / session end |
 | `documentsRead` | `documents.read` | `snapshot` | OptionalSnapshot | Call / session end |
 | `documentsWrite` | `documents.applyEdits` | `edit` | OptionalSnapshot | Call / session end |
 | `documentsWrite` | `documents.setSelection` | `set_selection` | Snapshot | Call / session end |
 | `documentsWrite` | `documents.save` | `save` | OptionalSnapshot | Call / session end |
-| `documentsRead` | `documents.onDidChange` | QuickJS only | OptionalUri | Dispose or session end |
+| `documentsRead` | `documents.onDidChange` | QuickJS only | OptionalString | Dispose or session end |
 | `context` | `context.keys` | `context_keys` | ContextKeys | Call / session end |
 | `context` | `context.evaluate` | `evaluate_when` | Bool | Call / session end |
 | `filesystemRead` | `files.readText` | `read_text` | String | Call / session end |

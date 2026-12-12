@@ -1,6 +1,6 @@
 API	Command	Language
 BranchCoverage	working (probe)	working (probe)
-Breakpoint	missing	missing
+Breakpoint	working (probe)	working (probe)
 CallHierarchyIncomingCall	unverified	unverified
 CallHierarchyItem	working (probe)	working (probe)
 CallHierarchyOutgoingCall	unverified	unverified
@@ -35,14 +35,14 @@ ConfigurationTarget	unverified	unverified
 CustomExecution	working (probe)	working (probe)
 DataTransfer	working (probe)	working (probe)
 DataTransferItem	working (probe)	working (probe)
-DebugAdapterExecutable	missing	missing
-DebugAdapterInlineImplementation	missing	missing
-DebugAdapterNamedPipeServer	missing	missing
-DebugAdapterServer	missing	missing
-DebugConfigurationProviderTriggerKind	missing	missing
-DebugConsoleMode	missing	missing
-DebugStackFrame	missing	missing
-DebugThread	missing	missing
+DebugAdapterExecutable	unverified	unverified
+DebugAdapterInlineImplementation	working (probe)	working (probe)
+DebugAdapterNamedPipeServer	unverified	unverified
+DebugAdapterServer	unverified	unverified
+DebugConfigurationProviderTriggerKind	unverified	unverified
+DebugConsoleMode	unverified	unverified
+DebugStackFrame	working (probe)	working (probe)
+DebugThread	working (probe)	working (probe)
 DeclarationCoverage	working (probe)	working (probe)
 DecorationRangeBehavior	unverified	unverified
 Diagnostic	unverified	unverified
@@ -72,7 +72,7 @@ FileSystemError	unverified	unverified
 FileType	unverified	unverified
 FoldingRange	working (probe)	working (probe)
 FoldingRangeKind	unverified	unverified
-FunctionBreakpoint	missing	missing
+FunctionBreakpoint	working (probe)	working (probe)
 Hover	unverified	unverified
 IndentAction	working (probe)	working (probe)
 InlayHint	unverified	unverified
@@ -137,7 +137,7 @@ SignatureHelpTriggerKind	unverified	unverified
 SignatureInformation	unverified	unverified
 SnippetString	working (probe)	working (probe)
 SnippetTextEdit	working (probe)	working (probe)
-SourceBreakpoint	missing	missing
+SourceBreakpoint	working (probe)	working (probe)
 StatementCoverage	working (probe)	working (probe)
 StatusBarAlignment	unverified	unverified
 SymbolInformation	unverified	unverified
@@ -201,25 +201,25 @@ commands.registerCommand	unverified	unverified
 commands.registerTextEditorCommand	unverified	unverified
 comments	unverified	unverified
 comments.createCommentController	working (probe)	working (probe)
-debug	unverified	unverified
-debug.activeDebugConsole	missing	missing
-debug.activeDebugSession	missing	missing
-debug.activeStackItem	missing	missing
-debug.addBreakpoints	missing	missing
-debug.asDebugSourceUri	missing	missing
-debug.breakpoints	placeholder	placeholder
-debug.onDidChangeActiveDebugSession	placeholder	placeholder
-debug.onDidChangeActiveStackItem	missing	missing
-debug.onDidChangeBreakpoints	placeholder	placeholder
-debug.onDidReceiveDebugSessionCustomEvent	placeholder	placeholder
-debug.onDidStartDebugSession	placeholder	placeholder
-debug.onDidTerminateDebugSession	placeholder	placeholder
-debug.registerDebugAdapterDescriptorFactory	placeholder	placeholder
-debug.registerDebugAdapterTrackerFactory	placeholder	placeholder
-debug.registerDebugConfigurationProvider	placeholder	placeholder
-debug.removeBreakpoints	missing	missing
-debug.startDebugging	placeholder	placeholder
-debug.stopDebugging	missing	missing
+debug	working (probe)	working (probe)
+debug.activeDebugConsole	working (probe)	working (probe)
+debug.activeDebugSession	working (probe)	working (probe)
+debug.activeStackItem	working (probe)	working (probe)
+debug.addBreakpoints	working (probe)	working (probe)
+debug.asDebugSourceUri	working (probe)	working (probe)
+debug.breakpoints	working (probe)	working (probe)
+debug.onDidChangeActiveDebugSession	working (probe)	working (probe)
+debug.onDidChangeActiveStackItem	working (probe)	working (probe)
+debug.onDidChangeBreakpoints	working (probe)	working (probe)
+debug.onDidReceiveDebugSessionCustomEvent	working (probe)	working (probe)
+debug.onDidStartDebugSession	working (probe)	working (probe)
+debug.onDidTerminateDebugSession	working (probe)	working (probe)
+debug.registerDebugAdapterDescriptorFactory	working (probe)	working (probe)
+debug.registerDebugAdapterTrackerFactory	working (probe)	working (probe)
+debug.registerDebugConfigurationProvider	working (probe)	working (probe)
+debug.removeBreakpoints	working (probe)	working (probe)
+debug.startDebugging	working (probe)	working (probe)
+debug.stopDebugging	working (probe)	working (probe)
 env	unverified	unverified
 env.appHost	unverified	unverified
 env.appName	unverified	unverified

@@ -124,6 +124,10 @@ pub struct Metadata {
                 "edits" => ("&[Value]", json!([])),
                 "severity" => ("&str", json!("info")),
                 "controller" => ("Value", json!({"id":"example","label":"Example"})),
+                "session" => (
+                    "Value",
+                    json!({"id":"example","label":"Example","status":"starting"}),
+                ),
                 "placement" => ("Value", json!({"location":"panel"})),
                 "progress" => ("Value", json!({"kind":"end","id":1})),
                 _ => unreachable!(),
@@ -174,7 +178,7 @@ pub struct Metadata {
                 Reply::Metadata => "Metadata",
                 Reply::Directory => "Vec<(String,u8)>",
                 Reply::Unit => "()",
-                Reply::OptionalUri => "Option<String>",
+                Reply::OptionalString => "Option<String>",
             };
             rs += &format!(
                 "/// Requires {grant}.\npub fn {method}(&mut self{params})->Result<{ty}>{{Ok(serde_json::from_value(self.call(json!({{\"protocol\":Self::VERSION,\"event\":{{\"action\":\"{action}\"{fields}}}}}))?)?)}}\n"

@@ -1368,6 +1368,92 @@
       for(const path of ['tests','tests.createTestController','TestRunProfileKind','TestMessage','TestMessageStackFrame','TestTag','TestRunRequest','TestCoverageCount','FileCoverage','StatementCoverage','BranchCoverage','DeclarationCoverage'])verified.add(path);
     }finally{controller.dispose();await tick();windowEvent=saved;settings.isTrusted=trust;}
   }
+  {
+    const saved=windowEvent, snapshots=[], registrations=[], lifecycle=[], requests=[];
+    const settings=languageSession?.request ?? commandConfiguration;
+    const trust=settings.isTrusted;
+    windowEvent=event=>{
+      if(event.action!=='debugSession')return saved(event);
+      snapshots.push(event.session);
+      receiveWindow({kind:'documentResponse',id:event.id,value:null});
+    };
+    const d=v.debug;
+    const bp=new v.SourceBreakpoint(new v.Location(v.Uri.file('/demo.ts'),new v.Position(2,0)));
+    const fn=new v.FunctionBreakpoint('main');
+    const config={name:'Demo',type:'fixture',request:'launch'};
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    let created=0,disposed=0,tracked=0,fail=false;
+    const add=reg=>registrations.push(reg);
+    try{
+      for(const name of ['onDidChangeBreakpoints','onDidStartDebugSession','onDidTerminateDebugSession','onDidChangeActiveDebugSession','onDidChangeActiveStackItem','onDidReceiveDebugSessionCustomEvent'])
+        add(d[name](e=>lifecycle.push([name,e])));
+      assert.ok(bp instanceof v.Breakpoint);
+      d.addBreakpoints([bp,fn]);assert.equal(d.breakpoints.length,2);
+      add(d.registerDebugConfigurationProvider('fixture',{
+        resolveDebugConfiguration(folder,c){return {...c,resolved:true}},
+        resolveDebugConfigurationWithSubstitutedVariables(folder,c){return {...c,second:true}}
+      }));
+      add(d.registerDebugAdapterTrackerFactory('*',{createDebugAdapterTracker(){return {onWillReceiveMessage(){tracked++},onExit(){tracked++}}}}));
+      add(d.registerDebugAdapterDescriptorFactory('fixture',{
+        createDebugAdapterDescriptor(session){
+          assert.ok(session.configuration.resolved && session.configuration.second);
+          created++;
+          const output=new v.EventEmitter();
+          return new v.DebugAdapterInlineImplementation({
+            onDidSendMessage:output.event,
+            handleMessage(m){
+              requests.push(m);
+              const body=m.command==='initialize'?{supportsConfigurationDoneRequest:true,supportsFunctionBreakpoints:true}:
+                m.command==='setBreakpoints'?{breakpoints:[{verified:true}]}:
+                m.command==='stackTrace'?{stackFrames:[{id:7,name:'main',source:{path:'/demo.ts'},line:3}]}:{};
+              output.fire({type:'response',request_seq:m.seq,success:!fail,body});
+              if(m.command==='launch')output.fire({type:'event',event:'initialized'});
+              if(m.command==='configurationDone'){
+                output.fire({type:'event',event:'stopped',body:{reason:'breakpoint',threadId:1}});
+                output.fire({type:'event',event:'fixture',body:{ok:true}});
+              }
+            },
+            dispose(){disposed++;output.dispose()}
+          });
+        }
+      }));
+      settings.isTrusted=false;
+      assert.equal(await d.startDebugging(undefined,config),false);
+      assert.equal(created,0);
+      settings.isTrusted=true;
+      assert.equal(await d.startDebugging(undefined,config),true);
+      await tick();
+      const session=d.activeDebugSession;
+      assert.equal(session.name,'Demo');
+      assert.equal(requests.find(m=>m.command==='setBreakpoints').arguments.breakpoints[0].line,3);
+      assert.equal(requests.find(m=>m.command==='setFunctionBreakpoints').arguments.breakpoints[0].name,'main');
+      assert.equal((await session.getDebugProtocolBreakpoint(bp)).verified,true);
+      assert.ok(d.activeStackItem instanceof v.DebugStackFrame);
+      assert.ok(d.activeStackItem instanceof v.DebugThread);
+      assert.equal(d.activeStackItem.frameId,7);
+      assert.equal(snapshots.at(-1).frames[0].name,'main');
+      assert.equal(d.asDebugSourceUri({path:'/demo.ts'}).scheme,'file');
+      d.activeDebugConsole.appendLine('console line');
+      assert.match(snapshots.at(-1).output,/console line/);
+      await receiveWindow({kind:'debugAction',session:session.id,action:'continue'});
+      assert.equal(d.activeStackItem,undefined);
+      await d.stopDebugging(session);
+      assert.equal(d.activeDebugSession,undefined);
+      assert.equal(snapshots.at(-1).status,'ended');
+      assert.equal(disposed,1);assert.ok(tracked>=6);
+      assert.equal(new Set(lifecycle.map(e=>e[0])).size,6);
+      fail=true;assert.equal(await d.startDebugging(undefined,config),false);
+      assert.equal(d.activeDebugSession,undefined);assert.equal(disposed,2);
+      d.removeBreakpoints([bp,fn]);assert.equal(d.breakpoints.length,0);
+      for(const name of ['Breakpoint','SourceBreakpoint','FunctionBreakpoint','DebugAdapterInlineImplementation','DebugStackFrame','DebugThread','debug'])verified.add(name);
+      for(const name of ['activeDebugConsole','activeDebugSession','activeStackItem','addBreakpoints','asDebugSourceUri','breakpoints','registerDebugConfigurationProvider','registerDebugAdapterDescriptorFactory','registerDebugAdapterTrackerFactory','removeBreakpoints','startDebugging','stopDebugging',...lifecycle.map(e=>e[0])])verified.add('debug.'+name);
+    }finally{
+      await d.stopDebugging();
+      d.removeBreakpoints([bp,fn]);
+      for(const reg of registrations)reg.dispose();
+      windowEvent=saved;settings.isTrusted=trust;
+    }
+  }
   verified.add('CustomExecution');
   function classify(path) {
     let owner,
@@ -1380,15 +1466,14 @@
       if (descriptor?.get && !verified.has(path)) return 'unverified';
       value = owner[part];
     }
-    if (value === unsupportedRegistration || value === inactiveEvent ||
-        path === 'debug.startDebugging' || path === 'debug.breakpoints') return 'placeholder';
+    if (value === inactiveEvent) return 'placeholder';
     if (verified.has(path)) return 'working (probe)';
     if (owner === v.languages && !Object.hasOwn(api.languages, path.split('.')[1]))
       return 'dynamic (unverified)';
     return 'unverified';
   }
   assert.equal(classify('workspace.__absentFixture'), 'missing');
-  v.__noopFixture = unsupportedRegistration;
+  v.__noopFixture = inactiveEvent;
   assert.equal(classify('__noopFixture'), 'placeholder');
   delete v.__noopFixture;
   const dir = process.env.DOTDIR_API_AUDIT_DIR;

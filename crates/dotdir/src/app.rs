@@ -68,6 +68,7 @@ use file_launch::LaunchTarget;
 mod code_lenses;
 pub(crate) mod comments;
 pub(crate) mod custom_editors;
+mod debug_sessions;
 mod desktop_update_ui;
 mod dialogs;
 mod directory_ops;
@@ -536,6 +537,7 @@ fn strip_archive_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     .then(|| &name[..dot])
 }
 pub(crate) enum QuickPickAction {
+    Debug(Vec<debug_sessions::Choice>),
     Tests(Vec<test_explorer::Choice>),
     Formatter(u64, Vec<u64>),
     FileLanguage(u64, Vec<String>),
@@ -671,6 +673,7 @@ pub(crate) struct DotDir {
     extension_generation: u64,
     guest_lifetime: Arc<()>,
     native_commands: native_commands::Commands,
+    debug_sessions: debug_sessions::Sessions,
     test_explorer: test_explorer::Explorer,
     guest_progress: HashMap<String, crate::extension_progress::Host>,
     extension_host: Option<ExtensionHost>,
