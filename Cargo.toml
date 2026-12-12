@@ -57,10 +57,10 @@ serde_json = "1"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [patch.crates-io]
-# crates.io 0.11.0 with the popup ring mapped to the theme border in src/styled.rs.
+# Review the upstream delta with scripts/gpui-patches.py (vendor/README.md).
+# gpui-component 0.11.0 from crates.io, including local theme and registry hooks.
 gpui-component = { path = "vendor/gpui-component" }
-# Based on longbridge/gpui-kit c770887. DotDir uses local editor hooks for
-# inlays, decorations, snippets, visible ranges and the command-line caret.
+# longbridge/gpui-kit c77088781e9197e23392f66c0f1a9674868ec5b6 plus editor hooks.
 gpui-base = { path = "vendor/gpui-base" }
 
 # Temporary until smb releases with the RSA 0.10 fix (RUSTSEC-2023-0071).
