@@ -709,11 +709,8 @@ pub(crate) struct DotDir {
     lens_views: HashMap<EntityId, code_lenses::View>,
     inlay_views: HashMap<EntityId, inlay_hints::View>,
     pub(crate) quick_actions: QuickActions,
-    pending_navigation: [Option<(u64, navigation::NavigationHistory)>; 2],
     project_revisions: HashMap<PathBuf, DiskRevision>,
     next_project_poll: Option<Instant>,
-    settings_jump: [Option<(u64, crate::configuration::Target)>; 2],
-    source_jump: [Option<(u64, lsp_types::Position)>; 2],
     pub extension_errors: Vec<String>,
     pub extension_logs: ExtensionLogs,
     filesystems: Filesystems,
@@ -729,7 +726,6 @@ pub(crate) struct DotDir {
     pub watcher: Option<FsWatcher>,
     pub pending_watch: HashMap<u64, Instant>,
     pub next_id: u64,
-    pub open_request: [u64; 2],
     pending_extensions: std::collections::VecDeque<PendingExtension>,
     processes: processes::State,
     pub last_typeahead: Instant,
@@ -1132,9 +1128,33 @@ mod tab_tests {
     }
 
     #[test]
+    fn stale_opens_are_rejected_and_in_flight_tabs_follow_their_owner() {
+        let mut panes = [3, 4].map(|id| Pane {
+            opening: Default::default(),
+            tabs: vec![Tab::new(TabContent::Document(id))],
+            active: 0,
+        });
+        panes[0].begin_open();
+        let request = panes[0].request();
+        assert_eq!(Pane::accept_open(&panes, 0, None, request), Some(0));
+        panes[0].select(0);
+        assert_eq!(Pane::accept_open(&panes, 0, None, request), None);
+        let mut tab = preview();
+        tab.load_request = 17;
+        panes[0].insert_after_active(tab);
+        let moved = panes[0].remove_tab(1);
+        panes[1].insert_moved(0, moved);
+        assert_eq!(Pane::accept_open(&panes, 0, Some(10), 17), Some(1));
+        assert_eq!(Pane::accept_open(&panes, 0, Some(10), 16), None);
+        panes[1].remove_tab(0);
+        assert_eq!(Pane::accept_open(&panes, 0, Some(10), 17), None);
+    }
+
+    #[test]
     fn file_tabs_open_next_to_the_active_tab_and_close_back_to_it() {
         let file = |id| Tab::new(TabContent::Document(id));
         let mut pane = Pane {
+            opening: Default::default(),
             tabs: vec![file(1), file(2), file(3)],
             active: 1,
         };
@@ -1211,6 +1231,7 @@ mod tab_tests {
     #[test]
     fn drag_reorder_resolves_slots_on_both_sides_of_the_original_tab() {
         let mut pane = Pane {
+            opening: Default::default(),
             tabs: [1, 2, 3, 4]
                 .map(|id| Tab::new(TabContent::Document(id)))
                 .into(),
@@ -1229,10 +1250,12 @@ mod tab_tests {
     fn switching_from_a_preview_restores_its_source_tab_and_handles_a_closed_source() {
         let source = |id| Tab::new(TabContent::Document(id));
         let mut origin = Pane {
+            opening: Default::default(),
             tabs: vec![source(3), source(4)],
             active: 1,
         };
         let mut opposite = Pane {
+            opening: Default::default(),
             tabs: vec![preview()],
             active: 0,
         };
@@ -1270,14 +1293,19 @@ mod tab_tests {
         });
         let mut panes = [
             Pane {
+                opening: Default::default(),
                 tabs: vec![Tab::new(TabContent::Document(3))],
                 active: 0,
             },
             Pane {
+                opening: Default::default(),
                 tabs: vec![viewer, Tab::new(TabContent::Document(4))],
                 active: 0,
             },
         ];
+        assert_eq!(panes[1].close_origin(&[10], None), Some(3));
+        assert_eq!(panes[1].close_origin(&[4], None), None);
+        assert_eq!(panes[1].close_origin(&[10], Some(4)), None);
         for focused in 0..2 {
             assert_eq!(Pane::visible_opposite_file(&panes, focused), Some((1, 10)));
         }
@@ -1293,6 +1321,7 @@ mod tab_tests {
     #[test]
     fn opposite_edit_keeps_its_return_target_after_editing_but_never_follows_selection() {
         let origin = Pane {
+            opening: Default::default(),
             tabs: vec![
                 Tab::new(TabContent::Document(1)),
                 Tab::new(TabContent::Document(2)),
@@ -1312,6 +1341,7 @@ mod tab_tests {
         tab.mark_edited();
         assert!(!tab.tab_switches_panels());
         let mut panel = Pane {
+            opening: Default::default(),
             tabs: vec![tab],
             active: 0,
         };
@@ -1324,6 +1354,7 @@ mod tab_tests {
     fn editable_previews_reuse_the_slot_until_pinned() {
         let file = |id| Tab::new(TabContent::Document(id));
         let mut pane = Pane {
+            opening: Default::default(),
             tabs: vec![file(1), preview(), file(3)],
             active: 0,
         };
@@ -1350,6 +1381,7 @@ mod tab_tests {
         for slot in [0, 3] {
             for reuse in [true, false] {
                 let mut pane = Pane {
+                    opening: Default::default(),
                     tabs: vec![file(1), file(2), file(3)],
                     active: 0,
                 };
@@ -1374,6 +1406,7 @@ mod tab_tests {
     fn opening_an_opposite_panel_preview_reuses_its_existing_slot() {
         let file = |id| Tab::new(TabContent::Document(id));
         let mut pane = Pane {
+            opening: Default::default(),
             tabs: vec![preview(), file(1), file(2)],
             active: 2,
         };

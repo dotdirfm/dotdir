@@ -114,13 +114,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_request[pane] += 1;
+        self.panes[pane].begin_open();
         let fallback = self.pane_location(pane);
-        let origin = self.panes[pane]
-            .tabs
-            .get(self.panes[pane].active)
-            .filter(|tab| ids.contains(&tab.id()) && keep.is_none())
-            .and_then(|tab| tab.opposite_file.as_ref().map(|file| file.source));
+        let origin = self.panes[pane].close_origin(ids, keep);
         for &id in ids {
             let panel = &mut self.panes[pane];
             let Some(index) = panel.tabs.iter().position(|tab| tab.id() == id) else {

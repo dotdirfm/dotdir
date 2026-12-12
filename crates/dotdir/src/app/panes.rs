@@ -213,7 +213,16 @@ impl Tab {
         self.load_request == request
     }
 }
+#[derive(Default)]
+pub(super) struct Opening {
+    request: u64,
+    pub(super) pending_navigation: Option<(u64, navigation::NavigationHistory)>,
+    pub(super) settings_jump: Option<(u64, crate::configuration::Target)>,
+    pub(super) source_jump: Option<(u64, lsp_types::Position)>,
+}
+
 pub(crate) struct Pane {
+    pub(super) opening: Opening,
     pub tabs: Vec<Tab>,
     pub active: usize,
 }
@@ -281,6 +290,84 @@ impl TabStripScroll {
 }
 
 impl Pane {
+    pub(super) fn request(&self) -> u64 {
+        self.opening.request
+    }
+
+    pub(super) fn begin_open(&mut self) {
+        let request = self.request() + 1;
+        // A traversal stages its history for the next open before dispatch.
+        self.opening = Opening {
+            request,
+            pending_navigation: self
+                .opening
+                .pending_navigation
+                .take()
+                .filter(|(r, _)| *r == request),
+            ..Default::default()
+        };
+    }
+
+    pub(super) fn select(&mut self, index: usize) {
+        self.begin_open();
+        self.active = index.min(self.tabs.len().saturating_sub(1));
+    }
+
+    pub(super) fn position(panes: &[Self; 2], id: u64) -> Option<(usize, usize)> {
+        panes.iter().enumerate().find_map(|(pane, tabs)| {
+            tabs.tabs
+                .iter()
+                .position(|tab| tab.id() == id)
+                .map(|index| (pane, index))
+        })
+    }
+
+    pub(super) fn accept_open(
+        panes: &[Self; 2],
+        pane: usize,
+        existing: Option<u64>,
+        request: u64,
+    ) -> Option<usize> {
+        if let Some(id) = existing {
+            let (owner, index) = Self::position(panes, id)?;
+            return panes[owner].tabs[index]
+                .accepts_load(request)
+                .then_some(owner);
+        }
+        (panes[pane].request() == request).then_some(pane)
+    }
+
+    pub(super) fn insert_moved(&mut self, slot: usize, tab: Tab) {
+        for preview in &mut self.tabs {
+            if preview.preview_source == Some(tab.id()) {
+                preview.make_permanent();
+            }
+        }
+        self.tabs.insert(slot.min(self.tabs.len()), tab);
+    }
+
+    pub(super) fn close_origin(&self, ids: &[u64], keep: Option<u64>) -> Option<u64> {
+        self.tabs
+            .get(self.active)
+            .filter(|tab| ids.contains(&tab.id()) && keep.is_none())
+            .and_then(|tab| tab.opposite_file.as_ref().map(|file| file.source))
+    }
+
+    pub(super) fn install_history(&mut self) {
+        let tab = &mut self.tabs[self.active];
+        if matches!(tab.content, TabContent::Document(_)) {
+            // Direct opens (including an already open F3/F4 target) start fresh.
+            // Only an explicit jump or traversal carries a trail across the read.
+            tab.navigation = self
+                .opening
+                .pending_navigation
+                .take()
+                .filter(|(request, _)| *request == self.opening.request)
+                .map(|(_, history)| history)
+                .unwrap_or_default();
+        }
+    }
+
     pub(super) fn restore_tabs(
         saved: SavedPane,
         next_id: &mut u64,
@@ -377,7 +464,11 @@ impl Pane {
             ))));
             *next_id += 1;
         }
-        Self { tabs, active }
+        Self {
+            tabs,
+            active,
+            opening: Default::default(),
+        }
     }
 
     #[cfg(test)]

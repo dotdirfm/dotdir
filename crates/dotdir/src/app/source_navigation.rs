@@ -230,8 +230,8 @@ impl DotDir {
             return;
         }
         if position.is_some() {
-            self.pending_navigation[pane] =
-                Some((self.open_request[pane] + 1, self.document_history(cx)));
+            self.panes[pane].opening.pending_navigation =
+                Some((self.panes[pane].request() + 1, self.document_history(cx)));
         }
         self.open_document_into(pane, path.clone(), false, FileTab::Permanent, window, cx);
         if let Some(position) = position {
@@ -241,7 +241,7 @@ impl DotDir {
             {
                 self.reveal_source_position(id, position, window, cx);
             } else {
-                self.source_jump[pane] = Some((self.open_request[pane], position));
+                self.panes[pane].opening.source_jump = Some((self.panes[pane].request(), position));
             }
         }
     }

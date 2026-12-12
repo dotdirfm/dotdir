@@ -626,6 +626,7 @@ mod tests {
             dir.marked
                 .extend(dir.entries[..2].iter().map(|e| e.path.clone()));
             Pane {
+                opening: Default::default(),
                 tabs: vec![
                     Tab::new(TabContent::Directory(browser)),
                     Tab::new(TabContent::Document(id)),

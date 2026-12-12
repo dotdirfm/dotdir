@@ -279,17 +279,7 @@ impl DotDir {
         } else {
             self.panes[pane].insert_after_active(tab);
         }
-        let panel = &mut self.panes[pane];
-        let tab = &mut panel.tabs[panel.active];
-        if matches!(tab.content, TabContent::Document(_)) {
-            // Direct opens (including an already open F3/F4 target) start fresh.
-            // Only an explicit jump or traversal carries a trail across the read.
-            tab.navigation = self.pending_navigation[pane]
-                .take()
-                .filter(|(request, _)| *request == self.open_request[pane])
-                .map(|(_, history)| history)
-                .unwrap_or_default();
-        }
+        self.panes[pane].install_history();
         if focus {
             self.focus_pane(pane, window, cx);
         }

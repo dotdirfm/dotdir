@@ -290,11 +290,8 @@ impl DotDir {
             lens_views: HashMap::new(),
             inlay_views: HashMap::new(),
             quick_actions: QuickActions::default(),
-            pending_navigation: Default::default(),
             project_revisions: HashMap::new(),
             next_project_poll: Some(Instant::now()),
-            settings_jump: [None, None],
-            source_jump: [None, None],
             extension_errors: vec![],
             filesystems: {
                 let mut filesystems = Filesystems::new(extension_logs.clone());
@@ -325,7 +322,6 @@ impl DotDir {
             watcher,
             pending_watch: HashMap::new(),
             next_id,
-            open_request: [0; 2],
             pending_extensions: Default::default(),
             processes: Default::default(),
             last_typeahead: Instant::now(),

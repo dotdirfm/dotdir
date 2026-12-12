@@ -15,21 +15,13 @@ impl DotDir {
         cx: &mut Context<Self>,
     ) {
         let tab = target.existing();
-        let pane = match tab {
-            Some(id) => {
-                let Some((pane, index)) = self.tab_position(id) else {
-                    return;
-                };
-                if !self.panes[pane].tabs[index].accepts_load(request) {
-                    return;
-                }
-                pane
-            }
-            None if self.open_request[pane] == request => pane,
-            None => return,
+        let Some(pane) = Pane::accept_open(&self.panes, pane, tab, request) else {
+            return;
         };
         let source_position = if tab.is_none() {
-            self.source_jump[pane]
+            self.panes[pane]
+                .opening
+                .source_jump
                 .take()
                 .and_then(|(reply, position)| (request == reply).then_some(position))
         } else {
@@ -58,7 +50,7 @@ impl DotDir {
             self.viewer_hints.insert(path.clone(), hint);
         }
         if tab.is_none() && !matches!(&result, Ok(OpenedFile::Text { .. })) {
-            self.pending_navigation[pane] = None;
+            self.panes[pane].opening.pending_navigation = None;
         }
         match result {
             Err(e) => {
@@ -156,7 +148,9 @@ impl DotDir {
                     }
                     document.id
                 } else {
-                    let settings_draft_root = self.settings_jump[pane]
+                    let settings_draft_root = self.panes[pane]
+                        .opening
+                        .settings_jump
                         .as_ref()
                         .filter(|(r, _)| {
                             *r == request
@@ -180,7 +174,7 @@ impl DotDir {
                 self.enable_language_server(id, cx);
                 self.install_content(pane, TabContent::Document(id), target, window, cx);
                 if tab.is_none()
-                    && let Some((reply, target)) = self.settings_jump[pane].take()
+                    && let Some((reply, target)) = self.panes[pane].opening.settings_jump.take()
                     && reply == request
                 {
                     self.reveal_json_setting(id, target, window, cx);

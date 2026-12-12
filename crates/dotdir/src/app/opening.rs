@@ -55,8 +55,8 @@ impl DotDir {
             return;
         };
         let listing = directory.id;
-        self.open_request[pane] += 1;
-        let request = self.open_request[pane];
+        self.panes[pane].begin_open();
+        let request = self.panes[pane].request();
         let probe = cx.background_executor().spawn(async move {
             let format = crate::detection::local_archive(&path);
             let run = format.is_none()
@@ -68,7 +68,7 @@ impl DotDir {
             let (format, run) = probe.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.active != pane
-                    || this.open_request[pane] != request
+                    || this.panes[pane].request() != request
                     || this.has_dialog()
                     || !this.directory(pane).is_some_and(|d| {
                         d.id == listing && d.focused().is_some_and(|e| e.path == entry.path)
@@ -390,7 +390,7 @@ impl DotDir {
         if mode == ViewerPresentation::Extension {
             if let Some(provider) = self.provider(&path) {
                 if tab.is_none() {
-                    self.open_request[pane] += 1;
+                    self.panes[pane].begin_open();
                 }
                 let id = self.id();
                 let owner = cx.weak_entity();
@@ -416,7 +416,7 @@ impl DotDir {
         if mode == ViewerPresentation::Media {
             if let Some(filter) = self.viewer_filter(&path) {
                 if tab.is_none() {
-                    self.open_request[pane] += 1;
+                    self.panes[pane].begin_open();
                 }
                 let id = tab.unwrap_or_else(|| self.id());
                 let source = if tab.is_some() { 1 - pane } else { self.active };
@@ -626,15 +626,15 @@ impl DotDir {
             }
             self.enable_language_server(id, cx);
             if tab.is_none() {
-                self.open_request[pane] += 1;
+                self.panes[pane].begin_open();
             }
             self.install_content(pane, TabContent::Document(id), target, window, cx);
             return;
         }
         if tab.is_none() {
-            self.open_request[pane] += 1;
+            self.panes[pane].begin_open();
         }
-        let request = existing_request.unwrap_or(self.open_request[pane]);
+        let request = existing_request.unwrap_or(self.panes[pane].request());
         let tx = self.tx.clone();
         let filesystems = self.filesystems.clone();
         if tab.is_none() {

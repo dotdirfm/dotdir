@@ -8,8 +8,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_request[pane] += 1;
-        self.panes[pane].active = index.min(self.panes[pane].tabs.len() - 1);
+        self.panes[pane].select(index);
         if let Some(directory) = self.directory(pane)
             && directory.error.as_deref() == Some(PASSWORD_REQUIRED)
         {
@@ -20,12 +19,7 @@ impl DotDir {
     }
 
     pub(crate) fn tab_position(&self, id: u64) -> Option<(usize, usize)> {
-        self.panes.iter().enumerate().find_map(|(pane, tabs)| {
-            tabs.tabs
-                .iter()
-                .position(|tab| tab.id() == id)
-                .map(|index| (pane, index))
-        })
+        Pane::position(&self.panes, id)
     }
 
     pub fn drop_tab(
@@ -57,16 +51,9 @@ impl DotDir {
         let fallback = self.pane_location(source);
         let mut tab = self.panes[source].remove_tab(index);
         tab.make_permanent();
-        self.open_request[source] += 1;
+        self.panes[source].begin_open();
         self.ensure_directory_tab(source, fallback);
-        // A preview in the destination can no longer follow a source that
-        // now lives beside it in the same pane.
-        for preview in &mut self.panes[destination].tabs {
-            if preview.preview_source == Some(id) {
-                preview.make_permanent();
-            }
-        }
-        self.panes[destination].tabs.insert(slot, tab);
+        self.panes[destination].insert_moved(slot, tab);
         self.set_tab(destination, slot, window, cx);
         self.reveal_column(destination, false);
     }

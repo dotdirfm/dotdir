@@ -219,7 +219,7 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_request[pane] += 1;
+        self.panes[pane].begin_open();
         self.active = pane;
         let columns = self.settings.presentation(pane) == Presentation::Columns;
         let next_id = self.id();
