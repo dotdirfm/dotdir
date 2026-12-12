@@ -316,6 +316,10 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(message) = self.workspace.checkpoint_failure(self.window_id) {
+            self.status = format!("Retrying window recovery checkpoint: {message}");
+            cx.notify();
+        }
         if self.draft_due.is_some_and(|due| Instant::now() >= due) {
             self.draft_due = None;
             if let Err(e) = self.persist_checked(cx) {
