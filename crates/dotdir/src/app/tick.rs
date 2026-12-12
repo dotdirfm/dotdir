@@ -584,7 +584,8 @@ impl DotDir {
                         source,
                         destination,
                         edits,
-                    } => moves.push((source, destination, edits)),
+                        reconciled,
+                    } => moves.push((source, destination, edits, reconciled)),
                     OperationEvent::Conflict {
                         source,
                         destination,
@@ -645,9 +646,9 @@ impl DotDir {
         if let Some((kind, path, ready)) = prepare_change {
             self.prepare_change(kind, &path, ready, cx);
         }
-        for (source, destination, edits) in moves {
+        for (source, destination, edits, reconciled) in moves {
             removed.push(Location::from(source.as_path()));
-            self.local_file_moved(&source, &destination, edits, window, cx);
+            self.local_file_moved(&source, &destination, edits, reconciled, window, cx);
         }
         self.forget_moved(&removed, cx);
         if let Some((source, destination, ready)) = preparation {

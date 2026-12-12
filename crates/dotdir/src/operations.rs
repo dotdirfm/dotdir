@@ -72,6 +72,7 @@ pub enum OperationEvent {
         source: PathBuf,
         destination: PathBuf,
         edits: Vec<PreparedRename>,
+        reconciled: mpsc::Sender<()>,
     },
     Progress(CopyEvent),
     Conflict {
@@ -746,11 +747,22 @@ impl Operation {
                     destination,
                 } = event
                 {
+                    // Preparing another move against the same importer before
+                    // these edits land would capture a stale revision.
+                    let (reconciled, wait) = mpsc::channel();
+                    let edits = staged.take();
+                    let needs_edits = !edits.is_empty();
                     let _ = tx.send(OperationEvent::LocalMoveCommitted {
                         source,
                         destination,
-                        edits: staged.take(),
+                        edits,
+                        reconciled,
                     });
+                    if needs_edits {
+                        // Closing the window drops the reply and releases us.
+                        // A cancelled transfer still owes edits for committed files.
+                        let _ = wait.recv();
+                    }
                 } else {
                     let _ = tx.send(OperationEvent::Progress(event));
                 }
@@ -953,6 +965,54 @@ mod tests {
         ));
         assert!(manager.settle(2).is_some());
         assert!(manager.poll().is_none());
+    }
+
+    #[test]
+    fn move_waits_for_importer_before_next_preparation_and_settlement() {
+        let operation = Operation::spawn(1, OperationKind::Move, |_, emit, _| {
+            for name in ["types.ts", "other.ts"] {
+                let source = PathBuf::from(name);
+                let destination = PathBuf::from("model").join(name);
+                emit(CopyEvent::PreparingMove {
+                    source: source.clone(),
+                    destination: destination.clone(),
+                });
+                emit(CopyEvent::Moved {
+                    source,
+                    destination,
+                });
+            }
+            Ok(())
+        });
+        let event = || {
+            operation
+                .events
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+        };
+        for index in 0..2 {
+            let OperationEvent::PrepareLocalMove { ready, .. } = event() else {
+                panic!("expected preparation")
+            };
+            ready.send(MovePreparation::Listening).unwrap();
+            ready
+                .send(MovePreparation::Edits(PreparedRename::empty_for_test()))
+                .unwrap();
+            drop(ready);
+            let OperationEvent::LocalMoveCommitted { reconciled, .. } = event() else {
+                panic!("expected commit")
+            };
+            assert!(matches!(
+                operation.events.recv_timeout(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            if index == 0 {
+                reconciled.send(()).unwrap();
+            } else {
+                drop(reconciled);
+            }
+        }
+        assert!(matches!(event(), OperationEvent::Settled(Ok(_))));
     }
 
     #[test]
