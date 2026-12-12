@@ -511,8 +511,9 @@ mod tests {
         let worker = bin.join(format!("dotdir-processes{}", std::env::consts::EXE_SUFFIX));
         fs::copy(&path, &worker)?;
         panel["dotdirNative"]["platforms"]["test"] = hash(&worker)?.into();
+        let panel_version = panel["version"].as_str().unwrap().to_owned();
         sign(&panel)?;
-        verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key)?;
+        verify_with_id("dotdirfm.processes", root, &panel_version, "test", key)?;
         let mut alternate = panel.clone();
         alternate["publisher"] = "other".into();
         alternate["name"] = "alternate".into();
@@ -521,35 +522,35 @@ mod tests {
             bin.join(format!("dotdir-alternate{}", std::env::consts::EXE_SUFFIX)),
         )?;
         sign(&alternate)?;
-        verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        verify_with_id("other.alternate", root, &panel_version, "test", key)?;
         alternate["contributes"]["dotdirViewer"] =
             serde_json::json!({"label":"Process log","extensions":["log"]});
         sign(&alternate)?;
-        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
+        assert!(verify_with_id("other.alternate", root, &panel_version, "test", key).is_err());
         alternate["dotdirNative"]["capabilities"] = serde_json::json!(["viewer", "panel"]);
         sign(&alternate)?;
-        let mixed = verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        let mixed = verify_with_id("other.alternate", root, &panel_version, "test", key)?;
         assert!(mixed.providers.contains(Capability::Viewer));
         assert!(mixed.providers.contains(Capability::Panel));
         alternate["contributes"]["processPanel"]["columns"] = serde_json::json!([]);
         sign(&alternate)?;
-        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
+        assert!(verify_with_id("other.alternate", root, &panel_version, "test", key).is_err());
         alternate["contributes"] = serde_json::json!({"remoteProtocols":{
             "example":{"label":"Storage","fields":[{"id":"endpoint","label":"Endpoint"}]}
         }});
         alternate["dotdirNative"]["capabilities"] = serde_json::json!(["filesystem"]);
         sign(&alternate)?;
-        verify_with_id("other.alternate", root, "1.0.0", "test", key)?;
+        verify_with_id("other.alternate", root, &panel_version, "test", key)?;
         assert_eq!(
             protocols(&alternate)?.into_keys().collect::<Vec<_>>(),
             vec!["example".to_owned()]
         );
         alternate["contributes"]["remoteProtocols"]["example"]["label"] = "".into();
         sign(&alternate)?;
-        assert!(verify_with_id("other.alternate", root, "1.0.0", "test", key).is_err());
+        assert!(verify_with_id("other.alternate", root, &panel_version, "test", key).is_err());
         panel["dotdirNative"]["capabilities"] = serde_json::json!(["viewer"]);
         sign(&panel)?;
-        assert!(verify_with_id("dotdirfm.processes", root, "1.0.0", "test", key).is_err());
+        assert!(verify_with_id("dotdirfm.processes", root, &panel_version, "test", key).is_err());
         sign(&m)?;
         let verified = verify_with_id(ID, root, &version, "test", key)?;
         assert_eq!(verified.binary, path);
