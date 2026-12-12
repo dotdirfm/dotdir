@@ -116,7 +116,7 @@ pub const SERVICES: &[Service] = &[
         Call,
         OptionalString,
         "session:session",
-        "session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number}>}): Promise<string | null>"
+        "session(session: {id:string; label:string; status:'starting'|'running'|'stopped'|'ended'; output?:string; frames?:Array<{id:number; name:string; path?:string; line?:number; values?:Array<{line:number; text:string; source:string}>}>}): Promise<string | null>"
     ),
     service!(
         "tests",

@@ -9,6 +9,17 @@ pub struct Frame {
     pub name: String,
     pub path: Option<String>,
     pub line: Option<u32>,
+    #[serde(default)]
+    pub values: Vec<InlineValue>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InlineValue {
+    /// One-based, like stack frame lines.
+    pub line: u32,
+    pub text: String,
+    /// Suppress stale values after a line changes.
+    pub source: String,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +57,16 @@ impl Snapshot {
                 ),
             "Debug snapshot too large"
         );
+        let values = self.frames.iter().flat_map(|f| &f.values);
+        ensure!(
+            values.clone().count() <= 128
+                && values.clone().all(|v| v.line > 0
+                    && !v.text.is_empty()
+                    && v.text.len() <= 1024
+                    && !v.text.chars().any(char::is_control))
+                && values.map(|v| v.source.len() + v.text.len()).sum::<usize>() <= 128 * 1024,
+            "Invalid debug values"
+        );
         ensure!(
             self.status == Status::Stopped || self.frames.is_empty(),
             "Running session has stale frames"
@@ -61,5 +82,16 @@ fn rejects_stale_debug_frames() {
     .unwrap();
     snapshot.validate().unwrap();
     snapshot.status = Status::Running;
+    assert!(snapshot.validate().is_err());
+}
+
+#[test]
+fn inline_values_are_bounded_single_line_and_one_based() {
+    let mut snapshot:Snapshot=serde_json::from_str(r#"{"id":"a","label":"Unit","status":"stopped","frames":[{"id":1,"name":"main","values":[{"line":1,"text":"x = 2","source":"return x"}]}]}"#).unwrap();
+    snapshot.validate().unwrap();
+    snapshot.frames[0].values[0].line = 0;
+    assert!(snapshot.validate().is_err());
+    snapshot.frames[0].values[0].line = 1;
+    snapshot.frames[0].values[0].text.push('\n');
     assert!(snapshot.validate().is_err());
 }

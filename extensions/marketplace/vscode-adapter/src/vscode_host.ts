@@ -1,3 +1,4 @@
+import { valueProviders, valueApi } from "./debug_values";
 import { notebookDataApi } from "./notebook_data";
 import {
   notebookWorkspace,
@@ -1072,6 +1073,10 @@ function installPackages(packages: import("./generated.js").CommandPackage[]) {
         },
       ),
       languages: Object.assign(Object.create(api.languages), {
+        registerInlineValuesProvider: scoped(valueProviders.registerInlineValuesProvider),
+        registerEvaluatableExpressionProvider: scoped(
+          valueProviders.registerEvaluatableExpressionProvider,
+        ),
         createLanguageStatusItem: scoped(createLanguageStatusItem),
       }),
       commands: {
@@ -1868,6 +1873,7 @@ const api = {
   TelemetryTrustedValue,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   ...debugApi,
+  ...valueApi,
   lm: languageModels,
   version: compatibilityVersion.trim(),
   DecorationRangeBehavior: enumValues(["OpenOpen", "ClosedClosed", "OpenClosed", "ClosedOpen"]),
@@ -1967,6 +1973,7 @@ const api = {
   StatusBarAlignment: { Left: 1, Right: 2 },
   LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
   languages: {
+    ...valueProviders,
     getLanguages,
     setTextDocumentLanguage,
     setLanguageConfiguration: commandProvider("Configuration"),

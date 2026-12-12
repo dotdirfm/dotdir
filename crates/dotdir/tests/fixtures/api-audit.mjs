@@ -1378,6 +1378,21 @@
       receiveWindow({kind:'documentResponse',id:event.id,value:null});
     };
     const d=v.debug;
+    const debugUri=v.Uri.file('/demo.ts').toString();
+    const debugDoc=documentFromSnapshot({uri:debugUri,fileName:'/demo.ts',version:1,languageId:'typescript',revision:'debug',text:'a\nb\nvalue'});
+    languageSession?.documents.set(debugUri,debugDoc);
+    const changedValues=new v.EventEmitter();
+    let pendingToken;
+    const range=new v.Range(2,0,2,5);
+    registrations.push(v.languages.registerInlineValuesProvider('typescript',{
+      onDidChangeInlineValues:changedValues.event,
+      provideInlineValues(doc,view,ctx,token){
+        assert.equal(ctx.frameId,7);assert.equal(doc.getText(range),'value');
+        pendingToken=token;
+        return [new v.InlineValueText(range,'current'),new v.InlineValueVariableLookup(range,'VALUE',false),new v.InlineValueEvaluatableExpression(range,'value+1')];
+      }
+    }));
+    registrations.push(v.languages.registerEvaluatableExpressionProvider('typescript',{provideEvaluatableExpression(){return new v.EvaluatableExpression(range)}}));
     const bp=new v.SourceBreakpoint(new v.Location(v.Uri.file('/demo.ts'),new v.Position(2,0)));
     const fn=new v.FunctionBreakpoint('main');
     const config={name:'Demo',type:'fixture',request:'launch'};
@@ -1403,7 +1418,10 @@
             onDidSendMessage:output.event,
             handleMessage(m){
               requests.push(m);
-              const body=m.command==='initialize'?{supportsConfigurationDoneRequest:true,supportsFunctionBreakpoints:true}:
+              const body=m.command==='initialize'?{supportsConfigurationDoneRequest:true,supportsFunctionBreakpoints:true,supportsEvaluateForHovers:true}:
+                m.command==='scopes'?{scopes:[{variablesReference:11}]}:
+                m.command==='variables'?{variables:[{name:'value',value:'4'}]}:
+                m.command==='evaluate'?{result:m.arguments.expression==='value'?'4':'5'}:
                 m.command==='setBreakpoints'?{breakpoints:[{verified:true}]}:
                 m.command==='stackTrace'?{stackFrames:[{id:7,name:'main',source:{path:'/demo.ts'},line:3}]}:{};
               output.fire({type:'response',request_seq:m.seq,success:!fail,body});
@@ -1432,11 +1450,15 @@
       assert.ok(d.activeStackItem instanceof v.DebugThread);
       assert.equal(d.activeStackItem.frameId,7);
       assert.equal(snapshots.at(-1).frames[0].name,'main');
+      assert.deepEqual(snapshots.at(-1).frames[0].values?.map(i=>i.text),['value = 4','current','VALUE = 4','value+1 = 5']);
+      const first=pendingToken;changedValues.fire();await tick();
+      assert.ok(first.isCancellationRequested);assert.notEqual(first,pendingToken);
+      for(const path of ['InlineValueText','InlineValueVariableLookup','InlineValueEvaluatableExpression','EvaluatableExpression','languages.registerInlineValuesProvider','languages.registerEvaluatableExpressionProvider'])verified.add(path);
       assert.equal(d.asDebugSourceUri({path:'/demo.ts'}).scheme,'file');
       d.activeDebugConsole.appendLine('console line');
       assert.match(snapshots.at(-1).output,/console line/);
       await receiveWindow({kind:'debugAction',session:session.id,action:'continue'});
-      assert.equal(d.activeStackItem,undefined);
+      assert.equal(d.activeStackItem,undefined);assert.ok(pendingToken.isCancellationRequested);
       await d.stopDebugging(session);
       assert.equal(d.activeDebugSession,undefined);
       assert.equal(snapshots.at(-1).status,'ended');
@@ -1448,6 +1470,7 @@
       for(const name of ['Breakpoint','SourceBreakpoint','FunctionBreakpoint','DebugAdapterInlineImplementation','DebugStackFrame','DebugThread','debug'])verified.add(name);
       for(const name of ['activeDebugConsole','activeDebugSession','activeStackItem','addBreakpoints','asDebugSourceUri','breakpoints','registerDebugConfigurationProvider','registerDebugAdapterDescriptorFactory','registerDebugAdapterTrackerFactory','removeBreakpoints','startDebugging','stopDebugging',...lifecycle.map(e=>e[0])])verified.add('debug.'+name);
     }finally{
+      languageSession?.documents.delete(debugUri);changedValues.dispose();
       await d.stopDebugging();
       d.removeBreakpoints([bp,fn]);
       for(const reg of registrations)reg.dispose();

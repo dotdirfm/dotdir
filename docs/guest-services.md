@@ -31,15 +31,3 @@ Generated from the desktop service protocol. The Rust column lists methods on do
 | storage | Command context state and secrets | storage | State | Session |
 
 Use documents.active() or snapshot(None) for the active editor. Rust binary reads and writes use base64. Only persistent QuickJS guests can subscribe to future changes.
-
-### Notebook providers
-
-Request the `notebooks` service in a trusted workspace. Publish a snapshot with
-a stable per-provider ID, label and monotonically increasing version using
-`dotdir.notebooks.publish`, Rust `Guest::notebook` or the Wasm `notebook` action.
-Use `show: true` to open the cell chooser. Keep publishing while interactive
-to poll for edit, run, cancel, save and close actions. Check the returned version
-before applying any action. Keep serialization and execution in the provider.
-Send plain text output previews, keep the full outputs locally and publish
-`closed: true` after closing. The desktop accepts up to 4096 cells and 3 MiB
-of combined text and output per notebook.

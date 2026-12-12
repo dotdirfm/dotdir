@@ -60,7 +60,7 @@ DocumentPasteTriggerKind	working (probe)	working (probe)
 DocumentSymbol	unverified	unverified
 EndOfLine	unverified	unverified
 EnvironmentVariableMutatorType	unverified	unverified
-EvaluatableExpression	missing	missing
+EvaluatableExpression	working (probe)	working (probe)
 EventEmitter	unverified	unverified
 ExtensionKind	unverified	unverified
 ExtensionMode	working (probe)	working (probe)
@@ -81,9 +81,9 @@ InlayHintLabelPart	unverified	unverified
 InlineCompletionItem	working (probe)	working (probe)
 InlineCompletionList	working (probe)	working (probe)
 InlineCompletionTriggerKind	working (probe)	working (probe)
-InlineValueEvaluatableExpression	missing	missing
-InlineValueText	missing	missing
-InlineValueVariableLookup	missing	missing
+InlineValueEvaluatableExpression	working (probe)	working (probe)
+InlineValueText	working (probe)	working (probe)
+InlineValueVariableLookup	working (probe)	working (probe)
 InputBoxValidationSeverity	unverified	unverified
 LanguageModelChatMessage	working (probe)	working (probe)
 LanguageModelChatMessageRole	unverified	unverified
@@ -273,13 +273,13 @@ languages.registerDocumentRangeFormattingEditProvider	working (probe)	working (p
 languages.registerDocumentRangeSemanticTokensProvider	working (probe)	working (probe)
 languages.registerDocumentSemanticTokensProvider	working (probe)	working (probe)
 languages.registerDocumentSymbolProvider	working (probe)	working (probe)
-languages.registerEvaluatableExpressionProvider	missing	dynamic (unverified)
+languages.registerEvaluatableExpressionProvider	working (probe)	working (probe)
 languages.registerFoldingRangeProvider	working (probe)	working (probe)
 languages.registerHoverProvider	working (probe)	working (probe)
 languages.registerImplementationProvider	working (probe)	working (probe)
 languages.registerInlayHintsProvider	working (probe)	working (probe)
 languages.registerInlineCompletionItemProvider	working (probe)	working (probe)
-languages.registerInlineValuesProvider	missing	dynamic (unverified)
+languages.registerInlineValuesProvider	working (probe)	working (probe)
 languages.registerLinkedEditingRangeProvider	working (probe)	working (probe)
 languages.registerOnTypeFormattingEditProvider	working (probe)	working (probe)
 languages.registerReferenceProvider	working (probe)	working (probe)
