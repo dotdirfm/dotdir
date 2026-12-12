@@ -263,8 +263,7 @@ impl DotDir {
             .count()
     }
     pub(super) fn persist_exit(&self, cx: &App) -> anyhow::Result<()> {
-        self.persist_checked(cx)?;
-        self.save_shells(cx)
+        self.checkpoint(cx, Some(&self.shell_snapshot(cx)))
     }
 
     pub(super) fn request_quit_application(
@@ -515,6 +514,13 @@ impl DotDir {
         }
     }
     pub(super) fn persist_checked(&self, cx: &App) -> anyhow::Result<()> {
+        self.checkpoint(cx, None)
+    }
+    fn checkpoint(
+        &self,
+        cx: &App,
+        terminals: Option<&crate::terminal::session::Sessions>,
+    ) -> anyhow::Result<()> {
         let active = self.active_document();
         let cursors = self
             .documents
@@ -532,6 +538,6 @@ impl DotDir {
             !session.has_drafts() || self.workspace.durable(),
             "The profile database is unavailable. Save your changes before closing."
         );
-        self.workspace.save_window(session, cursors)
+        self.workspace.save_window(session, cursors, terminals)
     }
 }

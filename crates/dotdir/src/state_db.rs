@@ -219,6 +219,7 @@ impl StateDb {
         session: &WindowSession,
         cursors: impl Iterator<Item = (SavedLocation, CursorPosition)>,
         previous: Option<&WindowSession>,
+        terminals: Option<&crate::terminal::session::Sessions>,
     ) -> Result<()> {
         let tx = self
             .0
@@ -253,16 +254,25 @@ impl StateDb {
                     ON CONFLICT(id) DO UPDATE SET session=excluded.session WHERE session<>excluded.session",
                    params![session.id, serde_json::to_string(session)?])?;
         Self::record_cursors(&tx, cursors)?;
+        if let Some(tabs) = terminals {
+            Self::write_terminals(&tx, session.id, tabs)?;
+        }
         tx.commit()?;
         Ok(())
     }
 
     pub fn save_terminals(&self, id: u64, tabs: &crate::terminal::session::Sessions) -> Result<()> {
+        Self::write_terminals(&self.0, id, tabs)
+    }
+    fn write_terminals(
+        connection: &Connection,
+        id: u64,
+        tabs: &crate::terminal::session::Sessions,
+    ) -> Result<()> {
         if tabs.tabs.is_empty() {
-            self.0
-                .execute("DELETE FROM terminal_sessions WHERE window=?", [id])?;
+            connection.execute("DELETE FROM terminal_sessions WHERE window=?", [id])?;
         } else {
-            self.0.execute(
+            connection.execute(
                 "INSERT OR REPLACE INTO terminal_sessions VALUES (?,?)",
                 params![id, serde_json::to_vec(tabs)?],
             )?;
