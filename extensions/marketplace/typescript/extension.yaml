@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.typescript
 name: TypeScript and JavaScript for .dir
-version: 1.1.1
+version: 1.1.2
 description: Native language intelligence for TypeScript, JavaScript, JSX and projected documents. No
   Node.js required.
 runtime: native

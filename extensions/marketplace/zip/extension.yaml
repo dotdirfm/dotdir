@@ -3,7 +3,7 @@ api_version: 1
 id: dotdirfm.zip
 name: ZIP Archives
 description: Browse and create ZIP archives.
-version: 1.0.2
+version: 1.0.3
 runtime: native
 native:
   protocol: 1

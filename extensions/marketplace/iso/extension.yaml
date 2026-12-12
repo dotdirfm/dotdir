@@ -3,7 +3,7 @@ api_version: 1
 id: dotdirfm.iso
 name: ISO Images
 description: Browse ISO 9660 images as read-only folders.
-version: 1.0.1
+version: 1.0.2
 runtime: native
 native:
   protocol: 1

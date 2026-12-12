@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.pdf
 name: PDF Viewer
-version: 1.0.4
+version: 1.0.5
 description: Open pdf files in the PDF Viewer with F3.
 runtime: native
 native:

@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.svn
 name: Subversion for DotDir
-version: 1.0.2
+version: 1.0.3
 description: Subversion working copy status, diffs, history, update and commit in DotDir. Requires the
   svn command-line client.
 runtime: native

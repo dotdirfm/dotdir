@@ -3,7 +3,7 @@ api_version: 1
 id: dotdirfm.sevenz
 name: 7-Zip Archives
 description: Browse, create and edit 7-Zip archives as folders.
-version: 1.0.1
+version: 1.0.2
 runtime: native
 native:
   protocol: 1

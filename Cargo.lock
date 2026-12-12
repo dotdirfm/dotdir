@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-astro"
-version = "2.0.3"
+version = "2.0.4"
 dependencies = [
  "astro2tsx",
  "dotdir-component",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-dmg"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-font"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3054,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-git"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-provider-api",
@@ -3089,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-iso"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -3097,7 +3097,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-json"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-json-language"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "dotdir-http",
@@ -3156,7 +3156,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-pdf"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-processes"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-provider-api",
@@ -3184,7 +3184,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-remote"
-version = "1.1.2"
+version = "1.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3228,7 +3228,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-rust"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -3254,7 +3254,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sevenz"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dotdir-archive-api",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-sqlite"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-svelte"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "dotdir-component",
  "dotdir-core",
@@ -3315,7 +3315,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-svn"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "dotdir-vcs-api",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tar"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -3340,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-toml"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -3354,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-tree-sitter"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "serde-saphyr",
  "serde_json",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-typescript"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -3422,7 +3422,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-vue"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "dotdir-component",
  "dotdir-core",
@@ -3443,7 +3443,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-yaml"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "anyhow",
  "dotdir-language-protocol",
@@ -3462,7 +3462,7 @@ dependencies = [
 
 [[package]]
 name = "dotdir-zip"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "chrono",

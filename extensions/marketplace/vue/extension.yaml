@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.vue
 name: Vue for .dir
-version: 1.0.2
+version: 1.0.3
 description: Navigate Vue scripts, props, components and template expressions with native TypeScript.
   No Node.js required.
 runtime: native

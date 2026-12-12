@@ -2,7 +2,7 @@ format: 1
 api_version: 1
 id: dotdirfm.astro
 name: Astro for .dir
-version: 2.0.3
+version: 2.0.4
 description: Astro syntax highlighting and native TypeScript navigation, completion and diagnostics. No
   Node.js required.
 runtime: native
