@@ -309,6 +309,8 @@ impl DotDir {
                     crate::profile::cache().join("node"),
                 );
                 filesystems
+                    .configure_archive_generation(Arc::new(crate::archive_registry::generation));
+                filesystems
             },
             password_requests: VecDeque::new(),
             folder_sizes: FolderSizes::default(),

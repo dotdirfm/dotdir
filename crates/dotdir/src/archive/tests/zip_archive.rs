@@ -1,5 +1,5 @@
+use super::TEST_FORMATS;
 use super::*;
-use crate::archive_formats::test_support::TEST_FORMATS;
 use dotdir_zip::ZIP;
 use std::io::Cursor;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};

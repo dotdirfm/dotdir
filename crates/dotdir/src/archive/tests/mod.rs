@@ -3,6 +3,12 @@
 
 use super::*;
 
+pub(crate) static TEST_FORMATS: ArchiveFormats = ArchiveFormats::new(&[
+    &dotdir_zip::ZIP,
+    &dotdir_sevenz::SEVEN_ZIP,
+    &dotdir_tar::TAR,
+]);
+
 mod formats;
 mod mixed;
 mod remote_reads;

@@ -826,7 +826,7 @@ impl Archive {
             .map(fs::metadata)
             .transpose()?
             .map(ArchiveRevision::from);
-        let generation = crate::archive_registry::generation();
+        let generation = filesystems.archive_generation();
         let mut cache = self.cache.lock().unwrap();
         if let Some(cached) = &*cache
             && cached.generation == generation

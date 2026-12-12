@@ -267,12 +267,14 @@ pub struct Filesystems {
     remote_archive_cache_dir: PathBuf,
     node_resolver: NodeResolver,
     node_cache: PathBuf,
+    archive_generation: ArchiveGeneration,
     pub(crate) archive_passwords: Arc<ArchivePasswords>,
     password_scope: Option<Arc<PasswordScope>>,
     interactive: bool,
 }
 
 pub type NodeResolver = Arc<dyn Fn(Option<&Path>) -> Option<PathBuf> + Send + Sync>;
+pub type ArchiveGeneration = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 impl Filesystems {
     pub fn new(logs: ExtensionLogs) -> Self {
@@ -284,6 +286,7 @@ impl Filesystems {
             remote_archive_cache_dir: PathBuf::new(),
             node_resolver: Arc::new(|configured| configured.map(Path::to_path_buf)),
             node_cache: PathBuf::new(),
+            archive_generation: Arc::new(|| 0),
             extension_providers: Default::default(),
             archive_passwords: Arc::new(ArchivePasswords::unattended()),
             password_scope: None,
@@ -393,6 +396,14 @@ impl Filesystems {
     pub(crate) fn configure_node(&mut self, resolver: NodeResolver, cache: PathBuf) {
         self.node_resolver = resolver;
         self.node_cache = cache;
+    }
+
+    pub(crate) fn configure_archive_generation(&mut self, generation: ArchiveGeneration) {
+        self.archive_generation = generation;
+    }
+
+    pub(crate) fn archive_generation(&self) -> u64 {
+        (self.archive_generation)()
     }
 
     pub(crate) fn remote_archive_cache_limit(&self) -> u64 {
@@ -1132,10 +1143,7 @@ impl Provider for NodeProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        archive::{Location, SavedLocation},
-        model::{SortOrder, read_location},
-    };
+    use crate::archive::{ArchiveFormats, Location, SavedLocation};
 
     fn address(uri: &str) -> ProviderPath {
         ProviderPath::parse(uri).unwrap().unwrap()
@@ -1179,42 +1187,11 @@ mod tests {
         let json = serde_json::to_string(&SavedLocation::from(&location)).unwrap();
         let restored = serde_json::from_str::<SavedLocation>(&json)
             .unwrap()
-            .restore(&crate::archive_formats::ARCHIVE_FORMATS)
+            .restore(&ArchiveFormats::new(&[]))
             .unwrap();
         assert_eq!(restored, location);
         assert!(restored.local().is_none());
         assert!(restored.host_path().is_none());
-    }
-
-    #[test]
-    #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
-    fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
-        let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
-        let service = crate::native_language::Service::test_for_app(&app);
-        let mut fs = Filesystems::new(ExtensionLogs::default());
-        let mounts = crate::native_language::Registry::test(vec![service.clone()]).library_mounts();
-        fs.configure_library_mounts(mounts);
-        let folder = address("bundled:///libs");
-        let files = fs.read_directory(&folder).unwrap();
-        let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();
-        let target = Location::Provider(folder.child(entry.name.clone()));
-        assert!(!target.editable());
-        let crate::hex_file::OpenedFile::Text {
-            text, remote_edit, ..
-        } = crate::hex_file::open(
-            &target,
-            true,
-            crate::viewer_presentation::Presentation::Text,
-            &fs,
-        )
-        .unwrap()
-        else {
-            panic!("Expected text")
-        };
-        assert!(remote_edit.is_none());
-        assert_eq!(entry.size, text.len() as u64);
-        assert!(text.contains("toFixed("));
-        assert!(service.library_read("missing.d.ts").is_err());
     }
 
     #[test]
@@ -1226,8 +1203,7 @@ mod tests {
         logs.append("another.extension", "other output");
         let filesystems = Filesystems::new(logs.clone());
 
-        let root = Location::Provider(address("ext-logs://"));
-        let entries = read_location(&root, &filesystems, false, SortOrder::Name).unwrap();
+        let entries = filesystems.read_directory(&address("ext-logs://")).unwrap();
         assert_eq!(
             entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             [
@@ -1236,19 +1212,16 @@ mod tests {
                 "fixture.typescript"
             ]
         );
-        assert!(entries.iter().all(|e| e.directory && !e.parent));
+        assert!(entries.iter().all(|e| e.directory));
 
-        let folder = &entries[2].path;
-        let files = read_location(folder, &filesystems, false, SortOrder::Name).unwrap();
-        assert_eq!(files[0].path, root);
-        assert_eq!(
-            files[1].path.display(),
-            "ext-logs://fixture.typescript/output.log"
-        );
-        let content = String::from_utf8(files[1].path.read_preview(&filesystems).unwrap()).unwrap();
+        let folder = address("ext-logs://fixture.typescript");
+        let files = filesystems.read_directory(&folder).unwrap();
+        assert_eq!(files[0].name, "output.log");
+        let file = Location::Provider(folder.child(files[0].name.clone()));
+        let content = String::from_utf8(file.read_preview(&filesystems).unwrap()).unwrap();
         assert!(content.ends_with("[TypeScript #2] Language client ready"));
         assert!(!content.contains("other output"));
-        assert_eq!(files[1].size, content.len() as u64);
+        assert_eq!(files[0].size, content.len() as u64);
         let empty = Location::Provider(address("ext-logs://disabled.extension/output.log"));
         assert!(empty.read_preview(&filesystems).unwrap().is_empty());
         assert!(filesystems.check(&address("uninstalled://")).is_err());
@@ -1274,8 +1247,17 @@ mod tests {
         let logs = ExtensionLogs::default();
         let mut filesystems = Filesystems::new(logs.clone());
         filesystems.configure_node(
-            Arc::new(|configured| crate::node_runtime::resolve(configured, &[]).ok()),
-            crate::profile::cache().join("node"),
+            Arc::new(|configured| {
+                configured.map(Path::to_path_buf).or_else(|| {
+                    let executable = format!("node{}", std::env::consts::EXE_SUFFIX);
+                    std::env::var_os("PATH")
+                        .into_iter()
+                        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+                        .map(|directory| directory.join(&executable))
+                        .find(|path| path.is_file())
+                })
+            }),
+            std::env::temp_dir().join("dotdir-node-test-cache"),
         );
         let manifest = |schemes: &[&str]| {
             serde_json::from_value(json!({

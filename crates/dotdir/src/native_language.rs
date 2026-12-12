@@ -1126,4 +1126,41 @@ mod tests {
         let selection = Selection::load(root, "fixture", true, &catalog, &mut settings, &service);
         assert_eq!(selection.mode, Mode::Native);
     }
+
+    #[test]
+    #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
+    fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
+        let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
+        let service = Service::test_for_app(&app);
+        let mut fs =
+            crate::filesystems::Filesystems::new(crate::extension_logs::ExtensionLogs::default());
+        fs.configure_node(
+            std::sync::Arc::new(|configured| crate::node_runtime::resolve(configured, &[]).ok()),
+            crate::profile::cache().join("node"),
+        );
+        fs.configure_library_mounts(Registry::test(vec![service.clone()]).library_mounts());
+        let folder = crate::filesystems::ProviderPath::parse("bundled:///libs")
+            .unwrap()
+            .unwrap();
+        let files = fs.read_directory(&folder).unwrap();
+        let entry = files.iter().find(|e| e.name == "lib.es5.d.ts").unwrap();
+        let target = crate::archive::Location::Provider(folder.child(entry.name.clone()));
+        assert!(!target.editable());
+        let crate::hex_file::OpenedFile::Text {
+            text, remote_edit, ..
+        } = crate::hex_file::open(
+            &target,
+            true,
+            crate::viewer_presentation::Presentation::Text,
+            &fs,
+        )
+        .unwrap()
+        else {
+            panic!("Expected text")
+        };
+        assert!(remote_edit.is_none());
+        assert_eq!(entry.size, text.len() as u64);
+        assert!(text.contains("toFixed("));
+        assert!(service.library_read("missing.d.ts").is_err());
+    }
 }

@@ -1,5 +1,5 @@
+use super::TEST_FORMATS;
 use super::*;
-use crate::archive_formats::test_support::TEST_FORMATS;
 use crate::archive_passwords::ArchivePasswords;
 use dotdir_archive_api::Password;
 use sevenz_rust2::{
