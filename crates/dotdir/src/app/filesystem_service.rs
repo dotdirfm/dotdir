@@ -59,12 +59,9 @@ impl Files {
         let path = url
             .to_file_path()
             .map_err(|_| "Invalid local file URI".to_owned())?;
-        if follow_leaf {
-            return resolve_inside(root, &path).map(Some);
-        }
-        let name = path.file_name().ok_or("Expected a workspace entry")?;
-        let parent = resolve_inside(root, path.parent().ok_or("Expected a parent")?)?;
-        Ok(Some(parent.join(name)))
+        local::resolve(root, &path, follow_leaf)
+            .map(Some)
+            .map_err(io_error)
     }
 
     fn provider_call(&self, uri: &str, method: &str, extra: Value) -> Result<Value, String> {
@@ -189,7 +186,7 @@ impl filesystem::Service for Files {
     fn delete(&mut self, uri: &str, recursive: bool) -> Result<(), String> {
         self.writable()?;
         match self.local_entry(uri)? {
-            Some(path) => remove_path(&path, recursive),
+            Some(path) => local::remove_path(&path, recursive).map_err(io_error),
             None => {
                 self.provider_call(uri, "delete", json!({"options":{"recursive":recursive}}))?;
                 Ok(())
@@ -269,52 +266,6 @@ fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         return Err(format!("File exceeds the {limit}-byte read limit"));
     }
     Ok(data)
-}
-
-fn remove_path(path: &Path, recursive: bool) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(io_error)?;
-    if metadata.is_dir() {
-        if recursive {
-            std::fs::remove_dir_all(path).map_err(io_error)
-        } else {
-            std::fs::remove_dir(path).map_err(io_error)
-        }
-    } else {
-        std::fs::remove_file(path).map_err(io_error)
-    }
-}
-
-fn resolve_inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
-    let mut missing = Vec::new();
-    let mut current = path;
-    let mut resolved = loop {
-        match current.canonicalize() {
-            Ok(canonical) => break canonical,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // A dangling symlink is an entry, not a missing path component.
-                match current.symlink_metadata() {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    _ => return Err(io_error(error)),
-                }
-            }
-            Err(error) => return Err(io_error(error)),
-        }
-        let name = current
-            .file_name()
-            .ok_or_else(|| "Invalid file path".to_owned())?;
-        missing.push(name.to_os_string());
-        current = current
-            .parent()
-            .ok_or_else(|| "Invalid file path".to_owned())?;
-    };
-    for part in missing.iter().rev() {
-        resolved.push(part);
-    }
-    if resolved.starts_with(root) {
-        Ok(resolved)
-    } else {
-        Err("Path is outside the workspace".into())
-    }
 }
 
 fn millis(time: std::io::Result<std::time::SystemTime>) -> i64 {

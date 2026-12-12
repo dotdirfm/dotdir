@@ -724,7 +724,7 @@ impl Process {
                 message: dotdir_extension_api::services::frame(message),
             });
         });
-        let scope = filesystem.git_scope.clone();
+        let scope = filesystem.workspace_scope.clone();
         let notify_write = notify.clone();
         std::thread::spawn(move || {
             let mut writer = BufWriter::new(stdin);
@@ -821,6 +821,7 @@ pub(crate) fn extension_node(node: &Path) -> Command {
         "DOTDIR_SERVICE_PROTOCOL",
         dotdir_extension_api::services::VERSION.to_string(),
     );
+    command.env("DOTDIR_LOCAL_MUTATIONS", "1");
     if let Some(identity) = HOST_IDENTITY.get() {
         command.env("DOTDIR_HOST_IDENTITY", identity);
     }

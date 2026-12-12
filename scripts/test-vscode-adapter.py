@@ -110,8 +110,13 @@ with tempfile.TemporaryDirectory() as tmp:
     runpy.run_path(str(root / "scripts/package-vscode-adapter.py"))["build"](
         private, source, ["universal"], source=source)
     upgrade, = source.glob("*.dotdirext")
-    run_desktop_probe(
-        "signed_offline_adapter_roundtrip",
-        env=dict(os.environ, DOTDIR_TEST_PYTHON=sys.executable, DOTDIR_TEST_VSIX=str(archive),
-                 DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public)),
-    )
+    for probe in ("signed_offline_adapter_roundtrip", "node_workspace_file_operations_and_vfs_roundtrip",
+                  "language_host_serves_files_while_a_command_awaits_workspace_fs"):
+        run_desktop_probe(
+            probe,
+            env=dict(os.environ, DOTDIR_TEST_PYTHON=sys.executable, DOTDIR_TEST_VSIX=str(archive),
+                     DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public),
+                     DOTDIR_CONFIG_DIR=str(folder / probe),
+                     # The language worker verifies on a separate thread.
+                     **({} if probe == 'signed_offline_adapter_roundtrip' else {'DOTDIR_TEST_JSON_PUBLIC': str(public)})),
+        )

@@ -525,10 +525,11 @@ fn language_host_serves_files_while_a_command_awaits_workspace_fs() -> Result<()
             include_str!("../../../tests/fixtures/workspace-fs.cjs")
         ),
     )?;
-    let settings = extension_adapter::Settings {
+    let mut settings = extension_adapter::Settings {
         enabled: vec!["fixture.fs".into(), "fixture.helper".into()],
         ..Default::default()
     };
+    extension_adapter::adapter::install_fixture(&root, &mut settings)?;
     let extensions = extension_adapter::discover(&root, &settings);
     let path = root.join("source.ts");
     fs::write(&path, "")?;

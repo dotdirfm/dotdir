@@ -44,9 +44,61 @@ impl Drop for Watch {
     }
 }
 
+type Scope = (Option<PathBuf>, bool);
+type LocalRequest = (Scope, Value);
+
+fn local_mutation(
+    scope: &Scope,
+    params: &Value,
+    check: impl Fn() -> std::io::Result<()>,
+) -> Result<Value> {
+    use crate::local;
+    use std::io::ErrorKind;
+    let denied = || std::io::Error::from(ErrorKind::PermissionDenied);
+    let root = scope
+        .0
+        .as_ref()
+        .filter(|_| scope.1)
+        .ok_or_else(denied)?
+        .canonicalize()?;
+    let resolve = |field: &str, follow| -> Result<PathBuf> {
+        let path = url::Url::parse(params[field].as_str().context("Missing file URI")?)?
+            .to_file_path()
+            .map_err(|_| denied())?;
+        Ok(local::resolve(&root, &path, follow)?)
+    };
+    let options = &params["options"];
+    let overwrite = options["overwrite"] == true;
+    check()?;
+    match params["method"].as_str() {
+        Some("writeFile") => {
+            let path = resolve("uri", true)?;
+            let bytes = STANDARD.decode(params["data"].as_str().context("Missing file data")?)?;
+            local::write_checked(&path, &bytes, check)?;
+        }
+        Some("copy") => local::copy_checked(
+            &resolve("uri", false)?,
+            &resolve("target", false)?,
+            overwrite,
+            check,
+        )?,
+        Some("rename") => local::rename(
+            &resolve("uri", false)?,
+            &resolve("target", false)?,
+            overwrite,
+        )?,
+        Some("createDirectory") => std::fs::create_dir_all(resolve("uri", true)?)?,
+        Some("delete") if options["useTrash"] != true => {
+            local::remove_path(&resolve("uri", false)?, options["recursive"] == true)?
+        }
+        _ => bail!("Unsupported local filesystem operation"),
+    }
+    Ok(Value::Null)
+}
+
 pub struct Endpoint {
-    git_requests: std::sync::OnceLock<mpsc::Sender<Value>>,
-    pub git_scope: Arc<Mutex<(Option<PathBuf>, bool)>>,
+    local_requests: OnceLock<mpsc::SyncSender<LocalRequest>>,
+    pub workspace_scope: Arc<Mutex<(Option<PathBuf>, bool)>>,
     watches: Mutex<HashMap<u64, Watch>>,
     subscribers: Mutex<Vec<Weak<Endpoint>>>,
     send: Box<dyn Fn(Value) + Send + Sync>,
@@ -59,8 +111,8 @@ impl Endpoint {
     pub fn new(send: impl Fn(Value) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             send: Box::new(send),
-            git_scope: Default::default(),
-            git_requests: Default::default(),
+            workspace_scope: Default::default(),
+            local_requests: Default::default(),
             watches: Default::default(),
             subscribers: Default::default(),
             calls: Mutex::default(),
@@ -78,32 +130,56 @@ impl Endpoint {
     pub fn receive_result(self: &Arc<Self>, message: &mut Value) -> bool {
         // Like filesystem replies, Git requests must be serviced even while
         // the UI waits for extension activation. Keep protocol readers free.
-        if message["op"] == "request" && message["params"]["kind"] == "nativeGit" {
-            let worker = self.git_requests.get_or_init(|| {
+        if message["op"] == "request"
+            && (message["params"]["kind"] == "nativeGit"
+                || message["params"]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.starts_with("file:")))
+        {
+            let worker = self.local_requests.get_or_init(|| {
                 let endpoint = Arc::downgrade(self);
-                let (tx, rx) = mpsc::channel::<Value>();
+                let (tx, rx) = mpsc::sync_channel::<LocalRequest>(32);
                 std::thread::spawn(move || {
-                    for mut request in rx {
+                    for (scope, mut request) in rx {
                         let Some(host) = endpoint.upgrade() else {
                             return;
                         };
                         if host.closed.load(Ordering::Acquire) {
                             return;
                         }
-                        let (folder, trusted) = host.git_scope.lock().unwrap().clone();
-                        let result = git_request(folder.as_deref(), trusted, &request["params"]);
+                        let params = &request["params"];
+                        let result = if params["kind"] == "nativeGit" {
+                            let (folder, trusted) = host.workspace_scope.lock().unwrap().clone();
+                            git_request(folder.as_deref(), trusted, params)
+                        } else {
+                            local_mutation(&scope, params, || {
+                                if host.closed.load(Ordering::Acquire)
+                                    || *host.workspace_scope.lock().unwrap() != scope
+                                {
+                                    return Err(std::io::ErrorKind::Interrupted.into());
+                                }
+                                Ok(())
+                            })
+                        };
                         let mut reply = json!({"op":"result","id":request["id"].take()});
                         match result {
                             Ok(value) => reply["value"] = value,
-                            Err(error) => reply["error"] = json!(format!("{error:#}")),
+                            Err(error) => {
+                                reply["error"] = json!(format!("{error:#}"));
+                                reply["code"] = json!(fs_error_code(&error));
+                            }
                         }
                         (host.send)(reply);
                     }
                 });
                 tx
             });
-            if let Err(error) = worker.send(message.take()) {
-                (self.send)(json!({"op":"result","id":error.0["id"],"error":"Git worker stopped"}));
+            let scope = self.workspace_scope.lock().unwrap().clone();
+            let id = message["id"].clone();
+            if worker.try_send((scope, message.take())).is_err() {
+                (self.send)(
+                    json!({"op":"result","id":id,"error":"Local worker unavailable","code":"Unavailable"}),
+                );
             }
             return true;
         }
@@ -412,20 +488,10 @@ impl Filesystems {
             .as_str()
             .context("Missing filesystem method")?;
         let cancel = CancelToken::new();
-        if scheme == "file" && method == "rename" {
-            let from = url::Url::parse(raw)?
-                .to_file_path()
-                .map_err(|_| anyhow::anyhow!("Invalid local URI"))?;
-            let to = url::Url::parse(params["target"].as_str().context("Missing destination")?)?
-                .to_file_path()
-                .map_err(|_| anyhow::anyhow!("Invalid local destination"))?;
-            if params["options"]["overwrite"] == true {
-                std::fs::rename(from, to)?;
-            } else {
-                dotdir_core::rename_no_replace(&from, &to)?;
-            }
-            return Ok(Value::Null);
-        }
+        ensure!(
+            scheme != "file",
+            "Local requests require a workspace endpoint"
+        );
         if let Some(extension) = self.extension_provider(scheme) {
             let mut params = params.clone();
             params["limit"] = json!(PREVIEW_LIMIT);
@@ -645,5 +711,52 @@ fn cancelled_calls_ignore_late_replies_and_disconnect_settles_waiters() -> Resul
             .contains("disconnected")
     );
     assert!(endpoint.calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn local_requests_preserve_destinations_and_enforce_scope() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir(&workspace)?;
+    let dest = workspace.join("data");
+    let uri = |path: &Path| url::Url::from_file_path(path).unwrap().to_string();
+    let (tx, rx) = mpsc::channel();
+    let endpoint = Endpoint::new(move |message| tx.send(message).unwrap());
+    let call = |params: Value| {
+        assert!(endpoint.receive_result(&mut json!({"op":"request","id":1,"params":params})));
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap()
+    };
+    let write = json!({"method":"writeFile","uri":uri(&dest),"data":STANDARD.encode(b"keep")});
+    *endpoint.workspace_scope.lock().unwrap() = (Some(workspace.clone()), false);
+    assert_eq!(call(write.clone())["code"], "NoPermissions");
+    endpoint.workspace_scope.lock().unwrap().1 = true;
+    assert!(call(write.clone())["error"].is_null());
+    let source = workspace.join("source");
+    for method in ["rename", "copy"] {
+        let mut transfer = json!({"method":method,"uri":uri(&source),"target":uri(&dest),"options":{"overwrite":true}});
+        assert_eq!(call(transfer.clone())["code"], "FileNotFound");
+        std::fs::write(&source, b"new")?;
+        transfer["options"]["overwrite"] = false.into();
+        assert_eq!(call(transfer.clone())["code"], "FileExists");
+        transfer["target"] = uri(&dir.path().join("outside")).into();
+        assert_eq!(call(transfer)["code"], "NoPermissions");
+        std::fs::remove_file(&source)?;
+        assert_eq!(std::fs::read(&dest)?, b"keep");
+    }
+    let mut changed = write;
+    changed["data"] = STANDARD.encode(b"changed").into();
+    let checks = std::cell::Cell::new(0);
+    assert!(
+        local_mutation(&(Some(workspace), true), &changed, || {
+            if checks.replace(1) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::Interrupted.into())
+            }
+        })
+        .is_err()
+    );
+    assert_eq!(std::fs::read(dest)?, b"keep");
     Ok(())
 }

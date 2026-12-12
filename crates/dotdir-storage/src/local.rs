@@ -6,8 +6,63 @@ use dotdir_core::{
 use std::{
     fs::{self, File, Metadata},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+/// Resolve against a canonical workspace root. Entry operations follow parents
+/// only, so deleting a symlink never deletes its referent.
+pub fn resolve(root: &Path, path: &Path, follow_leaf: bool) -> io::Result<PathBuf> {
+    if follow_leaf {
+        return resolve_inside(root, path);
+    }
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(resolve_inside(root, parent(path)?)?.join(name))
+}
+
+pub fn remove_path(path: &Path, recursive: bool) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        if recursive {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_dir(path)
+        }
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+fn resolve_inside(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    let mut resolved = loop {
+        match current.canonicalize() {
+            Ok(canonical) => break canonical,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A dangling symlink is an entry, not a missing path component.
+                match current.symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return Err(error),
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        let name = current.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        missing.push(name.to_os_string());
+        current = current.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    };
+    for part in missing.iter().rev() {
+        resolved.push(part);
+    }
+    if resolved.starts_with(root) {
+        Ok(resolved)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Path is outside the workspace",
+        ))
+    }
+}
 
 fn parent(path: &Path) -> io::Result<&Path> {
     path.parent()
@@ -26,15 +81,28 @@ fn destination(path: &Path, overwrite: bool) -> io::Result<Option<Metadata>> {
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, |file| file.write_all(bytes))
+    write_checked(path, bytes, || Ok(()))
 }
 
-fn write_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn write_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    write_with(path, |file| file.write_all(bytes), check)
+}
+
+fn write_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
     match destination(path, true)? {
         Some(meta) if meta.is_file() => {
             let original = File::options().read(true).write(true).open(path)?;
-            replace_existing(path, &original, write, |_| Ok(()))
+            replace_existing(path, &original, write, |_| check())
         }
+        Some(meta) if meta.is_dir() => Err(io::ErrorKind::IsADirectory.into()),
         Some(_) => Err(io::Error::other("Expected a writable regular file")),
         None => {
             let folder = parent(path)?;
@@ -42,6 +110,7 @@ fn write_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> i
             let mut stage = tempfile::NamedTempFile::new_in(folder)?;
             write(stage.as_file_mut())?;
             stage.as_file().sync_all()?;
+            check()?;
             stage.persist_noclobber(path).map_err(|e| e.error)?;
             Ok(())
         }
@@ -89,22 +158,38 @@ pub fn rename(source: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
 }
 
 pub fn copy(source: &Path, target: &Path, overwrite: bool) -> io::Result<()> {
+    copy_checked(source, target, overwrite, || Ok(()))
+}
+
+pub(crate) fn copy_checked(
+    source: &Path,
+    target: &Path,
+    overwrite: bool,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
     check_overlap(source, target)?;
-    let old = destination(target, overwrite)?;
     let meta = source.symlink_metadata()?;
+    let old = destination(target, overwrite)?;
     let folder = parent(target)?;
     fs::create_dir_all(folder)?;
     let stage = tempfile::Builder::new()
         .prefix(".dotdir-copy-")
         .tempdir_in(folder)?;
     let incoming = stage.path().join("incoming");
-    copy_new(source, &incoming, &meta)?;
+    copy_new(source, &incoming, &meta, &check)?;
+    check()?;
     rename_entry(&incoming, target, &meta, Expected::from(old.as_ref()))
 }
 
 // Only called inside a private staging directory. Never merge partial results
 // into the live destination, even when a nested entry cannot be copied.
-fn copy_new(source: &Path, target: &Path, meta: &Metadata) -> io::Result<()> {
+fn copy_new(
+    source: &Path,
+    target: &Path,
+    meta: &Metadata,
+    check: &impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    check()?;
     if meta.is_dir() {
         fs::create_dir(target)?;
         for entry in fs::read_dir(source)? {
@@ -113,6 +198,7 @@ fn copy_new(source: &Path, target: &Path, meta: &Metadata) -> io::Result<()> {
                 &entry.path(),
                 &target.join(entry.file_name()),
                 &entry.metadata()?,
+                check,
             )?;
         }
     } else if meta.is_file() {
@@ -138,10 +224,14 @@ mod tests {
             if existing {
                 fs::write(&path, "original").unwrap();
             }
-            write_with(&path, |f| {
-                f.write_all(b"partial")?;
-                Err(io::Error::other("interrupted"))
-            })
+            write_with(
+                &path,
+                |f| {
+                    f.write_all(b"partial")?;
+                    Err(io::Error::other("interrupted"))
+                },
+                || Ok(()),
+            )
             .unwrap_err();
             if existing {
                 assert_eq!(fs::read(&path).unwrap(), b"original");

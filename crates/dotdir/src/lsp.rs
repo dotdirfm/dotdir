@@ -2552,7 +2552,7 @@ impl Server {
         let filesystem = Endpoint::new(move |params| {
             let _ = fs_out.send(json!({"jsonrpc":"2.0","method":"dotdir/filesystem","params":dotdir_extension_api::services::frame(params)}));
         });
-        let git_scope = filesystem.git_scope.clone();
+        let workspace_scope = filesystem.workspace_scope.clone();
         let git_folder = root.to_owned();
         let aliases = (!uri_aliases.is_empty())
             .then(|| Arc::new(RwLock::new(uri_alias::Aliases::new(uri_aliases))));
@@ -2562,7 +2562,7 @@ impl Server {
                 map.write().unwrap().outgoing(message)
             }
             if extension_host && message["method"] == "initialize" {
-                *git_scope.lock().unwrap() = (
+                *workspace_scope.lock().unwrap() = (
                     Some(git_folder.clone()),
                     message["params"]["initializationOptions"]["isTrusted"] == true,
                 );

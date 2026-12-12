@@ -99,6 +99,15 @@ pub(crate) fn program(installed: Option<&Path>) -> Result<tempfile::TempPath> {
     snapshot(&bytes)
 }
 
+#[cfg(test)]
+pub(crate) fn install_fixture(root: &Path, settings: &mut super::Settings) -> Result<()> {
+    let der = fs::read(std::env::var("DOTDIR_TEST_PUBLIC_DER")?)?;
+    crate::native_package::FIXTURE_KEY.with(|key| *key.borrow_mut() = Some(der[12..].to_vec()));
+    crate::open_vsx::install_from_vsix(Path::new(&std::env::var("DOTDIR_TEST_VSIX")?), root)?;
+    settings.enabled.push(ID.into());
+    Ok(())
+}
+
 #[test]
 fn adapter_requires_marketplace_installation() -> Result<()> {
     assert!(program(None).is_err());
