@@ -288,7 +288,7 @@ impl DotDir {
                     }))
                     .child(tab_icon.render(p))
                     .children(self.file_decorations.badges(
-                        self.tab_location(&tab.content).and_then(|location| location.local()),
+                        tab.content.location(&self.documents).and_then(|location| location.local()),
                         p,
                         cx,
                     ))
@@ -1010,7 +1010,7 @@ impl DotDir {
         let Some(tab) = tabs.iter().find(|tab| tab.id() == id) else {
             return menu;
         };
-        let has_path = this.tab_location(&tab.content).is_some();
+        let has_path = tab.content.location(&this.documents).is_some();
         let item =
             |label,
              disabled,
@@ -1040,7 +1040,7 @@ impl DotDir {
                 .tabs
                 .iter()
                 .find(|tab| tab.id() == id)
-                .and_then(|tab| this.tab_location(&tab.content))
+                .and_then(|tab| tab.content.location(&this.documents))
             {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.display()));
                 this.status = "Path copied".into();

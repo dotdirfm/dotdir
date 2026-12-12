@@ -357,19 +357,6 @@ impl DotDir {
         }
     }
 
-    pub(crate) fn tab_location<'a>(&'a self, content: &'a TabContent) -> Option<&'a Location> {
-        match content {
-            TabContent::Directory(browser) => Some(&browser.current().path),
-            TabContent::Custom(v) => Some(&v.path),
-            TabContent::Document(id) => self.documents.get(id).map(|doc| &doc.path),
-            TabContent::Image { path, .. }
-            | TabContent::Hex { path, .. }
-            | TabContent::Media { path, .. } => Some(path),
-            TabContent::Pending { path, .. } => path.as_ref(),
-            _ => None,
-        }
-    }
-
     pub(super) fn saved_tab(&self, tab: &Tab, cx: &App) -> Option<SavedTab> {
         if matches!(&tab.content,TabContent::Listing{snapshot,..} if snapshot.processes()) {
             return Some(SavedTab::Processes);
@@ -382,7 +369,7 @@ impl DotDir {
         if let TabContent::Webview(view) = &tab.content {
             return view.panel.saved((&view.location).into());
         }
-        let path = SavedLocation::from(self.tab_location(&tab.content)?);
+        let path = SavedLocation::from(tab.content.location(&self.documents)?);
         let (readonly, byte_mode) = match &tab.content {
             TabContent::Directory(browser) => {
                 return Some(SavedTab::from_browser(

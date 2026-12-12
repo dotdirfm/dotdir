@@ -26,6 +26,19 @@ lifetime rules independently of the UI.
 - `app::panes::Pane` owns the current open generation, staged navigation
   history and preview return target. A load for an existing tab follows its
   ID across panes. A new open is scoped to its requesting pane.
+- `lsp::sessions::Sessions` owns language server connections and their
+  lifetimes. Providers sharing an archive or remote root have separate
+  connections. Edits to a mounted file reach each interested provider.
+- `commands::panel::PanelCommand` translates command IDs into typed actions.
+  Layout code receives a motion, and the toolbar and dispatcher share the
+  same sort definitions.
+- `open_vsx::operations::Operations` keeps the active package operation,
+  its reply and any rollback state across catalog refreshes. Only a completion
+  with the matching ticket and operation kind can settle it.
+- `app::trust_schedule::TrustSchedule` remembers requested folders for the
+  window session and defers prompts while a dialog is open. It schedules
+  usage checks when the focused path changes and once a minute otherwise.
+  Settings determine whether the folder is trusted when the prompt is due.
 - The five-line binary calls `dotdir::run`. Run desktop unit tests against
   the library with `cargo test --locked -p dotdir --lib --features fast-ui`.
   Surface rendering lives under `src/ui/`. GPUI entities stay on the desktop
