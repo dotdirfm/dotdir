@@ -272,6 +272,10 @@ impl DotDir {
                     if input.mode == PathMode::File
                         && sources.first().is_some_and(|s| s.label() == value)
                     {
+                        anyhow::ensure!(
+                            matches!(kind, OperationKind::Move),
+                            "Choose a different filename or destination for the copy"
+                        );
                         self.path_input = None;
                         return Ok(());
                     }
