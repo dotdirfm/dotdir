@@ -702,8 +702,12 @@
     assert.equal(v.workspace.workspaceFolders[1].index, 1);
     receiveWindow({ kind: 'grantTrust', root: b });
     assert.equal(v.workspace.isTrusted, false);
+    assert.equal(v.workspace.isAgentManaged, false);
     receiveWindow({ kind: 'grantTrust', root: a });
     receiveWindow({ kind: 'grantTrust', root: a });
+    assert.equal(v.workspace.isTrusted, true);
+    assert.equal(v.workspace.isAgentManaged, false);
+    verified.add('workspace.isAgentManaged');
     assert.equal(v.workspace.updateWorkspaceFolders(1, 1), true);
     await Promise.resolve();
     for (const listener of listeners) listener.dispose();

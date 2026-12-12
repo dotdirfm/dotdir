@@ -522,7 +522,8 @@ mod tests {
             ("^1.80.0", Support::Supported),
             ("^1.148.0", Support::Supported),
             ("^1.149.0", Support::Supported),
-            ("^1.150.0", Support::Partial),
+            ("^1.150.0", Support::Supported),
+            ("^1.151.0", Support::Partial),
             ("<1.149.0", Support::Partial),
             ("invalid", Support::Partial),
         ] {

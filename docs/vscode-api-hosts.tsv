@@ -386,6 +386,7 @@ workspace.findFiles	unverified	unverified
 workspace.fs	unverified	unverified
 workspace.getConfiguration	unverified	unverified
 workspace.getWorkspaceFolder	working (probe)	working (probe)
+workspace.isAgentManaged	working (probe)	working (probe)
 workspace.isTrusted	unverified	unverified
 workspace.name	working (probe)	working (probe)
 workspace.notebookDocuments	missing	unverified

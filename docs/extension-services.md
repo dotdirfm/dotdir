@@ -305,3 +305,18 @@ the same versioned event envelope as QuickJS. Nested calls use the zero-length
 frame marker and a request object. The desktop supplies the owner and storage
 scope. Poll cancellation by progress ID. A command worker cannot subscribe to
 future document changes. Dispose status handles and end progress before exit.
+
+### Host environment
+
+DotDir windows are opened by the user. Installing an AI tool or trusting a
+project does not make the workspace agent-managed. Telemetry is disabled.
+These are read-only facts from `services::context::ENVIRONMENT`, independent of
+extension-supplied context keys.
+
+- QuickJS exposes `dotdir.environment.isAgentManaged` and `isTelemetryEnabled`.
+- Rust exposes `dotdir_provider_api::guest::IS_AGENT_MANAGED` and
+  `IS_TELEMETRY_ENABLED` for packages built with this SDK.
+- The VS Code adapter maps the same values to `workspace.isAgentManaged` and
+  `env.isTelemetryEnabled`.
+- Worker-side Wasm guests may receive the same JSON via
+  [the environment callback](wasm-extensions.md#environment).

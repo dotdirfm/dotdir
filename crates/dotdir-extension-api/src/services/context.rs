@@ -2,6 +2,20 @@
 use crate::services::Request;
 use serde_json::{Value, json};
 
+/// Facts about the desktop, independent of trust, user settings or installed tools.
+/// This is a fixed host policy, not an extension-controlled context value.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Environment {
+    pub is_agent_managed: bool,
+    pub is_telemetry_enabled: bool,
+}
+
+pub const ENVIRONMENT: Environment = Environment {
+    is_agent_managed: false,
+    is_telemetry_enabled: false,
+};
+
 pub trait Service {
     /// Current `when`-clause context keys.
     fn keys(&mut self) -> Value;
