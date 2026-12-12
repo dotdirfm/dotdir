@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use dotdir_core::copy::CancelToken;
-use gpui_kit::ImageFormat;
+use dotdir_image_viewer::StillFormat;
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
@@ -30,8 +30,7 @@ pub enum OpenedFile {
         remote_edit: Option<RemoteDocument>,
     },
     Hex(HexFile),
-    Image(ImageFormat, Vec<u8>),
-    Media(Vec<u8>),
+    Media(StillFormat, Vec<u8>),
 }
 
 pub struct HexFile {
@@ -112,7 +111,7 @@ pub fn open_with(
         && path.local().is_none()
         && let Some(format) = image_format(path)
     {
-        return Ok(OpenedFile::Image(format, path.read_preview(filesystems)?));
+        return Ok(OpenedFile::Media(format, path.read_preview(filesystems)?));
     }
     let disk_revision = if force_bytes {
         None

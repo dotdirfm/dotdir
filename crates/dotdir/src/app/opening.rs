@@ -363,7 +363,7 @@ impl DotDir {
         path: Location,
         target: FileTab,
         mode: ViewerPresentation,
-        preloaded: Option<Vec<u8>>,
+        preloaded: Option<(dotdir_image_viewer::StillFormat, Vec<u8>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -414,7 +414,10 @@ impl DotDir {
             }
         }
         if mode == ViewerPresentation::Media {
-            if let Some(filter) = self.viewer_filter(&path) {
+            if let Some(filter) = self
+                .viewer_filter(&path)
+                .or_else(|| preloaded.as_ref().map(|_| MediaFilter::bundled().clone()))
+            {
                 if tab.is_none() {
                     self.panes[pane].begin_open();
                 }

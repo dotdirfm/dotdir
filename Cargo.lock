@@ -2686,6 +2686,7 @@ dependencies = [
  "dotdir-extension-host",
  "dotdir-git",
  "dotdir-http",
+ "dotdir-image-viewer",
  "dotdir-language-protocol",
  "dotdir-lsp-client",
  "dotdir-provider-api",
@@ -2895,6 +2896,18 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls 0.23.46",
  "tokio",
+]
+
+[[package]]
+name = "dotdir-image-viewer"
+version = "2.20.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "dotdir-archive-api",
+ "image",
+ "libloading",
+ "serde",
 ]
 
 [[package]]

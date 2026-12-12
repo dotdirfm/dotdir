@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/dotdir",
+    "extensions/embedded/image-viewer",
     "crates/dotdir-storage",
     "crates/dotdir-http",
     "crates/dotdir-schema-store",
