@@ -88,6 +88,7 @@ impl DotDir {
             return;
         }
         let Some(Modal::Prompt {
+            source_watch,
             kind,
             title,
             description,
@@ -474,6 +475,7 @@ impl DotDir {
         })();
         if let Err(e) = result {
             self.modal = Some(Modal::Prompt {
+                source_watch,
                 kind,
                 title,
                 description,

@@ -47,6 +47,27 @@ impl DotDir {
                         .to_owned()
                 });
                 let rules = file_rules::load(&catalog, &prefs, settings_root.as_deref());
+                let result = read_location_sorted_cancellable(
+                    &path,
+                    &filesystems,
+                    hidden,
+                    sort,
+                    &rules,
+                    &cancel,
+                );
+                if cancel.is_cancelled() {
+                    return;
+                }
+                if result.is_err()
+                    && let Some(parent) = path.local().and_then(missing_paths::missing_parent)
+                {
+                    let _ = tx.send(Message::MissingDirectory {
+                        id,
+                        generation,
+                        parent,
+                    });
+                    return;
+                }
                 let _ = tx.send(Message::Directory(
                     id,
                     generation,
@@ -54,14 +75,7 @@ impl DotDir {
                     canonical,
                     root,
                     settings_root,
-                    read_location_sorted_cancellable(
-                        &path,
-                        &filesystems,
-                        hidden,
-                        sort,
-                        &rules,
-                        &cancel,
-                    ),
+                    result,
                 ));
             });
         }

@@ -66,6 +66,11 @@ impl DotDir {
                     }
                 }
                 Message::Lsp(notice) => self.handle_lsp_notice(notice, window, cx),
+                Message::MissingDirectory {
+                    id,
+                    generation,
+                    parent,
+                } => self.recover_listing(id, generation, parent, cx),
                 Message::Directory(
                     id,
                     generation,

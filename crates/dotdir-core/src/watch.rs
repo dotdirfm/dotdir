@@ -105,6 +105,48 @@ pub struct FsWatcher {
     path_to_ids: Arc<Mutex<HashMap<PathBuf, HashSet<String>>>>,
 }
 
+fn dispatch_targets(
+    map: &HashMap<PathBuf, HashSet<String>>,
+    paths: &[PathBuf],
+    removed: bool,
+) -> Vec<(String, Option<String>)> {
+    let mut targets = vec![];
+    for path in paths {
+        if let Some(ids) = path.parent().and_then(|parent| map.get(parent)) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            targets.extend(ids.iter().map(|id| (id.clone(), name.clone())));
+        }
+    }
+    if removed {
+        for (dir, ids) in map {
+            if paths.iter().any(|path| dir.starts_with(path)) {
+                targets.extend(ids.iter().map(|id| (id.clone(), None)));
+            }
+        }
+    }
+    targets
+}
+
+#[test]
+fn removal_reaches_watches_inside_a_deleted_tree() {
+    let watches = HashMap::from([
+        (PathBuf::from("a"), HashSet::from(["parent".to_owned()])),
+        (PathBuf::from("a/b"), HashSet::from(["self".to_owned()])),
+        (PathBuf::from("a/b/c"), HashSet::from(["child".to_owned()])),
+        (PathBuf::from("a/b2"), HashSet::from(["other".to_owned()])),
+    ]);
+    let mut targets = dispatch_targets(&watches, &["a/b".into()], true);
+    targets.sort();
+    assert_eq!(
+        targets,
+        vec![
+            ("child".into(), None),
+            ("parent".into(), Some("b".into())),
+            ("self".into(), None)
+        ]
+    );
+}
+
 impl FsWatcher {
     /// Create a new watcher. The callback fires on a background thread for
     /// each filesystem event detected.
@@ -126,22 +168,14 @@ impl FsWatcher {
                 _ => EventKind::Unknown,
             };
 
-            // Collect dispatch targets under the lock, then release before calling cb
-            let mut targets: Vec<(String, Option<String>)> = Vec::new();
-            {
-                let map = path_map.lock();
-                for path in &event.paths {
-                    if let Some(parent) = path.parent() {
-                        let parent_buf = parent.to_path_buf();
-                        if let Some(watch_ids) = map.get(&parent_buf) {
-                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                            for watch_id in watch_ids {
-                                targets.push((watch_id.clone(), name.clone()));
-                            }
-                        }
-                    }
-                }
-            }
+            // Moves and removals can refer to the watched directory itself
+            // or an ancestor. No child event is guaranteed in that case.
+            let removed = matches!(
+                event.kind,
+                notify::EventKind::Remove(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            );
+            let targets = dispatch_targets(&path_map.lock(), &event.paths, removed);
             // Lock released — safe to invoke callbacks
             for (watch_id, name) in &targets {
                 cb(watch_id, kind, name.as_deref());
