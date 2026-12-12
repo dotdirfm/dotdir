@@ -142,8 +142,26 @@ mod tests {
             h.update(None, &Rope::from("sample"), None);
             assert!(h.tree().is_some(), "{id}");
         }
+        let mut first = SyntaxHighlighter::new("typescript");
+        let mut second = SyntaxHighlighter::new("ts");
+        let type_decl = "type A = string;";
+        let binding = "const b = 3;";
+        assert!(first.update(None, &Rope::from(type_decl), None));
+        assert!(second.update(None, &Rope::from(binding), None));
+        assert_eq!(
+            first.tree().unwrap().root_node().end_byte(),
+            type_decl.len()
+        );
+        assert_eq!(second.tree().unwrap().root_node().end_byte(), binding.len());
+        let mut modified = gpui_kit::component::highlighter::LanguageRegistry::singleton()
+            .language("typescript")
+            .unwrap();
+        modified.highlights = "(".into();
+        assert!(modified.prepare_queries().is_err());
+
         let theme = HighlightTheme::default_dark();
         for (file, language, code) in [
+            ("types.ts", "typescript", "export type Name = string;\n"),
             ("main.c", "c", "int main(void) { return 42; }\n"),
             ("api.h", "c", "int square(int value);\n"),
             (

@@ -59,7 +59,7 @@ pub(super) const HIGHLIGHT_NAMES: [&str; 41] = [
     "variant",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct LanguageConfig {
     pub name: SharedString,
     pub language: Option<tree_sitter::Language>,
@@ -67,7 +67,21 @@ pub struct LanguageConfig {
     pub highlights: SharedString,
     pub injections: SharedString,
     pub locals: SharedString,
+    pub(super) prepared: Option<Arc<super::highlighter::PreparedQueries>>,
 }
+
+// The compiled representation is a cache, not part of a grammar's identity.
+impl PartialEq for LanguageConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.language == other.language
+            && self.injection_languages == other.injection_languages
+            && self.highlights == other.highlights
+            && self.injections == other.injections
+            && self.locals == other.locals
+    }
+}
+impl Eq for LanguageConfig {}
 
 /// Explicit name for grammar resources; editing rules use `input::language_config::LanguageConfig`.
 pub type GrammarConfig = LanguageConfig;
@@ -88,6 +102,7 @@ impl LanguageConfig {
             highlights: SharedString::from(highlights.to_string()),
             injections: SharedString::from(injections.to_string()),
             locals: SharedString::from(locals.to_string()),
+            prepared: None,
         }
     }
 
@@ -100,6 +115,7 @@ impl LanguageConfig {
             highlights: SharedString::default(),
             injections: SharedString::default(),
             locals: SharedString::default(),
+            prepared: None,
         }
     }
 

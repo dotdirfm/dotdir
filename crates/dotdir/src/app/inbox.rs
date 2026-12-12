@@ -158,6 +158,18 @@ pub(super) fn batch<T>(
         .take(LIMIT)
 }
 
+// Present the requested file as soon as it reaches the front. Regular
+// bursts still yield between batches and retain their original FIFO order.
+fn batch_delay(first: &Message, queued: bool) -> Duration {
+    if matches!(first, Message::Opened { .. }) {
+        Duration::ZERO
+    } else if queued {
+        ACTIVE
+    } else {
+        Duration::from_millis(8)
+    }
+}
+
 pub(super) fn start(
     #[cfg(debug_assertions)] tx: &WindowSender,
     inbox: WindowReceiver,
@@ -189,9 +201,12 @@ pub(super) fn start(
             #[cfg(not(debug_assertions))]
             let baseline = false;
             // Coalesce bursts. A full batch yields to GPUI before taking more.
-            let first = if baseline || !rx.is_empty() {
+            let queued = !rx.is_empty();
+            let first = if baseline {
                 cx.background_executor().timer(ACTIVE).await;
                 None
+            } else if queued {
+                rx.try_recv().ok()
             } else {
                 futures_lite::future::or(async { rx.recv().await.ok() }, async {
                     cx.background_executor().timer(delay).await;
@@ -204,8 +219,9 @@ pub(super) fn start(
             }
             // Bound the rate of full housekeeping passes when notifications
             // arrive one by one just after the previous batch drained.
-            if first.is_some()
-                && let Some(rest) = Duration::from_millis(8).checked_sub(waiting.elapsed())
+            if let Some(message) = &first
+                && let Some(rest) = batch_delay(message, queued).checked_sub(waiting.elapsed())
+                && !rest.is_zero()
             {
                 cx.background_executor().timer(rest).await;
             }
@@ -250,6 +266,28 @@ pub(super) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opening_a_file_skips_both_batching_delays() {
+        for readonly in [true, false] {
+            let opened = Message::Opened {
+                request: 1,
+                pane: 0,
+                path: super::super::Location::Local("types.ts".into()),
+                readonly,
+                target: super::super::FileTab::Permanent,
+                byte_mode: super::super::ByteViewMode::Dump,
+                hint: None,
+                result: Err(anyhow::anyhow!("read error")),
+            };
+            assert_eq!(batch_delay(&opened, false), Duration::ZERO);
+            assert_eq!(batch_delay(&opened, true), Duration::ZERO);
+        }
+        assert_eq!(batch_delay(&Message::Watch(1), true), ACTIVE);
+        assert_eq!(
+            batch_delay(&Message::Watch(1), false),
+            Duration::from_millis(8)
+        );
+    }
     #[test]
     fn wakeup_counts_toward_limit_and_overflow_remains_ordered() {
         let (tx, rx) = async_channel::unbounded();

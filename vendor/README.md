@@ -24,7 +24,7 @@ commit are pinned in [the audit script](../scripts/gpui-patches.py).
 | Base `input/base` | Caret geometry, blinking, selection, tab stops, snippets, undo and accessibility. Check a block caret on a tab, undo after a snippet, and screen reader access in a large document. |
 | Base `input/editor/display_map`, decorations and highlighting | Lay out hints without changing document offsets. Check wrapped lines, selection and edits across an inlay. |
 | Base `input/editor/lsp`, language configuration, indentation and input exports | Wire completion, hover, definitions, semantic tokens, word boundaries and editor overlays to the host. Check an asynchronous completion while typing. |
-| Component manifest and `highlighter` | Replace extension grammar registrations as a group and keep JSON available in component tests. Check enabling and removing a language package. |
+| Component manifest and `highlighter` | Replace extension grammar registrations as a group, reuse compiled Tree-sitter queries across documents and aliases, and keep JSON available in component tests. Check that changing a grammar invalidates its queries and that open tabs retain independent parse trees. |
 | Component `input`, `resizable` and `title_bar` | Control text padding, hide resting splitters and place an interactive control outside the caption drag region. Check the command line and title bar hit targets. |
 | Component `styled.rs` | Use the shared control border for popup rings. Check light and dark themes. |
 
