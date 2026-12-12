@@ -113,14 +113,6 @@ pub enum Level {
 }
 
 impl GuestWindow {
-    pub fn permission(&self) -> crate::access::Permission {
-        use crate::access::Permission;
-        match self {
-            Self::Status { .. } => Permission::Status,
-            Self::Progress { .. } => Permission::Progress,
-            Self::Notify { .. } => Permission::Notifications,
-        }
-    }
     pub fn validate(&self) -> anyhow::Result<()> {
         let valid = match self {
             Self::Status {

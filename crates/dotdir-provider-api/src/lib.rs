@@ -307,7 +307,7 @@ mod lifecycle {
     }
 }
 
-mod guest;
+pub mod guest;
 use serde_json::{Value, json};
 
 /// A command invocation owns its streams. Keep stdout exclusively for replies.
