@@ -1,0 +1,13 @@
+[package]
+name = "dotdir-wasm"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+wasmtime = { version = "51", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "cache"] }
+
+[dev-dependencies]
+tempfile = "3"
+wat = "1"

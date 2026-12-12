@@ -3,7 +3,12 @@ name = "dotdir-json-language"
 version = "1.2.1"
 edition.workspace = true
 
+[features]
+wasm = ["dep:dotdir-wasm"]
+
 [dependencies]
+dotdir-wasm = { path = "../../../crates/dotdir-wasm", optional = true }
+dotdir-json-syntax = { path = "syntax" }
 anyhow.workspace = true
 dotdir-http = {path="../../../crates/dotdir-http"}
 dotdir-language-protocol = {path="../../../crates/dotdir-language-protocol"}
