@@ -118,7 +118,7 @@ fn extension_terminal_progress_is_independent_and_ends_with_the_tab() {
 
 // Keep totals until the final render so every measured job has equal weight,
 // even when several jobs share a window.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Jobs {
     sum: u64,
@@ -129,7 +129,7 @@ pub(crate) struct Jobs {
     pub(crate) failed: bool,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl Jobs {
     pub(crate) fn add(&mut self, progress: Progress) {
         self.busy = true;
