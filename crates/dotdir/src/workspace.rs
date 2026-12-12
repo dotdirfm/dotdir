@@ -402,12 +402,7 @@ impl Workspace {
                         StateDb::temporary().expect("create in-memory state database"),
                     )
                 });
-        if let Err(error) = initialize_trust(
-            &mut db,
-            &mut settings,
-            &settings_path,
-            crate::model::trust_now(),
-        ) {
+        if let Err(error) = initialize_trust(&mut db, &mut settings, crate::model::trust_now()) {
             logs.source("dotdir", "Workspace Trust")
                 .error(&format!("{error:#}"));
         }
@@ -1052,30 +1047,12 @@ pub(crate) fn open_window(
 
 /// Trust lives in the state database. Import settings.json grants from older
 /// profiles once, then remove the stale keys so the database remains authoritative.
-fn initialize_trust(
-    db: &mut StateDb,
-    settings: &mut Settings,
-    settings_path: &std::path::Path,
-    now: u64,
-) -> anyhow::Result<()> {
-    let stored = db.trust()?;
-    let stored_present = stored.is_some();
-    let legacy = crate::model::legacy_trust(settings_path);
-    let legacy_present = legacy.is_some();
-    let migrate = !stored_present && legacy_present;
-    let mut trust = match (stored, legacy) {
-        (Some(trust), _) => trust,
-        (None, Some(legacy)) => legacy,
-        (None, None) => settings.trust_state(),
-    };
-    let changed = trust.maintain_trust(now, &[]);
+fn initialize_trust(db: &mut StateDb, settings: &mut Settings, now: u64) -> anyhow::Result<()> {
+    let mut trust = db.trust()?.unwrap_or_default();
+    if trust.maintain_trust(now, &[]) && db.durable() {
+        db.save_trust(&trust)?;
+    }
     settings.set_trust_state(trust);
-    if db.durable() && (changed || migrate) {
-        db.save_trust(&settings.trust_state())?;
-    }
-    if db.durable() && legacy_present {
-        crate::model::strip_legacy_trust(settings_path)?;
-    }
     Ok(())
 }
 
@@ -1223,68 +1200,20 @@ mod directory_tests {
 #[cfg(test)]
 mod trust_tests {
     use super::{Settings, StateDb, initialize_trust};
-    use crate::model::{TrustState, TrustUsage};
-
-    fn write_legacy(path: &std::path::Path, trust: &TrustState, marker: i32) {
-        let mut json = serde_json::to_value(trust).unwrap();
-        json.as_object_mut()
-            .unwrap()
-            .insert("marker".into(), marker.into());
-        std::fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
-    }
-
     #[test]
-    fn legacy_grants_move_once_and_the_database_wins() -> anyhow::Result<()> {
+    fn settings_cannot_grant_workspace_trust() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
-        let settings_path = dir.path().join("settings.json");
-        let state_path = dir.path().join(crate::state_db::FILENAME);
-        let a = dir.path().join("a");
-        let b = dir.path().join("b");
-        let mut legacy = TrustState::default();
-        legacy.trusted_folders.push(a.clone());
-        legacy.trust_usage.insert(
-            a.clone(),
-            TrustUsage {
-                last_used: 10,
-                follow_definitions: true,
-                added_from: None,
-            },
-        );
-        write_legacy(&settings_path, &legacy, 42);
-
-        let mut settings = Settings::load(&settings_path);
-        let mut db = StateDb::open(&state_path)?;
-        initialize_trust(&mut db, &mut settings, &settings_path, 20)?;
-        assert_eq!(settings.trusted_folders, vec![a.clone()]);
-        assert!(settings.trust_usage[&a].follow_definitions);
-        let stored = db.trust()?.unwrap();
-        assert_eq!(stored.trusted_folders, vec![a.clone()]);
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings_path)?)?;
-        assert_eq!(json["marker"], 42);
-        assert!(json.get("trusted_folders").is_none());
-        assert!(json.get("trust_usage").is_none());
-
-        let mut stale = TrustState::default();
-        stale.trusted_folders.push(b.clone());
-        stale.trust_usage.insert(
-            b.clone(),
-            TrustUsage {
-                last_used: 30,
-                ..Default::default()
-            },
-        );
-        write_legacy(&settings_path, &stale, 99);
-        let mut reloaded = Settings::load(&settings_path);
-        initialize_trust(&mut db, &mut reloaded, &settings_path, 30)?;
-        assert_eq!(reloaded.trusted_folders, vec![a.clone()]);
-        assert!(reloaded.trust_source(&b).is_none());
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings_path)?)?;
-        assert_eq!(json["marker"], 99);
-        assert!(json.get("trusted_folders").is_none());
+        let path = dir.path().join("settings.json");
+        let raw = serde_json::to_vec(&serde_json::json!({"trusted_folders":[dir.path()]}))?;
+        std::fs::write(&path, &raw)?;
+        let mut settings = Settings::load(&path);
+        let mut db = StateDb::open(&dir.path().join("test.db"))?;
+        initialize_trust(&mut db, &mut settings, 20)?;
+        assert!(settings.trusted_folders.is_empty());
+        assert_eq!(std::fs::read(path)?, raw);
         Ok(())
     }
 }
-
 #[cfg(test)]
 mod recovery_tests {
     use super::{
