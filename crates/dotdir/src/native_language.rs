@@ -1129,6 +1129,19 @@ mod tests {
     }
 
     #[test]
+    fn native_executable_is_resolved_by_the_launch_worker() {
+        let temp = tempfile::tempdir().unwrap();
+        let executable = temp.path().join("server");
+        let service = Service::test(executable.clone());
+        let launch = service.launch(None);
+        std::fs::write(&executable, b"fixture").unwrap();
+        assert_eq!((launch.command)().unwrap().get_program(), executable);
+        let launch = service.launch(None);
+        std::fs::remove_file(executable).unwrap();
+        assert!((launch.command)().is_err());
+    }
+
+    #[test]
     #[ignore = "requires DOTDIR_TEST_BINARY with packaged TypeScript server"]
     fn bundled_typescript_declarations_open_in_the_read_only_text_viewer() {
         let app = PathBuf::from(std::env::var_os("DOTDIR_TEST_BINARY").unwrap());
