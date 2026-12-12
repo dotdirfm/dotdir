@@ -86,29 +86,31 @@ const write = (name, value) =>
 write('changes', changes);
 const names = [...after.runtime].sort();
 write('exports', names);
-const run = (cmd, args) =>
+const run = (cmd, args, stdio = 'inherit') =>
   execFileSync(cmd, args, {
     cwd: root,
-    stdio: 'inherit',
+    stdio,
+    encoding: 'utf8',
     env: { ...process.env, DOTDIR_API_AUDIT_DIR: dir },
   });
-run(process.execPath, ['--test', 'crates/dotdir/tests/accounts.test.mjs']);
+run(process.execPath, ['--test', 'crates/dotdir/node-tests/accounts.test.mjs']);
 for (const host of ['command', 'language'])
   fs.rmSync(path.join(dir, host + '.json'), { force: true });
-run('cargo', [
+const hostTests = path.join(dir, process.platform === 'win32' ? 'hosts.exe' : 'hosts');
+run('rustc', ['--edition=2024', '--test', 'scripts/test-vscode-hosts.rs', '-o', hostTests]);
+run(hostTests, []);
+const engine = run('cargo', [
   'test',
   '--locked',
   '-p',
   'dotdir',
-  '--bin',
-  'dotdir',
+  '--lib',
   ...(process.platform === 'darwin' ? ['--features', 'fast-ui'] : []),
-  '--',
-  '--include-ignored',
-  'audit_extension_hosts',
-  'engine_requirements_warn',
-  'editor_events_in_both_hosts',
-]);
+  'engine_requirements_warn_without_blocking',
+  '--', '--format', 'pretty',
+], ['ignore', 'pipe', 'inherit']);
+process.stdout.write(engine);
+assert.match(engine, /^test result: ok\. 1 passed;/m, 'Expected one passing engine check');
 const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name + '.json')));
 const command = read('command'),
   language = read('language');

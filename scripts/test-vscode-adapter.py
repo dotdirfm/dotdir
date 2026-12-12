@@ -13,6 +13,7 @@ import os
 from unittest.mock import patch
 from pathlib import Path
 from zipfile import ZipFile
+from desktop_tests import run_desktop_probe
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--importer", type=Path)
@@ -96,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert file.with_name("sha256.txt").read_text().strip() == hashlib.sha256(file.read_bytes()).hexdigest()
     # Exercise upgrading an installed adapter without changing the checkout.
     source = folder / "next"
-    adapter = Path("extensions/embedded/vscode-adapter")
+    adapter = Path("extensions/marketplace/vscode-adapter")
     shutil.copytree(root / adapter, source / adapter, ignore=shutil.ignore_patterns("node_modules", ".types", "*.map", "debug.mjs"))
     (source / "scripts").mkdir()
     shutil.copy(root / "scripts/stage-vscode-adapter.rs", source / "scripts")
@@ -109,6 +110,13 @@ with tempfile.TemporaryDirectory() as tmp:
     runpy.run_path(str(root / "scripts/package-vscode-adapter.py"))["build"](
         private, source, ["universal"], source=source)
     upgrade, = source.glob("*.dotdirext")
-    subprocess.run(["cargo", "test", "--locked", "-p", "dotdir", "--bin", "dotdir",
-                    "--features", "fast-ui", "signed_offline_adapter_roundtrip", "--", "--ignored", "--nocapture"], cwd=root, check=True,
-                   env=dict(os.environ, DOTDIR_TEST_PYTHON=sys.executable, DOTDIR_TEST_VSIX=str(archive), DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public)))
+    for probe in ("signed_offline_adapter_roundtrip", "node_workspace_file_operations_and_vfs_roundtrip",
+                  "language_host_serves_files_while_a_command_awaits_workspace_fs"):
+        run_desktop_probe(
+            probe,
+            env=dict(os.environ, DOTDIR_TEST_PYTHON=sys.executable, DOTDIR_TEST_VSIX=str(archive),
+                     DOTDIR_TEST_UPGRADE=str(upgrade), DOTDIR_TEST_PUBLIC_DER=str(public),
+                     DOTDIR_CONFIG_DIR=str(folder / probe),
+                     # The language worker verifies on a separate thread.
+                     **({} if probe == 'signed_offline_adapter_roundtrip' else {'DOTDIR_TEST_JSON_PUBLIC': str(public)})),
+        )

@@ -231,6 +231,14 @@ pub(crate) fn validate_dependency_update(
     let (before, _) = approved_packages(directory, None, &policy);
     let previous = dependency_errors(directory, &before, settings);
     let (after, _) = approved_packages(directory, Some((id, root, manifest.clone())), &policy);
+    // A denied candidate can leave an older installation in the inventory.
+    // Only validate dependencies against the actual staged package.
+    anyhow::ensure!(
+        after
+            .get(id)
+            .is_some_and(|(_, path, value)| path == root && value == manifest),
+        "Update paused. The candidate for {id} was not approved."
+    );
     for (key, error) in dependency_errors(directory, &after, settings) {
         anyhow::ensure!(
             key != id && previous.contains_key(&key),
@@ -238,6 +246,22 @@ pub(crate) fn validate_dependency_update(
         );
     }
     Ok(())
+}
+
+#[test]
+fn rejected_native_candidate_cannot_pass_dependency_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let unsigned =
+        serde_json::json!({"publisher":"dotdirfm","name":"typescript","version":"2.0.0"});
+    let error = validate_dependency_update(
+        dir.path(),
+        crate::native_package::ID,
+        dir.path(),
+        &unsigned,
+        &Settings::default(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("not approved"));
 }
 
 #[test]

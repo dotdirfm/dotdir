@@ -1,0 +1,34 @@
+[package]
+name = "dotdir-storage"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+dotdir-archive-api = { path = "../dotdir-archive-api" }
+dotdir-core = { path = "../dotdir-core" }
+dotdir-extension-api = { path = "../dotdir-extension-api" }
+dotdir-remote = { package = "dotdir-remote-api", path = "../dotdir-remote-api" }
+percent-encoding = "2"
+ring = "0.17"
+same-file = "1"
+schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+trash = "5"
+url = "2"
+
+[dev-dependencies]
+dotdir-sevenz = { path = "../../extensions/marketplace/sevenz" }
+dotdir-tar = { path = "../../extensions/marketplace/tar" }
+dotdir-zip = { path = "../../extensions/marketplace/zip" }
+flate2 = "1"
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }
+tar = "0.4"
+zip.workspace = true

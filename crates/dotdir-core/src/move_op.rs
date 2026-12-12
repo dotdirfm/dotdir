@@ -250,13 +250,7 @@ pub fn move_to(
             }
         }
 
-        let result = match &expected {
-            None => crate::rename_no_replace(source, &actual_dest),
-            Some(dest) if meta.is_dir() || dest.is_dir() => {
-                move_over_directory_conflict(source, &actual_dest)
-            }
-            Some(_) => fs::rename(source, &actual_dest),
-        };
+        let result = rename_entry(source, &actual_dest, &meta, approval);
         match result {
             Ok(()) => {
                 bytes_moved.set(bytes_moved.get() + count.total_bytes);
@@ -521,12 +515,29 @@ fn copy_dir_for_move(
     Ok(())
 }
 
+/// Publish one entry on the same filesystem. The caller must rule out
+/// overlapping trees and authorize the observed destination before calling.
+pub fn rename_entry(
+    source: &Path,
+    dest: &Path,
+    source_meta: &fs::Metadata,
+    expected: Expected<'_>,
+) -> std::io::Result<()> {
+    match expected.check(dest)? {
+        None => crate::rename_no_replace(source, dest),
+        Some(old) if source_meta.is_dir() || old.is_dir() => {
+            move_over_directory_conflict(source, dest)
+        }
+        Some(_) => fs::rename(source, dest),
+    }
+}
+
 // Probe the rename into a private sibling first. Permission errors and EXDEV
 // must leave even a nonempty destination directory in place.
 fn move_over_directory_conflict(source: &Path, dest: &Path) -> std::io::Result<()> {
     let dir = tempfile::Builder::new()
         .prefix(".dotdir-rename-")
-        .tempdir_in(dest.parent().unwrap())?
+        .tempdir_in(dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?
         .keep();
     let staged = dir.join("incoming");
     let result = crate::rename_no_replace(source, &staged).and_then(|()| {

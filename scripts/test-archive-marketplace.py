@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from desktop_tests import run_desktop_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,9 +38,10 @@ def check(name):
             "--key", key, "--public", root / "public.pem", "--out", root, target)
         package, = root.glob("*.dotdirext")
         package.rename(root / "image.dotdirext")
-        run("cargo", "test", "--locked", "-p", "dotdir", "--bin", "dotdir",
-            "installed_image_roundtrip", "--", "--ignored",
-            env=dict(os.environ, DOTDIR_CONFIG_DIR=tmp, DOTDIR_TEST_IMAGE=name))
+        run_desktop_probe(
+            "installed_image_roundtrip",
+            env=dict(os.environ, DOTDIR_CONFIG_DIR=tmp, DOTDIR_TEST_IMAGE=name),
+        )
 
 
 if __name__ == "__main__":

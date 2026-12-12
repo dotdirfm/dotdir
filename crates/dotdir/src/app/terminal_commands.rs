@@ -2,7 +2,7 @@ use super::*;
 
 impl DotDir {
     pub(crate) fn clear_terminal(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = self.terminals.get_mut(self.terminal_active) {
+        if let Some(t) = self.terminals.active_mut() {
             t.clear_screen();
             if let Err(e) = self.save_shells(cx) {
                 self.report_error("Could not clear saved terminal output", &e, cx);
@@ -17,11 +17,9 @@ impl DotDir {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.terminals.remove(index);
-        self.terminal_active = self
-            .terminal_active
-            .saturating_sub(usize::from(index < self.terminal_active))
-            .min(self.terminals.len().saturating_sub(1));
+        if !self.terminals.close(index) {
+            return;
+        }
         if self.terminals.is_empty() && self.terminal_visible {
             self.terminal_visible = false;
             self.panels_visible = true;
@@ -56,8 +54,7 @@ impl DotDir {
         match self.spawn_shell(id, &self.cwd(self.active), &options) {
             Ok(mut t) => {
                 t.picked_shell = shell;
-                self.terminals.push(t);
-                self.terminal_active = self.terminals.len() - 1;
+                self.terminals.insert(t, true);
                 true
             }
             Err(e) => {
@@ -74,7 +71,7 @@ impl DotDir {
         {
             return;
         }
-        let Some(t) = self.terminals.get_mut(self.terminal_active) else {
+        let Some(t) = self.terminals.active_mut() else {
             return;
         };
         let Some(cwd) = t.prompt_directory() else {
@@ -99,7 +96,7 @@ impl DotDir {
 
     pub(crate) fn shell_busy(&self) -> bool {
         self.terminals
-            .get(self.terminal_active)
+            .active()
             .is_some_and(Terminal::command_running)
     }
     // An idle integrated shell transfers keyboard focus from its output to the prompt.
@@ -113,7 +110,7 @@ impl DotDir {
     }
 
     pub(super) fn focus_terminal_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.terminals.get_mut(self.terminal_active)
+        if let Some(t) = self.terminals.active_mut()
             && t.prompt_directory().is_some()
             && !t.command_running()
         {
@@ -148,7 +145,7 @@ impl DotDir {
                 self.error("Shell commands require a local folder", cx);
                 return;
             }
-            let t = &self.terminals[self.terminal_active];
+            let t = &self.terminals[self.terminals.selected()];
             let id = t.id;
             let cwd = self.cwd(self.active);
             let can_wait = t.can_wait();
@@ -174,22 +171,22 @@ impl DotDir {
                     return;
                 };
                 let _ = this.update_in(cx, |this, window, cx| {
-                    if this.terminals.get(this.terminal_active).map(|t| t.id) != Some(id)
+                    if this.terminals.active().map(|t| t.id) != Some(id)
                         || this.command_line.read(cx).value().as_str() != command.as_str()
                         || this.cwd(this.active) != cwd
                     {
                         return;
                     }
                     if choice == 0 {
-                        let shell = this.terminals[this.terminal_active].picked_shell.clone();
+                        let shell = this.terminals[this.terminals.selected()]
+                            .picked_shell
+                            .clone();
                         if !this.new_terminal_with(shell, cx) {
                             return;
                         }
                         this.run_shell_line(&command, window, cx);
                     } else {
-                        if let Err(e) =
-                            this.terminals[this.terminal_active].run_when_ready(cwd, command)
-                        {
+                        if let Err(e) = this.terminals.queue(id, cwd, command) {
                             this.error(e, cx);
                             return;
                         }
@@ -207,7 +204,7 @@ impl DotDir {
         }
         let integrated = self
             .terminals
-            .get(self.terminal_active)
+            .active()
             .and_then(Terminal::prompt_directory)
             .is_some();
         if !integrated && !command.contains('\n') && (command == "cd" || command.starts_with("cd "))
@@ -262,7 +259,7 @@ impl DotDir {
         self.terminal_visible = true;
         self.persist(cx);
         if let Err(error) = self.submit_shell_line(
-            self.terminal_active,
+            self.terminals.selected(),
             &self.cwd(self.active),
             command,
             window,
@@ -285,7 +282,7 @@ impl DotDir {
         let m = event.keystroke.modifiers;
         if m.platform && key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text())
-                && let Some(t) = self.terminals.get_mut(self.terminal_active)
+                && let Some(t) = self.terminals.active_mut()
             {
                 let _ = t.paste(&text);
             }
@@ -304,7 +301,7 @@ impl DotDir {
         stroke: &gpui_kit::Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(t) = self.terminals.get_mut(self.terminal_active) else {
+        let Some(t) = self.terminals.active_mut() else {
             return false;
         };
         let Some(text) = t.key_sequence(stroke) else {

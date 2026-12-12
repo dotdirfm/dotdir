@@ -17,10 +17,25 @@ lifetime rules independently of the UI.
 - Extension status, output and comment registrations are keyed by weak host
   identity and handle. A disconnected host cannot shadow a live registration.
   The window still owns the visible output editor.
-- Both VS Code hosts embed one component list. Status and webview services
-  receive explicit dependencies. Other fragments still share lexical scope.
-  The portable host tests exercise both assembled programs before transport
-  startup. Terminal sessions and panel navigation remain window-owned.
+- A save claims a document and a unique ticket. Save participants and
+  write completion must present that ticket. Releasing a claim can retire
+  an otherwise unreferenced document.
+- `terminal::TerminalTabs` owns tab membership, selection and session
+  snapshots. Click handlers use IDs so closing a neighbor cannot redirect
+  an action. The window applies focus, renders output and persists snapshots.
+- `app::panes::Pane` owns the current open generation, staged navigation
+  history and preview return target. A load for an existing tab follows its
+  ID across panes. A new open is scoped to its requesting pane.
+- The five-line binary calls `dotdir::run`. Run desktop unit tests against
+  the library with `cargo test --locked -p dotdir --lib --features fast-ui`.
+  Surface rendering lives under `src/ui/`. GPUI entities stay on the desktop
+  side of the storage, extension-host and LSP client crate boundaries.
+  The storage dependency check guards against adding a transitive UI import.
+- Extract another crate when its interface can run without window state.
+  Terminal presentation and document buffers still depend on GPUI. Splitting
+  these by directory alone would propagate those dependencies to consumers.
+  Session snapshots and request routing are better candidates for independent
+  tests. Keep UI side effects at the points that apply their results.
 
 - `dotdir-core` is the original filesystem engine, copied from the current
   reference working tree. It contains copy/move/delete/search/watch/rename logic.
@@ -501,36 +516,29 @@ dependencies and contribution groups. An importer reads data without starting
 the extension. The desktop still verifies packages and applies policy to each
 original extension ID. An adapter cannot lend its own permissions to a guest.
 
-Today, bundled declarations and QuickJS guests use `extension.yaml`. Marketplace
-packages can carry native providers in the same `package.json` layout used by
-VSIX. The filename alone says nothing about whether Node is needed. For example,
-Astro contributes grammars, depends on TypeScript and ships a native provider.
+DotDir packages use `extension.yaml` for both bundled and downloadable
+contributions. VSIX guests retain `package.json`. The desktop keeps inventory,
+policy enforcement, the supported API version and Node process supervision.
+It does not ship a fallback VS Code JavaScript host. The manifest embedded in
+the adapter test fixture is test-only. Both host modes request a verified
+snapshot of the enabled `dotdirfm.vscode-adapter` package (protocol 3).
+A clean profile can use native features without installing Node. Running a
+VSIX with a JavaScript entry point requires the adapter and compatible Node.
 
-The proposed [common package format](https://github.com/dotdirfm/dotdir/issues/316)
-would let the same extension ship with DotDir or be installed independently.
-For example, this is a proposed declarative source manifest.
+Disabling or removing the adapter prevents new host launches without erasing
+guest packages or enablement. To recover offline, install a previously verified
+compatible signed adapter archive and enable it again. Keep the matching Node
+runtime available. Restart running hosts after rollback. Test the signed
+upgrade, offline recovery, rejection and removal with
+`python3 -B scripts/test-vscode-adapter.py` using an ephemeral key.
 
-```json
-{
-  "id": "example.night",
-  "name": "Night",
-  "version": "1.0.0",
-  "api_version": 1,
-  "contributes": {
-    "themes": [
-      { "label": "Night", "uiTheme": "vs-dark", "path": "./themes/night.json" }
-    ]
-  }
-}
-```
-
-A packager would put the manifest and relative assets in a `.dotdirext` archive.
-Code-bearing packages would additionally declare a runtime. The packager would
-generate platform hashes and signatures for native executables. The installer
-records origin separately and verifies the selected package. Only the host can
-bind a contribution to code linked into the desktop. Existing signed packages
-must be verified against their original bytes before translation. This proposal
-does not change the public archive format yet.
+On Apple Silicon the minified 1.0.1 program measured 307,960 bytes. A stripped
+Rust probe grew from 342,240 to 655,968 bytes when embedding that payload.
+Reproduce by compiling `fn main(){std::hint::black_box(b"");}` using
+`rustc -O -C strip=symbols`, then substituting
+`include_bytes!("/absolute/path/to/dist/adapter.mjs")` for the empty byte
+string. This isolates payload and alignment cost. It does not measure a full
+installer or attribute any host supervision code to the savings.
 
 Color theme parsing (JSON, JSONC, TextMate includes and semantic token rules)
 lives in `dotdir-vscode-theme`; the desktop maps the parsed data to GPUI

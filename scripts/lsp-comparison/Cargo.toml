@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "lsp-comparison"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+current = ["dep:dotdir-lsp-client"]
+candidate = ["dep:async-lsp", "dep:async-process", "dep:futures-lite"]
+
+[dependencies]
+dotdir-lsp-client = { path = "../../crates/dotdir-lsp-client", optional = true }
+async-lsp = { version = "=0.2.4", default-features = false, optional = true }
+async-process = { version = "2", optional = true }
+futures-lite = { version = "2", optional = true }
+serde_json = "1"
+
+[profile.release]
+strip = "symbols"

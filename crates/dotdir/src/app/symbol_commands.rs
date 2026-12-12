@@ -960,10 +960,11 @@ mod tests {
             ext.join("main.cjs"),
             include_str!("../../tests/fixtures/workspace-fs.cjs"),
         )?;
-        let settings = extension_adapter::Settings {
+        let mut settings = extension_adapter::Settings {
             enabled: vec!["fixture.fs".into()],
             ..Default::default()
         };
+        extension_adapter::adapter::install_fixture(&root, &mut settings)?;
         let extensions = extension_adapter::discover(&root, &settings);
         let logs = ExtensionLogs::default();
         logs.append("fixture", "hello from DotDir");

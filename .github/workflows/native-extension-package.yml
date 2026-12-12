@@ -117,7 +117,7 @@ jobs:
           git fetch --unshallow origin "refs/tags/$stable:refs/tags/$stable"
           # First desktop revision that verifies and loads signed updates.
           git merge-base --is-ancestor 802ccac228c16361d318576a72eafc1e0a21b06a "$stable"
-          git show "$stable:extensions/embedded/vscode-adapter/extension.yaml" > released.yaml
+          git show "$stable:extensions/marketplace/vscode-adapter/extension.yaml" > released.yaml
           python3 - <<'PYTHON'
           import yaml
           def adapter(path):

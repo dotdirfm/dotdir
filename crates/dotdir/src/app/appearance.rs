@@ -371,3 +371,118 @@ impl DotDir {
         }
     }
 }
+
+impl DotDir {
+    pub(super) fn load_icon_choice(
+        &mut self,
+        path: PathBuf,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.workspace.next_icon_request();
+        self.status = "Loading file icon theme…".into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Message::IconTheme(
+                request,
+                IconTheme::load(&path, id.as_deref()).map(Box::new),
+            ));
+        });
+        cx.notify();
+    }
+    pub fn prompt_icon_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .settings
+            .icon_theme
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.prompt(
+            PromptKind::IconTheme,
+            "Load file icon theme",
+            "Enter the extension folder containing package.json and its icon assets.".into(),
+            value,
+            window,
+            cx,
+        );
+    }
+    pub fn clear_icon_theme(&mut self, cx: &mut Context<Self>) {
+        self.workspace.next_icon_request();
+        if let Err(error) = self.workspace.set_icon_theme(None) {
+            self.report_error("Could Not Set File Icons", &error, cx);
+            return;
+        }
+        self.sync_workspace(cx);
+        self.status = "Using built-in file icons".into();
+        cx.notify();
+    }
+
+    pub fn prompt_color_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .settings
+            .color_theme
+            .as_ref()
+            .map(|source| source.path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.prompt(
+            PromptKind::ColorTheme,
+            "Load VS Code Color Theme",
+            "Enter a theme file or an unpacked VS Code extension folder.".into(),
+            value,
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn choose_color_theme(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let mut sources = match &self.settings.color_theme {
+            Some(source) if source.path == path => vec![source.clone()],
+            _ => ThemeSource::discover(&path, self.settings.vscode.locale.as_deref())?,
+        };
+        if sources.len() == 1 {
+            self.load_color_theme(sources.pop().unwrap(), cx);
+        } else {
+            self.show_preference_choices(
+                "VS Code Color Themes",
+                sources
+                    .into_iter()
+                    .map(appearance::PreferenceChoice::Color)
+                    .collect(),
+                window,
+                cx,
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn load_color_theme(&mut self, source: ThemeSource, cx: &mut Context<Self>) {
+        let request = self.workspace.next_color_request();
+        self.status = "Loading color theme…".into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Message::ColorTheme(
+                request,
+                ImportedTheme::load(source).map(Box::new),
+            ));
+        });
+        cx.notify();
+    }
+
+    pub fn use_builtin_theme(&mut self, builtin: crate::theme::Builtin, cx: &mut Context<Self>) {
+        self.workspace.next_color_request();
+        if let Err(error) = self
+            .workspace
+            .use_color_theme(ImportedTheme::builtin(builtin), cx)
+        {
+            self.report_error("Could Not Set Color Theme", &error, cx);
+            return;
+        }
+        self.sync_workspace(cx);
+        cx.notify();
+    }
+}

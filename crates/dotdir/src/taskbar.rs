@@ -1,4 +1,6 @@
-use crate::terminal::{Progress, Terminal};
+use crate::terminal::{Jobs, Progress};
+#[cfg(test)]
+use crate::terminal::{Terminal, TerminalTabs};
 
 pub(crate) struct FileProgress {
     pub fraction: Option<f32>,
@@ -20,26 +22,17 @@ impl Taskbar {
     pub(crate) fn jobs(
         &mut self,
         foreground: bool,
-        tabs: &[Terminal],
+        mut jobs: Jobs,
         file: Option<FileProgress>,
     ) -> Jobs {
         self.failed &= !foreground;
-        let mut jobs = Jobs {
-            failed: self.failed,
-            ..Default::default()
-        };
+        jobs.failed |= self.failed;
         if let Some(file) = file {
-            jobs.warning = file.waiting;
+            jobs.warning |= file.waiting;
             jobs.add(Progress::Running(
                 file.fraction
                     .map(|f| (f.clamp(0., 1.) * 100.).round() as u8),
             ));
-        }
-        for tab in tabs {
-            jobs.failed |= tab.background_error();
-            if let Some(progress) = tab.reported_progress() {
-                jobs.add(progress);
-            }
         }
         jobs
     }
@@ -51,7 +44,8 @@ impl Taskbar {
         tabs: &[Terminal],
         file: Option<FileProgress>,
     ) -> Option<Progress> {
-        self.jobs(foreground, tabs, file).progress()
+        self.jobs(foreground, TerminalTabs::jobs(tabs), file)
+            .progress()
     }
 
     #[cfg(windows)]
@@ -59,69 +53,6 @@ impl Taskbar {
         let current = jobs.progress();
         if current != self.previous && native::set(window, current).is_ok() {
             self.previous = current;
-        }
-    }
-}
-
-// Keep totals until the final render so every measured job has equal weight,
-// even when several jobs share a window.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Jobs {
-    sum: u64,
-    count: u64,
-    busy: bool,
-    warning: bool,
-    error: bool,
-    failed: bool,
-}
-
-impl Jobs {
-    fn add(&mut self, progress: Progress) {
-        self.busy = true;
-        let n = match progress {
-            Progress::Running(None) => return,
-            Progress::Running(Some(n)) => n,
-            Progress::Warning(n) => {
-                self.warning = true;
-                n
-            }
-            Progress::Error(n) => {
-                self.error = true;
-                n
-            }
-        };
-        self.sum += u64::from(n);
-        self.count += 1;
-    }
-
-    #[cfg(any(target_os = "macos", test))]
-    fn merge(mut self, other: Self) -> Self {
-        self.sum += other.sum;
-        self.count += other.count;
-        self.busy |= other.busy;
-        self.warning |= other.warning;
-        self.error |= other.error;
-        self.failed |= other.failed;
-        self
-    }
-
-    fn progress(self) -> Option<Progress> {
-        if self.failed {
-            return Some(Progress::Error(100));
-        }
-        let percent = if self.count == 0 {
-            100
-        } else {
-            ((self.sum + self.count / 2) / self.count) as u8
-        };
-        if self.error {
-            Some(Progress::Error(percent))
-        } else if self.warning {
-            Some(Progress::Warning(percent))
-        } else if self.busy {
-            Some(Progress::Running((self.count != 0).then_some(percent)))
-        } else {
-            None
         }
     }
 }
