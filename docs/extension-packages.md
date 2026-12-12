@@ -324,3 +324,45 @@ Filesystem changes require `filesystemWrite`. Context expressions require
 Reconfiguration revokes the old endpoints. Permissions cover calls to DotDir
 services. A signed executable still has the operating system access of the
 user who launches it.
+
+### Build a command package
+
+The [TypeScript example](../extensions/sdk/insert.ts) and
+[Rust example](../crates/dotdir-provider-api/examples/insert.rs) insert a greeting
+at the start of the active editor. Both check its revision, show progress and
+remember the last edited URI. Run the example in a trusted scratch workspace.
+
+For QuickJS, put the following in `build/insert/extension.yaml` and compile a
+plain script with TypeScript. The declarations are for type checking only.
+
+```yaml
+format: 1
+api_version: 1
+runtime: quickjs
+name: Insert greeting
+id: example.insert
+version: 1.0.0
+main: insert.js
+permissions: [documentsRead, documentsWrite, status, progress, storage]
+```
+
+```sh
+tsc --strict --target es2022 --module none --outDir build/insert extensions/sdk/insert.ts
+python3 scripts/dotdir_package.py build/insert --out dist
+```
+
+For a signed native package, build the executable with
+`cargo build -p dotdir-provider-api --example insert`. Use the same permissions,
+set `runtime: native`, remove `main`, and declare the entry in
+[guestCommands](extension-services.md#signed-native-commands) using
+`example.insert`. The first-party packaging script expects a matching
+`dotdirfm.<provider>` manifest, Cargo version and README under
+`extensions/marketplace/<provider>`. Supply a platform directory such as
+`darwin-arm64` with the executable named `dotdir-<provider>` (add .exe on
+Windows), THIRD-PARTY-NOTICES.txt and RUST-STD-NOTICES.html. Run
+`python3 scripts/package-native-extension.py --provider <provider> --key <private-key> <platform-directory>`.
+The desktop must trust the signing key. Keep private keys outside the package.
+
+See the [service reference](guest-services.md). Run
+`cargo run -p dotdir-extension-api --example generate_sdk` after contract changes.
+Add `-- --check` to verify the generated files without writing them.
